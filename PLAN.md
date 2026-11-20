@@ -12567,3 +12567,99 @@ Repair log (six builds):
 Cold: `COLD_RC=0` (`Finished TextOps`, ten theories), zero `***` lines, checker
 20 resolved / 25 unstated / 2 pending / 0 errors with all three field nodes
 resolving; `ShIR_TextOps_Splice.thy` still untracked and outside ROOT.
+
+## Rust idiom census, pass 4 — cut field lists/ranges, known-byte producers, byte cuts
+
+(The §7 audit's "blocked by the node manifest" bucket, continued. This pass owns
+the sites where the cross-backend node family ALREADY exists and only a missing
+field/flag or a missing producer wrapper kept them spawning `bash -c`.)
+
+### What changed (`sh2perl/src/transforms/text_ops.rs`, `src/rust_backend.rs`)
+
+1. **`cut -f` LISTS and RANGES.** `-f1,3`, `-f3,1`, `-f2,2-3`, `-f2-` and
+   `-f1-5` now lower to `FieldExtract`. The spec is expanded at LOWERING time to
+   the ascending, de-duplicated index list clamped to the literal line's field
+   count — the exact selection GNU cut makes (`-f3,1` prints field 1 first,
+   `-f2,2-3` prints each field once, `-f1-5` on `a:b` prints `a:b`). The Rust
+   arm renders that one selection template; before this it rendered only a
+   single `Single` field and returned `""` for anything else, so a field LIST in
+   expression position was silently empty.
+   Refusals (command kept, exact everywhere) with their reasons: `-c`/`-b`
+   (character/byte POSITIONS — multibyte-aware, not fields), `--complement` (the
+   node carries no complement field), field 0 and reversed ranges (`cut -f4-2`
+   is an ERROR), and a selection that hits no field of the literal line (cut
+   prints NOTHING for the line, while the Output wrapper would print a blank
+   line).
+
+2. **Known-byte PRODUCERS feeding a pipeline.** `seq FIRST LAST [STEP]` with
+   integer operands is now a text source (an empty range writes no bytes at
+   all — `seq 1 0 | wc -l` is 0), and `echo -e` is decoded at IR time over an
+   all-literal argument list (`\a \b \e \f \n \r \t \v \\`, octal,
+   `\xHH`; an unknown escape keeps its backslash as bash does). Refused: `\c`
+   (it also stops the output and the newline), NUL, `\u`/`\U`, a fractional
+   `seq`, a step of 0, and `echo -e "$var"` (the escapes live in a runtime
+   value). `$(yes X | head -n K)` in a CAPTURE folds to the trimmed literal
+   (`$(…)` strips exactly one trailing newline) — that is what removes the last
+   spawn from `000__04d_system_utilities` and `000__05_system_utilities`.
+
+3. **BYTE cuts on a literal source.** `head -c N`/`tail -c N` fold to the exact
+   slice — but only when the slice ENDS in `\n` (the Output wrapper supplies the
+   terminator) and lands on a UTF-8 boundary. `printf 'abcdef' | head -c 3`
+   writes `abc` with no terminator, so 070_gnuisms_thorough keeps its command.
+   `wc -L` stays a command too: it counts the longest line's DISPLAY WIDTH, and
+   no node models it.
+
+4. **Two bugs the gates and the corpus diff exposed, fixed rather than recorded.**
+   * `tr` whose FROM set names the newline (`tr '\n' ' '`, `tr -d '\n'`) also
+     hits the input's FINAL newline, which the reduction does not carry: with
+     `seq` now folding, `printf 'seq: %s\n' "$(seq 1 3 | tr '\n' ' ')"` printed
+     `1 2 3` instead of `1 2 3 ` (caught as `070_gnuisms_thorough FAIL-equiv` in
+     `harness/fail-rs`). Such a `tr` now keeps its command.
+   * A here-string/heredoc reduction replaces the whole STATEMENT with an
+     Output, so it may only fire when the fd-0 here-text is the command's ONLY
+     redirect. `cat > f <<EOF` had been rewritten into a print — four corpus
+     programs wrote nothing to their file. Guarded by `only_here_input`.
+     A heredoc BODY is expanded by the shell when its delimiter is unquoted, so
+     heredocs keep their command in general; only here-strings are literal bytes.
+
+### Census (same method, same session; `spawn_calls` counts `__sh_spawn(` sites minus the emitters)
+
+| metric | before | after |
+|---|---|---|
+| corpus bytes | 1,780,629 | **1,761,589** |
+| `__sh_*` call sites | 3,116 | **3,082** |
+| helper definitions | 1,044 | **1,036** |
+| spawn call sites | 355 | **342** |
+| programs with a spawn | 169 | **167** |
+| helpers-free programs | 243 | 243 |
+| `TODO(unsupported)` | 0 | 0 |
+
+Converted: `000__04c_text_processing_commands`, `000__04d_system_utilities`,
+`000__04h_complex_examples`, `000__05_system_utilities`,
+`000__06_text_processing_commands` (five programs, re-rendered). Two of them
+(`000__04d`, `000__05`) are now spawn-FREE. Every changed program was compiled
+(`rustc`, and `--cargo-dir` for the regex-linked ones) and run against bash in a
+matched scratch directory: stdout byte-identical, rc equal, 5/5.
+
+### Gates (baseline = HEAD `1388c0751` of the submodule, candidate = HEAD + this pass, same session)
+
+| gate | baseline | candidate |
+|---|---|---|
+| `./fail` | 3 failures | **FAIL set identical** |
+| `harness/fail-rs` | 555 verdicts | **FAIL/SKIP set identical** |
+| `cargo test --lib` | 62 failed / 1,863 passed | **63 failing NAMES identical**, 6 more passing (the new tests) |
+| `./fail-shir` | shell-out set | **identical** (only the listed order moved) |
+| perl renders | 548 | **548/548 byte-identical** |
+| estree renders (`--target estree`) | 548 | **548/548 byte-identical** |
+
+`./fail-estree` itself cannot run on this box (`node: not found`) — the estree
+column above is the JSON render diff, and the estree RUNTIME gate is UNVERIFIED.
+
+### Still open (named, with the bash reason)
+
+`cut -c` (character positions), `cut --complement` (no node field), `wc -L`
+(display width), byte cuts that end mid-line, `sort` collation/`-h`, `sed s///`
+and regex nodes (no engine in `std`), `bc`/`awk`/`perl`/`xargs` (interpreters),
+and pipelines whose producer is a RUNTIME fact — `ls|grep|wc -l`, `find`, a
+`cat` of a file (`cat FILE`, and a `for …; done | sort` loop body writing to
+stdout) — plus heredoc bodies, which the shell expands.
