@@ -994,6 +994,17 @@ MODELS=(
   # miss a Cat child 17v/3e; treating the node as splitting is rejected at
   # simplification.
   "capture_node_fold.rs:20:40"
+  # FBDEV_GPU_ELIM — `Op(v); Op(v)` (consecutive, exact: device+verb+slot+
+  # payload all equal) collapses to one write. `elim_preserves_visible` is the
+  # law: the states the program OBSERVES (every read + the final state) are
+  # unchanged. The guard is load-bearing and measured:
+  # `non_consecutive_duplicate_is_load_bearing` shows `Op(1); Op(2); Op(1)`
+  # reads 1 under the pass and 2 under "drop every repeated write". Mutants:
+  # naive dedupe 13v/8e, identity-ignoring dedupe 19v/2e, identity pass 17v/4e.
+  # Hypotheses in-file: observers are reads + final state, one flat list
+  # (nesting is the same function per body), reachability/registration and the
+  # 0/552 corpus coverage are not correctness claims.
+  "fbdev_gpu_elim.rs:21:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`

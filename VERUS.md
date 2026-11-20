@@ -45,6 +45,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/stray_reserved_word.rs` | `transforms/stray_reserved_word.rs` (a command NAMED `)` / `}` is a bash parse error) | 14 verified, 0 errors | landed 2026-11-20, gated — **pass-level**: `lower_matches_bash` for every program and fuel (prefix trace, status 2, no tail) against bash's parse-error semantics, with `gap_witness` holding the PRE-FIX IR behaviour (status 127, tail still ran) so the model cannot be "the pass agrees with the pass"; `lower_cons`/`truncation_is_load_bearing` pin the one-element abort and its token. The mutant that keeps the tail is 12v/2e on the two truncation obligations and still execution-equivalent — recorded as a code-size claim, not overclaimed as a status one. 4 pins mirror the source's 3 tests (plus the `}` token) |
 | `proofs/verus/merge_init_assignments.rs` | `transforms/merge_init_assignments.rs` — **pass-level upgrade** of `elim_trio`'s (c) | 15 verified, 0 errors | landed 2026-11-20, gated — `lower_sound`: every program, every store, with the guards as STRUCTURE of `lower` (`is_literal`, same name, `!reads`, adjacency) instead of parameters, which is what `elim_trio` had. Dropping `!reads` is 14v/1e and dropping the name check 13v/2e, so the shipped guards are load-bearing; the reads and adjacency witnesses stay as obligations (a non-adjacent pair is observable, hence refused). Scope in-file: the pair shape only (no indexed/`asm` assignment shapes) |
 | `proofs/verus/definedor_hoist.rs` | `shir_passes/definedor_hoist.rs` — `x = ${a:-b}` subject temp-hoist | 9 verified, 0 errors | landed 2026-11-20, gated — `hoist_matches_bash`: the hoisted pair writes the same `x` and performs the same evaluation count as bash's one-shot `${a:-b}`, with the temp as the only extra binding (stated, not hidden); `naive_renderer_is_the_bug` keeps the double evaluation as an obligation (1 vs 2 evaluations). Mutant binding the temp to `0`: 7v/2e. Freshness of `__sh2_dor_<n>` is a HYPOTHESIS in-file — a user variable of that name could collide; recorded as a limitation |
+| `proofs/verus/fbdev_gpu_elim.rs` | `transforms/fbdev_gpu_elim.rs` — drop consecutive exact-duplicate GpuOps | 21 verified, 0 errors | landed 2026-11-20, gated — `elim_preserves_visible`: the states the program OBSERVES (every `Read` plus the final state) are identical before and after the elimination, so dropping a write is allowed exactly because nothing observes it; `non_consecutive_duplicate_is_load_bearing` is the naive alternative going red (`Op(1); Op(2); Op(1)` read sees 1 under the pass, 2 under "drop every repeated write"); idempotence via `dedup_free`. Mutants: naive dedupe 13v/8e, ignore the op identity 19v/2e, identity pass 17v/4e. Observers = `Read` + final state, one flat list, reachability/corpus recorded as hypotheses |
 | `proofs/verus/capture_node_fold.rs` | `transforms/capture_node_fold.rs` — `capture` call → first-class node | 20 verified, 0 errors | landed 2026-11-20, gated — `fold_preserves_output` (carrier law: same substitution bytes for every expression, conditional on the backends' two arms agreeing, stated in-file); `words_position_fold_would_glue` is the load-bearing refusal (bash splits a `$( )` result in WORD position, the node does not: 2 args vs 1 for `a b`); `status_read_blocks_the_fold` keeps a `$?` body on the call spelling; `fold_leaves_no_foldable_call` is completeness over every value position. Mutants: fold the word spelling 18v/2e, drop `$?` guard 18v/2e, drop Arrow guard 18v/2e, miss a `Cat` child 17v/3e |
 | `proofs/verus/typeset_attrs.rs` | `transforms/typeset_attrs.rs` — live `-i`/`-l`/`-u` attributes | 29 verified, 0 errors | landed 2026-11-20, gated — `rewrite_matches_bash`: the emitted `int(arith(TEXT))`/`lc`/folded literal stores exactly what bash stores under the same attribute, for EVERY attribute and text; `-il` coerces to the integer before folding (`fold_sees_the_coerced_value`), `042` is octal 34 and the leading-zero refusal is load-bearing (`octal_fold_is_wrong`), ordering/`-lu`/`-r`/expanded-RHS refusals pinned (4 source tests mirrored). Mutants: order-ignoring `attrs_at` 28v/1e, IL folded the wrong way 28v/1e, no-attribute coercion 27v/2e; leading-zero acceptance rejected at simplification (`42 == 34`). `arith`/`lc`/`uc` agreeing with bash are stated runtime contracts |
 | `proofs/verus/inline_pure_fns.rs` | `transforms/inline_pure_fns.rs` — `fnCall` of a single-expression pure leaf | 15 verified, 0 errors | landed 2026-11-20, gated — `inline_preserves`: value + effect count preserved under the pass's purity check PLUS the read-disjointness it does NOT check; `capture_witness` keeps that hazard as an obligation (a body writing a name the argument reads returns the new value where bash's call returns the old), `double_effect_witness` keeps the impure-argument double run. Mutants: off-by-one substitution 10v/5e, dropping purity 14v/1e. NOT registered in `transforms::all()` (parked offer) |
@@ -106,7 +107,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/interp_lit_merge.rs` | `transforms/interp_lit_merge.rs` (frozen-literal Expr part → Lit + adjacent-Lit merge) | 24 verified, 0 errors | landed, gated — part-canonicalization |
 | `proofs/verus/strip.rs` | `shir_passes/strip.rs` (ForInit → Block(init + While) + continue splice; first-class `Continue` ONLY — the legacy `Expr(Call("continue"))` arm was deleted upstream in `9928671cd`, so the model no longer claims that fix) | 12 verified, 0 errors | landed, gated — forinit-lowering, re-pinned 2026-11-08 |
 | `proofs/verus/counted_arith_forinit.rs` | `transforms/counted_arith_forinit.rs` (structured-Arith counted-while → ForInit) | 12 verified, 0 errors | landed, gated — arith-recovery |
-| `proofs/verus/arr_load_fwd.rs` | `transforms/arr_load_fwd.rs` (single-def element load → forwarded reads) | 37 verified, 0 errors | landed, gated — element-forward |
+| `proofs/verus/arr_load_fwd.rs` | **RETIRED** — the `arr_load_fwd` transform was DELETED from the core (it imported helpers the crate had made private; §(d)(vii)); the model is a superseded-design record, outside every total | 37 verified, 0 errors | retired, gate-kept — element-forward |
 | `proofs/verus/isolate_accumulate.rs` | `transforms/isolate_accumulate.rs` (single-use pure temp → inlined use) | 18 verified, 0 errors | landed, gated — temp-isolation |
 | `proofs/verus/lane_private.rs` | `shir_passes/lane_private.rs` (lane-nest classification verdict) | 12 verified, 0 errors | landed, gated — lane-verdict |
 | `proofs/verus/analysis.rs` | `shir_passes/analysis.rs` (RuntimeFootprint verdict) | 21 verified, 0 errors | landed, gated — footprint-verdict |
@@ -672,26 +673,39 @@ I (Isabelle session), T2 (property laws + differential only). The laws in
 render-invariance) cover every registered transform structurally — that is
 the baseline everything below also has.
 
-**Measured coverage (2026-11-20, listing the files, not asserting).**
-`src/transforms/` holds 73 files; a name-by-name listing finds 36 with a
-same-named model, plus 18 more covered through the fold/aggregate models
-(`string_folds`, `list_folds`, `capture_folds`, `arith_folds`, `test_folds`,
-`textop_folds`, `not_folds`, `const_cmp_folds`, `elseif_flatten`,
-`append_store`, `seq_range`, `elim_trio`, `i32_emit`), so **55 of the 73 have
-a Verus model that states their obligation**. The 18 without one are: 3
-proved in Isabelle (`arith_identity`, `div_mod_pow2`, `for_recovery`), 4 that
-are not transforms (`builtin`, `planner`, `sub`, `shir_native_stmt`), and **11
-registered transforms with no proof**: `fbdev_gpu`, `fbdev_gpu_batch`,
-`fbdev_gpu_calls`, `fbdev_gpu_elim`, `fuse_fill_consume`, `grep_pcre`,
-`loop_return_lift`, `shir_pipeline_native`, `string_accumulator`,
-`sync_ok_loops`, `text_ops_planner`.
-Independently, `src/shir_passes/` holds 26 files (25 non-`mod`); 14 of the 25
-have a same-named model, leaving 11 without one (`bigint_range` is the
-Isabelle proof; `frontend_types`, `frontend_capture_fold`,
-`frontend_int_lift`, `context`, `echo_fold`, `metric`, `scoped_hoist`,
-`split_fold`, `split_inplace`, `transform`). So the honest remainder for
-"prove all transforms" is **11 transforms + 10 shIR passes**, and not all of
-them are the same size: the ranking below is easiest-first.
+**Measured coverage — AUDITED, not asserted (2026-11-20).** The numbers below
+are the output of `harness/verus-audit.pl`, which cross-references the actual
+file lists against this table: every `src/transforms/*.rs` and
+`src/shir_passes/*.rs` file must be classified (modelled, Isabelle,
+non-transform, non-law, gap), every row that names a `transforms/…rs` /
+`shir_passes/…rs` path must name a file that exists, and a file the table
+names must not also be classified away. It exits non-zero otherwise.
+
+```
+$ perl harness/verus-audit.pl
+verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
+  modelled        70
+  isabelle         4  (arith_identity div_mod_pow2 for_recovery bigint_range)
+  non-transform    7  (planner shir_native_stmt sub context interval metric transform)
+  non-law          1  (frontend_types)
+  gap             16  (echo_fold fbdev_gpu fbdev_gpu_batch fbdev_gpu_calls
+                       frontend_capture_fold frontend_int_lift fuse_fill_consume
+                       grep_pcre loop_return_lift scoped_hoist shir_pipeline_native
+                       split_fold split_inplace string_accumulator sync_ok_loops
+                       text_ops_planner)
+  [transforms] modelled 57, gap 10, isabelle 3, non-transform 3, non-law 0
+  [shir] modelled 13, gap 6, isabelle 1, non-transform 4, non-law 1
+OK: every file classified, every named file exists
+```
+
+So: **57 of the 73 transforms** and **13 of the 25 shIR passes** have a model
+(70 of 98 files); the remainder is **16 gaps** (10 transforms + 6 shIR), with
+the 4 Isabelle proofs, the 7 non-transform files and the one non-law counted
+explicitly. The earlier hand-count said 55/73 and 14/25; the audit corrected
+both — `builtin` is covered by `builtin_lift.rs` (its table is what the model
+proves), `fbdev_gpu_elim` is now proved, and `shIR/interval` was a FALSE
+POSITIVE from name matching (`proofs/verus/interval.rs` models
+`i32_provable`'s `arith_bounds`, not the interval analysis).
 
 **Easiest-first order for the remainder** (each step names the model that
 would carry it):
@@ -728,20 +742,30 @@ would carry it):
    `echo_fold` (2546) — whole-program/loop shapes (Tier-3-flavored per the
    census); these need loop traces, and `fuse_fill_consume` /
    `isolate_accumulate` fire 0/563.
-10. `fbdev_gpu*` (4 files) — backend-specific and dead on the corpus; the
-    honest form is a dead-contract proof like `for_recovery`'s.
-**Where this round stopped, and why.** The next rungs are not small: they
-need machinery the models above deliberately avoid — loop traces for
-`loop_return_lift`, `string_accumulator` and `fuse_fill_consume`; an IFS +
-PCRE semantics for `grep_pcre`; a dispatch/coverage statement rather than a
-rewrite law for `planner` and `text_ops_planner`; and corpus data for the
-`fbdev_gpu*` dead-contract proofs. `shir_pipeline_native` and `sync_ok_loops`
+10. ~~`fbdev_gpu_elim`~~ — DONE 2026-11-20 (`fbdev_gpu_elim.rs`, 21): the
+    device-state law (`elim_preserves_visible`) with the naive "drop every
+    repeated write" rule going red. The other three are NOT dead code — they
+    are a lift (`fbdev_gpu`), a batcher (`fbdev_gpu_batch`) and a call emitter
+    (`fbdev_gpu_calls`, C-target gated), each with a real `transform` and a
+    test suite; their laws need the GpuOp payload/dispatch contract, which is
+    the next step rather than corpus data.
+**Where this round stopped, and why.** `fbdev_gpu_elim` was the rung whose
+gap was bookkeeping (a device-state law over one flat list) and it is green.
+The rest are not: loop traces for `loop_return_lift`, `string_accumulator` and
+`fuse_fill_consume`; IFS + PCRE semantics for `grep_pcre`; the GpuOp
+payload/dispatch contract for `fbdev_gpu` / `fbdev_gpu_batch` /
+`fbdev_gpu_calls`; a dispatch/coverage statement rather than a rewrite law for
+`planner` and `text_ops_planner`; and `shir_pipeline_native` / `sync_ok_loops`
 are pass-level verdict walkers over the whole program. Recorded here instead
 of forcing a model that would restate the code.
 
-11. The remaining shIR passes (`scoped_hoist`, `split_inplace`,
-    `split_fold`, `transform`, `context`, `mod`, `metric`, ...) — pass-level
-    rewrites over the store semantics the elim family already carries.
+11. The remaining shIR passes, from the audit: `frontend_capture_fold`
+    (small; the `capture_node_fold` model is the template),
+    `frontend_int_lift` (type-table lift), `scoped_hoist` (scope/lifetime),
+    `split_fold` / `split_inplace` (the for-in-split buffer reuse pair), and
+    `echo_fold` (the string-fold family); plus the 4 non-transform files
+    (`context`, `interval`, `metric`, `transform`) and the `frontend_types`
+    non-law, which are not rungs at all.
 
 | transform / analysis | class | status | note |
 |---|---|---|---|
