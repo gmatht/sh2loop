@@ -969,6 +969,19 @@ MODELS=(
   # native op matches the external binary — is the namespace contract, stated
   # as a model assumption, not proved here.
   "builtin_lift.rs:12:40"
+  # TYPESET_ATTRS — `typeset -i n` / `-l s` are LIVE attributes, so later
+  # assignments to that name are coerced. `rewrite_matches_bash` is the law:
+  # the emitted `int(arith(TEXT))` / `lc` / folded literal stores exactly what
+  # bash stores under the same attribute, for every attribute and text —
+  # including `-il` (bash coerces to the integer FIRST, then case-folds) and
+  # the non-numeric case (both sides read 0). `octal_fold_is_wrong` keeps the
+  # refusal load-bearing: `042` is 34 in bash, 42 under a naive decimal fold.
+  # Ordering, `-lu`, `-r` and expanded-RHS refusals are pinned. Mutants:
+  # order-ignoring attrs_at 28v/1e, IL folded the wrong way 28v/1e,
+  # no-attribute coercion 27v/2e, leading-zero acceptance rejected at
+  # simplification (`42 == 34`). Runtime contracts (arith/lc/uc agreeing with
+  # bash, per locale) are stated assumptions, not proved here.
+  "typeset_attrs.rs:29:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
