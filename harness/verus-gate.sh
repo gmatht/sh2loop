@@ -1016,6 +1016,16 @@ MODELS=(
   # (15v/3e), an identity pass is red (15v/3e). Completeness + idempotence
   # are separate obligations so the identity can never satisfy the law.
   "frontend_capture_fold.rs:18:40"
+  # SPLIT_FOLD (shIR) — `split[e]` -> `e` when e is provably whitespace-free
+  # AND provably non-empty. `fold_preserves_fields` is the law: the word list
+  # (and the carried text) is unchanged, for every expression and environment.
+  # Both halves of the licence are pinned by going red: whitespace-freedom
+  # alone folds an EMPTY value, which bash reads as zero words (36v/5e — the
+  # measured 2026-11-05 bug), and non-emptiness alone folds a spaced value
+  # (38v/3e). An identity pass is 33v/8e; folding on either half is 34v/7e.
+  # The custom-IFS gate and the element-position carve-out are modelled as
+  # their own gates and pinned.
+  "split_fold.rs:41:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
