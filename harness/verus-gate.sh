@@ -982,6 +982,18 @@ MODELS=(
   # simplification (`42 == 34`). Runtime contracts (arith/lc/uc agreeing with
   # bash, per locale) are stated assumptions, not proved here.
   "typeset_attrs.rs:29:40"
+  # CAPTURE NODE FOLD — `Call{"capture",[Arrow]}` → `Capture{..}` in value
+  # position. `fold_preserves_output` is the carrier law (same substitution
+  # bytes for every expression, conditional on the backends' two arms agreeing
+  # — stated as the carrier contract); `words_position_fold_would_glue` is the
+  # load-bearing refusal, because bash splits a `$( )` result in WORD position
+  # and the node does not (2 arguments vs 1 for "a b"); a `$?`-reading body
+  # keeps the call spelling, and `fold_leaves_no_foldable_call` is the
+  # completeness claim over every expression position. Mutants: fold the word
+  # spelling 18v/2e, drop the `$?` guard 18v/2e, drop the Arrow guard 18v/2e,
+  # miss a Cat child 17v/3e; treating the node as splitting is rejected at
+  # simplification.
+  "capture_node_fold.rs:20:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`

@@ -45,6 +45,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/stray_reserved_word.rs` | `transforms/stray_reserved_word.rs` (a command NAMED `)` / `}` is a bash parse error) | 14 verified, 0 errors | landed 2026-11-20, gated — **pass-level**: `lower_matches_bash` for every program and fuel (prefix trace, status 2, no tail) against bash's parse-error semantics, with `gap_witness` holding the PRE-FIX IR behaviour (status 127, tail still ran) so the model cannot be "the pass agrees with the pass"; `lower_cons`/`truncation_is_load_bearing` pin the one-element abort and its token. The mutant that keeps the tail is 12v/2e on the two truncation obligations and still execution-equivalent — recorded as a code-size claim, not overclaimed as a status one. 4 pins mirror the source's 3 tests (plus the `}` token) |
 | `proofs/verus/merge_init_assignments.rs` | `transforms/merge_init_assignments.rs` — **pass-level upgrade** of `elim_trio`'s (c) | 15 verified, 0 errors | landed 2026-11-20, gated — `lower_sound`: every program, every store, with the guards as STRUCTURE of `lower` (`is_literal`, same name, `!reads`, adjacency) instead of parameters, which is what `elim_trio` had. Dropping `!reads` is 14v/1e and dropping the name check 13v/2e, so the shipped guards are load-bearing; the reads and adjacency witnesses stay as obligations (a non-adjacent pair is observable, hence refused). Scope in-file: the pair shape only (no indexed/`asm` assignment shapes) |
 | `proofs/verus/definedor_hoist.rs` | `shir_passes/definedor_hoist.rs` — `x = ${a:-b}` subject temp-hoist | 9 verified, 0 errors | landed 2026-11-20, gated — `hoist_matches_bash`: the hoisted pair writes the same `x` and performs the same evaluation count as bash's one-shot `${a:-b}`, with the temp as the only extra binding (stated, not hidden); `naive_renderer_is_the_bug` keeps the double evaluation as an obligation (1 vs 2 evaluations). Mutant binding the temp to `0`: 7v/2e. Freshness of `__sh2_dor_<n>` is a HYPOTHESIS in-file — a user variable of that name could collide; recorded as a limitation |
+| `proofs/verus/capture_node_fold.rs` | `transforms/capture_node_fold.rs` — `capture` call → first-class node | 20 verified, 0 errors | landed 2026-11-20, gated — `fold_preserves_output` (carrier law: same substitution bytes for every expression, conditional on the backends' two arms agreeing, stated in-file); `words_position_fold_would_glue` is the load-bearing refusal (bash splits a `$( )` result in WORD position, the node does not: 2 args vs 1 for `a b`); `status_read_blocks_the_fold` keeps a `$?` body on the call spelling; `fold_leaves_no_foldable_call` is completeness over every value position. Mutants: fold the word spelling 18v/2e, drop `$?` guard 18v/2e, drop Arrow guard 18v/2e, miss a `Cat` child 17v/3e |
 | `proofs/verus/typeset_attrs.rs` | `transforms/typeset_attrs.rs` — live `-i`/`-l`/`-u` attributes | 29 verified, 0 errors | landed 2026-11-20, gated — `rewrite_matches_bash`: the emitted `int(arith(TEXT))`/`lc`/folded literal stores exactly what bash stores under the same attribute, for EVERY attribute and text; `-il` coerces to the integer before folding (`fold_sees_the_coerced_value`), `042` is octal 34 and the leading-zero refusal is load-bearing (`octal_fold_is_wrong`), ordering/`-lu`/`-r`/expanded-RHS refusals pinned (4 source tests mirrored). Mutants: order-ignoring `attrs_at` 28v/1e, IL folded the wrong way 28v/1e, no-attribute coercion 27v/2e; leading-zero acceptance rejected at simplification (`42 == 34`). `arith`/`lc`/`uc` agreeing with bash are stated runtime contracts |
 | `proofs/verus/inline_pure_fns.rs` | `transforms/inline_pure_fns.rs` — `fnCall` of a single-expression pure leaf | 15 verified, 0 errors | landed 2026-11-20, gated — `inline_preserves`: value + effect count preserved under the pass's purity check PLUS the read-disjointness it does NOT check; `capture_witness` keeps that hazard as an obligation (a body writing a name the argument reads returns the new value where bash's call returns the old), `double_effect_witness` keeps the impure-argument double run. Mutants: off-by-one substitution 10v/5e, dropping purity 14v/1e. NOT registered in `transforms::all()` (parked offer) |
 | `proofs/verus/cat_heredoc.rs` | `transforms/cat_heredoc.rs` — literal `cat <<EOF` → `Output` | 13 verified, 0 errors | landed 2026-11-20, gated — `lift_matches_bash`: emitted bytes equal bash's for every environment whenever the pass fires (including interpolating-but-expansion-free bodies); the guards are pinned (fd 0, one redirect, `heredoc` not `heredoc-tabs`, no operands) and the expansion refusal keeps its witness (`$x` printed raw where bash expands). Mutants: drop expansion guard 10v/3e, drop mode check 12v/1e. Pins mirror 4 of the source's 8 tests |
@@ -676,20 +677,20 @@ the baseline everything below also has.
 same-named model, plus 18 more covered through the fold/aggregate models
 (`string_folds`, `list_folds`, `capture_folds`, `arith_folds`, `test_folds`,
 `textop_folds`, `not_folds`, `const_cmp_folds`, `elseif_flatten`,
-`append_store`, `seq_range`, `elim_trio`, `i32_emit`), so **54 of the 73 have
-a Verus model that states their obligation**. The 19 without one are: 3
+`append_store`, `seq_range`, `elim_trio`, `i32_emit`), so **55 of the 73 have
+a Verus model that states their obligation**. The 18 without one are: 3
 proved in Isabelle (`arith_identity`, `div_mod_pow2`, `for_recovery`), 4 that
-are not transforms (`builtin`, `planner`, `sub`, `shir_native_stmt`), and **12
-registered transforms with no proof**: `capture_node_fold`, `fbdev_gpu`,
-`fbdev_gpu_batch`, `fbdev_gpu_calls`, `fbdev_gpu_elim`, `fuse_fill_consume`,
-`grep_pcre`, `loop_return_lift`, `shir_pipeline_native`,
-`string_accumulator`, `sync_ok_loops`, `text_ops_planner`.
+are not transforms (`builtin`, `planner`, `sub`, `shir_native_stmt`), and **11
+registered transforms with no proof**: `fbdev_gpu`, `fbdev_gpu_batch`,
+`fbdev_gpu_calls`, `fbdev_gpu_elim`, `fuse_fill_consume`, `grep_pcre`,
+`loop_return_lift`, `shir_pipeline_native`, `string_accumulator`,
+`sync_ok_loops`, `text_ops_planner`.
 Independently, `src/shir_passes/` holds 26 files (25 non-`mod`); 14 of the 25
 have a same-named model, leaving 11 without one (`bigint_range` is the
 Isabelle proof; `frontend_types`, `frontend_capture_fold`,
 `frontend_int_lift`, `context`, `echo_fold`, `metric`, `scoped_hoist`,
 `split_fold`, `split_inplace`, `transform`). So the honest remainder for
-"prove all transforms" is **12 transforms + 10 shIR passes**, and not all of
+"prove all transforms" is **11 transforms + 10 shIR passes**, and not all of
 them are the same size: the ranking below is easiest-first.
 
 **Easiest-first order for the remainder** (each step names the model that
@@ -704,6 +705,10 @@ would carry it):
 5. ~~`typeset_attrs`~~ — DONE 2026-11-20 (`typeset_attrs.rs`, 29): the
    rewrite law is discharged with `arith`/`lc`/`uc` as stated runtime
    contracts, not assumed inside the law; the octal refusal is load-bearing.
+   ~~`capture_node_fold`~~ — DONE 2026-11-20 (`capture_node_fold.rs`, 20): the
+   carrier law plus the word-position refusal (`$( )` splits on IFS, the node
+   does not) and the `$?` guard; the backend-arm agreement is the stated
+   contract.
 6. `frontend_types` (70, shIR) — REFUSED as a non-law, with the sharp reason:
    `int_names` is `var_types.iter().filter(|t| matches!(t, Int)).collect()` —
    its only content is set membership in a field the A2 analysis filled, so a
@@ -718,13 +723,22 @@ would carry it):
    transformation theorem.
 8. `sync_ok_loops` (724) — a conservative-by-construction verdict walker,
    the shape `background_decide` already proved.
-9. `capture_node_fold` (509), `loop_return_lift` (607), `grep_pcre`
+9. `loop_return_lift` (607), `grep_pcre`
    (1351), `string_accumulator` (1348), `fuse_fill_consume` (2150),
    `echo_fold` (2546) — whole-program/loop shapes (Tier-3-flavored per the
    census); these need loop traces, and `fuse_fill_consume` /
    `isolate_accumulate` fire 0/563.
 10. `fbdev_gpu*` (4 files) — backend-specific and dead on the corpus; the
     honest form is a dead-contract proof like `for_recovery`'s.
+**Where this round stopped, and why.** The next rungs are not small: they
+need machinery the models above deliberately avoid — loop traces for
+`loop_return_lift`, `string_accumulator` and `fuse_fill_consume`; an IFS +
+PCRE semantics for `grep_pcre`; a dispatch/coverage statement rather than a
+rewrite law for `planner` and `text_ops_planner`; and corpus data for the
+`fbdev_gpu*` dead-contract proofs. `shir_pipeline_native` and `sync_ok_loops`
+are pass-level verdict walkers over the whole program. Recorded here instead
+of forcing a model that would restate the code.
+
 11. The remaining shIR passes (`scoped_hoist`, `split_inplace`,
     `split_fold`, `transform`, `context`, `mod`, `metric`, ...) — pass-level
     rewrites over the store semantics the elim family already carries.
