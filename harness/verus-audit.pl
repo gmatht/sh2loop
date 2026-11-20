@@ -68,7 +68,6 @@ my %GAP = (
     'grep_pcre'           => 'needs a PCRE↔ERE language-equivalence table',
     'loop_return_lift'    => 'needs a loop-iteration trace (flag+break)',
     'shir_pipeline_native'=> 'is per-backend native-command table, not a rewrite law',
-    'sync_ok_loops'       => 'sync_ok()/batch_ok() verdicts over whole statements',
     'text_ops_planner'    => 'per-backend manifest dispatch, not a program rewrite',
 );
 

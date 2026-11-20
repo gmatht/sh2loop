@@ -1072,6 +1072,21 @@ MODELS=(
   # init (19v/3e), dropping has_append (21v/1e), flag-everything (16v/6e),
   # dropping the seed (18v/4e) and joining by the stale value (17v/5e).
   "string_accumulator.rs:22:40"
+  # SYNC_OK_LOOPS — an analysis-only pass whose two verdicts change only the
+  # YIELD CADENCE of a loop: `sync_ok` runs it as one sync chunk, `batch_ok`
+  # runs it in chunks of BATCH (1024). `chunked_emission_preserves_order` is
+  # the law for EVERY body, iteration count and checkpoint factor k >= 1:
+  # `batch(b, 0, n, k) == eager(b, 0, n)` (k = 1 is the per-iteration await,
+  # k = BATCH the checkpointed form, k >= n one chunk), so all three
+  # strategies emit identical bytes. The census claims are separate
+  # obligations: finiteness (`sync_ok ==> finite`), the budget
+  # (`cheap ==> n * per_iter <= 200ms`, with the per-iteration overhead term),
+  # sync-executability of a chunk and the power-of-two checkpoint factor.
+  # Measured red: identity (21v/3e), flag-everything (18v/6e), no finiteness
+  # (21v/3e), a Spins loop called finite (22v/2e), no budget check (19v/5e),
+  # budget x1000 (20v/4e), no per-iteration overhead (21v/3e), batch without
+  # sync-executability (21v/3e), BATCH 1024 -> 1000 (22v/2e).
+  "sync_ok_loops.rs:24:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
