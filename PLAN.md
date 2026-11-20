@@ -9703,6 +9703,44 @@ Deliverables (primary at the sh2loop workspace root; sh2perl stays standalone):
   `./fail-shir` clean. `./fail-estree` cannot produce verdicts on this box
   (`node: not found`) — 53/555 both before and after, environmental.
 
+  **Capture pipelines in word position (classes 3 and 7).** The same fold
+  missed every capture in a WORD position — `local y="$(echo "$v" | tr …)"`,
+  a `case` word, an `echo "$(…)"` operand — because a capture body lowers
+  with `emit=false` (its stdout is consumed, not printed), so the
+  statement-level pipeline arm never fired; a plain `x=$(…)` assignment only
+  folded because its capture arrives without the `Arrow` wrapper. A
+  single-pipeline capture now folds with the expression-position rule and
+  the subshell wrapper is dropped (the fold's value already excludes the
+  final newline, which is exactly what `$(…)` strips). A value that keeps
+  its OWN trailing newline — `RepeatStr` from `yes X | head -n K` — keeps
+  its capture, or the consumer gains a blank line (that refusal is pinned by
+  `capture_keeps_a_value_that_ends_in_its_own_newline`).
+  Converted: `062_15_complex_local_variables` and
+  `063_08_complex_case_statement` (now zero spawns, byte-identical to bash);
+  `062_hard_to_lex` keeps one spawn and differs only in the `pwd`/`ls ..`
+  lines of its scratch directory. `local n=$(… | bc)` and
+  `local r=$(… | sed s///)` still spawn: no node for either.
+  Census: bytes 1,791,914 → 1,779,882; spawn calls 359 → 355; programs with
+  a spawn 171 → 169; `__sh_*` call sites 3137 → 3116; helper defs
+  1050 → 1044; helpers-free programs 242 → 243; distinct callees 45 and
+  command words 16 unchanged; zero `TODO(unsupported)` markers.
+  Gates (baseline and change measured in one session on this box, since /tmp
+  was wiped by a reboot): `harness/fail-rs` 540/8/7 both sides with an
+  IDENTICAL FAIL/SKIP set, `./fail` 552/555 both sides with an identical
+  three-failure set, `./fail-shir` clean, perl renders byte-identical for
+  all 555 sources (`text_ops` is Rust-only via the manifest offer). The lib
+  suite's failure set is a subset of the baseline's: the only difference is
+  `transforms::div_mod_pow2::tests::refuses_every_flipped_guard`, an
+  order-dependent flake that passes in isolation on both trees. The two
+  tests pinning the old behaviour were updated to pin the new contract
+  (`capture_body_pipeline_folds_to_the_value` replaces
+  `capture_body_pipeline_not_reduced`; `printf_source_refused` became
+  `printf_literal_formats_are_folded_bytes` +
+  `printf_unmodelled_shapes_stay_commands`).
+  `063_hard_to_parse` still fails `rustc` (`regex` crate missing) in BOTH
+  trees — pre-existing, unrelated. `./fail-estree` cannot run here
+  (`node: not found`), so the estree runtime column is UNVERIFIED.
+
 ---
 
 ## 8. ShIR philosophy (why not a mirror IR)
