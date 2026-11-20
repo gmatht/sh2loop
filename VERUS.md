@@ -44,6 +44,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/elim_trio.rs` | `const_condition_elim` + `unreachable_after_exit` + `merge_init_assignments` | 22 verified, 0 errors | landed, gated — see P9 |
 | `proofs/verus/stray_reserved_word.rs` | `transforms/stray_reserved_word.rs` (a command NAMED `)` / `}` is a bash parse error) | 14 verified, 0 errors | landed 2026-11-20, gated — **pass-level**: `lower_matches_bash` for every program and fuel (prefix trace, status 2, no tail) against bash's parse-error semantics, with `gap_witness` holding the PRE-FIX IR behaviour (status 127, tail still ran) so the model cannot be "the pass agrees with the pass"; `lower_cons`/`truncation_is_load_bearing` pin the one-element abort and its token. The mutant that keeps the tail is 12v/2e on the two truncation obligations and still execution-equivalent — recorded as a code-size claim, not overclaimed as a status one. 4 pins mirror the source's 3 tests (plus the `}` token) |
 | `proofs/verus/merge_init_assignments.rs` | `transforms/merge_init_assignments.rs` — **pass-level upgrade** of `elim_trio`'s (c) | 15 verified, 0 errors | landed 2026-11-20, gated — `lower_sound`: every program, every store, with the guards as STRUCTURE of `lower` (`is_literal`, same name, `!reads`, adjacency) instead of parameters, which is what `elim_trio` had. Dropping `!reads` is 14v/1e and dropping the name check 13v/2e, so the shipped guards are load-bearing; the reads and adjacency witnesses stay as obligations (a non-adjacent pair is observable, hence refused). Scope in-file: the pair shape only (no indexed/`asm` assignment shapes) |
+| `proofs/verus/definedor_hoist.rs` | `shir_passes/definedor_hoist.rs` — `x = ${a:-b}` subject temp-hoist | 9 verified, 0 errors | landed 2026-11-20, gated — `hoist_matches_bash`: the hoisted pair writes the same `x` and performs the same evaluation count as bash's one-shot `${a:-b}`, with the temp as the only extra binding (stated, not hidden); `naive_renderer_is_the_bug` keeps the double evaluation as an obligation (1 vs 2 evaluations). Mutant binding the temp to `0`: 7v/2e. Freshness of `__sh2_dor_<n>` is a HYPOTHESIS in-file — a user variable of that name could collide; recorded as a limitation |
 | `proofs/verus/slice_identity.rs` | `transforms/slice_identity.rs` (zero-offset fold) | 10 verified, 0 errors | landed, gated — see P10 |
 | `proofs/verus/case_lowering.rs` | `transforms/case_lowering.rs` (dispatch) | 29 verified, 0 errors | landed, gated — see P10 |
 | `proofs/verus/elseif_flatten.rs` | `transforms/else_if_flatten.rs` (chain) | 22 verified, 0 errors | landed, gated — see P11 |
@@ -678,17 +679,16 @@ not transforms (`builtin`, `builtin-lift`, `planner`, `sub`,
 `loop_return_lift`, `shir_pipeline_native`, `string_accumulator`,
 `sync_ok_loops`, `text_ops_planner`, `typeset_attrs`, plus `inline_pure_fns`
 (unregistered but consumed through `function_purity`). Independently,
-`src/shir_passes/` holds 26 files and 13 have models. So the honest
-remainder for "prove all transforms" is **15 transforms + 13 shIR passes**,
+`src/shir_passes/` holds 26 files and 14 have models (the 2026-11-20
+`definedor_hoist`). So the honest
+remainder for "prove all transforms" is **15 transforms + 12 shIR passes**,
 and not all of them are the same size: the ranking below is
 easiest-first, and the first four are genuinely small.
 
 **Easiest-first order for the remainder** (each step names the model that
 would carry it):
 
-1. `definedor_hoist` (283 lines, `shir_passes`) — a hoist through an `?:`
-   gate; the store/status semantics are the same ones `elim_trio` and
-   `copy_propagation` already carry.
+1. ~~`definedor_hoist`~~ — DONE 2026-11-20 (`definedor_hoist.rs`, 9).
 2. `inline_pure_fns` (191) — the verdict half is ALREADY proved
    (`function_purity.rs`, 41); what is missing is call-position
    preservation (arguments evaluated once, in order).

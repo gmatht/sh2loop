@@ -933,6 +933,16 @@ MODELS=(
   # Scope in-file: the pair shape only (no indices/asm shapes); nested-body
   # recursion is the same local step at each depth.
   "merge_init_assignments.rs:15:40"
+  # DEFINED-OR HOIST (shIR pass) — `x = ${a:-b}` with a side-effecting subject
+  # becomes `t = a; x = ${t:-b}`, so the subject is evaluated ONCE like bash's
+  # `${a:-b}` instead of twice by a naive renderer. Proves the hoisted pair
+  # writes the same `x` and performs the same evaluation count as bash's
+  # one-shot form (`hoist_matches_bash`), with the temp as the only extra
+  # binding (its value stated, not hidden); `naive_renderer_is_the_bug` keeps
+  # the double evaluation as an obligation. Mutant binding the temp to 0:
+  # 7v/2e. Scope in-file: freshness of the temp is a HYPOTHESIS (a user
+  # variable named `__sh2_dor_0` could collide — recorded, not proved away).
+  "definedor_hoist.rs:9:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
