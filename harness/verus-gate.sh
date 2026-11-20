@@ -1026,6 +1026,18 @@ MODELS=(
   # The custom-IFS gate and the element-position carve-out are modelled as
   # their own gates and pinned.
   "split_fold.rs:41:40"
+  # FRONTEND_INT_LIFT (shIR) — a definition `Str("42")` of an A2-Int-typed,
+  # singly-written name becomes `Int(42)`, and a literal `+ - *` tree with an
+  # exact in-range value becomes an `Int` literal.
+  # `fold_preserves_text` is the value law; `lift_preserves_text` adds the
+  # SCOPE (int-typed name, exactly one write, only the two definition shapes —
+  # every other statement is not even walked).
+  # Content, all pinned red: the spelling must be CANONICAL (a permissive
+  # parser folding "07" would change the text: 31v/2e), arithmetic is exact
+  # only inside i64 (a wrapping evaluator writes a different integer for
+  # i64::MAX+1: 28v/5e), and a runtime-valued tree cannot be folded (treating
+  # the name as 0 is 31v/2e). An identity pass is 27v/6e.
+  "frontend_int_lift.rs:33:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`

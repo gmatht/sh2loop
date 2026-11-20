@@ -72,7 +72,6 @@ my %GAP = (
     'sync_ok_loops'       => 'sync_ok()/batch_ok() verdicts over whole statements',
     'text_ops_planner'    => 'per-backend manifest dispatch, not a program rewrite',
     'echo_fold'            => 'needs the full echo/printf flag table as a value model',
-    'frontend_int_lift'    => 'needs the A2 verdict domain (who fills prog.var_types)',
     'scoped_hoist'         => 'needs the per-name read/write/escape census, not a local law',
     'split_inplace'        => 'needs the C renderer buffer-reuse contract',
 );

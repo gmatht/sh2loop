@@ -45,6 +45,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/stray_reserved_word.rs` | `transforms/stray_reserved_word.rs` (a command NAMED `)` / `}` is a bash parse error) | 14 verified, 0 errors | landed 2026-11-20, gated — **pass-level**: `lower_matches_bash` for every program and fuel (prefix trace, status 2, no tail) against bash's parse-error semantics, with `gap_witness` holding the PRE-FIX IR behaviour (status 127, tail still ran) so the model cannot be "the pass agrees with the pass"; `lower_cons`/`truncation_is_load_bearing` pin the one-element abort and its token. The mutant that keeps the tail is 12v/2e on the two truncation obligations and still execution-equivalent — recorded as a code-size claim, not overclaimed as a status one. 4 pins mirror the source's 3 tests (plus the `}` token) |
 | `proofs/verus/merge_init_assignments.rs` | `transforms/merge_init_assignments.rs` — **pass-level upgrade** of `elim_trio`'s (c) | 15 verified, 0 errors | landed 2026-11-20, gated — `lower_sound`: every program, every store, with the guards as STRUCTURE of `lower` (`is_literal`, same name, `!reads`, adjacency) instead of parameters, which is what `elim_trio` had. Dropping `!reads` is 14v/1e and dropping the name check 13v/2e, so the shipped guards are load-bearing; the reads and adjacency witnesses stay as obligations (a non-adjacent pair is observable, hence refused). Scope in-file: the pair shape only (no indexed/`asm` assignment shapes) |
 | `proofs/verus/definedor_hoist.rs` | `shir_passes/definedor_hoist.rs` — `x = ${a:-b}` subject temp-hoist | 9 verified, 0 errors | landed 2026-11-20, gated — `hoist_matches_bash`: the hoisted pair writes the same `x` and performs the same evaluation count as bash's one-shot `${a:-b}`, with the temp as the only extra binding (stated, not hidden); `naive_renderer_is_the_bug` keeps the double evaluation as an obligation (1 vs 2 evaluations). Mutant binding the temp to `0`: 7v/2e. Freshness of `__sh2_dor_<n>` is a HYPOTHESIS in-file — a user variable of that name could collide; recorded as a limitation |
+| `proofs/verus/frontend_int_lift.rs` | `shir_passes/frontend_int_lift.rs` — a numeric spelling becomes the numeric node | 33 verified, 0 errors | landed 2026-11-20, gated — `fold_preserves_text` is the value law and `lift_preserves_text` adds the pass's scope (A2-`Int` name, exactly one write, only the two definition shapes; any other statement is not walked). Three pieces of content, each pinned red: the spelling must be CANONICAL (a permissive parser folding `"07"` changes the text: 31v/2e); arithmetic folds only when every intermediate fits i64, and `checked_is_exact` proves an accepted value IS the mathematical one (a wrapping evaluator writes a different integer for `i64::MAX+1`: 28v/5e); a runtime-valued tree cannot be folded (treating the name as 0: 31v/2e). Identity pass 27v/6e |
 | `proofs/verus/split_fold.rs` | `shir_passes/split_fold.rs` — `split[e]` → `e` for a provably no-op word split | 41 verified, 0 errors | landed 2026-11-20, gated — `fold_preserves_fields`: the fold preserves the word list and the carried text, for every expression and environment. The content is the licence: a whitespace-free NON-EMPTY value splits to exactly one word, and both halves are pinned by going red — whitespace-freedom alone folds an EMPTY value, which bash reads as ZERO words (the measured 2026-11-05 bug: `z=""; set -- $z` was C 1 word / bash 0), and non-emptiness alone folds a spaced value. Mutants: no non-emptiness 36v/5e, no whitespace check 38v/3e, identity 33v/8e, either-half 34v/7e. The custom-IFS gate and the element-position carve-out are their own modelled gates with pins |
 | `proofs/verus/frontend_capture_fold.rs` | `shir_passes/frontend_capture_fold.rs` — frontend `capture(echo WORD)` → literal | 18 verified, 0 errors | landed 2026-11-20, gated — `fold_preserves_value`: the fold never changes the bytes, for every expression and every environment. The two bash facts that make it true are pinned: command substitution STRIPS trailing newlines (`$(echo hello)` is `hello`, so the printed `hello\n` is a different value) and `echo -n` prints no newline (its verdict cannot be the plain-echo one); a runtime word must stay a capture (two environments disagree). Completeness + idempotence are separate obligations so an identity pass cannot satisfy the law. Mutants: identity 15v/3e, keep the newline 14v/4e, fold `-n` bodies 17v/1e, fold runtime words 15v/3e |
 | `proofs/verus/fbdev_gpu_elim.rs` | `transforms/fbdev_gpu_elim.rs` — drop consecutive exact-duplicate GpuOps | 21 verified, 0 errors | landed 2026-11-20, gated — `elim_preserves_visible`: the states the program OBSERVES (every `Read` plus the final state) are identical before and after the elimination, so dropping a write is allowed exactly because nothing observes it; `non_consecutive_duplicate_is_load_bearing` is the naive alternative going red (`Op(1); Op(2); Op(1)` read sees 1 under the pass, 2 under "drop every repeated write"); idempotence via `dedup_free`. Mutants: naive dedupe 13v/8e, ignore the op identity 19v/2e, identity pass 17v/4e. Observers = `Read` + final state, one flat list, reachability/corpus recorded as hypotheses |
@@ -686,21 +687,21 @@ names must not also be classified away. It exits non-zero otherwise.
 ```
 $ perl harness/verus-audit.pl
 verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
-  modelled        72
+  modelled        73
   isabelle         4  (arith_identity div_mod_pow2 for_recovery bigint_range)
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
-  gap             14  (echo_fold fbdev_gpu fbdev_gpu_batch fbdev_gpu_calls frontend_int_lift fuse_fill_consume grep_pcre loop_return_lift scoped_hoist shir_pipeline_native split_inplace string_accumulator sync_ok_loops text_ops_planner)
+  gap             13  (echo_fold fbdev_gpu fbdev_gpu_batch fbdev_gpu_calls fuse_fill_consume grep_pcre loop_return_lift scoped_hoist shir_pipeline_native split_inplace string_accumulator sync_ok_loops text_ops_planner)
   [transforms] modelled 57, gap 10, isabelle 3, non-transform 3, non-law 0
-  [shir] modelled 15, gap 4, isabelle 1, non-transform 4, non-law 1
+  [shir] modelled 16, gap 3, isabelle 1, non-transform 4, non-law 1
   unclassified     0
   stale rows       0
   contradictions   0
 OK: every file classified, every named file exists
 ```
 
-So: **57 of the 73 transforms** and **15 of the 25 shIR passes** have a model
-(72 of 98 files); the remainder is **14 gaps** (10 transforms + 4 shIR), with
+So: **57 of the 73 transforms** and **16 of the 25 shIR passes** have a model
+(73 of 98 files); the remainder is **13 gaps** (10 transforms + 3 shIR), with
 the 4 Isabelle proofs, the 7 non-transform files and the one non-law counted
 explicitly.
 
@@ -731,8 +732,6 @@ prints the names; this is what each one needs):
 - `echo_fold` (shIR) — `fold_narrow`/`fold_wide` implement the full
   echo/printf flag table (`-n`/`-e`/`-E`); the law needs that table as a
   value model.
-- `frontend_int_lift` (shIR) — `arith_is_int()`/`count_writes()` decide an
-  INT home from `prog.var_types` + write counts; needs the A2 verdict domain.
 - `scoped_hoist` (shIR) — `census()` computes a per-name read/write/escape
   census for storage lifetime; a cross-renderer claim, not a local law.
 - `split_inplace` (shIR) — `push_dollar_refs`/`word_write` compute the
@@ -799,12 +798,14 @@ of forcing a model that would restate the code.
     `fold_preserves_fields` plus the tokenizer obligation (a whitespace-free
     non-empty value is one word), with the two halves of the licence and the
     identity pass all measured red.
-    The remaining shIR passes, easiest first: `frontend_int_lift` (needs the
-    A2 verdict domain), `echo_fold` (needs the echo/printf flag table),
-    `scoped_hoist` (storage lifetime census), `split_inplace` (C buffer-reuse
-    contract); plus the 4 non-transform files (`context`, `interval`,
-    `metric`, `transform`) and the `frontend_types` non-law, which are not
-    rungs at all.
+    ~~`frontend_int_lift`~~ — DONE 2026-11-20 (`frontend_int_lift.rs`, 33):
+    the value law plus the scope law, with the canonical-spelling, exactness
+    and runtime-leaf obligations all measured red.
+    The remaining shIR passes, easiest first: `echo_fold` (needs the
+    echo/printf flag table), `scoped_hoist` (storage lifetime census),
+    `split_inplace` (C buffer-reuse contract); plus the 4 non-transform files
+    (`context`, `interval`, `metric`, `transform`) and the `frontend_types`
+    non-law, which are not rungs at all.
 
 | transform / analysis | class | status | note |
 |---|---|---|---|
