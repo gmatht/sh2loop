@@ -1038,7 +1038,18 @@ MODELS=(
   # i64::MAX+1: 28v/5e), and a runtime-valued tree cannot be folded (treating
   # the name as 0 is 31v/2e). An identity pass is 27v/6e.
   "frontend_int_lift.rs:33:40"
-  "echo_fold_output.rs:31:40"
+  # SCOPED_HOIST (shIR) — a main-scope name that is written once, before every
+  # read, and read only in that scope is stored in a main-scope `let` instead
+  # of a global cell (the IR stops carrying `Var` reads through `__SHV_`).
+  # `hoist_preserves_output` is the law for EVERY event sequence: the bytes the
+  # program prints under the chosen home equal the bytes it prints under the
+  # global cell, with `bindable` — whether the renderer emits the `let` — a
+  # PARAMETER, not a hypothesis on the shape. The census is the content and
+  # every arm is pinned red: a read in another scope (19v/2e), an env read
+  # (19v/2e), a second write (19v/2e), a dynamic store (19v/2e), a read before
+  # the assignment (17v/4e), a self-referential RHS (18v/3e), a word-text-only
+  # condition read (16v/5e), and an identity pass (17v/4e).
+  "scoped_hoist.rs:21:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
