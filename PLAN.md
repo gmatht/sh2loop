@@ -9679,6 +9679,30 @@ Deliverables (primary at the sh2loop workspace root; sh2perl stays standalone):
   here-string). Both classes are the plan's "new transforms + node specs"
   bucket, not missing render arms.
 
+  **`printf`-led pipelines (classes 1 and 7).** The consumer stage of a
+  pipeline (`sort`, `uniq`, `wc`, `head`, `tail`, `tr`, `cut`, `xargs`)
+  reduces against a text source, and the fold's producer parser accepted only
+  `echo` and literal expressions — so `printf "c\nb\na\n" | sort` kept the
+  whole pipeline as `bash -c` even where the consumer node renders natively.
+  A `printf` whose argv is all literal and whose format `const_printf` models
+  exactly DOES have known output, so `extract_text_from_stage` now takes it as
+  a literal source (`const_capture_fold::const_printf_output`; `-v`, widths,
+  floats, `%c`, cycling and non-literal formats refuse), recording the
+  format's own trailing newline. `082_sort_locale` and
+  `102_pipeline_failure_sort` now emit a bare `split('\n')` + `sort_by` +
+  `join` with no helper at all. `cut`/`sed` still require a single-line
+  literal, which is why the earlier blanket `printf` refusal existed.
+  Census: spawn calls 362 → 359, programs with a spawn 173 → 171, helper
+  defs 1056 → 1050, call sites 3153 → 3137, helpers-free programs 240 → 242,
+  bytes 1,798,199 → 1,791,914 (distinct callees 45 and command words 16
+  unchanged; `sort` 15 → 12). Only Rust is affected: `text_ops` is
+  Rust-only via the manifest offer, so perl/estree renders are byte-identical.
+  Gates: `./fail` 552/555 with the same three failures before and after,
+  `harness/fail-rs` 540/8/7 with an identical FAIL/SKIP set, lib 62 failures
+  (identical set, one test updated to pin the new deliberate contract),
+  `./fail-shir` clean. `./fail-estree` cannot produce verdicts on this box
+  (`node: not found`) — 53/555 both before and after, environmental.
+
 ---
 
 ## 8. ShIR philosophy (why not a mirror IR)
