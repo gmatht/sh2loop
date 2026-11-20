@@ -1050,6 +1050,18 @@ MODELS=(
   # the assignment (17v/4e), a self-referential RHS (18v/3e), a word-text-only
   # condition read (16v/5e), and an identity pass (17v/4e).
   "scoped_hoist.rs:21:40"
+  # SPLIT_INPLACE (shIR) — the C renderer may tokenize the source variable's
+  # OWN buffer instead of copying it, when a census licenses it.
+  # `split_in_place_preserves_output` is the law for EVERY event sequence:
+  # `go(evs, inplace_ok(evs), …) == go(evs, false, …)`, with the verdict
+  # computed FROM the sequence (no antecedent on the shape). The census is the
+  # content and every arm is pinned by a witness with its two traces, then
+  # measured red: a body read (26v/3e), a body store (26v/3e), a later read
+  # (26v/3e), a later wild statement (26v/3e), an export (26v/3e), a function
+  # mention (26v/3e), a later store that outlives a word read (26v/3e), the
+  # buffer-ownership rule (28v/1e), an identity pass (27v/2e) and a
+  # flag-everything pass (17v/12e).
+  "split_inplace.rs:29:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`

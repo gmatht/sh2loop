@@ -71,7 +71,6 @@ my %GAP = (
     'string_accumulator'  => 'needs loop iterations (chunk-array marking)',
     'sync_ok_loops'       => 'sync_ok()/batch_ok() verdicts over whole statements',
     'text_ops_planner'    => 'per-backend manifest dispatch, not a program rewrite',
-    'split_inplace'        => 'needs the C renderer buffer-reuse contract',
 );
 
 # Models that prove a pass whose SOURCE file has a different name — the
