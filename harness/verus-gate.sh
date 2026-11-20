@@ -1005,6 +1005,17 @@ MODELS=(
   # (nesting is the same function per body), reachability/registration and the
   # 0/552 corpus coverage are not correctness claims.
   "fbdev_gpu_elim.rs:21:40"
+  # FRONTEND_CAPTURE_FOLD (shIR) — a frontend's `capture(echo WORD)` call /
+  # `Capture{native:false}` folds to the literal the substitution yields.
+  # `fold_preserves_value` is the law (same bytes for EVERY expression and
+  # environment); the two bash facts that make it true are pinned:
+  # command substitution STRIPS trailing newlines (`$(echo hello)` is `hello`,
+  # so folding to the printed `hello\n` is red: 14v/4e), and `echo -n`
+  # prints no newline (folding it with the plain-echo verdict is red: 17v/1e).
+  # A runtime word (`$(echo $x)`) must stay a capture: folding it is red
+  # (15v/3e), an identity pass is red (15v/3e). Completeness + idempotence
+  # are separate obligations so the identity can never satisfy the law.
+  "frontend_capture_fold.rs:18:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`

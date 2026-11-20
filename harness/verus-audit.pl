@@ -61,22 +61,21 @@ my %NON_TRANSFORM = (
 # step with VERUS.md's "registered transforms with no proof" paragraph; the
 # audit fails if a file here is also named by a table row.
 my %GAP = (
-    'fbdev_gpu'           => 'device write → GpuOp lift',
-    'fbdev_gpu_batch'     => 'batch consecutive same-verb GpuOps',
-    'fbdev_gpu_calls'     => 'GpuOp → fb_* call (C target)',
-    'fuse_fill_consume'   => 'fill/consume fusion (needs loop traces)',
-    'grep_pcre'           => 'PCRE lowering (needs IFS+PCRE semantics)',
-    'loop_return_lift'    => 'loop return hoist (needs loop traces)',
-    'shir_pipeline_native'=> 'pipeline-native verdict walker',
-    'string_accumulator'  => 'string accumulation (needs loop traces)',
-    'sync_ok_loops'       => 'conservative loop verdict walker',
-    'text_ops_planner'    => 'text-op planning/dispatch',
-    'echo_fold'            => 'echo/printf folding (string folds, needs the fold model)',
-    'frontend_capture_fold'=> 'frontend capture fold (small; next rung)',
-    'frontend_int_lift'    => 'frontend int lift (type-table rewrite)',
-    'scoped_hoist'         => 'scoped temp hoist (needs scope/lifetime model)',
-    'split_fold'           => 'for-in-split fold (needs the split/for corpus shape)',
-    'split_inplace'        => 'destructive buffer reuse (needs the split model)',
+    'fbdev_gpu'           => 'needs the device-path → GpuOp payload contract',
+    'fbdev_gpu_batch'     => 'needs the GpuOp verb/payload dispatch semantics',
+    'fbdev_gpu_calls'     => 'needs the C fb_* primitive implementations',
+    'fuse_fill_consume'   => 'needs a two-loop trace over one array',
+    'grep_pcre'           => 'needs a PCRE↔ERE language-equivalence table',
+    'loop_return_lift'    => 'needs a loop-iteration trace (flag+break)',
+    'shir_pipeline_native'=> 'is per-backend native-command table, not a rewrite law',
+    'string_accumulator'  => 'needs loop iterations (chunk-array marking)',
+    'sync_ok_loops'       => 'sync_ok()/batch_ok() verdicts over whole statements',
+    'text_ops_planner'    => 'per-backend manifest dispatch, not a program rewrite',
+    'echo_fold'            => 'needs the full echo/printf flag table as a value model',
+    'frontend_int_lift'    => 'needs the A2 verdict domain (who fills prog.var_types)',
+    'scoped_hoist'         => 'needs the per-name read/write/escape census, not a local law',
+    'split_fold'           => 'needs a non-emptiness domain for expr_nonempty()',
+    'split_inplace'        => 'needs the C renderer buffer-reuse contract',
 );
 
 # Models that prove a pass whose SOURCE file has a different name — the
