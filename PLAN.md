@@ -12663,3 +12663,109 @@ and regex nodes (no engine in `std`), `bc`/`awk`/`perl`/`xargs` (interpreters),
 and pipelines whose producer is a RUNTIME fact — `ls|grep|wc -l`, `find`, a
 `cat` of a file (`cat FILE`, and a `for …; done | sort` loop body writing to
 stdout) — plus heredoc bodies, which the shell expands.
+
+## Rust idiom census, pass 5 — the shared text-node catalogue's Rust side: byte-exact `tr`, xargs' isspace class, and a manifest that cannot drift
+
+Pass 4 closed the "declares a node with no arm" hole (Rust's manifest went from 4
+tags to 18, every one with a `std` render). This pass audited those arms against
+BASH, not against the node's prose, and found two arms that were exact only on
+ASCII input — i.e. silently-wrong programs that had replaced an exact `bash -c`
+spawn — plus a manifest comment block that contradicted itself. Each is its own
+commit in the submodule.
+
+### What changed
+
+1. **`text_ops`: `tr` is a BYTE map, case pairs and POSIX classes included.**
+   The `a-z`→`A-Z` and `[:lower:]`→`[:upper:]` shortcuts lowered to
+   `CaseTransform`, which renders `to_uppercase()`. Measured here:
+   `printf 'Éé Aa' | tr '[:lower:]' '[:upper:]'` prints `Éé AA` — glibc's `tr`
+   does not expand classes multibyte, even in a UTF-8 locale — while
+   `to_uppercase()` prints `ÉÉ AA`. Both shapes now lower to the general
+   `CharTranslate`, whose model *is* the per-byte map (`tr_expand` + `map_of`,
+   TextOps#char_translate_sound) and whose `chars().map(..)` render leaves every
+   char outside the ASCII set a fixed point. `[:lower:]`, `[:upper:]` and
+   `[:digit:]` expand to their ASCII members; every other class (`[:alpha:]`,
+   `[:space:]`, …) and a class mixed into a larger set stay refused.
+   `CaseTransform` is now what its spec says: the bash PARAMETER casing
+   (`${v,,}`/`${v^^}`), which does case-map code points (`v="Éé"; echo "${v^^}"`
+   is `ÉÉ` on this box).
+2. **`tr` with the NEWLINE in its from-set keeps the command.** The pipeline
+   fold hands a stage its input without the final newline (the enclosing
+   `Output` supplies exactly one). `tr '\n' ' '` turns that newline into a
+   SPACE that nothing replaces: bash prints `seq: 1 2 3 ` (trailing space),
+   the folded node printed `seq: 1 2 3`. This was a REGRESSION pass 4 shipped —
+   `harness/fail-rs` reports `070_gnuisms_thorough FAIL-equiv` at pass 4's tree
+   and PASS here. Newline-to-newline is a fixed point and still folds; `-d`/`-s`
+   refuse. (Also: `expand_tr_set`'s doc comment claimed it refuses `\n` while
+   the code accepts it — the comment now lists the escapes the expansion owns.)
+3. **`rust_backend`: `StringTrim` trims xargs' isspace class, not Unicode
+   whitespace.** `printf '\302\240x\302\240' | xargs` KEEPS both NBSPs; Rust's
+   `trim()` eats them (NBSP, U+2000–200A, U+3000 …). `string_trim.node` makes
+   the class part of the function ("a renderer that uses a different class
+   denotes a different function"), so the arm renders `trim_matches` over the
+   six POSIX isspace bytes. It agrees with `trim()` on every ASCII source, which
+   is all the lowering folds.
+4. **`planner`: the withheld reasons are true, and the manifest is pinned.** The
+   `rs` arm's comment had a duplicated bullet saying CutsetTrim is both
+   "DECLARED" and "stays out"; the CONSTRUCT-ONLY group (StringAffix,
+   CutsetTrim, SortLines, UniqLines) is now stated once. RegSub/RegexpFind record
+   the real reason (no regex ENGINE in `std`; the `regex` crate the emitted
+   Cargo project may carry does not make the node `std`-renderable) and
+   AffixStrip its glob-pattern reason. The new
+   `rust_manifest_and_renderer_agree` test fails the build if the declared set
+   and the pinned cases drift apart in either direction, if a tag is declared
+   and refused at once, or if a refused shape starts folding.
+5. **`tests`: the `cut -d: -f2` case asserted a spelling the renderer had
+   already left** (`.split(":")` / `__sh_fields[1]`): it failed on the previous
+   tree and passes here. Pinned to the single bounds-checked index-list template.
+
+New tests: `tr_range_upper_is_a_byte_map`, `tr_posix_class_expands_to_ascii_members`,
+`tr_digit_class_is_a_byte_map`, `tr_unmodelled_posix_class_not_reduced`,
+`tr_newline_map_to_other_char_keeps_the_command`, `tr_case_pairs_are_a_byte_map`,
+`string_trim_is_a_native_trim` (re-spelled), the NBSP witness, the manifest
+agreement test, and two refusal cases. Every accepted case in
+`offered_text_nodes_execute_like_bash` is compiled and run against bash.
+
+### Census (same method, same session; `spawn_call_sites` = `__sh_spawn(` sites minus the emitters)
+
+| | baseline `0a1697bf4` | this pass `95c0f4d9e` |
+|---|---|---|
+| programs / helpers-free | 548 / 243 | 548 / **243** |
+| `__sh_spawn(` call sites | 341 | **342** |
+| spawn-programs | 167 | **167** |
+| bytes | 1,761,091 | 1,766,621 |
+| helper defs | 1,036 | **1,036** |
+| `__sh_*` call sites | 3,082 | **3,082** |
+| `TODO(unsupported)` | 0 | **0** |
+
+The one extra spawn site is the `seq | tr '\n' ' '` command the buggy fold used
+to claim; the byte growth is the `trim_matches` closure and the `CharTranslate`
+maps. 13 programs' Rust renders changed; 12 keep their PASS, and
+`070_gnuisms_thorough` goes `FAIL-equiv` → PASS.
+
+### Gates (baseline = submodule `0a1697bf4`, candidate = HEAD + this pass, same session; the candidate was re-run after rebasing onto the worker's `fbfb88e2c` and every set is unchanged)
+
+| gate | baseline | candidate |
+|---|---|---|
+| `./fail` | 3 failures | **FAIL set identical** |
+| `harness/fail-rs` | 539 pass / 9 fail / 7 skip | **540 pass / 8 fail / 7 skip** — the 070 fix, no new FAIL/SKIP |
+| `cargo test --lib` | 1,869 passed / 63 failed | **1,874 passed / 62 failed** — no new failing name; the stale cut test fixed (+3 more from the worker's `split_inplace` commit) |
+| `./fail-shir` | shell-out set | **identical** (only the tie order in the "top commands" line moves) |
+| perl renders | 548 | **548/548 byte-identical** |
+| estree renders (`--target estree`) | 548 | **548/548 byte-identical** |
+
+Two bash witnesses carry the argument, both compiled and run in a matched scratch
+directory with `env -u BASH_ENV`: `Éé Aa` through `tr` (byte map: `Éé AA`), and
+`\302\240x\302\240` through `xargs` (NBSPs kept). `./fail-estree` still cannot
+run on this box (`node: not found`): the estree column is the JSON render diff
+and the estree RUNTIME gate remains UNVERIFIED.
+
+### Still open (named, with the reason)
+
+`RegSub`/`RegexpFind` (no regex engine in `std`), `sort` collation/`-h`
+(locale), `wc -L` (display width), `cut -c` (character positions,
+multibyte-aware), `cut --complement`, byte cuts ending mid-line, `tr` classes
+outside lower/upper/digit and any newline-mapping `tr`, `AffixStrip` over a
+non-literal glob, and the interpreters (`awk`, `perl`, `xargs`); plus pipelines
+whose producer is a runtime fact (`ls|grep|wc -l`, `find`, `cat FILE`, a loop
+body writing to stdout) and heredoc bodies, which the shell expands.
