@@ -1038,7 +1038,7 @@ MODELS=(
   # i64::MAX+1: 28v/5e), and a runtime-valued tree cannot be folded (treating
   # the name as 0 is 31v/2e). An identity pass is 27v/6e.
   "frontend_int_lift.rs:33:40"
-  "echo_fold_output.rs:29:40"
+  "echo_fold_output.rs:31:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
