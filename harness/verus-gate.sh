@@ -1062,6 +1062,16 @@ MODELS=(
   # buffer-ownership rule (28v/1e), an identity pass (27v/2e) and a
   # flag-everything pass (17v/12e).
   "split_inplace.rs:29:40"
+  # STRING_ACCUMULATOR — `v="$v$seg"` in a loop becomes a chunk array plus
+  # ONE post-loop `concatItems` (estree), and a length mirror in C.
+  # `string_accumulator_preserves_output` is the law for EVERY statement
+  # trace: `go(evs, acc_ok(evs)) == go(evs, false)`, with the verdict
+  # computed FROM the trace (no antecedent on the shape). Every arm is
+  # pinned, then measured red: identity (20v/2e), a stale read (19v/3e, the
+  # agreement lemma itself), an unrewritable append (19v/3e), a non-literal
+  # init (19v/3e), dropping has_append (21v/1e), flag-everything (16v/6e),
+  # dropping the seed (18v/4e) and joining by the stale value (17v/5e).
+  "string_accumulator.rs:22:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
