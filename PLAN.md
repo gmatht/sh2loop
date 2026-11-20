@@ -12769,3 +12769,102 @@ outside lower/upper/digit and any newline-mapping `tr`, `AffixStrip` over a
 non-literal glob, and the interpreters (`awk`, `perl`, `xargs`); plus pipelines
 whose producer is a runtime fact (`ls|grep|wc -l`, `find`, `cat FILE`, a loop
 body writing to stdout) and heredoc bodies, which the shell expands.
+
+## Rust idiom census, pass 6 — the shell's file predicates as `fs.*` nodes
+
+Pass 5 could not touch classes 5 and 6: `-ef`/`-nt`/`-ot`/`-N` had no node
+family, so every backend rendered them as a helper (`__sh_samefile`,
+`__sh_mtime`, `__sh_fnewer`). They are now a node family — node spec,
+transform, renderer arm, manifest declaration, all four — following the
+`builtin-lift` template the plan named.
+
+1. **Three nodes** (`src/shir_nodes/fs_{same_file,newer_than,modified_since_read}.node`):
+   `-ef` is dev+ino over stat(2) (two missing paths are NOT the same file; a
+   symlink and its target ARE), `-nt`/`-ot` compare FULL-precision
+   `SystemTime`s with bash's asymmetric missing-operand rule (`-nt` is true
+   when the right side is missing, `-ot` when the left one is), and `-N` is
+   one stat's mtime > atime.
+2. **`src/transforms/fs_lift.rs`** lifts `Call{func:"test"}` with exactly
+   three argv words (or the one-operand `-N`) whose operands are a plain
+   variable read or a literal path. It walks CONDITIONS as well as bodies —
+   `text_ops` lowers bodies only, so `if [ a -nt b ]` would never have reached
+   any lift — and it answers the backend MANIFEST instead of assuming an unset
+   target means every backend: a lift taken for a backend with no arm hands it
+   a node it cannot render (measured: the estree test family went red on
+   exactly that).
+3. **One renderer, two callers** (`all_nodes::fs_*_rust`): the shared handler
+   registry (`handlers/fs_*.rs`, which
+   `node_manifest_names_have_real_renderers` requires) and the Rust backend's
+   Ext arm both call it, so they cannot drift; every other backend returns
+   `None`. The `rs` manifest declares the three tags and
+   `rust_manifest_and_renderer_agree` pins each one to a compile-and-run case.
+
+**Refused, with the reason in the code and a witness that it does not fold:**
+
+- `-O`/`-G` — EFFECTIVE-uid/gid predicates, and `std` exposes neither
+  (`/proc/self/status` is the REAL uid: a different answer under setuid).
+- The `test` COMMAND spelling (`test a -ef b`, as opposed to `[ a -ef b ]`) —
+  measured regression, not a style choice: its condition renderer runs the
+  command for its EXIT STATUS, and an Ext node there is evaluated as a string
+  whose status write the rc-stripping pass then drops
+  (`__SH_RC.store(<call>, …)` → `let _ = <call>;`), so
+  `parse-ef-test-operator` printed "same file" where bash printed nothing.
+  That example went `PASS → FAIL-equiv` and is back to PASS with the helper
+  kept; `parse-ef-test-operator` is the named cost of the refusal.
+- `hostname`, `id -u`, `id -g` — no `std` API for any of them (a libc call is
+  not `std`), so they keep `__sh_hostname`/`__sh_uid`/`__sh_gid`.
+- `dirname_args`/`basename_args` — the node family models ONE path; the
+  N-operand form prints one line per operand, so it keeps its helper.
+- `cat`/`catf` — file reads whose error text and status must match `cat`'s;
+  still helpers (open).
+- `rm`/`mkdir`/`touch`/`mktemp`/`sleep` were already inlined by
+  `native_fs_stmt` before this pass (0 helper sites each), and `mktemp`
+  template rules / `touch -d` parsing stay out on purpose.
+
+### Census (same method, same session; the renders are committed as `p6.renders.rs`)
+
+| | pass-5 `95c0f4d9e` | this pass |
+|---|---|---|
+| programs / helpers-free | 548 / 243 | 548 / **243** |
+| programs with helpers | 305 | 305 |
+| helper defs | 1,036 | **1,033** |
+| `__sh_*` call sites | 3,082 | **3,073** |
+| spawn-programs | 167 | **167** |
+| bytes | 1,766,621 | 1,766,766 |
+
+Per-callee: `__sh_samefile` 9 → **7**, `__sh_mtime` 3 → **0**,
+`__sh_fnewer` 2 → **0**. The lifted programs are `samefile-operator` and
+`test-operator-missing`; two more (`parse-ef-test-operator`,
+`parse-ef-test-operator`-shaped compounds) keep the helper by the refusal
+above. No program became helper-FREE: the two that lost the predicates still
+emit output/sink plumbing, which is why `helpers-free` is flat while the
+defs and call sites fall.
+
+### Gates (baseline = pass-5 `95c0f4d9e`, candidate = HEAD, same worktree, same session)
+
+| gate | baseline | candidate |
+|---|---|---|
+| `./fail` | FAIL set | **identical** |
+| `harness/fail-rs` | 540 pass / 8 fail / 7 skip | **540 / 8 / 7 — set identical** (no new FAIL/SKIP; the helper reductions land in already-passing programs) |
+| `cargo test --lib` | 61 failing names | **no new failing name** (1,882 passed / 62 failed, the extra count being two known order-dependent flakes) |
+| `./fail-shir` | shell-out set | **identical** (only the alphabetical tie order in the "top shell-out commands" line) |
+| estree renders (`--target estree`) | 548 | **548/548 byte-identical** |
+| perl renders | 548 | 2 files differ, and **not from this pass**: with the transform inert for `pl` (`pl` does not declare the tags) the same two files still render `my $n;` where the committed `b2` baseline has `my $n = '';` — the baseline predates a perl declare-spelling change that was already in `95c0f4d9e`; `git diff 95c0f4d9e..HEAD` touches no perl-side file |
+
+Witnesses (compiled and run against bash in a matched scratch dir):
+`-ef` same/different/missing and `.`-resolved paths, `-nt`/`-ot` in both
+missing-operand directions, `-N` after a write-then-append (`sleep 1` makes the
+gap deterministic); refusals: `-O`, `-G`, a suffixed operand, a compound `-a`,
+and the command spelling. `./fail-estree` still cannot run on this box
+(`node: not found`): the estree column is the JSON render diff and the estree
+RUNTIME gate remains **UNVERIFIED**.
+
+### Still open (unchanged from pass 5 unless listed above)
+
+`RegSub`/`RegexpFind` (no regex engine in `std`), the 14 shared text tags with
+no Rust arm (unchanged from pass 5 — this pass added a node family rather than
+adopting them), `sort` collation/`-h`, `wc -L`, `cut -c`, `cut --complement`,
+byte cuts ending mid-line, `tr` classes outside lower/upper/digit and
+newline-mapping `tr`, `AffixStrip` over a non-literal glob, the interpreters
+(`awk`, `perl`, `xargs`), pipelines whose producer is a runtime fact, and
+heredoc bodies.
