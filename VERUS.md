@@ -45,6 +45,9 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/stray_reserved_word.rs` | `transforms/stray_reserved_word.rs` (a command NAMED `)` / `}` is a bash parse error) | 14 verified, 0 errors | landed 2026-11-20, gated — **pass-level**: `lower_matches_bash` for every program and fuel (prefix trace, status 2, no tail) against bash's parse-error semantics, with `gap_witness` holding the PRE-FIX IR behaviour (status 127, tail still ran) so the model cannot be "the pass agrees with the pass"; `lower_cons`/`truncation_is_load_bearing` pin the one-element abort and its token. The mutant that keeps the tail is 12v/2e on the two truncation obligations and still execution-equivalent — recorded as a code-size claim, not overclaimed as a status one. 4 pins mirror the source's 3 tests (plus the `}` token) |
 | `proofs/verus/merge_init_assignments.rs` | `transforms/merge_init_assignments.rs` — **pass-level upgrade** of `elim_trio`'s (c) | 15 verified, 0 errors | landed 2026-11-20, gated — `lower_sound`: every program, every store, with the guards as STRUCTURE of `lower` (`is_literal`, same name, `!reads`, adjacency) instead of parameters, which is what `elim_trio` had. Dropping `!reads` is 14v/1e and dropping the name check 13v/2e, so the shipped guards are load-bearing; the reads and adjacency witnesses stay as obligations (a non-adjacent pair is observable, hence refused). Scope in-file: the pair shape only (no indexed/`asm` assignment shapes) |
 | `proofs/verus/definedor_hoist.rs` | `shir_passes/definedor_hoist.rs` — `x = ${a:-b}` subject temp-hoist | 9 verified, 0 errors | landed 2026-11-20, gated — `hoist_matches_bash`: the hoisted pair writes the same `x` and performs the same evaluation count as bash's one-shot `${a:-b}`, with the temp as the only extra binding (stated, not hidden); `naive_renderer_is_the_bug` keeps the double evaluation as an obligation (1 vs 2 evaluations). Mutant binding the temp to `0`: 7v/2e. Freshness of `__sh2_dor_<n>` is a HYPOTHESIS in-file — a user variable of that name could collide; recorded as a limitation |
+| `proofs/verus/inline_pure_fns.rs` | `transforms/inline_pure_fns.rs` — `fnCall` of a single-expression pure leaf | 15 verified, 0 errors | landed 2026-11-20, gated — `inline_preserves`: value + effect count preserved under the pass's purity check PLUS the read-disjointness it does NOT check; `capture_witness` keeps that hazard as an obligation (a body writing a name the argument reads returns the new value where bash's call returns the old), `double_effect_witness` keeps the impure-argument double run. Mutants: off-by-one substitution 10v/5e, dropping purity 14v/1e. NOT registered in `transforms::all()` (parked offer) |
+| `proofs/verus/cat_heredoc.rs` | `transforms/cat_heredoc.rs` — literal `cat <<EOF` → `Output` | 13 verified, 0 errors | landed 2026-11-20, gated — `lift_matches_bash`: emitted bytes equal bash's for every environment whenever the pass fires (including interpolating-but-expansion-free bodies); the guards are pinned (fd 0, one redirect, `heredoc` not `heredoc-tabs`, no operands) and the expansion refusal keeps its witness (`$x` printed raw where bash expands). Mutants: drop expansion guard 10v/3e, drop mode check 12v/1e. Pins mirror 4 of the source's 8 tests |
+| `proofs/verus/builtin_lift.rs` | `transforms/builtin-lift.rs` — `exec` → `builtin` for the namespace table | 12 verified, 0 errors | landed 2026-11-20, gated — soundness (`lift_preserves`) holds exactly because only table names are lifted (off-table lifting red at 9v/3e), completeness (`lift_reaches_every_position`) covers the missed-recursion-arm class (forget `Nested`: 11v/1e), dynamic command names are never lifted. The runtime half — a table name's native op matches the external binary — is the namespace contract, an in-file model assumption |
 | `proofs/verus/slice_identity.rs` | `transforms/slice_identity.rs` (zero-offset fold) | 10 verified, 0 errors | landed, gated — see P10 |
 | `proofs/verus/case_lowering.rs` | `transforms/case_lowering.rs` (dispatch) | 29 verified, 0 errors | landed, gated — see P10 |
 | `proofs/verus/elseif_flatten.rs` | `transforms/else_if_flatten.rs` (chain) | 22 verified, 0 errors | landed, gated — see P11 |
@@ -669,35 +672,38 @@ the baseline everything below also has.
 
 **Measured coverage (2026-11-20).** Counting the model files against the
 tree: `src/transforms/` holds 73 files (64 registered in
-`transforms::all()`, the rest helpers/modules), and **50 of the 73 have a
-Verus model that states their obligation**. The 23 without one are: 3 proved
-in Isabelle (`arith_identity`, `div_mod_pow2`, `for_recovery`), 5 that are
-not transforms (`builtin`, `builtin-lift`, `planner`, `sub`,
-`shir_native_stmt`), and **15 registered transforms with no proof**:
-`capture_node_fold`, `cat_heredoc`, `fbdev_gpu`, `fbdev_gpu_batch`,
-`fbdev_gpu_calls`, `fbdev_gpu_elim`, `fuse_fill_consume`, `grep_pcre`,
-`loop_return_lift`, `shir_pipeline_native`, `string_accumulator`,
-`sync_ok_loops`, `text_ops_planner`, `typeset_attrs`, plus `inline_pure_fns`
-(unregistered but consumed through `function_purity`). Independently,
-`src/shir_passes/` holds 26 files and 14 have models (the 2026-11-20
-`definedor_hoist`). So the honest
-remainder for "prove all transforms" is **15 transforms + 12 shIR passes**,
-and not all of them are the same size: the ranking below is
-easiest-first, and the first four are genuinely small.
+`transforms::all()`, the rest helpers/modules), and **53 of the 73 have a
+Verus model that states their obligation**. The 20 without one are: 3 proved
+in Isabelle (`arith_identity`, `div_mod_pow2`, `for_recovery`), 4 that are
+not transforms (`builtin`, `planner`, `sub`, `shir_native_stmt`), and **13
+registered transforms with no proof**: `capture_node_fold`, `fbdev_gpu`,
+`fbdev_gpu_batch`, `fbdev_gpu_calls`, `fbdev_gpu_elim`, `fuse_fill_consume`,
+`grep_pcre`, `loop_return_lift`, `shir_pipeline_native`,
+`string_accumulator`, `sync_ok_loops`, `text_ops_planner`, `typeset_attrs`.
+Independently, `src/shir_passes/` holds 26 files and 14 have models (the
+2026-11-20 `definedor_hoist`), leaving **12 shIR passes**. So the honest
+remainder for "prove all transforms" is **13 transforms + 12 shIR passes**,
+and not all of them are the same size: the ranking below is easiest-first.
 
 **Easiest-first order for the remainder** (each step names the model that
 would carry it):
 
 1. ~~`definedor_hoist`~~ — DONE 2026-11-20 (`definedor_hoist.rs`, 9).
-2. `inline_pure_fns` (191) — the verdict half is ALREADY proved
-   (`function_purity.rs`, 41); what is missing is call-position
-   preservation (arguments evaluated once, in order).
-3. `frontend_types` (70) — a type table; the obligation is table
-   soundness, the `const_status_cond` shape.
-4. `builtin-lift` (230, unregistered) — a rewrite table over the
-   `builtin` call shape; `textop_folds` is the template.
-5. `typeset_attrs` (534) — per-binding attribute → `arith()` rewrite.
-6. `cat_heredoc` (323) — literal heredoc folding; pure string surgery.
+2. ~~`inline_pure_fns`~~ — DONE 2026-11-20 (`inline_pure_fns.rs`, 15), with
+   the unguarded capture hazard recorded as an obligation.
+3. ~~`builtin-lift`~~ — DONE 2026-11-20 (`builtin_lift.rs`, 12): soundness +
+   completeness; the runtime equivalence stays a stated assumption.
+4. ~~`cat_heredoc`~~ — DONE 2026-11-20 (`cat_heredoc.rs`, 13).
+5. `frontend_types` (70, shIR) — deliberately NOT modelled this round: its
+   two functions are a `Set` filter over `var_types` and a direct
+   `i64::from_str`. A model would either restate the filter or re-implement
+   the standard-library integer parser, neither of which is a rewrite law;
+   the honest obligation is the table/veto census the consumer already runs.
+6. `typeset_attrs` (534) — the next real target: the attribute STATE MACHINE
+   is provable (declaration flags → live per-name int/fold attributes, later
+   assignments wrapped exactly once), but the semantic half needs the
+   `arith`/`lc`/`uc` runtime laws as hypotheses, so it needs a model the size
+   of `elim_trio`.
 7. `planner` / `text_ops_planner` (700 / 218) — dispatch, not a semantic
    pass: the honest statement is a coverage/routing claim, not a
    transformation theorem.
@@ -730,7 +736,9 @@ would carry it):
 | `redundant_store_elim` | elimination | **V** (fixed pass, 53) | landed in-tree, gated; 3 soundness fixes landed with it (source-level Ext-WIP rebase still pending) |
 | `copy_propagation` | propagation | **V** (substitution core, 27) | same census/purge shape as the proved elims |
 | `function_purity` | analysis (verdict) | **V** (verdict soundness, 41) | verdict gates `inline_pure_fns` — wrong verdict = miscompile |
-| `inline_pure_fns` | inlining | T2 | needs purity + call preservation (Tier-3-flavored) |
+| `inline_pure_fns` | inlining | **V** (`inline_pure_fns`, 15) | value + effect count under purity PLUS read-disjointness; the unguarded capture hazard is an obligation (`capture_witness`). Parked (not in `transforms::all()`) |
+| `cat_heredoc` | node lowering | **V** (`cat_heredoc`, 13) | emitted bytes == bash's for every environment; expansion refusal witnessed; 4 of 8 source pins mirrored |
+| `builtin-lift` | carrier rename | **V** (`builtin_lift`, 12) | soundness iff the table check stays (off-table lift red), completeness over every position; runtime equivalence is the namespace contract (assumption) |
 | `const_status_cond` | const fold | **V** (7-row table, 35) | landed in-tree, gated; all shape pins mirrored in-module |
 | `array_len_fold` | const fold | **V** (`fold`, 10) | landed in-tree, gated; all pins mirrored in-module |
 | `test_lowering` | lowering | **V** (Tier-1 leaves, 25) + T2 (rest) | **fires most (42/563, re-measured 2026-10-30)**; full obligation needs statement semantics — leaves proved, rest Tier-2 |

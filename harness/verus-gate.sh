@@ -943,6 +943,32 @@ MODELS=(
   # 7v/2e. Scope in-file: freshness of the temp is a HYPOTHESIS (a user
   # variable named `__sh2_dor_0` could collide — recorded, not proved away).
   "definedor_hoist.rs:9:40"
+  # INLINE PURE FNS — `fnCall("f", a)` for a single-expression pure leaf `f`
+  # becomes the body with `getVar("N")` substituted by argument N. Proves the
+  # rewrite preserves value + effect count under the pass's purity check PLUS
+  # the read-disjointness it does not check; `capture_witness` keeps the
+  # hazard (a body that writes a name the argument reads) as an obligation,
+  # and `double_effect_witness` keeps the impure-argument double run. Mutants:
+  # off-by-one substitution 10v/5e, dropping purity 14v/1e. The pass is not
+  # registered in `transforms::all()` (parked offer).
+  "inline_pure_fns.rs:15:40"
+  # CAT HEREDOC — a statement-position `cat <<EOF` with a literal body
+  # becomes an `Output` of the body's bytes. `lift_matches_bash` proves the
+  # emitted bytes equal bash's for every environment whenever the pass fires
+  # (including the interpolating-but-expansion-free case); the guards are
+  # pinned (fd 0, one redirect, `heredoc` not `heredoc-tabs`, no operands) and
+  # the expansion refusal keeps its witness (`$x` would be printed raw where
+  # bash expands it). Mutants: drop the expansion guard 10v/3e, drop the mode
+  # check 12v/1e.
+  "cat_heredoc.rs:13:40"
+  # BUILTIN LIFT — `exec("cmd", args)` → `builtin("cmd", args)` for the
+  # shared namespace table. Soundness (`lift_preserves`) holds precisely
+  # because only table names are lifted: off-table lifting is red (9v/3e),
+  # and completeness (`lift_reaches_every_position`) is the missed-recursion-
+  # arm class (forget `Nested`: 11v/1e). The runtime half — a table name's
+  # native op matches the external binary — is the namespace contract, stated
+  # as a model assumption, not proved here.
+  "builtin_lift.rs:12:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
