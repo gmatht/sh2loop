@@ -42,6 +42,8 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/background_decide.rs` | `transforms/background_decide.rs` (THREAD/FORK verdict for `cmd &`) | 27 verified, 0 errors | **conditional, NOT Tier 1** -- subshell-vs-thread equivalence under a stated model (`&` inherits reads, discards writes, shares stdout). THE VERDICT (2026-11-09): `walk_ok_implies_intended` bridges the SHIPPED walk (`walk_self_contained`) to the proved-sound ordered rule -- its post-set keeps straight-line binds only, which is the monotonicity the `Seq` arm needs; `classify_thread_sound` then gives THREAD ⇒ identical bytes end to end over that walk, and `route_thread_is_sound` the same over the SHIPPED predicate (`is_thread_body`, body-text table), given only the insertion rule itself (`table_sound`). Refusal direction: `unclassified_stays_fork` / `absent_table_routes_fork` (no table or no entry ⇒ FORK -- the verdict never guesses) and `side_effect_stays_fork` (a file write or control transfer is never accepted, so it cannot enter the table). The refutation is kept as the pre-fix record: `shipped_check_is_unsound` proves the OLD `collect` set-comparison accepts `if [ -n \"$x\" ]; then x=1; echo 7; fi`, which prints 7 in the subshell and nothing on a fresh runtime; `intended_implies_shipped` proves the ordered rule refuses nothing that check accepts. `is_thread_body` still has zero call sites outside its own file, so this is a sound verdict ready to consume, not a live constraint: nothing miscompiles today, and the wiring is the remaining work. Excluded from the Tier-1 totals. |
 | `proofs/verus/process_subst.rs` | `transforms/process_subst.rs` (fd-carrying `<( )` shapes) | 6 verified, 0 errors | **conditional, NOT Tier 1** -- the materialization lemma: the consumer's input is exactly the producer's output byte for byte, the temp path is unlinked, other temps are untouched, and the negative control proves the fd/mode inversion the pass's tests pin yields an empty consumer input (so the inversion is load-bearing). Excluded from the Tier-1 totals. |
 | `proofs/verus/elim_trio.rs` | `const_condition_elim` + `unreachable_after_exit` + `merge_init_assignments` | 22 verified, 0 errors | landed, gated — see P9 |
+| `proofs/verus/stray_reserved_word.rs` | `transforms/stray_reserved_word.rs` (a command NAMED `)` / `}` is a bash parse error) | 14 verified, 0 errors | landed 2026-11-20, gated — **pass-level**: `lower_matches_bash` for every program and fuel (prefix trace, status 2, no tail) against bash's parse-error semantics, with `gap_witness` holding the PRE-FIX IR behaviour (status 127, tail still ran) so the model cannot be "the pass agrees with the pass"; `lower_cons`/`truncation_is_load_bearing` pin the one-element abort and its token. The mutant that keeps the tail is 12v/2e on the two truncation obligations and still execution-equivalent — recorded as a code-size claim, not overclaimed as a status one. 4 pins mirror the source's 3 tests (plus the `}` token) |
+| `proofs/verus/merge_init_assignments.rs` | `transforms/merge_init_assignments.rs` — **pass-level upgrade** of `elim_trio`'s (c) | 15 verified, 0 errors | landed 2026-11-20, gated — `lower_sound`: every program, every store, with the guards as STRUCTURE of `lower` (`is_literal`, same name, `!reads`, adjacency) instead of parameters, which is what `elim_trio` had. Dropping `!reads` is 14v/1e and dropping the name check 13v/2e, so the shipped guards are load-bearing; the reads and adjacency witnesses stay as obligations (a non-adjacent pair is observable, hence refused). Scope in-file: the pair shape only (no indexed/`asm` assignment shapes) |
 | `proofs/verus/slice_identity.rs` | `transforms/slice_identity.rs` (zero-offset fold) | 10 verified, 0 errors | landed, gated — see P10 |
 | `proofs/verus/case_lowering.rs` | `transforms/case_lowering.rs` (dispatch) | 29 verified, 0 errors | landed, gated — see P10 |
 | `proofs/verus/elseif_flatten.rs` | `transforms/else_if_flatten.rs` (chain) | 22 verified, 0 errors | landed, gated — see P11 |
@@ -664,6 +666,54 @@ I (Isabelle session), T2 (property laws + differential only). The laws in
 render-invariance) cover every registered transform structurally — that is
 the baseline everything below also has.
 
+**Measured coverage (2026-11-20).** Counting the model files against the
+tree: `src/transforms/` holds 73 files (64 registered in
+`transforms::all()`, the rest helpers/modules), and **50 of the 73 have a
+Verus model that states their obligation**. The 23 without one are: 3 proved
+in Isabelle (`arith_identity`, `div_mod_pow2`, `for_recovery`), 5 that are
+not transforms (`builtin`, `builtin-lift`, `planner`, `sub`,
+`shir_native_stmt`), and **15 registered transforms with no proof**:
+`capture_node_fold`, `cat_heredoc`, `fbdev_gpu`, `fbdev_gpu_batch`,
+`fbdev_gpu_calls`, `fbdev_gpu_elim`, `fuse_fill_consume`, `grep_pcre`,
+`loop_return_lift`, `shir_pipeline_native`, `string_accumulator`,
+`sync_ok_loops`, `text_ops_planner`, `typeset_attrs`, plus `inline_pure_fns`
+(unregistered but consumed through `function_purity`). Independently,
+`src/shir_passes/` holds 26 files and 13 have models. So the honest
+remainder for "prove all transforms" is **15 transforms + 13 shIR passes**,
+and not all of them are the same size: the ranking below is
+easiest-first, and the first four are genuinely small.
+
+**Easiest-first order for the remainder** (each step names the model that
+would carry it):
+
+1. `definedor_hoist` (283 lines, `shir_passes`) — a hoist through an `?:`
+   gate; the store/status semantics are the same ones `elim_trio` and
+   `copy_propagation` already carry.
+2. `inline_pure_fns` (191) — the verdict half is ALREADY proved
+   (`function_purity.rs`, 41); what is missing is call-position
+   preservation (arguments evaluated once, in order).
+3. `frontend_types` (70) — a type table; the obligation is table
+   soundness, the `const_status_cond` shape.
+4. `builtin-lift` (230, unregistered) — a rewrite table over the
+   `builtin` call shape; `textop_folds` is the template.
+5. `typeset_attrs` (534) — per-binding attribute → `arith()` rewrite.
+6. `cat_heredoc` (323) — literal heredoc folding; pure string surgery.
+7. `planner` / `text_ops_planner` (700 / 218) — dispatch, not a semantic
+   pass: the honest statement is a coverage/routing claim, not a
+   transformation theorem.
+8. `sync_ok_loops` (724) — a conservative-by-construction verdict walker,
+   the shape `background_decide` already proved.
+9. `capture_node_fold` (509), `loop_return_lift` (607), `grep_pcre`
+   (1351), `string_accumulator` (1348), `fuse_fill_consume` (2150),
+   `echo_fold` (2546) — whole-program/loop shapes (Tier-3-flavored per the
+   census); these need loop traces, and `fuse_fill_consume` /
+   `isolate_accumulate` fire 0/563.
+10. `fbdev_gpu*` (4 files) — backend-specific and dead on the corpus; the
+    honest form is a dead-contract proof like `for_recovery`'s.
+11. The remaining shIR passes (`scoped_hoist`, `split_inplace`,
+    `split_fold`, `transform`, `context`, `mod`, `metric`, ...) — pass-level
+    rewrites over the store semantics the elim family already carries.
+
 | transform / analysis | class | status | note |
 |---|---|---|---|
 | `div_mod_pow2` | analysis (non-neg verdict) | **I** + manifest | `proof/` next to the offer; negative control kept |
@@ -687,7 +737,7 @@ the baseline everything below also has.
 | `const_condition_elim` | const fold | **V** (`elim_trio`, cce) + T2 (rest) | per-node pruning proved P9; `eval_cond` string parsing out of scope; 0/563 isolated, **3/563 in-pipeline** (measured 2026-10-26 — upstream passes mint the consts) |
 | `counted_arith_forinit`, `counted_while_forinit` | loop recovery | T2 | `counted_arith` 0/563 (correct: shell conds are `test` calls); `counted_while` **9/563** since the 2026-10-26 `Arith`-wrap fix — no longer dead, still T2 (see the P12 row) |
 | `slice_identity`, `affix_strip_fold` | folds | T2 (`affix` in **V** `list_folds`; `slice` below) | zeros verified as correct refusals, not bugs — see P10 |
-| everything else in `src/transforms/` (40 files: `arith_forms`, `arith_normalize`, `background_decide`, `bc_float_clean`, `brace_fold`, `builtin*` (3), `capture_node_fold`, `const_capture_fold`, `default_empty_fold`, `echo_return`, `escape_classes`, `f32_narrow`, `fbdev_gpu*` (4), `fuse_fill_consume`, `grep_pcre`, `interp_fold`, `isolate_accumulate`, `loop_return_lift`, `process_subst`, `shir_native_stmt`, `shir_pipeline_native`, `split_set`, `str_chop_cursor`, `stray_reserved_word`, `string_accumulator`, `sub`, `sync_ok_loops`, `test_simplification`, `text_capture_fold`, `text_ops_planner`, `type_query`, `typeset_attrs`, `append_to_store`) | mixed | T2 | laws + differential only; most never fire in isolation on the corpus |
+| everything else in `src/transforms/` (40 files: `arith_forms`, `arith_normalize`, `background_decide`, `bc_float_clean`, `brace_fold`, `builtin*` (3), `capture_node_fold`, `const_capture_fold`, `default_empty_fold`, `echo_return`, `escape_classes`, `f32_narrow`, `fbdev_gpu*` (4), `fuse_fill_consume`, `grep_pcre`, `interp_fold`, `isolate_accumulate`, `loop_return_lift`, `process_subst`, `shir_native_stmt`, `shir_pipeline_native`, `split_set`, `str_chop_cursor`, `string_accumulator`, `sub`, `sync_ok_loops`, `test_simplification`, `text_capture_fold`, `text_ops_planner`, `type_query`, `typeset_attrs`, `append_to_store`) | mixed | T2 | laws + differential only; most never fire in isolation on the corpus |
 
 **The 2026-10-30 census** (`docs/transform-verification.md` §"The
 parked-transform census") adjudicates the eleven that had never been tiered
@@ -704,7 +754,7 @@ and the remaining obligations are Tier 3.
 | `hoist_loop_invariants` | loop-hoist (leading invariant run → prologue) | **V** (`hoist_loop_invariants`, 22) | n ≥ 1 proviso (0-trip hole found + pinned, BUGS_FOUND.md 7 open); 8 unit-test pins |
 | `unreachable_after_exit` | elimination | **V** (`elim_trio`, uae) | per-node truncation proved P9; 0/563 both modes — only the BAT frontend constructs `Exit`/`Return` (shell `exit` lowers to a builtin call); starved by producer absence, not wiring |
 | `exec_call_fold` | carrier canonicalization | **V** (`exec_call_fold`, 8) + T2 (rest) | per-site payload preservation; carrier flag as parameter, cleanup oracle + shir gate as placement; 4 unit-test pins |
-| `merge_init_assignments` | elimination | **V** (`elim_trio`, mia) | adjacent-pair merge proved P9 under literal/pure/no-self-read gates; 0/563 both modes — FIRES on synthetic `declare x=0` + `x=6` input (mechanics verified live) |
+| `merge_init_assignments` | elimination | **V** (`elim_trio`, mia) + **V** pass-level (`merge_init_assignments`, 15) | adjacent-pair merge proved P9 under literal/pure/no-self-read gates, then upgraded 2026-11-20 to `lower_sound` over every program with the guards as structure (dropping `!reads` 14v/1e, dropping the name check 13v/2e); 0/563 both modes — FIRES on synthetic `declare x=0` + `x=6` input (mechanics verified live) |
 | `slice_identity` | fold | **V** (`slice_identity`, 10) | zero-offset fold proved P10; fires 0/563 shell (synthetic witnesses) |
 | `case_lowering` | lowering | **V** (dispatch, 29) + T2 (rest) | dispatch proved P10; full obligation needs statement semantics |
 | `else_if_flatten` | restructuring | **V** (chain, 22) | branch-selection proved P11; structural rule |

@@ -911,6 +911,28 @@ MODELS=(
   # AST, and check_ast.pl's `ast_dollardollar_*` / `beh_dollardollar_*`
   # cases are the end-to-end falsifier. No `*_sync.txt` baseline.
   "word_boundary.rs:14:40"
+  # STRAY RESERVED WORD — a command whose NAME is a bare `)` / `}` is a bash
+  # PARSE error. The parser recovers it as an ordinary command, so every
+  # backend used to EXECUTE it (status 127, tail still running). Pass-level
+  # theorem `lower_matches_bash`: for every program and fuel, the lowered
+  # program (prefix + Warn + Exit 2) has exactly bash's behaviour — prefix
+  # trace, status 2, no tail. `gap_witness` keeps the pre-fix IR semantics
+  # (127, tail ran) as the falsifier, so the model is not "the pass agrees
+  # with the pass". The mutant that keeps the tail is red on the two
+  # truncation obligations (12v/2e) but NOT on execution equivalence: exit
+  # after the abort stops the tail anyway, so truncation is a code-size
+  # claim and is recorded as one. 4 pins mirror the source's 3 tests (+ the
+  # `}` token).
+  "stray_reserved_word.rs:14:40"
+  # MERGE INIT ASSIGNMENTS — pass-level UPGRADE of elim_trio's (c): there the
+  # purity/self-read gates were PARAMETERS; here the guards are structure of
+  # `lower`, and `lower_sound` quantifies over every program and store.
+  # Dropping `!reads` goes 14v/1e and dropping the name check 13v/2e, so the
+  # shipped guards are load-bearing; the reads and adjacency witnesses stay
+  # as obligations (a non-adjacent pair would be observable, hence refused).
+  # Scope in-file: the pair shape only (no indices/asm shapes); nested-body
+  # recursion is the same local step at each depth.
+  "merge_init_assignments.rs:15:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
