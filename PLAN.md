@@ -13551,3 +13551,95 @@ could have been a node.
 out dir); `cargo test --lib` **1,901 passed, 62 red, set identical to the
 pass-9 baseline**; rs, pl, estree renders **0 changed**. The only commit
 this pass added is the coverage test, which changes no render.
+
+## Pass 14 — the parity proof, byte for byte
+
+The route probes proved a family stopped spawning; this pass proves the
+program it became is the same program. One command runs every family:
+
+```
+cargo test --lib --manifest-path sh2perl/Cargo.toml node_parity_ -- --nocapture
+```
+
+`run_node_parity` renders the script, **asserts the render contains no
+`__sh_spawn(`**, then runs the SAME script through `bash` and through the
+compiled Rust over a fixture rebuilt before each side, and compares stdout,
+stderr and exit status byte for byte. 62 cases; the `@empty` suffix marks a
+case whose correct shell answer is the empty stream (a stray newline breaks
+it), and the tables refuse to pass on fewer than eleven successes (text) or
+fewer than three failing-status cases (fs), so an arm that always takes one
+branch cannot pass.
+
+### Families with a byte-level witness (15)
+
+| family | nodes exercised | edges in the table |
+|---|---|---|
+| CharTranslate | `CharTranslate` | empty line through `tr`, ranges, delete |
+| WordCount | `WordCount` | `-w`/`-l`/`-c`, empty input |
+| TakeLines | `TakeLines` | over-count, exact count, zero (`@empty`) |
+| UniqLines | `UniqLines` | repeats, empty input (`@empty`) |
+| SortLines | `SortLines` | empty input (`@empty`), ordering, whitespace |
+| SubStrExtract | `SubStrExtract` | past-end, zero length, whole string |
+| StrLen / ArrayLen | `StrLen`, `ArrayLen` | empty value, non-ASCII, empty array |
+| AffixStrip | `AffixStrip` | matches-all, matches-nothing, empty value |
+| CutsetTrim | `CutsetTrim` | trim-all, trim-nothing, empty value |
+| Split / FieldExtract | `Split`, `FieldExtract` | one field, no delimiter, many delimiters |
+| StringAffix | `StringAffix` | `a*`, `''*`, `nomatch*`, empty value |
+| PathName | `PathName` | `basename`/`dirname`, trailing slash, missing path |
+| CaseTransform | `CaseTransform` | `${v,,}`/`${v^^}`, empty value, non-ASCII |
+| StringTrim | `StringTrim` | NBSP (kept), tabs, `xargs`-trimmed read |
+| Fs* / FsCommand | `FsSameFile`, `FsNewerThan`, `FsModifiedSinceRead`, `FsRegularFile`, `FsDirectory`, `FsCommand` | nonexistent path, unreadable file, directory as file, `rm -f` vs `rm`, `mkdir` on an existing dir, `touch` under a missing parent |
+
+### Two arm bugs the witnesses found (fixed in the arm, not the witness)
+
+* `a=()` emitted `let a = [];` — rustc E0282 (no element type). A shell
+  array declared empty reaches the declaration through several paths, so
+  the rewrite is at the one choke point (`typed_empty_array_let`): the
+  binding becomes `Vec<String>`, and length/iteration/index are unchanged.
+* A line filter that keeps **zero** lines printed a bare newline where the
+  shell writes nothing: `printf '' | sort`, `printf '' | uniq` and
+  `head -0` all emitted `"\n"`. The print is now suppressed only when the
+  block itself proves zero output (the node's zero count, or a filter over
+  the empty literal producer); `printf '\n' | uniq` still prints its one
+  empty line, because that value is `""` too but the shell emits a newline.
+
+### The harness fails when an arm drifts (demonstrated)
+
+Perturbing Rust's `CaseTransform` arm (`to_lowercase` → `to_uppercase` for
+`${v,,}`) makes the suite fail with the family and both byte streams:
+
+```
+CaseTransform-lower: rust rc=Some(0) out="ABC\n" err="" / bash rc=Some(0) out="abc\n" err=""
+test result: FAILED
+```
+
+(A first attempt perturbed `all_nodes.rs:1148` — the *shared* handler — and
+the suite stayed green, which is itself a finding: that file is not Rust's
+arm for this node. Restored both times.)
+
+### What still spawns, and why (unchanged by this pass)
+
+grep 13 / sed 9 / awk 8 / sort 8 (locale collation) / wc 4 / head 3 / tr 3
+(inside a spawning sibling stage) / xargs 3 / bc 2 / cat 2 (`cat f | sort`,
+`cat *.txt`) / perl 2 / tee 2 / cut 1 / od 1 / tail 1 — 62 programs, 15
+distinct static words. Fs shapes outside the node keep their shell by
+design: `mkdir -m`, `touch -d`, `rm -i`, `rm file_*.txt` (a glob).
+
+### Census (p19 — unchanged from p18, byte for byte)
+
+| metric | value |
+|---|---|
+| programs / bytes | 548 / 1,814,200 |
+| helpers-free / with helpers (plumbing-only) | 242 / 306 (194) |
+| helper defs / call sites | 1,027 / 3,065 |
+| spawn programs / `__sh_spawn` sites | 153 / 476 |
+| programs with a static spawn word / distinct words | 62 / 15 |
+
+### Gates (p19, this exact code)
+
+`./fail` **identical**; `harness/fail-rs` **540 / 8 / 7, identical set,
+`resumed=0`** (fresh out dir); `./fail-shir` identical except the tie order
+of the "top shell-out commands" line (same multiset); `cargo test --lib`
+**1,903 passed, 62 failed, set identical to the pass-9 baseline** (the two
+new tests are among the passes); rs, pl, estree renders **0 changed** —
+neither fix touches a corpus render.
