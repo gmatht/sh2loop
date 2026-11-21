@@ -1062,6 +1062,24 @@ MODELS=(
   # buffer-ownership rule (28v/1e), an identity pass (27v/2e) and a
   # flag-everything pass (17v/12e).
   "split_inplace.rs:29:40"
+  # LOOP_RETURN_LIFT — `echo "$v"; return` inside a loop becomes
+  # `ret="$v"; flag=1; break` plus a post-loop
+  # `if (( flag == 1 )); then echo "$ret"; else <post>; fi`.
+  # `the_lift_preserves_the_observable` is the law for EVERY iteration
+  # sequence, post-loop body, trailing body and placement:
+  # `go(in_function, it, post, tail, census(in_function, tail))
+  #  == go(in_function, it, post, tail, false)`, with the census computed FROM
+  # the placement (`in_function && tail.len() == 0`) — a top-level or non-tail
+  # loop takes both sides unchanged. One obligation per load-bearing rule:
+  # `captures_the_matching_iteration` (the value is the FIRST matching
+  # iteration's, captured at the echo point; re-reading the loop variable
+  # after the break reads the NEXT element) and `stops_at_the_first_match`
+  # (the flag is set exactly when an iteration matched, and the run stops).
+  # Measured red: identity/no-lift (20v/2e), drop tail==0 (17v/5e), drop
+  # in_function (19v/3e), accept everything (15v/7e), drop the flag/break stop
+  # rule (16v/6e), keep iterating with the first capture (20v/2e, the stop
+  # pin), capture the next element (17v/5e), drop the post arm (18v/4e).
+  "loop_return_lift.rs:22:40"
   # STRING_ACCUMULATOR — `v="$v$seg"` in a loop becomes a chunk array plus
   # ONE post-loop `concatItems` (estree), and a length mirror in C.
   # `string_accumulator_preserves_output` is the law for EVERY statement

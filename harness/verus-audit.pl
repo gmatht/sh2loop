@@ -66,7 +66,6 @@ my %GAP = (
     'fbdev_gpu_calls'     => 'needs the C fb_* primitive implementations',
     'fuse_fill_consume'   => 'needs a two-loop trace over one array',
     'grep_pcre'           => 'needs a PCRE↔ERE language-equivalence table',
-    'loop_return_lift'    => 'needs a loop-iteration trace (flag+break)',
     'shir_pipeline_native'=> 'is per-backend native-command table, not a rewrite law',
     'text_ops_planner'    => 'per-backend manifest dispatch, not a program rewrite',
 );
