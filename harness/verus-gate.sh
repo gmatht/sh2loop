@@ -95,6 +95,9 @@ MODELS=(
   # C shell runner goes away
   "shir_pipeline_native.rs:25:60"
   "grep_pcre.rs:47:60"
+  # the fs-command lift: a tag-only walk whose plain-word predicate IS the
+  # static-argv guarantee, and whose flag tables are pinned per letter
+  "fs_cmd_lift.rs:31:60"
   "not_folds.rs:13:40"
   "const_cmp_folds.rs:14:40"
   "elim_trio.rs:22:40"

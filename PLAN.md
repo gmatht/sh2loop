@@ -13450,6 +13450,21 @@ must lift a stamped mtime above a reference (prints `newer`/`older`, so a
 touch that did nothing cannot pass). The non-vacuity comes from mixed
 outcomes: 14 status-0 and 10 status-1 cases share the same arms.
 
+### The model
+
+`sh2perl/proofs/verus/fs_cmd_lift.rs` — **31 verified, 0 errors** — proves the
+part the node's contract rests on: `the_walk_preserves_command_and_argv` (the
+walk is tag-only: same command, same argv, in the same places),
+`a_plain_word_has_no_hazard_char` (a plain word carries no glob/expansion/
+quote/space byte, so the node's argv is the argv bash would pass), the
+completeness and legality of the walk, and each letter of the flag tables as
+its own pin. `harness/mut-fs-cmd-lift.py` **27/27 RED**.
+`harness/anchor-fs-cmd-lift.sh` **19/19 shapes** (10 accepted, 9 refused)
+compares bash against the generated Rust and measures the tag-only claim
+directly: the Rust emission with the lift is byte-identical to the
+no-transform emission for every shape. Registered in `harness/verus-gate.sh`
+as `fs_cmd_lift.rs:31:60`.
+
 ### Gates (baseline = pass 11, same worktree/session)
 
 | gate | pass 12 |
