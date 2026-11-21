@@ -84,6 +84,8 @@ MODELS=(
   "capture_folds.rs:15:40"
   "list_folds.rs:12:40"
   "textop_folds.rs:15:40"
+  # the GPU-verb batcher: the byte-stream fold law over one flat op list
+  "fbdev_gpu_batch.rs:36:60"
   "not_folds.rs:13:40"
   "const_cmp_folds.rs:14:40"
   "elim_trio.rs:22:40"

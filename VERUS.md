@@ -35,6 +35,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/capture_folds.rs` | `const_capture_fold` + `text_capture_fold` | 15 verified, 0 errors | in-tree 2026-11-09, gated — see P6 |
 | `proofs/verus/list_folds.rs` | `brace_fold` + `affix_strip_fold` (list/affix) | 12 verified, 0 errors | in-tree 2026-11-09, gated — see P6 |
 | `proofs/verus/textop_folds.rs` | `text_ops` pure literal arms | 15 verified, 0 errors | in-tree 2026-11-09, gated — see P6 |
+| `proofs/verus/fbdev_gpu_batch.rs` | `transforms/fbdev_gpu_batch.rs` — a run of same-verb `GpuOp` dispatches becomes one dispatch whose payload is the run's lines | 36 verified, 0 errors | landed 2026-11-21, gated — see P13 |
 | `proofs/verus/not_folds.rs` | `not_identity` (double-negation + rust-gated flip) | 13 verified, 0 errors | in-tree 2026-11-09, gated — see P7 |
 | `proofs/verus/const_cmp_folds.rs` | `const_str_cmp_fold` (literal Eq/Ne + Not-wrapped + globMatch) | 14 verified, 0 errors | in-tree 2026-11-09, gated — see P8 |
 | `proofs/verus/array_len_fold.rs` | `transforms/array_len_fold.rs` (`fold`) | 10 verified, 0 errors | landed, gated — see P2 |
@@ -695,12 +696,12 @@ names must not also be classified away. It exits non-zero otherwise.
 ```
 $ perl harness/verus-audit.pl
 verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
-  modelled        81
+  modelled        82
   isabelle         4  (arith_identity div_mod_pow2 for_recovery bigint_range)
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
-  gap              5  (fbdev_gpu fbdev_gpu_batch fbdev_gpu_calls grep_pcre shir_pipeline_native)
-  [transforms] modelled 62, gap 5, isabelle 3, non-transform 3, non-law 0
+  gap              4  (fbdev_gpu fbdev_gpu_calls grep_pcre shir_pipeline_native)
+  [transforms] modelled 63, gap 4, isabelle 3, non-transform 3, non-law 0
   [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
   unclassified     0
   stale rows       0
@@ -783,19 +784,25 @@ would carry it):
    `isolate_accumulate` fires 0/563.
 10. ~~`fbdev_gpu_elim`~~ — DONE 2026-11-20 (`fbdev_gpu_elim.rs`, 21): the
     device-state law (`elim_preserves_visible`) with the naive "drop every
-    repeated write" rule going red. The other three are NOT dead code — they
-    are a lift (`fbdev_gpu`), a batcher (`fbdev_gpu_batch`) and a call emitter
+    repeated write" rule going red. ~~`fbdev_gpu_batch`~~ — DONE 2026-11-21
+    (`fbdev_gpu_batch.rs`, 36, P13): the byte-stream fold law, 11/11 mutants
+    red, 8/8 anchored shapes through `harness/fbdev-soft`. The other two are
+    NOT dead code — a lift (`fbdev_gpu`) and a call emitter
     (`fbdev_gpu_calls`, C-target gated), each with a real `transform` and a
-    test suite; their laws need the GpuOp payload/dispatch contract, which is
-    the next step rather than corpus data.
+    test suite; their laws need the device-path recognition / `fb_*`
+    primitive contract, which is the next step rather than corpus data.
 **Where this round stopped, and why.** `fbdev_gpu_elim` was the rung whose
-gap was bookkeeping (a device-state law over one flat list) and it is green.
-The rest are not: IFS + PCRE semantics for `grep_pcre`; the GpuOp
-payload/dispatch contract for `fbdev_gpu` / `fbdev_gpu_batch` /
-`fbdev_gpu_calls`; a dispatch/coverage statement rather than a rewrite law for
-`planner`; and `shir_pipeline_native` is a pass-level verdict walker over the
-whole program. Recorded here instead of forcing a
-model that would restate the code.
+gap was bookkeeping (a device-state law over one flat list) and it is green;
+`fbdev_gpu_batch` followed it (P13) with the byte-stream fold law, anchored on
+a harness software device once `/dev/fb0` was out of reach. The rest are not:
+IFS + PCRE semantics for `grep_pcre`; the device-path → GpuOp payload contract
+for `fbdev_gpu` and the C `fb_*` primitive implementations for
+`fbdev_gpu_calls` (both are lift-side recognitions, not folds — the batch
+model's verb/payload semantics are now available to them, and
+`harness/fbdev-soft` satisfies their `fbdev.h` dependency); a
+dispatch/coverage statement rather than a rewrite law for `planner`; and
+`shir_pipeline_native` is a pass-level verdict walker over the whole program.
+Recorded here instead of forcing a model that would restate the code.
 
 11. ~~`frontend_capture_fold`~~ — DONE 2026-11-20
     (`frontend_capture_fold.rs`, 18): `fold_preserves_value` plus the two
@@ -1152,6 +1159,45 @@ else-if tests; eight pins mirror the 8 seq tests; six ternary pins
 are UNMIRRORED (no unit suite — recorded). Coverage syncs registered
 for all three (baselines committed). Firing adjudicated before
 proving (measured sweep; ternary is ingress-only by construction).
+
+**P13 — `fbdev_gpu_batch`: the batch fold.** DONE — proved 2026-11-21
+(`fbdev_gpu_batch.rs`, 36 obligations, gate-counted). The device's observable
+is a byte stream: a dispatch contributes `payload ++ "\n"` on its verb, an
+`Observe` contributes nothing. The pass replaces a maximal run of same-verb
+dispatches with one dispatch whose payload is the run's payloads joined by a
+single `\n`, and the run's bytes are exactly `payload_1 ++ "\n" ++ … ++
+payload_k ++ "\n" = joined(payloads) ++ "\n"` — `go_bytes` is that fold-law
+induction over the pass, `merged` and `flush` are its step and its identity.
+`the_join_preserves_the_run_bytes` is the join law, `the_batch_preserves_the_
+bytes` lifts it over the pass, and `a_merged_dispatch_keeps_the_runs_verb`
+pins every byte to the run's verb (the join cannot send a payload to another
+verb). Pre-fix/naive facts pinned: `a_naive_merge_of_a_call_verb_is_a_
+different_argument` (merging across verbs is a different call),
+`the_pass_refuses_a_call_verb` (`fbdev_gpu_calls`' verbs stay unmerged),
+`an_empty_payload_still_contributes_its_line`, `a_run_of_one_is_left_alone`,
+`the_wrong_separator_does_not_reproduce_the_stream`, plus the measured
+witnesses (`law_at_the_witnesses`). Mutants: 11/11 RED, each naming an
+obligation above, none an `E0xxx` — empty separator, doubled separator, skip
+an empty payload, first-only, reversed, the merged op adds its own
+terminator, the run key ignores the verb, `starts_run` ignores the joinable
+set, `flush` drops a single op, the device dispatch has no terminator,
+`flush` drops the pending run (`harness/mut-fbdev-batch.py`).
+NOT claimed: a pass-level theorem that each `Observe` still sees the same
+byte prefix. The pass moves no statement (it replaces a run in place and
+emits every non-dispatch exactly where it was read), so the property is
+structural; the model's `obs_*` pieces (a dispatch-only run contributes no
+observation, and observation concatenates) verify, but the full pass-level
+induction did not close under this Verus's automation — stated here instead
+of asserted. Byte anchor: `harness/anchor-fbdev-batch.sh` — **8/8 shapes,
+really executed**: bash (device root substituted to a FIFO-backed software
+device dir) vs the compiled generated C on `harness/fbdev-soft` (a
+deterministic software device writing payload+`\n` to a file or stdout — no
+X, no root, no framebuffer), comparing device bytes, stdout and exit status.
+3 lifted shapes (one `fb_*` call carrying the run's lines, markers checked),
+3 refused shapes (break / different verb / single write keep their calls),
+and 2 fall-throughs (no match, and `SH2_TRANSFORMS=dead-store-elim`) on BOTH
+C and Perl. The same shim satisfies the `fbdev.h`/device dependency for
+`fbdev_gpu` and `fbdev_gpu_calls`; their laws remain open.
 
 **P12 — `shir_passes` + `counted_*`: obligations examined, firing
 checked 2026-10-26.** Each pass below states its Tier-1 obligation as
