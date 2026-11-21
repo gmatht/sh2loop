@@ -64,7 +64,6 @@ my %GAP = (
     'fbdev_gpu'           => 'needs the device-path → GpuOp payload contract',
     'fbdev_gpu_batch'     => 'needs the GpuOp verb/payload dispatch semantics',
     'fbdev_gpu_calls'     => 'needs the C fb_* primitive implementations',
-    'fuse_fill_consume'   => 'needs a two-loop trace over one array',
     'grep_pcre'           => 'needs a PCRE↔ERE language-equivalence table',
     'shir_pipeline_native'=> 'is per-backend native-command table, not a rewrite law',
     'text_ops_planner'    => 'per-backend manifest dispatch, not a program rewrite',

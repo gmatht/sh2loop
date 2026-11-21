@@ -1105,6 +1105,20 @@ MODELS=(
   # budget x1000 (20v/4e), no per-iteration overhead (21v/3e), batch without
   # sync-executability (21v/3e), BATCH 1024 -> 1000 (22v/2e).
   "sync_ok_loops.rs:24:40"
+  # FUSE_FILL_CONSUME — `a[i]=F` in one loop, then `s+=a[i]` in a second loop:
+  # the consumer evaluates F directly and the array disappears.
+  # `the_fusion_preserves_the_observable` is the law for EVERY fill/consumer
+  # trace: `go(t, census(t)) == go(t, false)`, with the six census conjuncts
+  # computed FROM the trace (`all_stored`, `affine_fill` — the store index IS
+  # the counter, `affine_read`, `same_header`, `stable` — no gap write touches
+  # a free name of F, `alone` — no other array use). One obligation per rule:
+  # `the_read_value_is_preserved`, `a_stored_value_is_the_expression_at_its_
+  # iteration`, `the_gap_does_not_change_the_expression`. Measured red, no
+  # `E0xxx`, each naming a rule: identity/no-fuse 1e, drop all_stored 4e,
+  # affine_fill 5e, affine_read 4e, same_header 4e, stable 4e, alone 3e,
+  # accept-everything 6e, `arr_at` ignoring stores 1e, `apply` ignoring the gap
+  # 1e, forwarding at the fill-time counter 1e.
+  "fuse_fill_consume.rs:37:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
