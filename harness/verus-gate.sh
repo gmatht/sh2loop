@@ -91,6 +91,9 @@ MODELS=(
   # the call-emission rewrite: the emitted call IS the device write
   # (same path, same line, and the redirect's status)
   "fbdev_gpu_calls.rs:20:60"
+  # the pipeline statement-shape rewrite: the stage list survives and the
+  # C shell runner goes away
+  "shir_pipeline_native.rs:25:60"
   "not_folds.rs:13:40"
   "const_cmp_folds.rs:14:40"
   "elim_trio.rs:22:40"

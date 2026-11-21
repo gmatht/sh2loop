@@ -38,6 +38,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/fbdev_gpu_batch.rs` | `transforms/fbdev_gpu_batch.rs` — a run of same-verb `GpuOp` dispatches becomes one dispatch whose payload is the run's lines | 36 verified, 0 errors | landed 2026-11-21, gated — see P13 |
 | `proofs/verus/fbdev_gpu.rs` | `transforms/fbdev_gpu.rs` — a device write (`echo PAYLOAD > /dev/fb0/VERB`) is lifted to a `GpuOp` carrying the same path and line | 17 verified, 0 errors | landed 2026-11-21, gated — see P14 |
 | `proofs/verus/fbdev_gpu_calls.rs` | `transforms/fbdev_gpu_calls.rs` — a lifted `GpuOp` becomes the `fb_*` call the same program would make: same path, same line, and the redirect's status | 20 verified, 0 errors | landed 2026-11-21, gated — see P15 |
+| `proofs/verus/shir_pipeline_native.rs` | `transforms/shir_pipeline_native.rs` — a statement-position `pipeline(…)` call becomes the structured `Pipeline` statement when every stage is natively emulable: same stages, same order, no shell runner | 25 verified, 0 errors | landed 2026-11-21, gated — see P16 |
 | `proofs/verus/not_folds.rs` | `not_identity` (double-negation + rust-gated flip) | 13 verified, 0 errors | in-tree 2026-11-09, gated — see P7 |
 | `proofs/verus/const_cmp_folds.rs` | `const_str_cmp_fold` (literal Eq/Ne + Not-wrapped + globMatch) | 14 verified, 0 errors | in-tree 2026-11-09, gated — see P8 |
 | `proofs/verus/array_len_fold.rs` | `transforms/array_len_fold.rs` (`fold`) | 10 verified, 0 errors | landed, gated — see P2 |
@@ -698,12 +699,12 @@ names must not also be classified away. It exits non-zero otherwise.
 ```
 $ perl harness/verus-audit.pl
 verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
-  modelled        84
+  modelled        85
   isabelle         4  (arith_identity div_mod_pow2 for_recovery bigint_range)
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
-  gap              2  (grep_pcre shir_pipeline_native)
-  [transforms] modelled 65, gap 2, isabelle 3, non-transform 3, non-law 0
+  gap              1  (grep_pcre)
+  [transforms] modelled 66, gap 1, isabelle 3, non-transform 3, non-law 0
   [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
   unclassified     0
   stale rows       0
@@ -711,18 +712,16 @@ verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
 OK: every file classified, every named file exists
 ```
 
-So: **65 of the 73 transforms** and **19 of the 25 shIR passes** have a model
-(84 of 98 files); the remainder is **2 gaps** (`grep_pcre`,
-`shir_pipeline_native`), with the 4 Isabelle proofs, the 7 non-transform
-files and the one non-law counted explicitly.
+So: **66 of the 73 transforms** and **19 of the 25 shIR passes** have a model
+(85 of 98 files); the remainder is **1 gap** (`grep_pcre`), with the 4
+Isabelle proofs, the 7 non-transform files and the one non-law counted
+explicitly.
 
 **The remaining gaps, each with the code fact that blocks a law** (the audit
 prints the names; this is what each one needs):
 
 - `grep_pcre` — rewrites `grep -P` patterns to ERE; needs a PCRE↔ERE
   language-equivalence table for its `refuse` set.
-- `shir_pipeline_native` — `is_native_cmd()` is a per-backend native-command
-  table; that is a dispatch claim, not a program rewrite.
 - `string_accumulator` — `analyze()` marks `v="$v$seg"` accumulators for
   chunk-array lowering; needs loop iterations.
 - `split_inplace` (shIR) — `push_dollar_refs`/`word_write` compute the
@@ -798,10 +797,11 @@ gap was bookkeeping (a device-state law over one flat list) and it is green;
 on a harness software device once `/dev/fb0` was out of reach, and
 `fbdev_gpu_calls` (P15) followed the lift to the call it emits — the shim grew
 `fb_present()` so the present shape executes, not just compiles. The rest are
-not: IFS + PCRE semantics for `grep_pcre`; a
-dispatch/coverage statement rather than a rewrite law for `planner`; and
-`shir_pipeline_native` is a pass-level verdict walker over the whole program.
-Recorded here instead of forcing a model that would restate the code.
+not: IFS + PCRE semantics for `grep_pcre`; and a
+dispatch/coverage statement rather than a rewrite law for `planner`.
+`shir_pipeline_native` (P16) then proved the statement-shape rewrite — the
+stage list survives and the C shell runner disappears — closing the last
+rewrite gap but `grep_pcre`.
 
 11. ~~`frontend_capture_fold`~~ — DONE 2026-11-20
     (`frontend_capture_fold.rs`, 18): `fold_preserves_value` plus the two
@@ -871,7 +871,7 @@ Recorded here instead of forcing a model that would restate the code.
 | `const_condition_elim` | const fold | **V** (`elim_trio`, cce) + T2 (rest) | per-node pruning proved P9; `eval_cond` string parsing out of scope; 0/563 isolated, **3/563 in-pipeline** (measured 2026-10-26 — upstream passes mint the consts) |
 | `counted_arith_forinit`, `counted_while_forinit` | loop recovery | T2 | `counted_arith` 0/563 (correct: shell conds are `test` calls); `counted_while` **9/563** since the 2026-10-26 `Arith`-wrap fix — no longer dead, still T2 (see the P12 row) |
 | `slice_identity`, `affix_strip_fold` | folds | T2 (`affix` in **V** `list_folds`; `slice` below) | zeros verified as correct refusals, not bugs — see P10 |
-| everything else in `src/transforms/` (38 files: `arith_forms`, `arith_normalize`, `background_decide`, `bc_float_clean`, `brace_fold`, `builtin*` (3), `capture_node_fold`, `const_capture_fold`, `default_empty_fold`, `echo_return`, `escape_classes`, `f32_narrow`, `fbdev_gpu*` (4), `grep_pcre`, `interp_fold`, `isolate_accumulate`, `loop_return_lift`, `process_subst`, `shir_native_stmt`, `shir_pipeline_native`, `split_set`, `str_chop_cursor`, `string_accumulator`, `sub`, `sync_ok_loops`, `test_simplification`, `text_capture_fold`, `type_query`, `typeset_attrs`, `append_to_store`) | mixed | T2 | laws + differential only; most never fire in isolation on the corpus |
+| everything else in `src/transforms/` (37 files: `arith_forms`, `arith_normalize`, `background_decide`, `bc_float_clean`, `brace_fold`, `builtin*` (3), `capture_node_fold`, `const_capture_fold`, `default_empty_fold`, `echo_return`, `escape_classes`, `f32_narrow`, `fbdev_gpu*` (4), `grep_pcre`, `interp_fold`, `isolate_accumulate`, `loop_return_lift`, `process_subst`, `shir_native_stmt`, `split_set`, `str_chop_cursor`, `string_accumulator`, `sub`, `sync_ok_loops`, `test_simplification`, `text_capture_fold`, `type_query`, `typeset_attrs`, `append_to_store`) | mixed | T2 | laws + differential only; most never fire in isolation on the corpus |
 
 **The 2026-10-30 census** (`docs/transform-verification.md` §"The
 parked-transform census") adjudicates the eleven that had never been tiered
@@ -1282,6 +1282,53 @@ refusals). The FALLBACK's status stays stale — measured for a plain file
 redirect too (`false; echo x > /tmp/f; echo $?` is 1 where bash is 0), so it is
 a pre-existing C-backend gap, out of this transform's reach and reported, not
 modelled.
+
+**P16 — `shir_pipeline_native`: the pipeline statement-shape rewrite.** DONE —
+proved 2026-11-21 (`shir_pipeline_native.rs`, 25 obligations, gate-counted).
+Chosen over `grep_pcre` because its law is statable without any language
+semantics: `grep_pcre` (1351 lines) claims PCRE↔ERE *language equivalences*
+(`(?>X)`≡`(X)`, possessive `X*+`≡`X*`, `\w`≡`[[:alnum:]_]`, lookbehind
+absorption under `-o`), which need a matcher model, while this pass (420 lines)
+is a statement-shape rewrite with a closed 30-name command table. The law: a
+statement-position `pipeline(…)` call whose every stage is one exec/builtin of
+a table command becomes `IrStmt::Pipeline` carrying THE SAME stages —
+`the_lowering_keeps_the_stages`, and per-index readings
+`the_lowering_keeps_the_stage_count`, `the_lowering_keeps_a_stage_command`,
+`the_lowering_keeps_the_order`, `the_lowering_keeps_the_producer` — and the
+C form's shell runner is gone: `the_lowering_removes_the_shell_runner` (the
+call form costs one `_sh_pipeline` runner, the statement form none) with
+`the_call_form_costs_a_shell_runner` as the negative half. Refusals are
+obligations: `an_empty_pipeline_is_refused`, `a_non_native_stage_is_refused`,
+`a_multi_statement_stage_is_refused`, `a_refused_pipeline_keeps_the_shell_runner`,
+and `the_lowering_is_the_identity_elsewhere` (non-pipeline statements untouched).
+The stream law `the_stream_is_preserved` (every statement list) and
+`the_runners_left_are_the_refused_ones` (no accepted pipeline keeps a runner)
+close the fold. Pins: `a_non_native_name_is_not_native` (`sed` is outside the
+table), `the_naive_every_pipeline_lowering_keeps_a_runner` (lowering a
+pipeline with one non-native stage leaves the shell-out it needs),
+`a_dropped_stage_is_a_lost_stage`, `reversed_stages_are_a_different_stream`,
+plus the witness `law_at_the_witnesses`. Mutants: 13/13 RED
+(`harness/mut-shir-pipeline-native.py`), each naming an obligation, none an
+`E0xxx`: the table drops `grep` / admits everything, the stage-shape test is
+ignored, empty pipelines are accepted, the last stage goes unchecked, the
+lowering drops the first stage / reverses the stages / keeps the call form /
+rewrites non-pipeline statements, the statement form keeps a runner, the call
+form costs none, the lowered statement loses its stages, `drop_first` becomes
+the identity. NO DEFECT was found: the anchor's ten shapes all match bash, and
+the no-transform/transform emissions differ ONLY for accepted shapes (refused
+shapes are byte-identical). Byte anchor: `harness/anchor-shir-pipeline-native.sh`
+— **10/10 shapes, really executed** on the compiled C and the generated Perl
+against bash (stdout and exit status), with the rewrite measured firing (the
+no-transform C carries `_sh_pipeline`, the transform C does not: 3 → 0 for
+every accepted shape) and the refused shapes' C byte-identical with the same
+runner count. MEASURED, REPORTED, NOT MODELLED: the Perl renderer still
+reconstructs the pipeline text (`__sh_pipe_run(q{…})`) for some accepted
+shapes (`echo x | cat`, a loop body), so the runner reduction is a C-side
+property — a Perl renderer gap, not a rule of this transform. NOT MODELLED,
+stated in-file: the commands' own semantics (that grep's native emulation is
+grep), which the byte anchor is what measures, and the source's redundant
+producer re-check (the first-stage branch repeats the every-stage test and
+refuses nothing extra).
 
 **P12 — `shir_passes` + `counted_*`: obligations examined, firing
 checked 2026-10-26.** Each pass below states its Tier-1 obligation as

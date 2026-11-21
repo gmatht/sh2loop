@@ -62,7 +62,6 @@ my %NON_TRANSFORM = (
 # audit fails if a file here is also named by a table row.
 my %GAP = (
     'grep_pcre'           => 'needs a PCRE↔ERE language-equivalence table',
-    'shir_pipeline_native'=> 'is per-backend native-command table, not a rewrite law',
 );
 
 # Models that prove a pass whose SOURCE file has a different name — the
