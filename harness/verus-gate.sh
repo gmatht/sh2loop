@@ -1119,6 +1119,19 @@ MODELS=(
   # accept-everything 6e, `arr_at` ignoring stores 1e, `apply` ignoring the gap
   # 1e, forwarding at the fill-time counter 1e.
   "fuse_fill_consume.rs:37:40"
+  # TEXT_OPS_PLANNER — `echo TEXT | wc -l` becomes a direct count, with the
+  # composition the backend manifest selects (RegCount on regex backends,
+  # ArrayLen(Split) on C). `the_rewrite_preserves_the_count` covers every
+  # text, recognizer verdict and manifest: the printed count equals bash's
+  # `newlines(TEXT) + 1`. `regex_candidate_counts_the_line` and
+  # `split_candidate_counts_the_line` are one obligation per composition;
+  # the pre-fix counts are pinned (one short for every word on RegCount, one
+  # short only for the empty word on Split). Measured red, no `E0xxx`:
+  # drop the terminator 3e, count it twice 3e, the pre-fix empty split 3e,
+  # split newlines+2 3e, split forgets the field 3e, count byte 97 1e,
+  # spec reverted to the pre-fix meaning 5e, split reuses the regex
+  # composition 3e, the pre-fix pin loosened 1e.
+  "text_ops_planner.rs:11:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`

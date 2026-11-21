@@ -66,7 +66,6 @@ my %GAP = (
     'fbdev_gpu_calls'     => 'needs the C fb_* primitive implementations',
     'grep_pcre'           => 'needs a PCRE↔ERE language-equivalence table',
     'shir_pipeline_native'=> 'is per-backend native-command table, not a rewrite law',
-    'text_ops_planner'    => 'per-backend manifest dispatch, not a program rewrite',
 );
 
 # Models that prove a pass whose SOURCE file has a different name — the

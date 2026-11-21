@@ -54,6 +54,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/sync_ok_loops.rs` | `transforms/sync_ok_loops.rs` — the ESTree scheduling verdicts (`sync_ok` = one sync chunk, `batch_ok` = chunks of BATCH 1024 with a yield between) | 24 verified, 0 errors | landed 2026-11-21, gated — `chunked_emission_preserves_order`: for EVERY body, start index, iteration count and checkpoint factor `k >= 1`, `batch(b,i,n,k) == eager(b,i,n)` (k = 1 is the per-iteration await, k = BATCH the checkpointed form, k >= n one chunk — so all three strategies emit identical bytes). The census claims are separate obligations: `sync_ok_implies_finite`, `cheap_is_within_budget` + `sync_ok_implies_budget` (trip count x (body + per-iteration overhead) <= 200 ms), `batch_ok_implies_sync_executable`, `batch_factor_is_a_power_of_two` (`BATCH & (BATCH-1) == 0`). The one hypothesis is stated, not assumed: a data-dependent while terminates; a constant-true one is refused. Mutants red: identity 21v/3e, flag-everything 18v/6e, no finiteness 21v/3e, Spins-is-finite 22v/2e, no budget 19v/5e, budget x1000 20v/4e, no per-iteration overhead 21v/3e, batch without executability 21v/3e, BATCH 1024->1000 22v/2e — named obligations, never `E0xxx`. Three defects repaired: `const_true_like` did not recognize `(( 1 ))`/`[ 1 ]` (parsed as `exec "let"` / `test`), so an infinite output-free while was marked full-sync (no yield — the exact freeze the finiteness rule forbids); the async-region verdict set was POINTER-keyed while producer bodies are CLONED into arrows, so a loop inside `( … )` / `$( … )` kept the native (uncapped) form; and the budget priced only the body, making `n * 0` pass for any trip count. 9 bash-vs-generated-C comparisons under `MALLOC_PERTURB_` agree 8/9, the one divergence reproducing on the pre-change baseline (a pre-existing C capture bug); the ESTree consumer is anchored structurally, not executed (no JS engine on this host) |
 | `proofs/verus/loop_return_lift.rs` | `transforms/loop_return_lift.rs` — `echo "$v"; return` inside a loop becomes `ret="$v"; flag=1; break` plus a post-loop `if (( flag == 1 )); then echo "$ret"; else <post>; fi` | 22 verified, 0 errors | landed 2026-11-21, gated — `the_lift_preserves_the_observable`: for EVERY iteration sequence, post-loop body, trailing body and placement, `go(in_function, it, post, tail, census(in_function, tail)) == go(…, false)`, with `census = in_function && tail.len() == 0` computed FROM the placement (a top-level or non-tail loop takes both sides unchanged). One obligation per load-bearing rule: `captures_the_matching_iteration` (the printed value is the FIRST matching iteration's, captured at the echo point — re-reading the loop variable after the break reads the NEXT element) and `stops_at_the_first_match` (the flag is set exactly when an iteration matched and the run stops there; `the_break_really_stops_the_loop` pins the iteration count). Mutants all red, named obligations, never `E0xxx`: identity/no-lift 20v/2e, drop `tail == 0` 17v/5e, drop `in_function` 19v/3e, accept everything 15v/7e, drop the flag/break stop rule 16v/6e, keep iterating with the first capture 20v/2e (the stop pin), capture the next element 17v/5e, drop the post arm 18v/4e. Three defects the model forced, all repaired: the echo value was re-evaluated AFTER the loop (`found 3` where bash prints `found 2`), the lift fired on a non-tail loop (an `echo unreachable` ran) and at the TOP LEVEL (`local` invalid; the C output failed to build with `redefinition of '__sh2_found'`). 6/6 bash-vs-generated-C byte comparisons agree under `MALLOC_PERTURB_` (lift fired in 3, correctly refused in 3, including the herestring `while read` wrapped in a redirect); the top-level `return` divergence reproduces with the pass a NO-OP there (0 `__sh2_found`), so it is the C renderer's own lowering, and the ESTree path is anchored structurally, not executed (no JS engine on this host) |
 | `proofs/verus/fuse_fill_consume.rs` | `transforms/fuse_fill_consume.rs` — a `a[i]=F` fill loop followed by an `s+=a[i]` consumer loop collapses to the consumer evaluating `F` directly; the array disappears | 37 verified, 0 errors | landed 2026-11-21, gated — `the_fusion_preserves_the_observable`: for EVERY fill/consumer trace (any store/read key, conditionally executed stores, any scalar environment, any gap writes, any other array use), `go(t, census(t)) == go(t, false)`, with `census` computed FROM the trace — six conjuncts, one obligation each: `all_stored`, `affine_fill` (the store index IS the counter value), `affine_read`, `same_header`, `stable` (no gap write touches a free name of `F`) and `alone`. The rule obligations are `the_read_value_is_preserved`, `a_stored_value_is_the_expression_at_its_iteration` and `the_gap_does_not_change_the_expression`. Mutants all red, named obligations, never `E0xxx`: identity/no-fuse 1e, drop each census conjunct (4e/5e/4e/4e/4e/3e), accept-everything 6e, `arr_at` ignoring stores 1e, `apply` ignoring the gap 1e, forwarding at the fill-time counter 1e. One defect the model forced, repaired: arithmetic EFFECTS (`x=7` inside a consumer RHS or a gap statement) were not counted as writes, so a forward that read `x` produced `7 7` where bash prints `2 7`; evaluation-time effects now veto, pinned by five failing-first tests (plus a scratch-effect precision control). 14/14 bash-vs-generated-C runs agree under `MALLOC_PERTURB_` 170 and 85 — 4 lifted (array removed, exit statuses 0/4), 8 refused and 2 no-match fall-throughs — all byte-identical. |
+| `proofs/verus/text_ops_planner.rs` | `transforms/text_ops_planner.rs` + the `wc -l` candidates in the shared planner module — `echo TEXT | wc -l` becomes the composition the backend manifest selects (`RegCount(TEXT)+1` on regex backends, `ArrayLen(Split(TEXT))` on C) | 11 verified, 0 errors | landed 2026-11-21, gated — `the_rewrite_preserves_the_count`: for EVERY text, recognizer verdict and manifest, the printed count equals bash's `newlines(TEXT) + 1`; the recognizer's verdict is an input to `go`, so a refused shape takes the unchanged-pipeline branch, with no shape antecedent. One obligation per composition (`regex_candidate_counts_the_line`, `split_candidate_counts_the_line`) plus the pre-fix pins (`the_pre_fix_regex_count_is_one_short`, `the_pre_fix_split_drops_the_empty_line`). Mutants all red, named obligations, never `E0xxx`: drop the terminator 3e, count it twice 3e, the pre-fix empty split 3e, `newlines+2` 3e, forget the field 3e, count byte 97 1e, spec reverted to the pre-fix meaning 5e, split reusing the regex composition 3e, the pre-fix pin loosened 1e. FOUR defects the model forced, all repaired: (1) `RegCount` counted the echo ARGUMENT, so `echo a \| wc -l` printed 0 where bash prints 1 — one short for every word; the planner adds the terminator. (2) The Perl RegCount node rendered a LIST assignment (`() = (…)`), so the `+1` made it print nothing; scalar context is now forced at the node. (3) The C split primitive said 0 fields for the empty word, so `echo "" \| wc -l` printed 0 (bash 1). (4) The C emitted for the rewritten program did not compile (`unknown type name '_sh_vbuf'`): the vbuf type lived only in the shell-runtime block, whose last user the planner removes. 12/12 bash-vs-generated-C-and-Perl runs agree under `MALLOC_PERTURB_` 170 and 85 — 4 lifted, 6 refused, 2 transform-disabled fall-throughs; the ESTree backend is proved but not executed (no JS engine on this host). |
 | `proofs/verus/split_inplace.rs` | `shir_passes/split_inplace.rs` — the C renderer tokenizes the source var's OWN buffer instead of copying it | 29 verified, 0 errors | landed 2026-11-20, gated — `split_in_place_preserves_output`: for EVERY event sequence, `go(evs, inplace_ok(evs), …) == go(evs, false, …)`, with `inplace_ok` computed FROM the sequence (no antecedent on the shape; a refused program takes both sides with the flag `false`). The census is the content and every arm is pinned by a witness carrying its two concrete traces, then measured red: a body read 26v/3e, a body store 26v/3e, a later read 26v/3e, a later wild statement 26v/3e, an export 26v/3e, a function mention 26v/3e, a later store that outlives a word read 26v/3e, the buffer-ownership rule 28v/1e, identity 27v/2e and flag-everything 17v/12e — all `assertion failed` / `precondition` / `postcondition not satisfied`, never `E0xxx`, with `law_at_the_refusal_witnesses` refuting a widened census through the law itself. Two defects the model FORCED, both repaired: (1) the C for-in arm had no `Ext(Split)` case, so the rewrite emitted `/* TODO(unsupported): for item type */` and DELETED the loop (`for w in \"$1\"` printed nothing); the arm now splits the variable's own heap buffer when the flag is set and keeps the copying form otherwise; (2) the census allowed a store after the loop even when the loop variable was read later, which destroyed the words bash keeps — measured `last=\x05` instead of `c` — so a later store now requires no later read of the loop variable; and a source the program never stores is refused (its buffer is `getenv`/`argv` storage, not program memory). 35 end-to-end bash-vs-generated-C comparisons (`cmp`) agree, including the UAF shapes under `MALLOC_PERTURB_` |
 | `proofs/verus/fbdev_gpu_elim.rs` | `transforms/fbdev_gpu_elim.rs` — drop consecutive exact-duplicate GpuOps | 21 verified, 0 errors | landed 2026-11-20, gated — `elim_preserves_visible`: the states the program OBSERVES (every `Read` plus the final state) are identical before and after the elimination, so dropping a write is allowed exactly because nothing observes it; `non_consecutive_duplicate_is_load_bearing` is the naive alternative going red (`Op(1); Op(2); Op(1)` read sees 1 under the pass, 2 under "drop every repeated write"); idempotence via `dedup_free`. Mutants: naive dedupe 13v/8e, ignore the op identity 19v/2e, identity pass 17v/4e. Observers = `Read` + final state, one flat list, reachability/corpus recorded as hypotheses |
 | `proofs/verus/capture_node_fold.rs` | `transforms/capture_node_fold.rs` — `capture` call → first-class node | 20 verified, 0 errors | landed 2026-11-20, gated — `fold_preserves_output` (carrier law: same substitution bytes for every expression, conditional on the backends' two arms agreeing, stated in-file); `words_position_fold_would_glue` is the load-bearing refusal (bash splits a `$( )` result in WORD position, the node does not: 2 args vs 1 for `a b`); `status_read_blocks_the_fold` keeps a `$?` body on the call spelling; `fold_leaves_no_foldable_call` is completeness over every value position. Mutants: fold the word spelling 18v/2e, drop `$?` guard 18v/2e, drop Arrow guard 18v/2e, miss a `Cat` child 17v/3e |
@@ -694,12 +695,12 @@ names must not also be classified away. It exits non-zero otherwise.
 ```
 $ perl harness/verus-audit.pl
 verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
-  modelled        80
+  modelled        81
   isabelle         4  (arith_identity div_mod_pow2 for_recovery bigint_range)
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
-  gap              6  (fbdev_gpu fbdev_gpu_batch fbdev_gpu_calls grep_pcre shir_pipeline_native text_ops_planner)
-  [transforms] modelled 61, gap 6, isabelle 3, non-transform 3, non-law 0
+  gap              5  (fbdev_gpu fbdev_gpu_batch fbdev_gpu_calls grep_pcre shir_pipeline_native)
+  [transforms] modelled 62, gap 5, isabelle 3, non-transform 3, non-law 0
   [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
   unclassified     0
   stale rows       0
@@ -707,8 +708,8 @@ verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
 OK: every file classified, every named file exists
 ```
 
-So: **61 of the 73 transforms** and **19 of the 25 shIR passes** have a model
-(80 of 98 files); the remainder is **6 gaps** (6 transforms + 0 shIR), with
+So: **62 of the 73 transforms** and **19 of the 25 shIR passes** have a model
+(81 of 98 files); the remainder is **5 gaps** (5 transforms + 0 shIR), with
 the 4 Isabelle proofs, the 7 non-transform files and the one non-law counted
 explicitly.
 
@@ -728,8 +729,6 @@ prints the names; this is what each one needs):
   table; that is a dispatch claim, not a program rewrite.
 - `string_accumulator` — `analyze()` marks `v="$v$seg"` accumulators for
   chunk-array lowering; needs loop iterations.
-- `text_ops_planner` — `recognize_pipeline_wc_l()` picks a lowering from the
-  backend manifest; per-manifest dispatch, not a rewrite.
 - `split_inplace` (shIR) — `push_dollar_refs`/`word_write` compute the
   read/write set licensing in-place tokenization; needs the C renderer's
   buffer-reuse contract.
@@ -759,9 +758,10 @@ would carry it):
    bash), so it cannot be stated as a bash rewrite law at all. Proving either
    would prove the standard library or the A2 frontend (py-sh-go / c-sh-go),
    which lives outside this repo.
-7. `planner` / `text_ops_planner` (700 / 218) — dispatch, not a semantic
-   pass: the honest statement is a coverage/routing claim, not a
-   transformation theorem.
+7. `planner` (710) — the shared manifest/reachability solver is dispatch:
+   the honest statement for the remainder is a coverage/routing claim, not a
+   transformation theorem. Its `wc -l` slice is proved (see
+   `text_ops_planner.rs`).
 8. ~~`sync_ok_loops` (724)~~ — DONE 2026-11-21 (`sync_ok_loops.rs`, 24): the
    verdicts only re-schedule the loop, so the law is the chunked run's emitted
    bytes (`batch == eager` for every k >= 1), with finiteness/budget/
@@ -774,8 +774,13 @@ would carry it):
    with the census (every store executes, the store key and the read key are
    the counter, the two headers agree, the gap does not touch a free name of
    F, no other array use) computed from the trace and every conjunct a
-   separate obligation. `grep_pcre` (1351) remains — PCRE shapes
-   (Tier-3-flavored per the census); `isolate_accumulate` fires 0/563.
+   separate obligation.
+   ~~`text_ops_planner` (218)~~ — DONE 2026-11-21 (`text_ops_planner.rs`, 11):
+   `echo TEXT | wc -l` in both manifest compositions, exact for every word;
+   four defects repaired (the missing echo terminator, the Perl list-context
+   RegCount node, the empty-word split, the undeclared `_sh_vbuf`).
+   `grep_pcre` (1351) remains — PCRE shapes (Tier-3-flavored per the census);
+   `isolate_accumulate` fires 0/563.
 10. ~~`fbdev_gpu_elim`~~ — DONE 2026-11-20 (`fbdev_gpu_elim.rs`, 21): the
     device-state law (`elim_preserves_visible`) with the naive "drop every
     repeated write" rule going red. The other three are NOT dead code — they
@@ -788,8 +793,8 @@ gap was bookkeeping (a device-state law over one flat list) and it is green.
 The rest are not: IFS + PCRE semantics for `grep_pcre`; the GpuOp
 payload/dispatch contract for `fbdev_gpu` / `fbdev_gpu_batch` /
 `fbdev_gpu_calls`; a dispatch/coverage statement rather than a rewrite law for
-`planner` and `text_ops_planner`; and `shir_pipeline_native` is a pass-level
-verdict walker over the whole program. Recorded here instead of forcing a
+`planner`; and `shir_pipeline_native` is a pass-level verdict walker over the
+whole program. Recorded here instead of forcing a
 model that would restate the code.
 
 11. ~~`frontend_capture_fold`~~ — DONE 2026-11-20
@@ -860,7 +865,7 @@ model that would restate the code.
 | `const_condition_elim` | const fold | **V** (`elim_trio`, cce) + T2 (rest) | per-node pruning proved P9; `eval_cond` string parsing out of scope; 0/563 isolated, **3/563 in-pipeline** (measured 2026-10-26 — upstream passes mint the consts) |
 | `counted_arith_forinit`, `counted_while_forinit` | loop recovery | T2 | `counted_arith` 0/563 (correct: shell conds are `test` calls); `counted_while` **9/563** since the 2026-10-26 `Arith`-wrap fix — no longer dead, still T2 (see the P12 row) |
 | `slice_identity`, `affix_strip_fold` | folds | T2 (`affix` in **V** `list_folds`; `slice` below) | zeros verified as correct refusals, not bugs — see P10 |
-| everything else in `src/transforms/` (39 files: `arith_forms`, `arith_normalize`, `background_decide`, `bc_float_clean`, `brace_fold`, `builtin*` (3), `capture_node_fold`, `const_capture_fold`, `default_empty_fold`, `echo_return`, `escape_classes`, `f32_narrow`, `fbdev_gpu*` (4), `grep_pcre`, `interp_fold`, `isolate_accumulate`, `loop_return_lift`, `process_subst`, `shir_native_stmt`, `shir_pipeline_native`, `split_set`, `str_chop_cursor`, `string_accumulator`, `sub`, `sync_ok_loops`, `test_simplification`, `text_capture_fold`, `text_ops_planner`, `type_query`, `typeset_attrs`, `append_to_store`) | mixed | T2 | laws + differential only; most never fire in isolation on the corpus |
+| everything else in `src/transforms/` (38 files: `arith_forms`, `arith_normalize`, `background_decide`, `bc_float_clean`, `brace_fold`, `builtin*` (3), `capture_node_fold`, `const_capture_fold`, `default_empty_fold`, `echo_return`, `escape_classes`, `f32_narrow`, `fbdev_gpu*` (4), `grep_pcre`, `interp_fold`, `isolate_accumulate`, `loop_return_lift`, `process_subst`, `shir_native_stmt`, `shir_pipeline_native`, `split_set`, `str_chop_cursor`, `string_accumulator`, `sub`, `sync_ok_loops`, `test_simplification`, `text_capture_fold`, `type_query`, `typeset_attrs`, `append_to_store`) | mixed | T2 | laws + differential only; most never fire in isolation on the corpus |
 
 **The 2026-10-30 census** (`docs/transform-verification.md` §"The
 parked-transform census") adjudicates the eleven that had never been tiered
