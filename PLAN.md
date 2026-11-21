@@ -13294,6 +13294,20 @@ Every def/site delta is the access helper: `uid` +2 defs/+6 sites, `gid`
 +2/+4, `access` +2/+5 — both in the two corpus programs that use
 `-r`/`-w`/`-x`. No fold was added or removed; nothing spawns that did not.
 
+### The model
+
+`sh2perl/proofs/verus/fs_lift.rs` — **26 verified, 0 errors** — proves the
+operand parse (every accepted operand is a plain variable read or one of the
+three static literal forms, so the node carries the path bytes bash would
+stat), the shape law (operands in order, the `-nt`/`-ot` flag direction, `-N`
+arity, the per-node manifest gate), and the three GNU predicate tables
+(existence, dev/ino, the strict `-N`, and the missing-operand rule) stated
+independently of the lift. `harness/mut-fs-lift.py` **24/24 RED**.
+`harness/anchor-fs-lift.sh` **19/19 shapes** (12 accepted, 7 refused) in a
+`text-ops` vs `text-ops,fs-lift` pair, compiled and run against bash, with
+acceptance measured as a changed emission and refusal as byte-identity.
+Registered in `harness/verus-gate.sh` as `fs_lift.rs:26:60`.
+
 ### Still open
 
 `mktemp`'s random suffix and `sleep` remain native but only render-pinned
