@@ -61,7 +61,6 @@ my %NON_TRANSFORM = (
 # step with VERUS.md's "registered transforms with no proof" paragraph; the
 # audit fails if a file here is also named by a table row.
 my %GAP = (
-    'fbdev_gpu'           => 'needs the device-path → GpuOp payload contract',
     'fbdev_gpu_calls'     => 'needs the C fb_* primitive implementations',
     'grep_pcre'           => 'needs a PCRE↔ERE language-equivalence table',
     'shir_pipeline_native'=> 'is per-backend native-command table, not a rewrite law',

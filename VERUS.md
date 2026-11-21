@@ -36,6 +36,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/list_folds.rs` | `brace_fold` + `affix_strip_fold` (list/affix) | 12 verified, 0 errors | in-tree 2026-11-09, gated — see P6 |
 | `proofs/verus/textop_folds.rs` | `text_ops` pure literal arms | 15 verified, 0 errors | in-tree 2026-11-09, gated — see P6 |
 | `proofs/verus/fbdev_gpu_batch.rs` | `transforms/fbdev_gpu_batch.rs` — a run of same-verb `GpuOp` dispatches becomes one dispatch whose payload is the run's lines | 36 verified, 0 errors | landed 2026-11-21, gated — see P13 |
+| `proofs/verus/fbdev_gpu.rs` | `transforms/fbdev_gpu.rs` — a device write (`echo PAYLOAD > /dev/fb0/VERB`) is lifted to a `GpuOp` carrying the same path and line | 17 verified, 0 errors | landed 2026-11-21, gated — see P14 |
 | `proofs/verus/not_folds.rs` | `not_identity` (double-negation + rust-gated flip) | 13 verified, 0 errors | in-tree 2026-11-09, gated — see P7 |
 | `proofs/verus/const_cmp_folds.rs` | `const_str_cmp_fold` (literal Eq/Ne + Not-wrapped + globMatch) | 14 verified, 0 errors | in-tree 2026-11-09, gated — see P8 |
 | `proofs/verus/array_len_fold.rs` | `transforms/array_len_fold.rs` (`fold`) | 10 verified, 0 errors | landed, gated — see P2 |
@@ -696,12 +697,12 @@ names must not also be classified away. It exits non-zero otherwise.
 ```
 $ perl harness/verus-audit.pl
 verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
-  modelled        82
+  modelled        83
   isabelle         4  (arith_identity div_mod_pow2 for_recovery bigint_range)
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
-  gap              4  (fbdev_gpu fbdev_gpu_calls grep_pcre shir_pipeline_native)
-  [transforms] modelled 63, gap 4, isabelle 3, non-transform 3, non-law 0
+  gap              3  (fbdev_gpu_calls grep_pcre shir_pipeline_native)
+  [transforms] modelled 64, gap 3, isabelle 3, non-transform 3, non-law 0
   [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
   unclassified     0
   stale rows       0
@@ -789,17 +790,19 @@ would carry it):
     red, 8/8 anchored shapes through `harness/fbdev-soft`. The other two are
     NOT dead code — a lift (`fbdev_gpu`) and a call emitter
     (`fbdev_gpu_calls`, C-target gated), each with a real `transform` and a
-    test suite; their laws need the device-path recognition / `fb_*`
-    primitive contract, which is the next step rather than corpus data.
+    test suite. ~~`fbdev_gpu`~~ — DONE 2026-11-21 (`fbdev_gpu.rs`, 17, P14):
+    the lift's line law, 12/12 mutants red, 9/9 anchored shapes (including the
+    empty payload and the two fallback verbs) through `harness/fbdev-soft`.
+    What remains there is `fbdev_gpu_calls`' `fb_*` call-emission table.
 **Where this round stopped, and why.** `fbdev_gpu_elim` was the rung whose
 gap was bookkeeping (a device-state law over one flat list) and it is green;
-`fbdev_gpu_batch` followed it (P13) with the byte-stream fold law, anchored on
-a harness software device once `/dev/fb0` was out of reach. The rest are not:
-IFS + PCRE semantics for `grep_pcre`; the device-path → GpuOp payload contract
-for `fbdev_gpu` and the C `fb_*` primitive implementations for
-`fbdev_gpu_calls` (both are lift-side recognitions, not folds — the batch
-model's verb/payload semantics are now available to them, and
-`harness/fbdev-soft` satisfies their `fbdev.h` dependency); a
+`fbdev_gpu_batch` followed it (P13) with the byte-stream fold law, and
+`fbdev_gpu` (P14) proved the lift itself — path + `payload ++ "\n"` — anchored
+on a harness software device once `/dev/fb0` was out of reach. The rest are
+not: IFS + PCRE semantics for `grep_pcre`; the C `fb_*` primitive
+implementations for `fbdev_gpu_calls` (a call-emission table, not a fold — the
+lift now carries the verb/payload semantics it consumes, and
+`harness/fbdev-soft` supplies the header and the three byte primitives); a
 dispatch/coverage statement rather than a rewrite law for `planner`; and
 `shir_pipeline_native` is a pass-level verdict walker over the whole program.
 Recorded here instead of forcing a model that would restate the code.
@@ -1198,6 +1201,40 @@ X, no root, no framebuffer), comparing device bytes, stdout and exit status.
 and 2 fall-throughs (no match, and `SH2_TRANSFORMS=dead-store-elim`) on BOTH
 C and Perl. The same shim satisfies the `fbdev.h`/device dependency for
 `fbdev_gpu` and `fbdev_gpu_calls`; their laws remain open.
+
+**P14 — `fbdev_gpu`: the device-write lift.** DONE — proved 2026-11-21
+(`fbdev_gpu.rs`, 17 obligations, gate-counted). A shell draws by writing text
+to a device file; the bytes on the device are `payload ++ "\n"` at the path
+`DEVICE/VERB` (or `DEVICE/SLOT/VERB`). The lift replaces the write with a
+`GpuOp` carrying the same device/slot/verb/payload, so the law is that the
+(path, bytes) pair is unchanged — `path_of`, `wire`, `obs` and the two folds
+`go`/`go_lifted`, with `the_lift_preserves_the_device_stream` for EVERY
+statement list, `the_lift_is_a_pointwise_image`, `the_line_keeps_its_
+terminator`, `the_line_is_not_empty`, `a_top_level_verb_is_device_slash_verb`
+and `a_slot_keeps_its_path`. Pre-fix/naive facts pinned: `the_naive_fallback_
+loses_the_line` (the shipped `fputs(payload)` fallback, measured to emit `1`
+where bash writes `1\n` for `depthmask`), `an_empty_write_is_still_a_line`,
+`an_empty_write_is_not_the_naive_fallback`, `a_naive_slot_join_moves_the_write`,
+`a_printf_write_is_not_an_echo_write` (`printf 'x' > dev` writes `x`, no
+terminator) and `an_echo_option_is_not_a_payload` (`echo -n > dev` writes
+nothing). Mutants: 12/12 RED, each naming an obligation, none an `E0xxx` —
+the line loses/doubles its terminator, the top-level path loses its slash, the
+slotted path collapses to the verb, the lift adds a terminator / forgets the
+verb / forgets the slot, the stream reverses / drops the first statement,
+printf is read as an echo, an echo option is read as a payload, the naive slot
+join is the real one (`harness/mut-fbdev-gpu.py`). The model forced three
+REPAIRS, each measured before and after: the C/Perl/Go/Zig GpuOp FALLBACK now
+writes the echo terminator (it was dropping the last byte of every lifted line
+whose verb has no `fb_*` primitive — measured on `depthmask` and `uniform`);
+the lift refuses `printf` (both spellings were byte-DIFF); and it refuses a
+lone echo option word, which it had been lifting as the payload `-n`. The
+empty payload is now LIFTED (it is one `\n` line), which is what closes the
+defect P13 measured. Byte anchor: `harness/anchor-fbdev-gpu.sh` — **9/9
+shapes, really executed** against `harness/fbdev-soft`: 3 lifted through the C
+call, 2 lifted through the fallback (`depthmask`, `uniform/1f/uCamYaw`), 3
+refused (printf, `echo -n`, an interpolated device path) and 1
+transform-disabled fall-through, each compared with bash (FIFO-backed device)
+on device bytes, stdout and exit status, and on Perl too.
 
 **P12 — `shir_passes` + `counted_*`: obligations examined, firing
 checked 2026-10-26.** Each pass below states its Tier-1 obligation as
