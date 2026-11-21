@@ -39,6 +39,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/fbdev_gpu.rs` | `transforms/fbdev_gpu.rs` — a device write (`echo PAYLOAD > /dev/fb0/VERB`) is lifted to a `GpuOp` carrying the same path and line | 17 verified, 0 errors | landed 2026-11-21, gated — see P14 |
 | `proofs/verus/fbdev_gpu_calls.rs` | `transforms/fbdev_gpu_calls.rs` — a lifted `GpuOp` becomes the `fb_*` call the same program would make: same path, same line, and the redirect's status | 20 verified, 0 errors | landed 2026-11-21, gated — see P15 |
 | `proofs/verus/shir_pipeline_native.rs` | `transforms/shir_pipeline_native.rs` — a statement-position `pipeline(…)` call becomes the structured `Pipeline` statement when every stage is natively emulable: same stages, same order, no shell runner | 25 verified, 0 errors | landed 2026-11-21, gated — see P16 |
+| `proofs/verus/grep_pcre.rs` | `transforms/grep_pcre.rs` — `grep -P 'PCRE'` → `grep -E 'ERE'`: the argv rewrite (flag word, `--` separator, pattern slot, operands) and the syntax-directed token table over the accepted fragment, with the refusal set; the PCRE↔ERE *language* equivalences are out of model and measured by the anchor | 47 verified, 0 errors | landed 2026-11-21, gated — see P17. Repaired a real defect: the dropped `--` separator made `grep -P -- -x` a usage error |
 | `proofs/verus/not_folds.rs` | `not_identity` (double-negation + rust-gated flip) | 13 verified, 0 errors | in-tree 2026-11-09, gated — see P7 |
 | `proofs/verus/const_cmp_folds.rs` | `const_str_cmp_fold` (literal Eq/Ne + Not-wrapped + globMatch) | 14 verified, 0 errors | in-tree 2026-11-09, gated — see P8 |
 | `proofs/verus/array_len_fold.rs` | `transforms/array_len_fold.rs` (`fold`) | 10 verified, 0 errors | landed, gated — see P2 |
@@ -699,12 +700,12 @@ names must not also be classified away. It exits non-zero otherwise.
 ```
 $ perl harness/verus-audit.pl
 verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
-  modelled        85
+  modelled        86
   isabelle         4  (arith_identity div_mod_pow2 for_recovery bigint_range)
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
-  gap              1  (grep_pcre)
-  [transforms] modelled 66, gap 1, isabelle 3, non-transform 3, non-law 0
+  gap              0  ()
+  [transforms] modelled 67, gap 0, isabelle 3, non-transform 3, non-law 0
   [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
   unclassified     0
   stale rows       0
@@ -712,16 +713,13 @@ verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
 OK: every file classified, every named file exists
 ```
 
-So: **66 of the 73 transforms** and **19 of the 25 shIR passes** have a model
-(85 of 98 files); the remainder is **1 gap** (`grep_pcre`), with the 4
-Isabelle proofs, the 7 non-transform files and the one non-law counted
-explicitly.
+So: **67 of the 73 transforms** and **19 of the 25 shIR passes** have a model
+(86 of 98 files); the gap set is **empty**, with the 4 Isabelle proofs, the 7
+non-transform files and the one non-law counted explicitly.
 
 **The remaining gaps, each with the code fact that blocks a law** (the audit
 prints the names; this is what each one needs):
 
-- `grep_pcre` — rewrites `grep -P` patterns to ERE; needs a PCRE↔ERE
-  language-equivalence table for its `refuse` set.
 - `string_accumulator` — `analyze()` marks `v="$v$seg"` accumulators for
   chunk-array lowering; needs loop iterations.
 - `split_inplace` (shIR) — `push_dollar_refs`/`word_write` compute the
@@ -774,8 +772,10 @@ would carry it):
    `echo TEXT | wc -l` in both manifest compositions, exact for every word;
    four defects repaired (the missing echo terminator, the Perl list-context
    RegCount node, the empty-word split, the undeclared `_sh_vbuf`).
-   `grep_pcre` (1351) remains — PCRE shapes (Tier-3-flavored per the census);
-   `isolate_accumulate` fires 0/563.
+   ~~`grep_pcre` (1351)~~ — DONE 2026-11-21 (`grep_pcre.rs`, 47, P17): the
+   argv rewrite + the token table + the refusal set are modelled; the
+   PCRE↔ERE language equivalences are bounded out of model and measured by
+   the anchor that runs real `grep -P`. `isolate_accumulate` fires 0/563.
 10. ~~`fbdev_gpu_elim`~~ — DONE 2026-11-20 (`fbdev_gpu_elim.rs`, 21): the
     device-state law (`elim_preserves_visible`) with the naive "drop every
     repeated write" rule going red. ~~`fbdev_gpu_batch`~~ — DONE 2026-11-21
@@ -797,11 +797,14 @@ gap was bookkeeping (a device-state law over one flat list) and it is green;
 on a harness software device once `/dev/fb0` was out of reach, and
 `fbdev_gpu_calls` (P15) followed the lift to the call it emits — the shim grew
 `fb_present()` so the present shape executes, not just compiles. The rest are
-not: IFS + PCRE semantics for `grep_pcre`; and a
+not: IFS semantics for the remaining text passes; and a
 dispatch/coverage statement rather than a rewrite law for `planner`.
-`shir_pipeline_native` (P16) then proved the statement-shape rewrite — the
-stage list survives and the C shell runner disappears — closing the last
-rewrite gap but `grep_pcre`.
+`shir_pipeline_native` (P16) proved the statement-shape rewrite — the stage
+list survives and the C shell runner disappears — and `grep_pcre` (P17)
+closed the last rewrite gap: its structural rewrite and refusal set are
+proved, the PCRE↔ERE language equivalences are stated out of model and
+measured by executing real `grep -P` against the emitted program. No
+transform rung remains.
 
 11. ~~`frontend_capture_fold`~~ — DONE 2026-11-20
     (`frontend_capture_fold.rs`, 18): `fold_preserves_value` plus the two
@@ -871,7 +874,7 @@ rewrite gap but `grep_pcre`.
 | `const_condition_elim` | const fold | **V** (`elim_trio`, cce) + T2 (rest) | per-node pruning proved P9; `eval_cond` string parsing out of scope; 0/563 isolated, **3/563 in-pipeline** (measured 2026-10-26 — upstream passes mint the consts) |
 | `counted_arith_forinit`, `counted_while_forinit` | loop recovery | T2 | `counted_arith` 0/563 (correct: shell conds are `test` calls); `counted_while` **9/563** since the 2026-10-26 `Arith`-wrap fix — no longer dead, still T2 (see the P12 row) |
 | `slice_identity`, `affix_strip_fold` | folds | T2 (`affix` in **V** `list_folds`; `slice` below) | zeros verified as correct refusals, not bugs — see P10 |
-| everything else in `src/transforms/` (37 files: `arith_forms`, `arith_normalize`, `background_decide`, `bc_float_clean`, `brace_fold`, `builtin*` (3), `capture_node_fold`, `const_capture_fold`, `default_empty_fold`, `echo_return`, `escape_classes`, `f32_narrow`, `fbdev_gpu*` (4), `grep_pcre`, `interp_fold`, `isolate_accumulate`, `loop_return_lift`, `process_subst`, `shir_native_stmt`, `split_set`, `str_chop_cursor`, `string_accumulator`, `sub`, `sync_ok_loops`, `test_simplification`, `text_capture_fold`, `type_query`, `typeset_attrs`, `append_to_store`) | mixed | T2 | laws + differential only; most never fire in isolation on the corpus |
+| everything else in `src/transforms/` (37 files: `arith_forms`, `arith_normalize`, `background_decide`, `bc_float_clean`, `brace_fold`, `builtin*` (3), `capture_node_fold`, `const_capture_fold`, `default_empty_fold`, `echo_return`, `escape_classes`, `f32_narrow`, `fbdev_gpu*` (4), `interp_fold`, `isolate_accumulate`, `loop_return_lift`, `process_subst`, `shir_native_stmt`, `split_set`, `str_chop_cursor`, `string_accumulator`, `sub`, `sync_ok_loops`, `test_simplification`, `text_capture_fold`, `type_query`, `typeset_attrs`, `append_to_store`) | mixed | T2 | laws + differential only; most never fire in isolation on the corpus |
 
 **The 2026-10-30 census** (`docs/transform-verification.md` §"The
 parked-transform census") adjudicates the eleven that had never been tiered
@@ -1329,6 +1332,79 @@ stated in-file: the commands' own semantics (that grep's native emulation is
 grep), which the byte anchor is what measures, and the source's redundant
 producer re-check (the first-stage branch repeats the every-stage test and
 refuses nothing extra).
+
+**P17 — `grep_pcre`: the argv rewrite and the token table.** DONE — proved
+2026-11-21 (`grep_pcre.rs`, 47 obligations, gate-counted). The transform
+rewrites ONE call's argv (`grep -P 'PCRE'` → `grep -E 'ERE'`) and translates
+the pattern by a syntax-directed token table, or refuses the pattern and
+leaves the call alone. The model is split at that line:
+
+- **Part 1, the argv (structural, no regex semantics).**
+  `the_rewrite_keeps_the_operands` (operands after the pattern survive in
+  order), `the_rewrite_keeps_every_pass_through_flag` (each pass-through flag
+  present afterwards iff present before), `the_rewrite_makes_the_mode_extended`
+  (the flag word starts `-E`, carries exactly one `E` and no `P`), and
+  `the_rewrite_keeps_the_separator` (a source `--` is still there and one is
+  not invented otherwise).
+- **Part 2, the pattern (a fold `tr` over a per-token table `tr1`).**
+  `a_literal_run_is_copied` (a run of literals emits exactly its characters,
+  in order), six exact-output lemmas `the_table_rewrites_{digit,not_digit,
+  space,not_space,word,not_word}_class`, `the_group_prefix_becomes_a_plain_
+  group`, `the_quantifier_marker_is_all_a_possessive_loses`,
+  `the_escaped_literal_keeps_its_backslash`, `the_copied_class_is_copied`,
+  `the_interval_text_is_kept`, and the refusals: `has_bad` is an EXISTENTIAL
+  over the token list, `a_lazy_quantifier_is_refused` and
+  `a_refused_escape_is_refused` pin that a list carrying one is refused,
+  `an_accepted_pattern_has_no_bad_token` is the converse by definition, and
+  `the_lookbehind_absorption_keeps_the_prefix` states `(?<=X)Y` → `X` ++ Y.
+
+Pins (each rejects a plausible wrong rule): `the_ten_pass_through_flags_are_
+kept` (the set is exactly `o v c q l n s w x i`; `P`/`E`/`-` are not in it),
+`a_dash_pattern_without_a_separator_is_an_option`, `a_dropped_flag_is_not_the_
+same_call`, `a_dropped_operand_is_not_the_same_call`,
+`the_naive_keep_the_pc_classes_is_not_the_written_table`,
+`a_dropped_literal_breaks_the_pattern`,
+`an_atomic_group_is_not_a_plain_group_without_the_marker`, plus the witness
+`law_at_the_witnesses` (the measured `grep -Pn '\d+'` call and the repaired
+`grep -P -- -x` call).
+
+**A REAL DEFECT was found and repaired.** The rebuilt argv dropped the source's
+`--` separator, so `grep -P -- -x` emitted `grep -E -x`, which grep reads as an
+option: usage error, exit 2, no output — where bash prints `-x` and exits 0
+(measured on the compiled C and the generated Perl). The fix keeps the
+separator in front of the pattern; two unit tests
+(`a_dash_pattern_keeps_the_separator`, `a_separator_is_not_invented`) and the
+anchor's `dash_pattern` shape cover it, and the model's A4 plus
+`a_dash_pattern_without_a_separator_is_an_option` are the proof.
+
+Mutants: **25/25 RED** (`harness/mut-grep-pcre.py`), each naming an obligation,
+none an `E0xxx` — the mode flag, the pass-through set (drop `i`, drop `x`,
+admit `P`), the separator (dropped, invented), the operands, the pattern slot,
+`pat_slot`, the option test, the fold dropping its first token, the class
+tables, the possessive marker, the group prefix/close, a dropped literal, the
+escaped literal's backslash, a dropped copied class, a dropped interval, the
+two refusal arms, and the lookbehind prefix.
+
+Byte anchor: `harness/anchor-grep-pcre.sh` — **17/17 shapes** plus 2 emission
+checks, really executed on the compiled C and the generated Perl against bash
+(stdout and exit status): 12 accepted (class escapes, `-o`, `\W`, possessive
+`a*+`, atomic `(?>a)b`, `-c`, `-v`, `-i`, `-q`, `--`-separated dash pattern,
+`$pat`, a non-matching pattern) and 5 refused (lookbehind under `-o` bare, a
+lazy quantifier, a back-reference, `\b`, `-e` multi-pattern). For accepted
+shapes the emission's grep flag word carries `E` and no `P`, the pattern slot
+carries the translated text and the `--` shape keeps its separator; refused
+shapes' C and Perl emissions are byte-identical to the no-transform ones.
+
+**OUT OF MODEL, stated in-file and here:** the PCRE↔ERE *language*
+equivalences the table relies on — `[0-9]` ≡ `\d`, `(X)` ≡ `(?>X)`, greedy ≡
+possessive, `[[:alnum:]_]` ≡ `\w` under the C locale, and absorbing a fixed
+lookbehind prefix changing only the bytes `-o` prints — are claims about a
+MATCHER, not about the rewrite. They are bounded here and measured by the
+anchor, which runs real `grep -P` and the emitted program on the same inputs.
+Also not modelled: the SCANNER (where a class ends, which `(?` form a prefix
+is, whether `{` is a quantifier), the constant-map resolution of `$VAR`
+patterns, and the insertion point of the `sed` strip stage. Not executed: Go
+and Zig (no toolchain on this machine: `go=none zig=none`).
 
 **P12 — `shir_passes` + `counted_*`: obligations examined, firing
 checked 2026-10-26.** Each pass below states its Tier-1 obligation as

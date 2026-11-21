@@ -61,7 +61,7 @@ my %NON_TRANSFORM = (
 # step with VERUS.md's "registered transforms with no proof" paragraph; the
 # audit fails if a file here is also named by a table row.
 my %GAP = (
-    'grep_pcre'           => 'needs a PCRE↔ERE language-equivalence table',
+    # empty since 2026-11-21: `grep_pcre` closed by P17.
 );
 
 # Models that prove a pass whose SOURCE file has a different name — the
