@@ -13066,3 +13066,127 @@ backend's manifest grows a CutAt entry), `tee`, `sort` collation/`-h`,
 `wc -L`, `cut -c`, `cut --complement`, byte cuts ending mid-line,
 `tr` newline-mapping and classes outside lower/upper/digit, the interpreters,
 and heredoc bodies.
+## Rust idiom census, pass 9 — the filesystem commands, and a fold that was never a `cat`
+
+Class 5 of the plan was "command emulation: `rm` 53, `mktemp` 36, `touch` 12,
+`mkdir` 11, `cat` 9, `catf` 4, `sleep` 4, `samefile` 4, `fread` 2 programs —
+no `fs.*` node family exists". Measured on the pass-8 tree, most of that
+column is already native: `rm`/`mkdir`/`touch`/`mktemp`/`sleep`/`fread` emit
+**zero** helper call sites (their statements render as `std::fs` calls), and
+`samefile` is the `FsSameFile` node. What remained was `cat` — and it was not
+the command the plan described.
+
+### `cat FILE` was lowering to a LINE LOOP, and the loop was not a copy
+
+`cat-read` replaced a statement-position `cat FILE` with a `ForEachLine` loop
+in every backend. For Rust that loop opened the path and printed each
+`BufRead::lines()` item, so it was byte-identical to bash only by accident:
+
+- a file whose last line has no `\n` **gained** one;
+- bytes that are not valid UTF-8 were **silently dropped** (a binary file
+  lost data);
+- a missing file exited 1 with **no diagnostic** (bash: `cat: p: No such file
+  or directory`), and a directory operand was not reported as one;
+- `cat *.txt` opened the literal `\x01SH2GLOB\x01*.txt`, because the glob
+  sentinel reached `File::open`.
+
+The Rust target now refuses the plain form (`cat -n` still lowers: the
+numbering is the transformation), so its `cat` statement arm does the work:
+`std::fs::read` bytes straight into the byte sink (no line splitting, no
+UTF-8 validation, binary-safe), `cat: PATH: <strerror>` diagnostics with
+NotFound/PermissionDenied/IsADirectory named, and a refusal (the command
+stays) for `-` (a stdin read between operands) and for non-static operands,
+because GNU `cat` quotes diagnostics by content (`cat: ''`, `cat: 'a b'`) and
+a runtime arm cannot prove that quoting.
+
+Witness: 10 compile-and-run cases on the same absolute paths as bash —
+newline-terminated, no final newline, empty, binary, two operands, missing
+alone and followed by a good file, a directory, an unreadable file — plus 4
+refused shapes (bare `cat`, `cat -`, empty name, spaced name) that must still
+spawn, must compile, and must match bash on stdout, stderr and status.
+
+### `rm`/`mkdir`/`touch`: the diagnostics were Rust's, not bash's
+
+Every failure path printed `{__sh_err}`, i.e. `… (os error 2)`. Fixed to the
+measured text, and the witness found three more divergences that came with
+it: `rm` with no operand also prints `Try 'rm --help' for more information.`;
+`mkdir` is **not** one message shape (this host prints `mkdir: PATH: File
+exists` but bare `mkdir: Permission denied` / `mkdir: No such file or
+directory` — note this is uutils coreutils 0.10.0, whose wording differs from
+GNU's `cannot create directory 'p'` that the old arm spelled); and `touch DIR`
+is a legal time update that append-open refuses, so the arm re-opens a
+directory read-only for the same `set_modified` instead of printing a
+diagnostic bash never prints. Witness: 19 compile-and-run cases with the
+fixture tree rebuilt before each side.
+
+### `CutAt`: the AffixStrip shape, but declaring it is NOT free
+
+`CutAt` is rendered by `rs`/`c`/`python` and listed in no manifest — the same
+drift AffixStrip had. Declaring it for Rust was **measured** to change a
+render: `058_advanced_bash_idioms.rs`'s two echoes move from a folded
+`println!` to `__sh_print_words` + `__SH_RC`, because the pipeline consults the
+manifest for more than the fold's own gate. So the declaration was reverted
+and the relation is pinned instead: `CUT_TARGETS` now names the accepting set
+once, `cut_fold_targets_are_render_verified_not_declared` asserts every
+accepting target accepts and that no manifest declares the node (with the
+measurement recorded in the comment and in `planner.rs`), and six CONSTRUCTED
+CutAt cases run against bash's own `${v%%/*}` / `${v%/*}` / `${v#*/}` /
+`${v##*/}`, plus delimiter-absent and empty-text.
+
+### Census — the delta, and the one regression it carries
+
+| | pass-8 `f7d00e89` | this pass |
+|---|---|---|
+| programs | 548 | 548 |
+| helpers-free | 243 | **243** |
+| helper defs | 1,031 | **1,035** |
+| `__sh_*` call sites | 3,070 | **3,078** |
+| spawn programs / sites | 166 / 507 | **167 / 509** |
+| bytes | 1,765,490 | 1,833,234 |
+| rs renders changed | — | 57 (cat + fs arms) |
+| perl / estree renders changed | — | **0 / 0** |
+
+`helpers-free` is flat; the whole delta is **one program** (`pid_tempfile.rs`),
+whose two `cat "$tmpf"` statements They used to "fold" through the native arm,
+which read bytes correctly but printed `cat: p: … (os error 2)` on any failure
+and quoted nothing — a program that lies exactly where the plan says fidelity
+is disqualifying. now spawn: +2 `__sh_spawn` sites and one definition each of
+`spawn`/`run`/`q`/`wq` (4 defs, 8 sites in total). Refusing a non-static
+operand is the plan's blessed alternative — the command keeps bash's exact
+semantics — so the counter of a fold that was never byte-exact goes up by
+two. Runtime quoting that matches
+coreutils' content-dependent styles (raw / `'…'` / `"…"` / `$'…'`) is the way
+to win those two back; that is not attempted here.
+
+**Census caveat found and fixed:** the first cut of the fs fix named its local
+error formatter `__sh_strerr`, which the census counts as a helper call site
+(162 phantom sites, five programs flipped out of helpers-free). It is now
+`err_text`; the table above is post-rename.
+
+### Gates (baseline = pass-8 `f7d00e89`, candidate = HEAD, same worktree/session)
+
+| gate | baseline | candidate |
+|---|---|---|
+| `./fail` | PASS/FAIL set | **identical** |
+| `harness/fail-rs` | 540 / 8 / 7 | **540 / 8 / 7, set identical**, `resumed=0` |
+| `cargo test --lib` | 62 red names | **identical set** |
+| `./fail-shir` | shell-out set | identical (only alphabetical tie order) |
+| perl / estree renders | 548 each | **548/548 byte-identical** |
+| rs renders | 548 | 548, 57 changed — cat + fs arms only |
+
+`cargo test --lib` red-name extraction was fixed in the gate script: the
+pass-8 pattern `[a-z_0-9]+::` silently dropped camelCase names
+(`estree::tests::batch_ok_glob_for_lowers_to_forLoopBatch` was red in both
+runs but never listed). Both sides are re-extracted with the uppercase-aware
+pattern, so the comparison is apples to apples.
+
+### Still open
+
+`cat` with a dynamic operand (the quoting above), `cat -`, `cat` bare (stdin),
+`cat`/`rm` under a redirect (`rm -r -f x 2>/dev/null` still spawns — the
+redirect wrapper, not the command, is what refuses), `mktemp`'s random suffix
+(cannot be compared byte-for-byte; native, unwitnessed), `sleep` (native,
+render-pinned only), `tee`, `sort` collation, `wc -L`, `cut -c`/`--complement`,
+`tr` newline mapping and classes outside lower/upper/digit, the interpreters,
+heredoc bodies, and the estree runtime gate (`node` is absent on this host, so
+only estree JSON renders are compared).
