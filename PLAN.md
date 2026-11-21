@@ -12769,3 +12769,877 @@ outside lower/upper/digit and any newline-mapping `tr`, `AffixStrip` over a
 non-literal glob, and the interpreters (`awk`, `perl`, `xargs`); plus pipelines
 whose producer is a runtime fact (`ls|grep|wc -l`, `find`, `cat FILE`, a loop
 body writing to stdout) and heredoc bodies, which the shell expands.
+
+## Rust idiom census, pass 6 — the shell's file predicates as `fs.*` nodes
+
+Pass 5 could not touch classes 5 and 6: `-ef`/`-nt`/`-ot`/`-N` had no node
+family, so every backend rendered them as a helper (`__sh_samefile`,
+`__sh_mtime`, `__sh_fnewer`). They are now a node family — node spec,
+transform, renderer arm, manifest declaration, all four — following the
+`builtin-lift` template the plan named.
+
+1. **Three nodes** (`src/shir_nodes/fs_{same_file,newer_than,modified_since_read}.node`):
+   `-ef` is dev+ino over stat(2) (two missing paths are NOT the same file; a
+   symlink and its target ARE), `-nt`/`-ot` compare FULL-precision
+   `SystemTime`s with bash's asymmetric missing-operand rule (`-nt` is true
+   when the right side is missing, `-ot` when the left one is), and `-N` is
+   one stat's mtime > atime.
+2. **`src/transforms/fs_lift.rs`** lifts `Call{func:"test"}` with exactly
+   three argv words (or the one-operand `-N`) whose operands are a plain
+   variable read or a literal path. It walks CONDITIONS as well as bodies —
+   `text_ops` lowers bodies only, so `if [ a -nt b ]` would never have reached
+   any lift — and it answers the backend MANIFEST instead of assuming an unset
+   target means every backend: a lift taken for a backend with no arm hands it
+   a node it cannot render (measured: the estree test family went red on
+   exactly that).
+3. **One renderer, two callers** (`all_nodes::fs_*_rust`): the shared handler
+   registry (`handlers/fs_*.rs`, which
+   `node_manifest_names_have_real_renderers` requires) and the Rust backend's
+   Ext arm both call it, so they cannot drift; every other backend returns
+   `None`. The `rs` manifest declares the three tags and
+   `rust_manifest_and_renderer_agree` pins each one to a compile-and-run case.
+
+**Refused, with the reason in the code and a witness that it does not fold:**
+
+- `-O`/`-G` — EFFECTIVE-uid/gid predicates, and `std` exposes neither
+  (`/proc/self/status` is the REAL uid: a different answer under setuid).
+- The `test` COMMAND spelling (`test a -ef b`, as opposed to `[ a -ef b ]`) —
+  measured regression, not a style choice: its condition renderer runs the
+  command for its EXIT STATUS, and an Ext node there is evaluated as a string
+  whose status write the rc-stripping pass then drops
+  (`__SH_RC.store(<call>, …)` → `let _ = <call>;`), so
+  `parse-ef-test-operator` printed "same file" where bash printed nothing.
+  That example went `PASS → FAIL-equiv` and is back to PASS with the helper
+  kept; `parse-ef-test-operator` is the named cost of the refusal.
+- `hostname`, `id -u`, `id -g` — no `std` API for any of them (a libc call is
+  not `std`), so they keep `__sh_hostname`/`__sh_uid`/`__sh_gid`.
+- `dirname_args`/`basename_args` — the node family models ONE path; the
+  N-operand form prints one line per operand, so it keeps its helper.
+- `cat`/`catf` — file reads whose error text and status must match `cat`'s;
+  still helpers (open).
+- `rm`/`mkdir`/`touch`/`mktemp`/`sleep` were already inlined by
+  `native_fs_stmt` before this pass (0 helper sites each), and `mktemp`
+  template rules / `touch -d` parsing stay out on purpose.
+
+### Census (same method, same session; the renders are committed as `p6.renders.rs`)
+
+| | pass-5 `95c0f4d9e` | this pass |
+|---|---|---|
+| programs / helpers-free | 548 / 243 | 548 / **243** |
+| programs with helpers | 305 | 305 |
+| helper defs | 1,036 | **1,033** |
+| `__sh_*` call sites | 3,082 | **3,073** |
+| spawn-programs | 167 | **167** |
+| bytes | 1,766,621 | 1,766,766 |
+
+Per-callee: `__sh_samefile` 9 → **7**, `__sh_mtime` 3 → **0**,
+`__sh_fnewer` 2 → **0**. The lifted programs are `samefile-operator` and
+`test-operator-missing`; two more (`parse-ef-test-operator`,
+`parse-ef-test-operator`-shaped compounds) keep the helper by the refusal
+above. No program became helper-FREE: the two that lost the predicates still
+emit output/sink plumbing, which is why `helpers-free` is flat while the
+defs and call sites fall.
+
+### Gates (baseline = pass-5 `95c0f4d9e`, candidate = HEAD, same worktree, same session)
+
+| gate | baseline | candidate |
+|---|---|---|
+| `./fail` | FAIL set | **identical** |
+| `harness/fail-rs` | 540 pass / 8 fail / 7 skip | **540 / 8 / 7 — set identical** (no new FAIL/SKIP; the helper reductions land in already-passing programs) |
+| `cargo test --lib` | 61 failing names | **no new failing name** (1,882 passed / 62 failed, the extra count being two known order-dependent flakes) |
+| `./fail-shir` | shell-out set | **identical** (only the alphabetical tie order in the "top shell-out commands" line) |
+| estree renders (`--target estree`) | 548 | **548/548 byte-identical** |
+| perl renders | 548 | 2 files differ, and **not from this pass**: with the transform inert for `pl` (`pl` does not declare the tags) the same two files still render `my $n;` where the committed `b2` baseline has `my $n = '';` — the baseline predates a perl declare-spelling change that was already in `95c0f4d9e`; `git diff 95c0f4d9e..HEAD` touches no perl-side file |
+
+Witnesses (compiled and run against bash in a matched scratch dir):
+`-ef` same/different/missing and `.`-resolved paths, `-nt`/`-ot` in both
+missing-operand directions, `-N` after a write-then-append (`sleep 1` makes the
+gap deterministic); refusals: `-O`, `-G`, a suffixed operand, a compound `-a`,
+and the command spelling. `./fail-estree` still cannot run on this box
+(`node: not found`): the estree column is the JSON render diff and the estree
+RUNTIME gate remains **UNVERIFIED**.
+
+### Still open (unchanged from pass 5 unless listed above)
+
+`RegSub`/`RegexpFind` (no regex engine in `std`), the 14 shared text tags with
+no Rust arm (unchanged from pass 5 — this pass added a node family rather than
+adopting them), `sort` collation/`-h`, `wc -L`, `cut -c`, `cut --complement`,
+byte cuts ending mid-line, `tr` classes outside lower/upper/digit and
+newline-mapping `tr`, `AffixStrip` over a non-literal glob, the interpreters
+(`awk`, `perl`, `xargs`), pipelines whose producer is a runtime fact, and
+heredoc bodies.
+
+## Rust idiom census, pass 7 — a static text pipeline as one `TextFilter` node
+
+Pass 6 closed the stat predicates; the shell-out class was still dominated by
+text commands (`wc`, `head`, `tail`, `uniq`, `cut`) whose operands are known
+at IR time. They now have a node family of their own — spec, transform,
+renderer, manifest declaration — instead of `__sh_spawn("echo 'x' | …")`.
+
+1. **One node** (`src/shir_nodes/text_filter.node`): a literal producer plus a
+   `;`-separated op chain (`cat:path`, `wc:l|w|c`, `head:N`, `tail:N`, `uniq`,
+   `cut:D:FIELDS`). The spec writes down the parts each filter gets wrong:
+   `wc -l` counts NEWLINES, `-w` splits on the six POSIX isspace bytes (not
+   Unicode whitespace), `head -N` never adds or truncates a newline,
+   `tail -N` keeps a final partial line, `uniq` terminates every emitted line,
+   and `cut` prints a delimiter-less line unchanged and an empty string for a
+   field past the end.
+2. **`src/transforms/text_filter_lift.rs`** lifts three statement shapes: the
+   final `IrStmt::Pipeline`, the mid-program `pipeline` call, and `cmd < FILE`
+   (the redirect IS the producer). Producers: `echo [-e|-n] words`,
+   `printf FORMAT` with no `%`, integer `seq`, and one-path `cat`. Every stage
+   must be one command with literal argv words. The lift answers the backend
+   MANIFEST, so `TextFilter` is only produced for Rust, the one backend that
+   declares and renders it.
+3. **The render is a statement block** (`all_nodes::text_filter_rust`, called
+   by both the shared handler and the Rust Ext arm): it prints the chain and
+   stores the last stage's status. That needs a dedicated `IrStmt::Expr` arm in
+   `rust_backend.rs` — the generic `let _ = <value>` arm would discard the
+   bytes and the status.
+
+**Refused, with the reason in the code and a witness that it still spawns:**
+`tee` in EVERY form (its write-error text is the ENVIRONMENT's: measured on
+this box, `<path>: No such file or directory (os error 2)` versus GNU's
+`tee: <path>: …` — no single message is byte-exact), head/tail with an
+operand or a signed count, `cut -c`/`--complement`/ranges, `wc -L` and
+operands, `uniq` flags, `cat` with no operand, the interpreters
+(`awk`/`perl`/`sed`/`grep`/`xargs`), and any producer that is a runtime fact.
+`sort`, `uniq -c` and `xargs` are NOT refusal witnesses: the older text-op
+path already renders them as exact `SortLines`/`UniqLines`/`RepeatStr` nodes,
+so the operand taken was the render that wins.
+
+### Two silently-wrong folds the pass found and fixed
+
+- `head -1 a b` took the LAST argv word as the count. Bash prints a `==> a <==`
+  header per file and `head: cannot open 'a'` errors; the fold printed `1`.
+  `tail -n +2` parses `+2` as the signed integer 2, folding "from line 2 on"
+  to "the last 2 lines" — right on a 3-line input, wrong on a 5-line one.
+  Both now keep the command, witnessed by compiling the render and comparing
+  stdout, STDERR and exit status with bash.
+- `wc -l f` dropped the file operand (the old flag filter kept only words
+  starting with `-`) and counted the PIPE. Every `wc` word must now be a flag.
+
+### Harness fixes this pass needed
+
+- `compile_and_run` named its temp dir `<pid>_<case>`; two witnesses holding
+  the same case name removed each other's binary mid-compile, which surfaced
+  as `run render: NotFound`. The dir now carries an atomic sequence number.
+- `div-mod-pow2` cached verdicts in a process-global, written by `transform`
+  and read by `shiftable`; a concurrent test could overwrite it in between
+  (measured: `fires_on_nonneg_dividend_by_pow2` failing only in the full
+  parallel suite). The cache is thread-local now.
+
+### Census (same method, same session; the renders are committed as `p7.renders.rs`)
+
+| | pass-6 `480c0c702` | this pass |
+|---|---|---|
+| programs / helpers-free | 548 / 243 | 548 / **243** |
+| programs with helpers | 305 | 305 |
+| helper defs | 1,033 | **1,031** |
+| `__sh_*` call sites | 3,073 | **3,070** |
+| spawn-programs | 167 | **166** |
+| spawn call sites | 509 | **507** |
+| bytes | 1,766,766 | 1,765,490 |
+
+Per-first-word spawn sites/programs: `cat` 39/35 → **38/34**; every other word
+(`grep` 56/20, `sort` 19/13, `wc` 7/7, `cut` 6/3, `head` 6/6, `awk`, `sed`,
+`bc`, `ls`, `gzip`, `find`, …) is unchanged. Per-callee: `__sh_sink` 519 → 517
+sites, 198 → 197 defs.
+
+Only two programs change, and the honest reason is the rule's own boundary:
+`086_if_condition_pipe` loses its whole spawn runtime (the `strings … | head
+-3` statement becomes one block), and `095_select_menu` moves a `head -1` from
+the older `TakeLines` expression to the block with identical bytes. Every
+other corpus pipeline has a producer the IR cannot know (a command's stdout, a
+variable, a capture), and a capture keeps the older text-op nodes — the lift
+refuses exactly those rather than guess. A small measured win that is
+byte-exact beats a large one that is not.
+
+### Gates (baseline = pass-6 `480c0c702`, candidate = HEAD, same worktree, same session)
+
+| gate | baseline | candidate |
+|---|---|---|
+| `./fail` | 8-entry FAIL set | **identical** |
+| `harness/fail-rs` | 540 pass / 8 fail / 7 skip | **540 / 8 / 7 — set identical** (`resumed=0`, fresh out dir) |
+| `cargo test --lib` | 61 failing names | **same 61 names, none new** (1,887 passed) |
+| `./fail-shir` | shell-out set | **identical** (only the alphabetical tie order in the "top shell-out commands" line) |
+| estree renders (`--target estree`) | 548 | **548/548 byte-identical** |
+| perl renders | 548 | the same two files as pass 6 (`arithmetic-equality`, `parse-dollar-brace-hash-hash`) — pre-existing baseline drift, no perl-side file touched |
+
+Witnesses: 20 accepted pipelines compiled and run against bash (wc -w/-l/-c
+incl. a final line without a newline, head/tail incl. a partial last line and
+N > lines, uniq incl. blank runs, cut single/multi field, a missing field and a
+delimiter-less line, `wc -l < FILE`, `cat FILE | head -1`), plus refusals and
+the two mis-read argv forms. `./fail-estree` still cannot run on this box
+(`node: not found`): the estree RUNTIME gate remains **UNVERIFIED**.
+
+### Still open
+
+The dynamic producer and capture forms of the text chain (a variable's text or
+a command's stdout — `src` is an expression, so the node could carry them, but
+the lift refuses what it cannot prove today), `tee`, `RegSub`/`RegexpFind`,
+the 14 shared text tags with no Rust arm, `sort` collation/`-h`, `wc -L`,
+`cut -c`, `cut --complement`, byte cuts ending mid-line, `tr` classes outside
+lower/upper/digit and newline-mapping `tr`, `AffixStrip` over a non-literal
+glob, the interpreters (`awk`, `perl`, `xargs`), and heredoc bodies.
+
+## Rust idiom census, pass 8 — the armless-tag audit, and a manifest that lied
+
+The pass was scoped as "the biggest named lever": Rust's manifest declining
+shIR nodes the core already produces. The audit found that lever **already
+pulled** in earlier passes — `rs` declares 19 text nodes, not the 4 the plan's
+measurement saw, and each is pinned by a compile-and-run case. What remained
+was one declaration that contradicted the tree and two nodes with no
+byte-exact rendering at all.
+
+### The 13 tags, end to end
+
+Declared, armed and pinned (no change needed): `Split`, `ArrayLen`,
+`WordCount`, `CharTranslate`, `PathName`, `SubStrExtract`, `RegCount`,
+`StringTrim`, `StringAffix`, `CutsetTrim`, `RepeatStr`, `TakeLines`,
+`SortLines`, `UniqLines`. Source-driven coverage in the 548 renders: `tr` 15
+programs, `${v,,}` 11, `basename`/`dirname` 4, `.starts_with` 7, `${v:o:l}` 6,
+`wc -w` 3, `wc -l` 2, `cut` fields 2, `trim_matches` 1; `RepeatStr` and
+`CutsetTrim` are construct-pinned (no shell shape builds them here).
+
+**`AffixStrip` was the lie.** `affix_strip_fold` has been offering the node to
+Rust for literal `${v#lit}`/`${v%lit}` (and the `##`/`%%` spellings, which
+coincide for a literal) and `rust_backend` renders `strip_prefix`/
+`strip_suffix` — while `node_manifest("rs")` listed the tag REFUSED, with a
+comment claiming those shapes "keep that path". Declared now, with the reason
+it is exact (the node's only producer accepts a magic-free literal; a star at
+one end lowers to `CutAt`, `?`/`[`/`\` are refused), a compile-and-run witness
+over nine op/pattern forms × five values comparing stdout, **stderr** and
+status, and a new test tying `fold_target_ok`'s accepting list to the
+manifests — the drift the pass found, made impossible to repeat silently.
+`estree`/`perl` stay deliberately out (they already inline literals; folding
+would churn their renders — measured: an earlier manifest-based gate changed
+two estree renders, so the list-plus-consistency-test shape is the one kept).
+
+**`RegSub` and `RegexpFind` are genuinely armless.** No transform in this tree
+constructs either from shell source, and `std` has no regex engine: a
+hand-rolled matcher is exact only on a subset (literals, simple classes) and
+silently wrong on POSIX BRE/ERE backreferences, greedy quantifiers and
+anchors. Their shared Rust arms returned `/* TODO: … */` — a comment in
+expression position is not a refusal, it is a silently empty value — so they
+now return `None` and the caller keeps the command. Witness: `sed s///`,
+`sed s///g`, `sed` on a file, `grep -E` and `grep -o` still spawn, compile,
+match bash on stdout/stderr/status, and no `TODO` marker can reach a render.
+
+### Census — unchanged, and that is the measurement
+
+| | pass-7 `291172792` | this pass |
+|---|---|---|
+| programs / helpers-free | 548 / 243 | 548 / **243** |
+| helper defs | 1,031 | 1,031 |
+| `__sh_*` call sites | 3,070 | 3,070 |
+| spawn-programs / spawn sites | 166 / 507 | 166 / **507** |
+| bytes | 1,765,490 | 1,765,490 |
+| rs renders changed vs pass 7 | — | **0 of 548** |
+
+The corpus was already rendering `AffixStrip` (through the hardcoded fold
+gate), so declaring it is truth-telling, not a new fold: no program gains or
+loses a helper. The remaining class-3/7 helpers (`__sh_env` 66,
+`__sh_readline` 12, `__sh_echo_esc` 9, `__sh_substr` 8, `__sh_atoi` 6) are not
+node-shaped or are outside the 13, and are not touched here.
+
+### Gates (baseline = pass-7 `291172792`, candidate = HEAD, same worktree/session)
+
+| gate | baseline | candidate |
+|---|---|---|
+| `./fail` | 8-entry FAIL set | **identical** |
+| `harness/fail-rs` | 540 / 8 / 7 | **540 / 8 / 7 — set identical**, `resumed=0` |
+| `cargo test --lib` | 61 failing names | **identical set** (1,890 passed) |
+| `./fail-shir` | shell-out set | identical (only the alphabetical tie order) |
+| rs / perl / estree renders | 548 each | **548/548 byte-identical, all three** |
+
+`./fail-estree` still cannot run (`node: not found`): the estree RUNTIME gate
+stays **UNVERIFIED**; only its JSON renders were compared.
+
+### Still open
+
+`RegSub`/`RegexpFind` (a regex engine in `std` is the blocker, not the arm),
+`CutAt` — rendered by Rust and Python and offered by the same fold, but
+declared in no manifest (its gate is `cut_target_ok`, so the pass-7 style
+declaration lie is latent there too; it needs the same treatment when a
+backend's manifest grows a CutAt entry), `tee`, `sort` collation/`-h`,
+`wc -L`, `cut -c`, `cut --complement`, byte cuts ending mid-line,
+`tr` newline-mapping and classes outside lower/upper/digit, the interpreters,
+and heredoc bodies.
+## Rust idiom census, pass 9 — the filesystem commands, and a fold that was never a `cat`
+
+Class 5 of the plan was "command emulation: `rm` 53, `mktemp` 36, `touch` 12,
+`mkdir` 11, `cat` 9, `catf` 4, `sleep` 4, `samefile` 4, `fread` 2 programs —
+no `fs.*` node family exists". Measured on the pass-8 tree, most of that
+column is already native: `rm`/`mkdir`/`touch`/`mktemp`/`sleep`/`fread` emit
+**zero** helper call sites (their statements render as `std::fs` calls), and
+`samefile` is the `FsSameFile` node. What remained was `cat` — and it was not
+the command the plan described.
+
+### `cat FILE` was lowering to a LINE LOOP, and the loop was not a copy
+
+`cat-read` replaced a statement-position `cat FILE` with a `ForEachLine` loop
+in every backend. For Rust that loop opened the path and printed each
+`BufRead::lines()` item, so it was byte-identical to bash only by accident:
+
+- a file whose last line has no `\n` **gained** one;
+- bytes that are not valid UTF-8 were **silently dropped** (a binary file
+  lost data);
+- a missing file exited 1 with **no diagnostic** (bash: `cat: p: No such file
+  or directory`), and a directory operand was not reported as one;
+- `cat *.txt` opened the literal `\x01SH2GLOB\x01*.txt`, because the glob
+  sentinel reached `File::open`.
+
+The Rust target now refuses the plain form (`cat -n` still lowers: the
+numbering is the transformation), so its `cat` statement arm does the work:
+`std::fs::read` bytes straight into the byte sink (no line splitting, no
+UTF-8 validation, binary-safe), `cat: PATH: <strerror>` diagnostics with
+NotFound/PermissionDenied/IsADirectory named, and a refusal (the command
+stays) for `-` (a stdin read between operands) and for non-static operands,
+because GNU `cat` quotes diagnostics by content (`cat: ''`, `cat: 'a b'`) and
+a runtime arm cannot prove that quoting.
+
+Witness: 10 compile-and-run cases on the same absolute paths as bash —
+newline-terminated, no final newline, empty, binary, two operands, missing
+alone and followed by a good file, a directory, an unreadable file — plus 4
+refused shapes (bare `cat`, `cat -`, empty name, spaced name) that must still
+spawn, must compile, and must match bash on stdout, stderr and status.
+
+### `rm`/`mkdir`/`touch`: the diagnostics were Rust's, not bash's
+
+Every failure path printed `{__sh_err}`, i.e. `… (os error 2)`. Fixed to the
+measured text, and the witness found three more divergences that came with
+it: `rm` with no operand also prints `Try 'rm --help' for more information.`;
+`mkdir` is **not** one message shape (this host prints `mkdir: PATH: File
+exists` but bare `mkdir: Permission denied` / `mkdir: No such file or
+directory` — note this is uutils coreutils 0.10.0, whose wording differs from
+GNU's `cannot create directory 'p'` that the old arm spelled); and `touch DIR`
+is a legal time update that append-open refuses, so the arm re-opens a
+directory read-only for the same `set_modified` instead of printing a
+diagnostic bash never prints. Witness: 19 compile-and-run cases with the
+fixture tree rebuilt before each side.
+
+### `CutAt`: the AffixStrip shape, but declaring it is NOT free
+
+`CutAt` is rendered by `rs`/`c`/`python` and listed in no manifest — the same
+drift AffixStrip had. Declaring it for Rust was **measured** to change a
+render: `058_advanced_bash_idioms.rs`'s two echoes move from a folded
+`println!` to `__sh_print_words` + `__SH_RC`, because the pipeline consults the
+manifest for more than the fold's own gate. So the declaration was reverted
+and the relation is pinned instead: `CUT_TARGETS` now names the accepting set
+once, `cut_fold_targets_are_render_verified_not_declared` asserts every
+accepting target accepts and that no manifest declares the node (with the
+measurement recorded in the comment and in `planner.rs`), and six CONSTRUCTED
+CutAt cases run against bash's own `${v%%/*}` / `${v%/*}` / `${v#*/}` /
+`${v##*/}`, plus delimiter-absent and empty-text.
+
+### Census — the delta, and the one regression it carries
+
+| | pass-8 `f7d00e89` | this pass |
+|---|---|---|
+| programs | 548 | 548 |
+| helpers-free | 243 | **243** |
+| helper defs | 1,031 | **1,035** |
+| `__sh_*` call sites | 3,070 | **3,078** |
+| spawn programs / sites | 166 / 507 | **167 / 509** |
+| bytes | 1,765,490 | 1,833,234 |
+| rs renders changed | — | 57 (cat + fs arms) |
+| perl / estree renders changed | — | **0 / 0** |
+
+`helpers-free` is flat; the whole delta is **one program** (`pid_tempfile.rs`),
+whose two `cat "$tmpf"` statements They used to "fold" through the native arm,
+which read bytes correctly but printed `cat: p: … (os error 2)` on any failure
+and quoted nothing — a program that lies exactly where the plan says fidelity
+is disqualifying. now spawn: +2 `__sh_spawn` sites and one definition each of
+`spawn`/`run`/`q`/`wq` (4 defs, 8 sites in total). Refusing a non-static
+operand is the plan's blessed alternative — the command keeps bash's exact
+semantics — so the counter of a fold that was never byte-exact goes up by
+two. Runtime quoting that matches
+coreutils' content-dependent styles (raw / `'…'` / `"…"` / `$'…'`) is the way
+to win those two back; that is not attempted here.
+
+**Census caveat found and fixed:** the first cut of the fs fix named its local
+error formatter `__sh_strerr`, which the census counts as a helper call site
+(162 phantom sites, five programs flipped out of helpers-free). It is now
+`err_text`; the table above is post-rename.
+
+### Gates (baseline = pass-8 `f7d00e89`, candidate = HEAD, same worktree/session)
+
+| gate | baseline | candidate |
+|---|---|---|
+| `./fail` | PASS/FAIL set | **identical** |
+| `harness/fail-rs` | 540 / 8 / 7 | **540 / 8 / 7, set identical**, `resumed=0` |
+| `cargo test --lib` | 62 red names | **identical set** |
+| `./fail-shir` | shell-out set | identical (only alphabetical tie order) |
+| perl / estree renders | 548 each | **548/548 byte-identical** |
+| rs renders | 548 | 548, 57 changed — cat + fs arms only |
+
+`cargo test --lib` red-name extraction was fixed in the gate script: the
+pass-8 pattern `[a-z_0-9]+::` silently dropped camelCase names
+(`estree::tests::batch_ok_glob_for_lowers_to_forLoopBatch` was red in both
+runs but never listed). Both sides are re-extracted with the uppercase-aware
+pattern, so the comparison is apples to apples.
+
+### Still open
+
+`cat` with a dynamic operand (the quoting above), `cat -`, `cat` bare (stdin),
+`cat`/`rm` under a redirect (`rm -r -f x 2>/dev/null` still spawns — the
+redirect wrapper, not the command, is what refuses), `mktemp`'s random suffix
+(cannot be compared byte-for-byte; native, unwitnessed), `sleep` (native,
+render-pinned only), `tee`, `sort` collation, `wc -L`, `cut -c`/`--complement`,
+`tr` newline mapping and classes outside lower/upper/digit, the interpreters,
+heredoc bodies, and the estree runtime gate (`node` is absent on this host, so
+only estree JSON renders are compared).
+## Pass 10 — class 6: the stat/identity predicates
+
+Baseline: pass 9 (`78622b9b` workspace, `985392819` sh2perl). Measured first,
+per command, on the pass-9 renders: class 6 was mostly already native, and
+two of its limbs were wrong in a way no test covered.
+
+### What the tree actually emitted
+
+| plan name | emission in the p9b renders | programs / sites |
+|---|---|---|
+| `freg` (`-f`) | `Path::is_file()` — no helper | 0 / 0 |
+| `fdir` (`-d`) | `Path::is_dir()` | 0 / 0 |
+| `fsym` (`-h`, `-L`) | `symlink_metadata(..).is_symlink()` | 0 / 0 |
+| `mtime` (`-nt`, `-ot`) | literal operands: the `FsNewerThan`/`FsOlderThan` node (inline `metadata().modified()` match, already exact); the `test "$a" -nt "$b"` spelling: the `binary_test` arm over `__sh_mtime` | 0 / 0 |
+| `fnewer` (`-N`) | `__sh_fnewer` (mtime > atime) | 1 / 2 |
+| `fowner` (`-O`) | `__sh_fowner` (metadata uid == `__sh_uid()`) | 1 / 2 |
+| `fgroup` (`-G`) | `__sh_fgroup` | 1 / 2 |
+| `uid`, `euid`, `gid` | `__sh_uid`/`__sh_euid`/`__sh_gid` reading `/proc/self/status` | 1 / 2 each |
+| `hostname` | `__sh_hostname` reading `/proc/sys/kernel/hostname` | 2 / 4 |
+| `basename_args`, `dirname_args` | argv helper used by `$( )`; statement position lowered to `PathName` | 1 / 3, 3 / 8 |
+| `samefile` (`-ef`) | `__sh_samefile` (dev+ino over `stat`, both sides must exist) | 3 / 7 |
+| `fread` | **no producer**: 0 defs, 0 sites; `$(<file)` is `catf` | 0 / 0 |
+| `-r`, `-w`, `-x` (same predicate family) | `File::open` / `OpenOptions::write` / any execute bit | 0 / 0 |
+
+So the plan's "stat predicates" were not `Exec` — but four of the native
+limbs disagreed with bash, and the class-5 audit's lesson repeated: assume
+nothing, measure bash on this host.
+
+### Disposition per command
+
+| command | state | proof |
+|---|---|---|
+| `-f`, `-d`, `-h`/`-L`, `-p`, `-S`, `-b`, `-c`, `-u`, `-g`, `-k`, `-e`, `-s`, `-N`, `-O`, `-G` | native, **byte-identical** (unchanged code) | `stat_predicates_execute_like_bash`: 17 paths (0755/0500/0300 dirs, 0644/0000/0400/0555/4755/2755/1755 files, FIFO, valid and dangling symlink, hardlink, `/dev/null`, missing, empty) x 16 unary predicates, plus 11 ordered pairs x `-nt`/`-ot`/`-ef`, plus 5 variable-spelling pairs x the three binary ops — 320 probes in ONE rendered program, compared with bash on stdout, stderr and status, fixture rebuilt per side, explicit atime/mtime |
+| `-r`, `-w`, `-x` | **fixed** — access(2) permission classes (`__sh_access`) | `permission_predicates_follow_access_semantics`: 12 paths (dirs 0755/0500/0300, files incl. setuid/setgid/sticky and 0000, links, plus `/dev/null`, missing, empty) x the three predicates, compared with bash; the matrix asserts mixed and >10 positive answers so it cannot pass vacuously |
+| `-nt`, `-ot` | **fixed** — nanosecond precision and bash's missing-side rule on the `test` spelling | same matrix (the `v` cases assert `__sh_mtime_ns(` is in the render) |
+| `$UID`, `$EUID` | native, byte-identical (unchanged) | `identity_variables_execute_like_bash` (with `HOSTNAME`) |
+| `$HOSTNAME` | **fixed** — inherited environment first, kernel name as fallback | same test, three child environments: set / empty / unset |
+| `basename`, `dirname` | **fixed** — argv helpers exact for empty/suffix/multi-operand/missing/extra operand (diagnostic + `Try '… --help'` + status 1); `PathName` restricted to a single operand, so `basename p .txt` / `dirname a b` spawn bash | `basename_dirname_operands_match_coreutils`: statement position, `$( )` position and the error paths over 12 operand shapes (incl. `""`, `/`, `//`, `a/`, `a//b//`, `.`, `..`), with and without a suffix and with a second operand |
+| `-ef` (`__sh_samefile`) | native, byte-identical (unchanged) | `-ef` rows of the stat matrix (same inode via hardlink and symlink, `.`-path, `/dev/null`, two missing) |
+| `-N` (`__sh_fnewer`) | native, byte-identical (unchanged) | `-N` rows (mtime after atime, and the reverse) |
+| `fread` | not emitted by any corpus program | no producer; nothing to render |
+
+### The four defects, each with its own commit
+
+1. `-r/-w/-x` were `open()` probes: a 0755 directory is writable but not
+   openable for write, a 0300 directory is not readable, a file's group/other
+   bits were consulted instead of its owner class, and probing a FIFO would
+   block forever. `__sh_access(p, 4|2|1)` models the caller's class (root
+   reads/writes anything, executes only with some x bit).
+2. `-nt`/`-ot` on the `test` spelling compared SECONDS with `0` for an
+   unstattable path: two files created in the same second were a tie though
+   bash orders them, and `a -nt b` was false when only `b` was missing though
+   bash says true. `__sh_mtime_ns` keeps nanos and `None`; the arm spells the
+   three-way rule.
+3. `basename`/`dirname`: the `$( )` helpers dropped operands after the first
+   (`dirname a b` printed one line), returned `/` for an EMPTY operand
+   (uutils: empty line / `.`), ignored the suffix in `basename p .txt`, and
+   reported status 0 where the command exits 1 after printing a `Try` line.
+   The statement lift also ignored the suffix/second operand; `PathName`
+   prints one word, so it now fires only for a single operand.
+4. `$HOSTNAME` ignored an inherited environment value (bash keeps it,
+   measured) — the helper reads the variable first, the kernel name second.
+
+### Two test-infrastructure races the gate exposed (fixed, own commits)
+
+- `offered_text_nodes_execute_like_bash`'s fs.* cases wrote relative
+  `a`/`b`/`f` names: the render runs in its build dir and bash in the crate
+  dir, and a parallel test touching those names made `b -nt a` disagree. They
+  now use one absolute per-process directory with a 50 ms gap between ordered
+  writes. Its `-x` pin also moved from `permissions().mode() & 0o111` to the
+  new `__sh_access(` arm.
+- `string_accumulator`'s verdict cache was a process-global `Mutex`; parallel
+  tests overwrote each other's verdict between `transform` and
+  `accumulators()` (`refuses_loop_condition_read` failed in the p10 gate and
+  passed alone). It is now thread-local.
+
+### Gates (baseline = pass 9, same worktree/session)
+
+| gate | pass 9 | pass 10 |
+|---|---|---|
+| `./fail` | FAIL set | **identical** |
+| `harness/fail-rs` | 540 / 8 / 7 | **540 / 8 / 7, set identical**, `resumed=0` |
+| `cargo test --lib` | 1,893 passed, 62 red | **1,897 passed, 62 red, set identical** (two runs) |
+| `./fail-shir` | shell-out set | identical (alphabetical tie order only) |
+| perl / estree renders | 548 each | **548/548 byte-identical** |
+| rs renders | 548 | 548, **8 changed**, each attributed: 4 x `basename`/`dirname` helper/emission (`000__04a_basic_command_substitution`, `058_advanced_bash_idioms`, `parse-cd-command-subst`, `qx-var-builtin-cd`), 2 x `uid`/`gid` defs pulled in by `__sh_access` (`test-bracket-unclosed`, `tty-cmdsub`), 2 x the `$HOSTNAME` line (`064_21_complex_string_interpolation_multiple_variables`, `064_hard_to_generate`) |
+
+### Census (pass 9 -> pass 10)
+
+| metric | pass 9 | pass 10 |
+|---|---|---|
+| programs | 548 | 548 |
+| helpers-free | 243 | **242** (`test-bracket-unclosed` now defines `uid`/`gid`/`access`) |
+| helper defs | 1,035 | 1,041 |
+| call sites | 3,078 | 3,093 |
+| spawn programs | 167 | **167** |
+| spawn sites | 509 | **509** |
+| spawn command words | 15 | 15 (table unchanged) |
+| bytes | 1,833,234 | 1,836,952 |
+
+Every def/site delta is the access helper: `uid` +2 defs/+6 sites, `gid`
++2/+4, `access` +2/+5 — both in the two corpus programs that use
+`-r`/`-w`/`-x`. No fold was added or removed; nothing spawns that did not.
+
+### Still open
+
+`mktemp`'s random suffix and `sleep` remain native but only render-pinned
+(no byte witness possible for the former). `touch`'s `-d`/`-r`/`-t` forms,
+`stat`(1) itself, `-O`/`-G` under a different effective user (the render
+uses the real uid from `/proc`, bash's `-O` uses the effective uid — equal
+unless a setuid binary is involved), ACL-based `-r`/`-w`/`-x` (access(2)
+consults POSIX ACLs; the class arithmetic does not), `$GROUPS`, and the
+non-UTF-8 path matrix (the shell source is UTF-8; a non-UTF-8 operand has
+to arrive through argv, which the witness harness passes as `&str`).
+
+## Pass 11 — the spawn words: what could be lifted, and what refuses
+
+Baseline: pass 10 (`0ab77a89` workspace, `ec3e2ed9e` sh2perl), 167 spawn
+programs / 509 `__sh_spawn` occurrences / 15 command words.
+
+The plan's class 3/7 half was already done in earlier passes: rust's
+manifest declares 20 of the shared node tags (`Split`, `ArrayLen`,
+`WordCount`, `CharTranslate`, `PathName`, `SubStrExtract`, `TakeLines`,
+`RegCount`, `StringTrim`, `StringAffix`, `CutsetTrim`, `RepeatStr`,
+`SortLines`, `UniqLines`, `TextFilter`, `AffixStrip`, ...) and each has a
+real render arm; only `RegSub`/`RegexpFind` are refused, because `std`
+has no regex engine and their specs are over a compiled BRE/ERE matcher.
+So the remaining spawns are **command-shaped**, not node-shaped: they are
+pipelines whose producer is a process or a loop, or filters with flags
+outside the nodes' contracts.
+
+### Lifted this pass
+
+| shape | before | after | proof |
+|---|---|---|---|
+| `cat <<EOF` / `cat <<<w` (bare `exec cat`, stdin-only redirect, no raw bytes) | `__sh_spawn("'cat'", Some(body))` | one `__sh_sink(body)` and status 0 | `heredoc_cat_copies_the_body_without_a_child`: quoted, expanded, `<<-`, herestring, empty and quote-bearing bodies, no spawn, stdout/stderr/status vs bash |
+
+### Census (pass 10 -> pass 11, same method)
+
+| metric | pass 10 | pass 11 |
+|---|---|---|
+| programs | 548 | 548 |
+| helpers-free | 242 | 242 |
+| helper defs | 1,041 | **1,027** |
+| call sites | 3,093 | **3,065** |
+| spawn programs | 167 | **153** |
+| `__sh_spawn` occurrences | 509 | **476** |
+| bytes | 1,836,952 | 1,814,200 |
+
+Static first words (local scan, including stages joined into one
+`bash -c`): `cat` 22 -> 3. Everything else is unchanged: grep 33, sort 10,
+bc 10, sed 9, awk 8, wc 4, perl 4, xargs 3, tr 3, head 3, cut 2, tee 2,
+tail 1, od 1.
+
+### Gates (baseline = pass 10, same worktree/session)
+
+| gate | pass 11 |
+|---|---|
+| `./fail` | set **identical** |
+| `harness/fail-rs` | **540 / 8 / 7, set identical, `resumed=0`** |
+| `cargo test --lib` | 1,898 passed, **62 red, set identical to pass 9's** |
+| `./fail-shir` | identical (tie order only) |
+| perl / estree renders | 548/548 byte-identical |
+| rs renders | 27 changed, all the heredoc-`cat` programs (one line each: one `__sh_sink` write replaces the `__sh_spawn` call) |
+
+### What still spawns, and why it is a refusal rather than a lift
+
+- `sort` (10) — **locale collation**: on this host `LANG=en_NZ.UTF-8`, and
+  `sort` orders `a A b B` where byte order gives `A B a b`. A `sort_by`
+  on the lines is only exact under `LC_ALL=C`, so the command keeps
+  bash's collation.
+- `grep` (33) / `sed` (9) — POSIX BRE/ERE (backreferences, greedy `*`,
+  classes), `-P` (PCRE), `-b`, `--color`, `-A/-B/-C` context, `-m`: none
+  of these is `std`, and the manifest's `RegSub`/`RegexpFind` refusal
+  stands. A literal-only grep would be exact but must also decide the
+  stage's text shape (`stage_text`) to avoid losing the shell-out on a
+  refused flag; that is a separate transform, not a render arm.
+- `awk`, `perl`, `xargs` — real interpreters (the plan says they are not
+  eliminable).
+- `bc` (10) — an arbitrary-precision expression evaluator; the shared
+  wasm is the intended route, not a `std` arm.
+- `tee` (2) — writes a file AND stdout; no node owns that pair.
+- `od` (1) — dump formats.
+- `wc`/`head`/`tail`/`cut`/`tr` (13 remaining) — every one is a pipeline
+  stage whose producer is a process, a loop or a file read
+  (`ls | wc -l`, `done | sort -n`, `grep ... | cut -d:`), so the lift is
+  a pipeline-producer transform over dynamic sources, not a command arm.
+  The `text_filter_lift`/`cat-read` folds only fire on static producers.
+- heredoc into a filter (`cat <<EOF | wc -l`) — pinned by
+  `refused_text_shapes_keep_their_command`.
+
+So the pass moves the plateau by 14 programs / 33 occurrences, all of it
+`cat`, and the remaining inventory is dominated by regex engines, locale
+collation and interpreters. The mission's target — every one of those
+words gone — is **not** met, and the table above is why each survivor is
+refused rather than lifted.
+
+## Pass 12 — the `fs.*` command family: one node, one renderer
+
+Baseline: pass 11 (`b056813b` workspace, `1a95104eb` sh2perl), 153 spawn
+programs / 476 `__sh_spawn` occurrences.
+
+`rm`, `mkdir`, `touch`, `mktemp` and `sleep` already had **no** spawn
+sites: pass 9 gave them `std` statement/capture arms (`native_fs_stmt`,
+`native_capture_value`, `call_bool`). What they were missing was a NODE:
+the directory rule, the `-f` missing-path rule, bash's diagnostic wording
+and the per-operand status aggregation lived only inside the Rust renderer,
+so a second backend would have had to re-derive all of it.
+
+### What landed
+
+| piece | file |
+|---|---|
+| node spec (`FsCommand`: `cmd`, `argv`, refusal domains) | `src/shir_nodes/fs_command.node` |
+| producer (statement-position `exec rm/mkdir/touch`, plain literal words only) | `src/transforms/fs_cmd_lift.rs` |
+| manifest declaration for Rust | `src/transforms/planner.rs` |
+| statement + value render arms (the node's words go back to the same `native_fs_stmt`) | `src/rust_backend.rs` |
+| shared handler leaf (refuses: Rust renders it in its own slot) | `src/render_ext_expr/handlers/fs_command.rs` |
+| **status bookkeeping**: an Ext node whose arm stores `$?` is a writer | `src/shir.rs` (`STATUS_WRITING_EXT_TAGS`) |
+
+The bookkeeping line is what stopped the family landing in pass 11:
+`ir_stmt_writes_lastexit` only knew `IrStmt::Exec`/`Expr(Call)`, so the
+node's write was invisible, a preceding statement's store stayed live and
+eight rs renders gained a redundant `__SH_RC.store(0)`
+(`dead-store-status.rs` also grew an `} else { store(0); }`). With the tag
+listed, and with the arm delegating to the same `exec_stmt` the un-lifted
+call used, **all 548 rs renders are byte-identical to the pass-11 tip**
+(`changed=0` for rs, pl and estree).
+
+### Refusals (each keeps the route it had; pinned by
+`fs_shapes_outside_the_node_keep_their_shell`)
+
+- any word that is not a plain literal — a variable, a substitution, or a
+  **glob** (`rm file_*.txt`: one `Str` at IR time, N paths at runtime —
+  a refusal, never an arm that drops the statement);
+- `rm` outside `f/r/R/d`, `mkdir` outside `p/v`, `touch` with any flag,
+  and every `--long` form (`mkdir -m 700`, `touch -d …`, `rm -i f`) —
+  those still spawn `bash`;
+- no operand, and a lone `-`;
+- `mktemp`/`sleep` are not statement nodes: their observable value is the
+  RESULT (the generated path, the elapsed time), not a side effect;
+  `mktemp -d`/`sleep 0.05` render natively in capture/bool position.
+- `cat` beyond its two folds: the heredoc/herestring body is a byte copy
+  (pass 11) and `cat FILE | wc/cut/head/tee/uniq` folds into `TextFilter`;
+  `cat f | sort` (non-foldable consumer) and `cat *.txt` (glob) still
+  spawn. `cat FILE` at statement position is the native `cat_stmt`.
+
+### Witness
+
+`fs_statements_report_bash_diagnostics`: **24 cases — 14 success paths, 10
+error paths** — each rendered, compiled and run against a fixture rebuilt
+for both sides, comparing stdout, stderr and status byte-for-byte:
+missing operand, nonexistent path, existing directory, permission-denied
+removal/creation/touch, missing parent, a file used as a path prefix,
+multi-operand rm, `rm -d` on a file, a recursive tree, `mkdir -p` twice,
+`touch` on a file and on a directory, `touch` creation, and a `touch` that
+must lift a stamped mtime above a reference (prints `newer`/`older`, so a
+touch that did nothing cannot pass). The non-vacuity comes from mixed
+outcomes: 14 status-0 and 10 status-1 cases share the same arms.
+
+### Gates (baseline = pass 11, same worktree/session)
+
+| gate | pass 12 |
+|---|---|
+| `./fail` | set **identical** |
+| `harness/fail-rs` | **540 / 8 / 7, set identical, `resumed=0`** (fresh out dir) |
+| `cargo test --lib` | 1,901 passed, **62 red, set identical to the pass-9 baseline** |
+| `./fail-shir` | identical (tie order of equal-count shell-out words only) |
+| rs / pl / estree renders | **0 changed** in all three |
+
+### Census (pass 11 -> pass 12)
+
+| metric | pass 11 | pass 12 |
+|---|---|---|
+| programs / helpers-free | 548 / 242 | 548 / 242 |
+| helper defs | 1,027 | 1,027 |
+| call sites | 3,065 | 3,065 |
+| spawn programs | 153 | **153** |
+| `__sh_spawn` occurrences | 476 | **476** |
+| command-word table | — | **identical to pass 11** |
+
+Flat on purpose and by construction: these five families had no spawn
+sites to remove. Nothing was manufactured — the gain is that their
+semantics are now a node (`FsCommand`) with one renderer instead of a
+renderer-only contract, and the two residual `rm` sites are the refused
+glob/dynamic shapes (`011_brace_expansion`, `070_cmp_basic`).
+
+## Pass 13 — Rust renders the shared nodes: the audit, per family
+
+The plan's headline ("Rust's manifest declares 4 of 18 text nodes, so 14
+tags have no arm") describes `330660db3`. At this tip the manifest reads
+differently, and the difference is the work of passes 9–12: **24 tags are
+declared for Rust, each with a real arm, and 44 shared expr nodes are now
+partitioned into three documented sets** — DECLARED (24), REFUSED (2),
+NOT_OFFERED (18) — with `rust_manifest_and_renderer_agree` failing if a
+new node arrives in none of them.
+
+### The inventory
+
+| set | count | what it holds |
+|---|---|---|
+| declared + real arm | 24 | the text/fs nodes below |
+| refused, reason at the manifest | 2 | `RegSub`, `RegexpFind`: the emitted program has no POSIX BRE/ERE matcher, and a coreutils `sed 's///'` is not Rust's `regex` syntax (backrefs, BRE alternation) — an arm would be a lie |
+| never offered | 18 | nodes only other frontends' transforms build: `AddressOf`, `Deref`, `TypeAssert`, `CgoCall`, `ElementRead`, `FieldRead`, `FieldGrab`, `FieldStrip`, `FieldStripEnd`, `CharExtract`, `StrSplice`, `Substitute`, `ReadLine`, `Spread`, `MapLiteral`, `NewlineStrip`, `CloneDeep`, `CutAt` |
+
+### Per family: which node carries it now (probe-verified, 0 spawn)
+
+`tr` → `CharTranslate` (ranges expanded by the lowering; `-d`/`-cd`
+included, also inside `$(...)`); `wc` → `WordCount`/`TextFilter`; `head`/
+`tail` → `TakeLines`/`TextFilter`; `uniq` → `UniqLines`/`TextFilter`;
+`cut -d/-f` → `TextFilter`; static `sort` → `SortLines`;
+`${v:1:3}` → `SubStrExtract`; `${#v}`/`${#a[@]}` → `StrLen`/`ArrayLen`
+(constant-folded when the array is static); `${v#x}`/`${v%x}` →
+`AffixStrip`/`CutsetTrim` (folded to a literal when the base is static);
+`read a b` / `IFS` splits → `Split`/`FieldExtract`; `[[ $x == a* ]]` →
+`StringAffix`; `basename`/`dirname` → `PathName`; `case ${v^^}` →
+`CaseTransform`; trimmed accumulator reads → `StringTrim` (fires in
+`parse-test-with-source`); `[ -ef ]`/`[ -nt ]`/`[ -N ]` → the three `Fs*`
+predicates; `rm`/`mkdir`/`touch` → `FsCommand` (pass 12).
+
+### What deliberately still spawns, per family
+
+| word | corpus sites (programs/sites) | why |
+|---|---|---|
+| grep | 13 / 20 programs | `RegSub`/`RegexpFind` refused — no regex engine |
+| sed | 9 | same (the `s///` and address forms) |
+| awk | 8 | interpreter |
+| sort | 8 programs | locale collation (`sort` orders `a A b B`); `LC_ALL=C` is not knowable at render time |
+| wc | 4 | `wc -L` (display width), multi-file aligned columns, or a stage behind grep/sed |
+| head | 3 | `-c`, `-q/-v`, multi-operand headers, or a stage behind an unruly producer |
+| tr | 3 | `tr` in a pipeline whose sibling stage spawns (the `tr` itself is native) |
+| xargs | 3 | interpreter |
+| bc | 2 | arbitrary-precision evaluator (shared-wasm route, not `std`) |
+| cat | 2 | `cat f \| sort` and `cat *.txt` (pass 12's documented refusals) |
+| perl, tee, cut, od, tail | 1–2 each | interpreter; file+stdout; `cut -c`/file operand; dump format; `tail -n +M` |
+
+### Census
+
+| metric | p6–p10 (before pass 11) | tip (p18) |
+|---|---|---|
+| programs with a statically visible spawn word | 81 | **62** |
+| distinct spawn words | 15 | 15 |
+| spawn programs / `__sh_spawn` sites | 153 / 476 | **153 / 476** |
+| helper defs / call sites | 1,027 / 3,065 | 1,027 / 3,065 |
+| `__sh_q` / `__sh_wq` call sites | 223 / 140 | 223 / 140 |
+| `__sh_split_ifs` / `__sh_read_fields` | 80 / 18 | 80 / 18 |
+
+The 81→62 drop is pass 11's heredoc `cat`; the text-node manifest work that
+removed the `tr`/`cut`/`head`/`wc`/`uniq` spawns landed before this
+worktree's p6, so its effect is already inside the 81. The helper counts
+are flat because the remaining spawns still build their `bash -c` strings:
+every one of them is a refused word in the table above, not a text op that
+could have been a node.
+
+### Gates (p18, this exact code)
+
+`./fail` identical; `./fail-shir` identical (tie order only);
+`harness/fail-rs` **540 / 8 / 7, identical fail set, `resumed=0`** (fresh
+out dir); `cargo test --lib` **1,901 passed, 62 red, set identical to the
+pass-9 baseline**; rs, pl, estree renders **0 changed**. The only commit
+this pass added is the coverage test, which changes no render.
+
+## Pass 14 — the parity proof, byte for byte
+
+The route probes proved a family stopped spawning; this pass proves the
+program it became is the same program. One command runs every family:
+
+```
+cargo test --lib --manifest-path sh2perl/Cargo.toml node_parity_ -- --nocapture
+```
+
+`run_node_parity` renders the script, **asserts the render contains no
+`__sh_spawn(`**, then runs the SAME script through `bash` and through the
+compiled Rust over a fixture rebuilt before each side, and compares stdout,
+stderr and exit status byte for byte. 62 cases; the `@empty` suffix marks a
+case whose correct shell answer is the empty stream (a stray newline breaks
+it), and the tables refuse to pass on fewer than eleven successes (text) or
+fewer than three failing-status cases (fs), so an arm that always takes one
+branch cannot pass.
+
+### Families with a byte-level witness (15)
+
+| family | nodes exercised | edges in the table |
+|---|---|---|
+| CharTranslate | `CharTranslate` | empty line through `tr`, ranges, delete |
+| WordCount | `WordCount` | `-w`/`-l`/`-c`, empty input |
+| TakeLines | `TakeLines` | over-count, exact count, zero (`@empty`) |
+| UniqLines | `UniqLines` | repeats, empty input (`@empty`) |
+| SortLines | `SortLines` | empty input (`@empty`), ordering, whitespace |
+| SubStrExtract | `SubStrExtract` | past-end, zero length, whole string |
+| StrLen / ArrayLen | `StrLen`, `ArrayLen` | empty value, non-ASCII, empty array |
+| AffixStrip | `AffixStrip` | matches-all, matches-nothing, empty value |
+| CutsetTrim | `CutsetTrim` | trim-all, trim-nothing, empty value |
+| Split / FieldExtract | `Split`, `FieldExtract` | one field, no delimiter, many delimiters |
+| StringAffix | `StringAffix` | `a*`, `''*`, `nomatch*`, empty value |
+| PathName | `PathName` | `basename`/`dirname`, trailing slash, missing path |
+| CaseTransform | `CaseTransform` | `${v,,}`/`${v^^}`, empty value, non-ASCII |
+| StringTrim | `StringTrim` | NBSP (kept), tabs, `xargs`-trimmed read |
+| Fs* / FsCommand | `FsSameFile`, `FsNewerThan`, `FsModifiedSinceRead`, `FsRegularFile`, `FsDirectory`, `FsCommand` | nonexistent path, unreadable file, directory as file, `rm -f` vs `rm`, `mkdir` on an existing dir, `touch` under a missing parent |
+
+### Two arm bugs the witnesses found (fixed in the arm, not the witness)
+
+* `a=()` emitted `let a = [];` — rustc E0282 (no element type). A shell
+  array declared empty reaches the declaration through several paths, so
+  the rewrite is at the one choke point (`typed_empty_array_let`): the
+  binding becomes `Vec<String>`, and length/iteration/index are unchanged.
+* A line filter that keeps **zero** lines printed a bare newline where the
+  shell writes nothing: `printf '' | sort`, `printf '' | uniq` and
+  `head -0` all emitted `"\n"`. The print is now suppressed only when the
+  block itself proves zero output (the node's zero count, or a filter over
+  the empty literal producer); `printf '\n' | uniq` still prints its one
+  empty line, because that value is `""` too but the shell emits a newline.
+
+### The harness fails when an arm drifts (demonstrated)
+
+Perturbing Rust's `CaseTransform` arm (`to_lowercase` → `to_uppercase` for
+`${v,,}`) makes the suite fail with the family and both byte streams:
+
+```
+CaseTransform-lower: rust rc=Some(0) out="ABC\n" err="" / bash rc=Some(0) out="abc\n" err=""
+test result: FAILED
+```
+
+(A first attempt perturbed `all_nodes.rs:1148` — the *shared* handler — and
+the suite stayed green, which is itself a finding: that file is not Rust's
+arm for this node. Restored both times.)
+
+### What still spawns, and why (unchanged by this pass)
+
+grep 13 / sed 9 / awk 8 / sort 8 (locale collation) / wc 4 / head 3 / tr 3
+(inside a spawning sibling stage) / xargs 3 / bc 2 / cat 2 (`cat f | sort`,
+`cat *.txt`) / perl 2 / tee 2 / cut 1 / od 1 / tail 1 — 62 programs, 15
+distinct static words. Fs shapes outside the node keep their shell by
+design: `mkdir -m`, `touch -d`, `rm -i`, `rm file_*.txt` (a glob).
+
+### Census (p19 — unchanged from p18, byte for byte)
+
+| metric | value |
+|---|---|
+| programs / bytes | 548 / 1,814,200 |
+| helpers-free / with helpers (plumbing-only) | 242 / 306 (194) |
+| helper defs / call sites | 1,027 / 3,065 |
+| spawn programs / `__sh_spawn` sites | 153 / 476 |
+| programs with a static spawn word / distinct words | 62 / 15 |
+
+### Gates (p19, this exact code)
+
+`./fail` **identical**; `harness/fail-rs` **540 / 8 / 7, identical set,
+`resumed=0`** (fresh out dir); `./fail-shir` identical except the tie order
+of the "top shell-out commands" line (same multiset); `cargo test --lib`
+**1,903 passed, 62 failed, set identical to the pass-9 baseline** (the two
+new tests are among the passes); rs, pl, estree renders **0 changed** —
+neither fix touches a corpus render.
