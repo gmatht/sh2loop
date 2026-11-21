@@ -88,6 +88,9 @@ MODELS=(
   "fbdev_gpu_batch.rs:36:60"
   # the device-write lift: the line (path, payload ++ "\n") survives the op
   "fbdev_gpu.rs:17:60"
+  # the call-emission rewrite: the emitted call IS the device write
+  # (same path, same line, and the redirect's status)
+  "fbdev_gpu_calls.rs:20:60"
   "not_folds.rs:13:40"
   "const_cmp_folds.rs:14:40"
   "elim_trio.rs:22:40"

@@ -29,6 +29,10 @@ static void dispatch(const char *payload) {
     fputc('\n', f);
 }
 
+/* The present command: the shell spelling is `echo swap > …/call`, and a
+ * present carries no payload of its own. runtime/fbdev.c returns 0. */
+int fb_present(void) { dispatch("swap"); return 0; }
+
 void fb_blocks(const char *payload) { dispatch(payload); }
 void fb_overlay(const char *payload) { dispatch(payload); }
 void fb_overlay_flash(const char *payload) { dispatch(payload); }

@@ -22,4 +22,12 @@ void fb_blocks(const char *payload);
 void fb_overlay(const char *payload);
 void fb_overlay_flash(const char *payload);
 
+/* The PRESENT primitive — what `echo swap > /dev/fb0/call` names. It takes
+ * no argument (a payload the call cannot carry is refused by the transform),
+ * so the device's present command line is the fixed text "swap"; the sink
+ * records it as one line, which is the byte stream the shell's write puts on
+ * the device. Returns 0, matching runtime/fbdev.c's actual return (the
+ * device carries no failure signal). */
+int fb_present(void);
+
 #endif

@@ -37,6 +37,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/textop_folds.rs` | `text_ops` pure literal arms | 15 verified, 0 errors | in-tree 2026-11-09, gated — see P6 |
 | `proofs/verus/fbdev_gpu_batch.rs` | `transforms/fbdev_gpu_batch.rs` — a run of same-verb `GpuOp` dispatches becomes one dispatch whose payload is the run's lines | 36 verified, 0 errors | landed 2026-11-21, gated — see P13 |
 | `proofs/verus/fbdev_gpu.rs` | `transforms/fbdev_gpu.rs` — a device write (`echo PAYLOAD > /dev/fb0/VERB`) is lifted to a `GpuOp` carrying the same path and line | 17 verified, 0 errors | landed 2026-11-21, gated — see P14 |
+| `proofs/verus/fbdev_gpu_calls.rs` | `transforms/fbdev_gpu_calls.rs` — a lifted `GpuOp` becomes the `fb_*` call the same program would make: same path, same line, and the redirect's status | 20 verified, 0 errors | landed 2026-11-21, gated — see P15 |
 | `proofs/verus/not_folds.rs` | `not_identity` (double-negation + rust-gated flip) | 13 verified, 0 errors | in-tree 2026-11-09, gated — see P7 |
 | `proofs/verus/const_cmp_folds.rs` | `const_str_cmp_fold` (literal Eq/Ne + Not-wrapped + globMatch) | 14 verified, 0 errors | in-tree 2026-11-09, gated — see P8 |
 | `proofs/verus/array_len_fold.rs` | `transforms/array_len_fold.rs` (`fold`) | 10 verified, 0 errors | landed, gated — see P2 |
@@ -697,12 +698,12 @@ names must not also be classified away. It exits non-zero otherwise.
 ```
 $ perl harness/verus-audit.pl
 verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
-  modelled        83
+  modelled        84
   isabelle         4  (arith_identity div_mod_pow2 for_recovery bigint_range)
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
-  gap              3  (fbdev_gpu_calls grep_pcre shir_pipeline_native)
-  [transforms] modelled 64, gap 3, isabelle 3, non-transform 3, non-law 0
+  gap              2  (grep_pcre shir_pipeline_native)
+  [transforms] modelled 65, gap 2, isabelle 3, non-transform 3, non-law 0
   [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
   unclassified     0
   stale rows       0
@@ -710,21 +711,14 @@ verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
 OK: every file classified, every named file exists
 ```
 
-So: **62 of the 73 transforms** and **19 of the 25 shIR passes** have a model
-(81 of 98 files); the remainder is **5 gaps** (5 transforms + 0 shIR), with
-the 4 Isabelle proofs, the 7 non-transform files and the one non-law counted
-explicitly.
+So: **65 of the 73 transforms** and **19 of the 25 shIR passes** have a model
+(84 of 98 files); the remainder is **2 gaps** (`grep_pcre`,
+`shir_pipeline_native`), with the 4 Isabelle proofs, the 7 non-transform
+files and the one non-law counted explicitly.
 
 **The remaining gaps, each with the code fact that blocks a law** (the audit
 prints the names; this is what each one needs):
 
-- `fbdev_gpu` — `device_path()`/`build_op()` map a write path to a GpuOp; the
-  law needs the device-path → GpuOp payload contract, not a local rewrite.
-- `fbdev_gpu_batch` — `merge_payload()`/`merge_ops()` fold consecutive
-  same-verb ops into one dispatch; the law needs the GpuOp verb/payload
-  dispatch semantics.
-- `fbdev_gpu_calls` — `primitive_for(device, verb, slot)` names a `fb_*` call
-  the C runtime must implement; the law needs those implementations.
 - `grep_pcre` — rewrites `grep -P` patterns to ERE; needs a PCRE↔ERE
   language-equivalence table for its `refuse` set.
 - `shir_pipeline_native` — `is_native_cmd()` is a per-backend native-command
@@ -793,16 +787,18 @@ would carry it):
     test suite. ~~`fbdev_gpu`~~ — DONE 2026-11-21 (`fbdev_gpu.rs`, 17, P14):
     the lift's line law, 12/12 mutants red, 9/9 anchored shapes (including the
     empty payload and the two fallback verbs) through `harness/fbdev-soft`.
-    What remains there is `fbdev_gpu_calls`' `fb_*` call-emission table.
+    ~~`fbdev_gpu_calls`~~ — DONE 2026-11-21 (`fbdev_gpu_calls.rs`, 20, P15):
+    the call-emission law (same path, same line, the redirect's status),
+    12/12 mutants red, 10/10 anchored shapes with the `call`/`swap` present
+    EXECUTED against bash through `fb_present()`.
 **Where this round stopped, and why.** `fbdev_gpu_elim` was the rung whose
 gap was bookkeeping (a device-state law over one flat list) and it is green;
 `fbdev_gpu_batch` followed it (P13) with the byte-stream fold law, and
 `fbdev_gpu` (P14) proved the lift itself — path + `payload ++ "\n"` — anchored
-on a harness software device once `/dev/fb0` was out of reach. The rest are
-not: IFS + PCRE semantics for `grep_pcre`; the C `fb_*` primitive
-implementations for `fbdev_gpu_calls` (a call-emission table, not a fold — the
-lift now carries the verb/payload semantics it consumes, and
-`harness/fbdev-soft` supplies the header and the three byte primitives); a
+on a harness software device once `/dev/fb0` was out of reach, and
+`fbdev_gpu_calls` (P15) followed the lift to the call it emits — the shim grew
+`fb_present()` so the present shape executes, not just compiles. The rest are
+not: IFS + PCRE semantics for `grep_pcre`; a
 dispatch/coverage statement rather than a rewrite law for `planner`; and
 `shir_pipeline_native` is a pass-level verdict walker over the whole program.
 Recorded here instead of forcing a model that would restate the code.
@@ -1235,6 +1231,57 @@ call, 2 lifted through the fallback (`depthmask`, `uniform/1f/uCamYaw`), 3
 refused (printf, `echo -n`, an interpolated device path) and 1
 transform-disabled fall-through, each compared with bash (FIFO-backed device)
 on device bytes, stdout and exit status, and on Perl too.
+
+**P15 — `fbdev_gpu_calls`: the call-emission rewrite.** DONE — proved
+2026-11-21 (`fbdev_gpu_calls.rs`, 20 obligations, gate-counted). A lifted
+`GpuOp` is replaced by the in-process call the same program would have made
+had it named the primitive: `fb_blocks(P)` / `fb_overlay(P)` /
+`fb_overlay_flash(P)` for the three single-payload verbs, and `fb_present()`
+for `echo swap > /dev/fb0/call`. The laws are the three things that call must
+preserve — `a_single_payload_call_keeps_the_path` /
+`a_present_keeps_the_path` (the primitive addresses the write's own path),
+`a_single_payload_call_keeps_the_line` / `a_present_keeps_the_line` (the
+device line is `payload ++ "\n"`; the present's is the fixed `"swap" ++ "\n"`),
+and `the_emitted_call_is_the_redirect_status` (an emitted call leaves status 0,
+from ANY previous status) — plus the driver fold
+`the_stream_of_calls_keeps_the_device_stream`: for EVERY op list, the emitted
+stream's lines equal the device-write stream's lines (`go` vs `go_calls`), over
+the same closed table. The refusals are obligations, not comments:
+`a_slotted_op_is_refused`, `a_foreign_device_is_refused`,
+`an_unmapped_verb_is_refused`. Pinned naive/pre-fix rules and the plausible
+wrong ones: `the_fallback_keeps_the_old_status` + `a_fallback_is_not_a_redirect_status`
+(the pre-fix `_sh_rc` staleness: `false; echo x > /dev/fb0/blocks; echo $?`
+printed 1 where bash prints 0 — measured), `the_pre_fix_present_polarity_is_not_the_redirect_status`
+(`ret - 1` at the device's actual return 0 is -1), `a_call_payload_is_not_droppable`
+(an argumentless `fb_present()` for `echo clear > …/call` would write the
+present line instead of `clear\n`), `a_slotted_write_lands_on_another_path`,
+`an_unmapped_verb_is_not_a_device_call`. Mutants: 12/12 RED
+(`harness/mut-fbdev-gpu-calls.py`), each naming an obligation, none an
+`E0xxx`: any call payload becomes a present, slotted ops/foreign devices/
+unmapped verbs become calls, `blocks` unmapped, the present lands on the wrong
+path, the wire call drops its terminator, the present writes nothing, either
+call leaves the old status, the stream reverses, the pre-fix polarity returns.
+The model forced one REPAIR, measured before and after: an emitted `void`
+primitive left `_sh_rc` **stale** (the void call emits nothing), so the C
+backend now stores the redirect's status —
+`(_sh_rc = ({fb}, 0), _sh_rc == 0)` — and `fb_status("fb_present")` maps a
+non-negative return to 0 instead of the pre-fix `ret - 1`. Byte anchor:
+`harness/anchor-fbdev-gpu-calls.sh` — **10/10 shapes, really executed**
+against `harness/fbdev-soft` (which now declares `fb_present()`, writing
+`swap\n` to the sink): 3 wire-call shapes (`fb_blocks("x")`,
+`fb_blocks($1)`, and the overlay pair via `fb_overlay`/`fb_overlay_flash`),
+2 present shapes (`echo swap > …/call` → `fb_present()`, and the same after a
+failing command with `echo "rc=$?"` → **0**, matching bash), 3 refused
+(unmapped `call` payload `clear`, `depthmask`, the slotted `uniform/1f/uCamYaw`)
+and 1 transform-disabled fall-through, each compared with bash (FIFO-backed
+device) on device bytes, stdout and exit status, and on Perl (which never
+lifts: C-target gated). NOT MODELLED, stated in-file: the device's parser, the
+call's inability to fail on the success path, and the payload-expression
+census (the model quantifies over bytes; the unit tests pin the shape
+refusals). The FALLBACK's status stays stale — measured for a plain file
+redirect too (`false; echo x > /tmp/f; echo $?` is 1 where bash is 0), so it is
+a pre-existing C-backend gap, out of this transform's reach and reported, not
+modelled.
 
 **P12 — `shir_passes` + `counted_*`: obligations examined, firing
 checked 2026-10-26.** Each pass below states its Tier-1 obligation as
