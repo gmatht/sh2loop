@@ -13564,7 +13564,7 @@ cargo test --lib --manifest-path sh2perl/Cargo.toml node_parity_ -- --nocapture
 `run_node_parity` renders the script, **asserts the render contains no
 `__sh_spawn(`**, then runs the SAME script through `bash` and through the
 compiled Rust over a fixture rebuilt before each side, and compares stdout,
-stderr and exit status byte for byte. 62 cases; the `@empty` suffix marks a
+stderr and exit status byte for byte. 64 cases (49 text/string, 15 fs); the `@empty` suffix marks a
 case whose correct shell answer is the empty stream (a stray newline breaks
 it), and the tables refuse to pass on fewer than eleven successes (text) or
 fewer than three failing-status cases (fs), so an arm that always takes one
@@ -13643,3 +13643,34 @@ of the "top shell-out commands" line (same multiset); `cargo test --lib`
 **1,903 passed, 62 failed, set identical to the pass-9 baseline** (the two
 new tests are among the passes); rs, pl, estree renders **0 changed** —
 neither fix touches a corpus render.
+
+## Delivery — the purity passes on `master`
+
+The pass 5–14 history lived only on `buffy/pass7-text`; it is now on
+`master` with every commit intact (no rebase, no squash):
+
+| commit | what |
+|---|---|
+| `3f94d5b0` | merge of `buffy/pass7-text` (28 workspace commits: passes 5–14 and their PLAN/gitlink commits) with the verus proof work that landed on master after `41faed0b` |
+| `e0b9e3ea` | the gitlink bump, as its own commit, to the sh2perl merge `b97e82031` |
+
+The submodule sides met at `95c0f4d9e`; `b97e82031` merges `162e78d11`
+(the text-node catalogue plus the verus-era proof commits) with
+`cdc961ad8` (the purity passes). The merge had no textual conflicts.
+
+Verified from `master` itself (this tree, fresh runs):
+
+| check | result |
+|---|---|
+| `node_parity_` | **2 passed, 64 cases (49 text/string, 15 fs)**; each asserts the render has no `__sh_spawn(` and compares stdout, stderr and exit status with bash byte for byte |
+| `rust_manifest_and_renderer_agree` | **passed**: 24 declared nodes, all pinned; `RegSub`/`RegexpFind` refused with their reason; 18 never-offered nodes; the three sets partition every node type |
+| `cargo test --lib` | **1,935 passed, 62 failed — red set identical to the pass-9 baseline** (the 32 extra passes are master's proof tests) |
+| `./fail` | FAIL set identical to p19 (3 Perl failures) |
+| `harness/fail-rs` | **540 / 8 / 7, set identical to p19, `resumed=0`** |
+| census (`harness/rust-idiom-census.sh`) | **548 programs, 242 helpers-free, 306 with helpers (194 plumbing-only), 1,814,200 bytes, 1,027 defs, 3,065 call sites, 153 spawn programs, 15 spawn words** — byte-for-byte the p19 reading |
+
+Both trees clean; nothing pushed, no PR. The plan's deliberate exclusions
+are unchanged: `RegSub`/`RegexpFind` (no POSIX BRE/ERE matcher), locale
+`sort` collation, `awk`/`perl`/`xargs`, `bc`, `tee`/`od`, `wc -L`,
+`cut -c`/`--complement`, the per-variable thread-local store, `__SH_RC`
+and string-typed arithmetic.
