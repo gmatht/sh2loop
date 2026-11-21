@@ -12982,3 +12982,87 @@ the 14 shared text tags with no Rust arm, `sort` collation/`-h`, `wc -L`,
 `cut -c`, `cut --complement`, byte cuts ending mid-line, `tr` classes outside
 lower/upper/digit and newline-mapping `tr`, `AffixStrip` over a non-literal
 glob, the interpreters (`awk`, `perl`, `xargs`), and heredoc bodies.
+
+## Rust idiom census, pass 8 — the armless-tag audit, and a manifest that lied
+
+The pass was scoped as "the biggest named lever": Rust's manifest declining
+shIR nodes the core already produces. The audit found that lever **already
+pulled** in earlier passes — `rs` declares 19 text nodes, not the 4 the plan's
+measurement saw, and each is pinned by a compile-and-run case. What remained
+was one declaration that contradicted the tree and two nodes with no
+byte-exact rendering at all.
+
+### The 13 tags, end to end
+
+Declared, armed and pinned (no change needed): `Split`, `ArrayLen`,
+`WordCount`, `CharTranslate`, `PathName`, `SubStrExtract`, `RegCount`,
+`StringTrim`, `StringAffix`, `CutsetTrim`, `RepeatStr`, `TakeLines`,
+`SortLines`, `UniqLines`. Source-driven coverage in the 548 renders: `tr` 15
+programs, `${v,,}` 11, `basename`/`dirname` 4, `.starts_with` 7, `${v:o:l}` 6,
+`wc -w` 3, `wc -l` 2, `cut` fields 2, `trim_matches` 1; `RepeatStr` and
+`CutsetTrim` are construct-pinned (no shell shape builds them here).
+
+**`AffixStrip` was the lie.** `affix_strip_fold` has been offering the node to
+Rust for literal `${v#lit}`/`${v%lit}` (and the `##`/`%%` spellings, which
+coincide for a literal) and `rust_backend` renders `strip_prefix`/
+`strip_suffix` — while `node_manifest("rs")` listed the tag REFUSED, with a
+comment claiming those shapes "keep that path". Declared now, with the reason
+it is exact (the node's only producer accepts a magic-free literal; a star at
+one end lowers to `CutAt`, `?`/`[`/`\` are refused), a compile-and-run witness
+over nine op/pattern forms × five values comparing stdout, **stderr** and
+status, and a new test tying `fold_target_ok`'s accepting list to the
+manifests — the drift the pass found, made impossible to repeat silently.
+`estree`/`perl` stay deliberately out (they already inline literals; folding
+would churn their renders — measured: an earlier manifest-based gate changed
+two estree renders, so the list-plus-consistency-test shape is the one kept).
+
+**`RegSub` and `RegexpFind` are genuinely armless.** No transform in this tree
+constructs either from shell source, and `std` has no regex engine: a
+hand-rolled matcher is exact only on a subset (literals, simple classes) and
+silently wrong on POSIX BRE/ERE backreferences, greedy quantifiers and
+anchors. Their shared Rust arms returned `/* TODO: … */` — a comment in
+expression position is not a refusal, it is a silently empty value — so they
+now return `None` and the caller keeps the command. Witness: `sed s///`,
+`sed s///g`, `sed` on a file, `grep -E` and `grep -o` still spawn, compile,
+match bash on stdout/stderr/status, and no `TODO` marker can reach a render.
+
+### Census — unchanged, and that is the measurement
+
+| | pass-7 `291172792` | this pass |
+|---|---|---|
+| programs / helpers-free | 548 / 243 | 548 / **243** |
+| helper defs | 1,031 | 1,031 |
+| `__sh_*` call sites | 3,070 | 3,070 |
+| spawn-programs / spawn sites | 166 / 507 | 166 / **507** |
+| bytes | 1,765,490 | 1,765,490 |
+| rs renders changed vs pass 7 | — | **0 of 548** |
+
+The corpus was already rendering `AffixStrip` (through the hardcoded fold
+gate), so declaring it is truth-telling, not a new fold: no program gains or
+loses a helper. The remaining class-3/7 helpers (`__sh_env` 66,
+`__sh_readline` 12, `__sh_echo_esc` 9, `__sh_substr` 8, `__sh_atoi` 6) are not
+node-shaped or are outside the 13, and are not touched here.
+
+### Gates (baseline = pass-7 `291172792`, candidate = HEAD, same worktree/session)
+
+| gate | baseline | candidate |
+|---|---|---|
+| `./fail` | 8-entry FAIL set | **identical** |
+| `harness/fail-rs` | 540 / 8 / 7 | **540 / 8 / 7 — set identical**, `resumed=0` |
+| `cargo test --lib` | 61 failing names | **identical set** (1,890 passed) |
+| `./fail-shir` | shell-out set | identical (only the alphabetical tie order) |
+| rs / perl / estree renders | 548 each | **548/548 byte-identical, all three** |
+
+`./fail-estree` still cannot run (`node: not found`): the estree RUNTIME gate
+stays **UNVERIFIED**; only its JSON renders were compared.
+
+### Still open
+
+`RegSub`/`RegexpFind` (a regex engine in `std` is the blocker, not the arm),
+`CutAt` — rendered by Rust and Python and offered by the same fold, but
+declared in no manifest (its gate is `cut_target_ok`, so the pass-7 style
+declaration lie is latent there too; it needs the same treatment when a
+backend's manifest grows a CutAt entry), `tee`, `sort` collation/`-h`,
+`wc -L`, `cut -c`, `cut --complement`, byte cuts ending mid-line,
+`tr` newline-mapping and classes outside lower/upper/digit, the interpreters,
+and heredoc bodies.
