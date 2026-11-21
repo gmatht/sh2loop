@@ -13304,3 +13304,85 @@ unless a setuid binary is involved), ACL-based `-r`/`-w`/`-x` (access(2)
 consults POSIX ACLs; the class arithmetic does not), `$GROUPS`, and the
 non-UTF-8 path matrix (the shell source is UTF-8; a non-UTF-8 operand has
 to arrive through argv, which the witness harness passes as `&str`).
+
+## Pass 11 — the spawn words: what could be lifted, and what refuses
+
+Baseline: pass 10 (`0ab77a89` workspace, `ec3e2ed9e` sh2perl), 167 spawn
+programs / 509 `__sh_spawn` occurrences / 15 command words.
+
+The plan's class 3/7 half was already done in earlier passes: rust's
+manifest declares 20 of the shared node tags (`Split`, `ArrayLen`,
+`WordCount`, `CharTranslate`, `PathName`, `SubStrExtract`, `TakeLines`,
+`RegCount`, `StringTrim`, `StringAffix`, `CutsetTrim`, `RepeatStr`,
+`SortLines`, `UniqLines`, `TextFilter`, `AffixStrip`, ...) and each has a
+real render arm; only `RegSub`/`RegexpFind` are refused, because `std`
+has no regex engine and their specs are over a compiled BRE/ERE matcher.
+So the remaining spawns are **command-shaped**, not node-shaped: they are
+pipelines whose producer is a process or a loop, or filters with flags
+outside the nodes' contracts.
+
+### Lifted this pass
+
+| shape | before | after | proof |
+|---|---|---|---|
+| `cat <<EOF` / `cat <<<w` (bare `exec cat`, stdin-only redirect, no raw bytes) | `__sh_spawn("'cat'", Some(body))` | one `__sh_sink(body)` and status 0 | `heredoc_cat_copies_the_body_without_a_child`: quoted, expanded, `<<-`, herestring, empty and quote-bearing bodies, no spawn, stdout/stderr/status vs bash |
+
+### Census (pass 10 -> pass 11, same method)
+
+| metric | pass 10 | pass 11 |
+|---|---|---|
+| programs | 548 | 548 |
+| helpers-free | 242 | 242 |
+| helper defs | 1,041 | **1,027** |
+| call sites | 3,093 | **3,065** |
+| spawn programs | 167 | **153** |
+| `__sh_spawn` occurrences | 509 | **476** |
+| bytes | 1,836,952 | 1,814,200 |
+
+Static first words (local scan, including stages joined into one
+`bash -c`): `cat` 22 -> 3. Everything else is unchanged: grep 33, sort 10,
+bc 10, sed 9, awk 8, wc 4, perl 4, xargs 3, tr 3, head 3, cut 2, tee 2,
+tail 1, od 1.
+
+### Gates (baseline = pass 10, same worktree/session)
+
+| gate | pass 11 |
+|---|---|
+| `./fail` | set **identical** |
+| `harness/fail-rs` | **540 / 8 / 7, set identical, `resumed=0`** |
+| `cargo test --lib` | 1,898 passed, **62 red, set identical to pass 9's** |
+| `./fail-shir` | identical (tie order only) |
+| perl / estree renders | 548/548 byte-identical |
+| rs renders | 27 changed, all the heredoc-`cat` programs (one line each: one `__sh_sink` write replaces the `__sh_spawn` call) |
+
+### What still spawns, and why it is a refusal rather than a lift
+
+- `sort` (10) — **locale collation**: on this host `LANG=en_NZ.UTF-8`, and
+  `sort` orders `a A b B` where byte order gives `A B a b`. A `sort_by`
+  on the lines is only exact under `LC_ALL=C`, so the command keeps
+  bash's collation.
+- `grep` (33) / `sed` (9) — POSIX BRE/ERE (backreferences, greedy `*`,
+  classes), `-P` (PCRE), `-b`, `--color`, `-A/-B/-C` context, `-m`: none
+  of these is `std`, and the manifest's `RegSub`/`RegexpFind` refusal
+  stands. A literal-only grep would be exact but must also decide the
+  stage's text shape (`stage_text`) to avoid losing the shell-out on a
+  refused flag; that is a separate transform, not a render arm.
+- `awk`, `perl`, `xargs` — real interpreters (the plan says they are not
+  eliminable).
+- `bc` (10) — an arbitrary-precision expression evaluator; the shared
+  wasm is the intended route, not a `std` arm.
+- `tee` (2) — writes a file AND stdout; no node owns that pair.
+- `od` (1) — dump formats.
+- `wc`/`head`/`tail`/`cut`/`tr` (13 remaining) — every one is a pipeline
+  stage whose producer is a process, a loop or a file read
+  (`ls | wc -l`, `done | sort -n`, `grep ... | cut -d:`), so the lift is
+  a pipeline-producer transform over dynamic sources, not a command arm.
+  The `text_filter_lift`/`cat-read` folds only fire on static producers.
+- heredoc into a filter (`cat <<EOF | wc -l`) — pinned by
+  `refused_text_shapes_keep_their_command`.
+
+So the pass moves the plateau by 14 programs / 33 occurrences, all of it
+`cat`, and the remaining inventory is dominated by regex engines, locale
+collation and interpreters. The mission's target — every one of those
+words gone — is **not** met, and the table above is why each survivor is
+refused rather than lifted.
