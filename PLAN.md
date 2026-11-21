@@ -12868,3 +12868,117 @@ byte cuts ending mid-line, `tr` classes outside lower/upper/digit and
 newline-mapping `tr`, `AffixStrip` over a non-literal glob, the interpreters
 (`awk`, `perl`, `xargs`), pipelines whose producer is a runtime fact, and
 heredoc bodies.
+
+## Rust idiom census, pass 7 — a static text pipeline as one `TextFilter` node
+
+Pass 6 closed the stat predicates; the shell-out class was still dominated by
+text commands (`wc`, `head`, `tail`, `uniq`, `cut`) whose operands are known
+at IR time. They now have a node family of their own — spec, transform,
+renderer, manifest declaration — instead of `__sh_spawn("echo 'x' | …")`.
+
+1. **One node** (`src/shir_nodes/text_filter.node`): a literal producer plus a
+   `;`-separated op chain (`cat:path`, `wc:l|w|c`, `head:N`, `tail:N`, `uniq`,
+   `cut:D:FIELDS`). The spec writes down the parts each filter gets wrong:
+   `wc -l` counts NEWLINES, `-w` splits on the six POSIX isspace bytes (not
+   Unicode whitespace), `head -N` never adds or truncates a newline,
+   `tail -N` keeps a final partial line, `uniq` terminates every emitted line,
+   and `cut` prints a delimiter-less line unchanged and an empty string for a
+   field past the end.
+2. **`src/transforms/text_filter_lift.rs`** lifts three statement shapes: the
+   final `IrStmt::Pipeline`, the mid-program `pipeline` call, and `cmd < FILE`
+   (the redirect IS the producer). Producers: `echo [-e|-n] words`,
+   `printf FORMAT` with no `%`, integer `seq`, and one-path `cat`. Every stage
+   must be one command with literal argv words. The lift answers the backend
+   MANIFEST, so `TextFilter` is only produced for Rust, the one backend that
+   declares and renders it.
+3. **The render is a statement block** (`all_nodes::text_filter_rust`, called
+   by both the shared handler and the Rust Ext arm): it prints the chain and
+   stores the last stage's status. That needs a dedicated `IrStmt::Expr` arm in
+   `rust_backend.rs` — the generic `let _ = <value>` arm would discard the
+   bytes and the status.
+
+**Refused, with the reason in the code and a witness that it still spawns:**
+`tee` in EVERY form (its write-error text is the ENVIRONMENT's: measured on
+this box, `<path>: No such file or directory (os error 2)` versus GNU's
+`tee: <path>: …` — no single message is byte-exact), head/tail with an
+operand or a signed count, `cut -c`/`--complement`/ranges, `wc -L` and
+operands, `uniq` flags, `cat` with no operand, the interpreters
+(`awk`/`perl`/`sed`/`grep`/`xargs`), and any producer that is a runtime fact.
+`sort`, `uniq -c` and `xargs` are NOT refusal witnesses: the older text-op
+path already renders them as exact `SortLines`/`UniqLines`/`RepeatStr` nodes,
+so the operand taken was the render that wins.
+
+### Two silently-wrong folds the pass found and fixed
+
+- `head -1 a b` took the LAST argv word as the count. Bash prints a `==> a <==`
+  header per file and `head: cannot open 'a'` errors; the fold printed `1`.
+  `tail -n +2` parses `+2` as the signed integer 2, folding "from line 2 on"
+  to "the last 2 lines" — right on a 3-line input, wrong on a 5-line one.
+  Both now keep the command, witnessed by compiling the render and comparing
+  stdout, STDERR and exit status with bash.
+- `wc -l f` dropped the file operand (the old flag filter kept only words
+  starting with `-`) and counted the PIPE. Every `wc` word must now be a flag.
+
+### Harness fixes this pass needed
+
+- `compile_and_run` named its temp dir `<pid>_<case>`; two witnesses holding
+  the same case name removed each other's binary mid-compile, which surfaced
+  as `run render: NotFound`. The dir now carries an atomic sequence number.
+- `div-mod-pow2` cached verdicts in a process-global, written by `transform`
+  and read by `shiftable`; a concurrent test could overwrite it in between
+  (measured: `fires_on_nonneg_dividend_by_pow2` failing only in the full
+  parallel suite). The cache is thread-local now.
+
+### Census (same method, same session; the renders are committed as `p7.renders.rs`)
+
+| | pass-6 `480c0c702` | this pass |
+|---|---|---|
+| programs / helpers-free | 548 / 243 | 548 / **243** |
+| programs with helpers | 305 | 305 |
+| helper defs | 1,033 | **1,031** |
+| `__sh_*` call sites | 3,073 | **3,070** |
+| spawn-programs | 167 | **166** |
+| spawn call sites | 509 | **507** |
+| bytes | 1,766,766 | 1,765,490 |
+
+Per-first-word spawn sites/programs: `cat` 39/35 → **38/34**; every other word
+(`grep` 56/20, `sort` 19/13, `wc` 7/7, `cut` 6/3, `head` 6/6, `awk`, `sed`,
+`bc`, `ls`, `gzip`, `find`, …) is unchanged. Per-callee: `__sh_sink` 519 → 517
+sites, 198 → 197 defs.
+
+Only two programs change, and the honest reason is the rule's own boundary:
+`086_if_condition_pipe` loses its whole spawn runtime (the `strings … | head
+-3` statement becomes one block), and `095_select_menu` moves a `head -1` from
+the older `TakeLines` expression to the block with identical bytes. Every
+other corpus pipeline has a producer the IR cannot know (a command's stdout, a
+variable, a capture), and a capture keeps the older text-op nodes — the lift
+refuses exactly those rather than guess. A small measured win that is
+byte-exact beats a large one that is not.
+
+### Gates (baseline = pass-6 `480c0c702`, candidate = HEAD, same worktree, same session)
+
+| gate | baseline | candidate |
+|---|---|---|
+| `./fail` | 8-entry FAIL set | **identical** |
+| `harness/fail-rs` | 540 pass / 8 fail / 7 skip | **540 / 8 / 7 — set identical** (`resumed=0`, fresh out dir) |
+| `cargo test --lib` | 61 failing names | **same 61 names, none new** (1,887 passed) |
+| `./fail-shir` | shell-out set | **identical** (only the alphabetical tie order in the "top shell-out commands" line) |
+| estree renders (`--target estree`) | 548 | **548/548 byte-identical** |
+| perl renders | 548 | the same two files as pass 6 (`arithmetic-equality`, `parse-dollar-brace-hash-hash`) — pre-existing baseline drift, no perl-side file touched |
+
+Witnesses: 20 accepted pipelines compiled and run against bash (wc -w/-l/-c
+incl. a final line without a newline, head/tail incl. a partial last line and
+N > lines, uniq incl. blank runs, cut single/multi field, a missing field and a
+delimiter-less line, `wc -l < FILE`, `cat FILE | head -1`), plus refusals and
+the two mis-read argv forms. `./fail-estree` still cannot run on this box
+(`node: not found`): the estree RUNTIME gate remains **UNVERIFIED**.
+
+### Still open
+
+The dynamic producer and capture forms of the text chain (a variable's text or
+a command's stdout — `src` is an expression, so the node could carry them, but
+the lift refuses what it cannot prove today), `tee`, `RegSub`/`RegexpFind`,
+the 14 shared text tags with no Rust arm, `sort` collation/`-h`, `wc -L`,
+`cut -c`, `cut --complement`, byte cuts ending mid-line, `tr` classes outside
+lower/upper/digit and newline-mapping `tr`, `AffixStrip` over a non-literal
+glob, the interpreters (`awk`, `perl`, `xargs`), and heredoc bodies.
