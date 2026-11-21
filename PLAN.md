@@ -13386,3 +13386,93 @@ So the pass moves the plateau by 14 programs / 33 occurrences, all of it
 collation and interpreters. The mission's target — every one of those
 words gone — is **not** met, and the table above is why each survivor is
 refused rather than lifted.
+
+## Pass 12 — the `fs.*` command family: one node, one renderer
+
+Baseline: pass 11 (`b056813b` workspace, `1a95104eb` sh2perl), 153 spawn
+programs / 476 `__sh_spawn` occurrences.
+
+`rm`, `mkdir`, `touch`, `mktemp` and `sleep` already had **no** spawn
+sites: pass 9 gave them `std` statement/capture arms (`native_fs_stmt`,
+`native_capture_value`, `call_bool`). What they were missing was a NODE:
+the directory rule, the `-f` missing-path rule, bash's diagnostic wording
+and the per-operand status aggregation lived only inside the Rust renderer,
+so a second backend would have had to re-derive all of it.
+
+### What landed
+
+| piece | file |
+|---|---|
+| node spec (`FsCommand`: `cmd`, `argv`, refusal domains) | `src/shir_nodes/fs_command.node` |
+| producer (statement-position `exec rm/mkdir/touch`, plain literal words only) | `src/transforms/fs_cmd_lift.rs` |
+| manifest declaration for Rust | `src/transforms/planner.rs` |
+| statement + value render arms (the node's words go back to the same `native_fs_stmt`) | `src/rust_backend.rs` |
+| shared handler leaf (refuses: Rust renders it in its own slot) | `src/render_ext_expr/handlers/fs_command.rs` |
+| **status bookkeeping**: an Ext node whose arm stores `$?` is a writer | `src/shir.rs` (`STATUS_WRITING_EXT_TAGS`) |
+
+The bookkeeping line is what stopped the family landing in pass 11:
+`ir_stmt_writes_lastexit` only knew `IrStmt::Exec`/`Expr(Call)`, so the
+node's write was invisible, a preceding statement's store stayed live and
+eight rs renders gained a redundant `__SH_RC.store(0)`
+(`dead-store-status.rs` also grew an `} else { store(0); }`). With the tag
+listed, and with the arm delegating to the same `exec_stmt` the un-lifted
+call used, **all 548 rs renders are byte-identical to the pass-11 tip**
+(`changed=0` for rs, pl and estree).
+
+### Refusals (each keeps the route it had; pinned by
+`fs_shapes_outside_the_node_keep_their_shell`)
+
+- any word that is not a plain literal — a variable, a substitution, or a
+  **glob** (`rm file_*.txt`: one `Str` at IR time, N paths at runtime —
+  a refusal, never an arm that drops the statement);
+- `rm` outside `f/r/R/d`, `mkdir` outside `p/v`, `touch` with any flag,
+  and every `--long` form (`mkdir -m 700`, `touch -d …`, `rm -i f`) —
+  those still spawn `bash`;
+- no operand, and a lone `-`;
+- `mktemp`/`sleep` are not statement nodes: their observable value is the
+  RESULT (the generated path, the elapsed time), not a side effect;
+  `mktemp -d`/`sleep 0.05` render natively in capture/bool position.
+- `cat` beyond its two folds: the heredoc/herestring body is a byte copy
+  (pass 11) and `cat FILE | wc/cut/head/tee/uniq` folds into `TextFilter`;
+  `cat f | sort` (non-foldable consumer) and `cat *.txt` (glob) still
+  spawn. `cat FILE` at statement position is the native `cat_stmt`.
+
+### Witness
+
+`fs_statements_report_bash_diagnostics`: **24 cases — 14 success paths, 10
+error paths** — each rendered, compiled and run against a fixture rebuilt
+for both sides, comparing stdout, stderr and status byte-for-byte:
+missing operand, nonexistent path, existing directory, permission-denied
+removal/creation/touch, missing parent, a file used as a path prefix,
+multi-operand rm, `rm -d` on a file, a recursive tree, `mkdir -p` twice,
+`touch` on a file and on a directory, `touch` creation, and a `touch` that
+must lift a stamped mtime above a reference (prints `newer`/`older`, so a
+touch that did nothing cannot pass). The non-vacuity comes from mixed
+outcomes: 14 status-0 and 10 status-1 cases share the same arms.
+
+### Gates (baseline = pass 11, same worktree/session)
+
+| gate | pass 12 |
+|---|---|
+| `./fail` | set **identical** |
+| `harness/fail-rs` | **540 / 8 / 7, set identical, `resumed=0`** (fresh out dir) |
+| `cargo test --lib` | 1,901 passed, **62 red, set identical to the pass-9 baseline** |
+| `./fail-shir` | identical (tie order of equal-count shell-out words only) |
+| rs / pl / estree renders | **0 changed** in all three |
+
+### Census (pass 11 -> pass 12)
+
+| metric | pass 11 | pass 12 |
+|---|---|---|
+| programs / helpers-free | 548 / 242 | 548 / 242 |
+| helper defs | 1,027 | 1,027 |
+| call sites | 3,065 | 3,065 |
+| spawn programs | 153 | **153** |
+| `__sh_spawn` occurrences | 476 | **476** |
+| command-word table | — | **identical to pass 11** |
+
+Flat on purpose and by construction: these five families had no spawn
+sites to remove. Nothing was manufactured — the gain is that their
+semantics are now a node (`FsCommand`) with one renderer instead of a
+renderer-only contract, and the two residual `rm` sites are the refused
+glob/dynamic shapes (`011_brace_expansion`, `070_cmp_basic`).
