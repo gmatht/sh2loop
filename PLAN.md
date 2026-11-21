@@ -13190,3 +13190,117 @@ render-pinned only), `tee`, `sort` collation, `wc -L`, `cut -c`/`--complement`,
 `tr` newline mapping and classes outside lower/upper/digit, the interpreters,
 heredoc bodies, and the estree runtime gate (`node` is absent on this host, so
 only estree JSON renders are compared).
+## Pass 10 — class 6: the stat/identity predicates
+
+Baseline: pass 9 (`78622b9b` workspace, `985392819` sh2perl). Measured first,
+per command, on the pass-9 renders: class 6 was mostly already native, and
+two of its limbs were wrong in a way no test covered.
+
+### What the tree actually emitted
+
+| plan name | emission in the p9b renders | programs / sites |
+|---|---|---|
+| `freg` (`-f`) | `Path::is_file()` — no helper | 0 / 0 |
+| `fdir` (`-d`) | `Path::is_dir()` | 0 / 0 |
+| `fsym` (`-h`, `-L`) | `symlink_metadata(..).is_symlink()` | 0 / 0 |
+| `mtime` (`-nt`, `-ot`) | literal operands: the `FsNewerThan`/`FsOlderThan` node (inline `metadata().modified()` match, already exact); the `test "$a" -nt "$b"` spelling: the `binary_test` arm over `__sh_mtime` | 0 / 0 |
+| `fnewer` (`-N`) | `__sh_fnewer` (mtime > atime) | 1 / 2 |
+| `fowner` (`-O`) | `__sh_fowner` (metadata uid == `__sh_uid()`) | 1 / 2 |
+| `fgroup` (`-G`) | `__sh_fgroup` | 1 / 2 |
+| `uid`, `euid`, `gid` | `__sh_uid`/`__sh_euid`/`__sh_gid` reading `/proc/self/status` | 1 / 2 each |
+| `hostname` | `__sh_hostname` reading `/proc/sys/kernel/hostname` | 2 / 4 |
+| `basename_args`, `dirname_args` | argv helper used by `$( )`; statement position lowered to `PathName` | 1 / 3, 3 / 8 |
+| `samefile` (`-ef`) | `__sh_samefile` (dev+ino over `stat`, both sides must exist) | 3 / 7 |
+| `fread` | **no producer**: 0 defs, 0 sites; `$(<file)` is `catf` | 0 / 0 |
+| `-r`, `-w`, `-x` (same predicate family) | `File::open` / `OpenOptions::write` / any execute bit | 0 / 0 |
+
+So the plan's "stat predicates" were not `Exec` — but four of the native
+limbs disagreed with bash, and the class-5 audit's lesson repeated: assume
+nothing, measure bash on this host.
+
+### Disposition per command
+
+| command | state | proof |
+|---|---|---|
+| `-f`, `-d`, `-h`/`-L`, `-p`, `-S`, `-b`, `-c`, `-u`, `-g`, `-k`, `-e`, `-s`, `-N`, `-O`, `-G` | native, **byte-identical** (unchanged code) | `stat_predicates_execute_like_bash`: 17 paths (0755/0500/0300 dirs, 0644/0000/0400/0555/4755/2755/1755 files, FIFO, valid and dangling symlink, hardlink, `/dev/null`, missing, empty) x 16 unary predicates, plus 11 ordered pairs x `-nt`/`-ot`/`-ef`, plus 5 variable-spelling pairs x the three binary ops — 320 probes in ONE rendered program, compared with bash on stdout, stderr and status, fixture rebuilt per side, explicit atime/mtime |
+| `-r`, `-w`, `-x` | **fixed** — access(2) permission classes (`__sh_access`) | `permission_predicates_follow_access_semantics`: 12 paths (dirs 0755/0500/0300, files incl. setuid/setgid/sticky and 0000, links, plus `/dev/null`, missing, empty) x the three predicates, compared with bash; the matrix asserts mixed and >10 positive answers so it cannot pass vacuously |
+| `-nt`, `-ot` | **fixed** — nanosecond precision and bash's missing-side rule on the `test` spelling | same matrix (the `v` cases assert `__sh_mtime_ns(` is in the render) |
+| `$UID`, `$EUID` | native, byte-identical (unchanged) | `identity_variables_execute_like_bash` (with `HOSTNAME`) |
+| `$HOSTNAME` | **fixed** — inherited environment first, kernel name as fallback | same test, three child environments: set / empty / unset |
+| `basename`, `dirname` | **fixed** — argv helpers exact for empty/suffix/multi-operand/missing/extra operand (diagnostic + `Try '… --help'` + status 1); `PathName` restricted to a single operand, so `basename p .txt` / `dirname a b` spawn bash | `basename_dirname_operands_match_coreutils`: statement position, `$( )` position and the error paths over 12 operand shapes (incl. `""`, `/`, `//`, `a/`, `a//b//`, `.`, `..`), with and without a suffix and with a second operand |
+| `-ef` (`__sh_samefile`) | native, byte-identical (unchanged) | `-ef` rows of the stat matrix (same inode via hardlink and symlink, `.`-path, `/dev/null`, two missing) |
+| `-N` (`__sh_fnewer`) | native, byte-identical (unchanged) | `-N` rows (mtime after atime, and the reverse) |
+| `fread` | not emitted by any corpus program | no producer; nothing to render |
+
+### The four defects, each with its own commit
+
+1. `-r/-w/-x` were `open()` probes: a 0755 directory is writable but not
+   openable for write, a 0300 directory is not readable, a file's group/other
+   bits were consulted instead of its owner class, and probing a FIFO would
+   block forever. `__sh_access(p, 4|2|1)` models the caller's class (root
+   reads/writes anything, executes only with some x bit).
+2. `-nt`/`-ot` on the `test` spelling compared SECONDS with `0` for an
+   unstattable path: two files created in the same second were a tie though
+   bash orders them, and `a -nt b` was false when only `b` was missing though
+   bash says true. `__sh_mtime_ns` keeps nanos and `None`; the arm spells the
+   three-way rule.
+3. `basename`/`dirname`: the `$( )` helpers dropped operands after the first
+   (`dirname a b` printed one line), returned `/` for an EMPTY operand
+   (uutils: empty line / `.`), ignored the suffix in `basename p .txt`, and
+   reported status 0 where the command exits 1 after printing a `Try` line.
+   The statement lift also ignored the suffix/second operand; `PathName`
+   prints one word, so it now fires only for a single operand.
+4. `$HOSTNAME` ignored an inherited environment value (bash keeps it,
+   measured) — the helper reads the variable first, the kernel name second.
+
+### Two test-infrastructure races the gate exposed (fixed, own commits)
+
+- `offered_text_nodes_execute_like_bash`'s fs.* cases wrote relative
+  `a`/`b`/`f` names: the render runs in its build dir and bash in the crate
+  dir, and a parallel test touching those names made `b -nt a` disagree. They
+  now use one absolute per-process directory with a 50 ms gap between ordered
+  writes. Its `-x` pin also moved from `permissions().mode() & 0o111` to the
+  new `__sh_access(` arm.
+- `string_accumulator`'s verdict cache was a process-global `Mutex`; parallel
+  tests overwrote each other's verdict between `transform` and
+  `accumulators()` (`refuses_loop_condition_read` failed in the p10 gate and
+  passed alone). It is now thread-local.
+
+### Gates (baseline = pass 9, same worktree/session)
+
+| gate | pass 9 | pass 10 |
+|---|---|---|
+| `./fail` | FAIL set | **identical** |
+| `harness/fail-rs` | 540 / 8 / 7 | **540 / 8 / 7, set identical**, `resumed=0` |
+| `cargo test --lib` | 1,893 passed, 62 red | **1,897 passed, 62 red, set identical** (two runs) |
+| `./fail-shir` | shell-out set | identical (alphabetical tie order only) |
+| perl / estree renders | 548 each | **548/548 byte-identical** |
+| rs renders | 548 | 548, **8 changed**, each attributed: 4 x `basename`/`dirname` helper/emission (`000__04a_basic_command_substitution`, `058_advanced_bash_idioms`, `parse-cd-command-subst`, `qx-var-builtin-cd`), 2 x `uid`/`gid` defs pulled in by `__sh_access` (`test-bracket-unclosed`, `tty-cmdsub`), 2 x the `$HOSTNAME` line (`064_21_complex_string_interpolation_multiple_variables`, `064_hard_to_generate`) |
+
+### Census (pass 9 -> pass 10)
+
+| metric | pass 9 | pass 10 |
+|---|---|---|
+| programs | 548 | 548 |
+| helpers-free | 243 | **242** (`test-bracket-unclosed` now defines `uid`/`gid`/`access`) |
+| helper defs | 1,035 | 1,041 |
+| call sites | 3,078 | 3,093 |
+| spawn programs | 167 | **167** |
+| spawn sites | 509 | **509** |
+| spawn command words | 15 | 15 (table unchanged) |
+| bytes | 1,833,234 | 1,836,952 |
+
+Every def/site delta is the access helper: `uid` +2 defs/+6 sites, `gid`
++2/+4, `access` +2/+5 — both in the two corpus programs that use
+`-r`/`-w`/`-x`. No fold was added or removed; nothing spawns that did not.
+
+### Still open
+
+`mktemp`'s random suffix and `sleep` remain native but only render-pinned
+(no byte witness possible for the former). `touch`'s `-d`/`-r`/`-t` forms,
+`stat`(1) itself, `-O`/`-G` under a different effective user (the render
+uses the real uid from `/proc`, bash's `-O` uses the effective uid — equal
+unless a setuid binary is involved), ACL-based `-r`/`-w`/`-x` (access(2)
+consults POSIX ACLs; the class arithmetic does not), `$GROUPS`, and the
+non-UTF-8 path matrix (the shell source is UTF-8; a non-UTF-8 operand has
+to arrive through argv, which the witness harness passes as `&str`).
