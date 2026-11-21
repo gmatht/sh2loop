@@ -13476,3 +13476,78 @@ sites to remove. Nothing was manufactured — the gain is that their
 semantics are now a node (`FsCommand`) with one renderer instead of a
 renderer-only contract, and the two residual `rm` sites are the refused
 glob/dynamic shapes (`011_brace_expansion`, `070_cmp_basic`).
+
+## Pass 13 — Rust renders the shared nodes: the audit, per family
+
+The plan's headline ("Rust's manifest declares 4 of 18 text nodes, so 14
+tags have no arm") describes `330660db3`. At this tip the manifest reads
+differently, and the difference is the work of passes 9–12: **24 tags are
+declared for Rust, each with a real arm, and 44 shared expr nodes are now
+partitioned into three documented sets** — DECLARED (24), REFUSED (2),
+NOT_OFFERED (18) — with `rust_manifest_and_renderer_agree` failing if a
+new node arrives in none of them.
+
+### The inventory
+
+| set | count | what it holds |
+|---|---|---|
+| declared + real arm | 24 | the text/fs nodes below |
+| refused, reason at the manifest | 2 | `RegSub`, `RegexpFind`: the emitted program has no POSIX BRE/ERE matcher, and a coreutils `sed 's///'` is not Rust's `regex` syntax (backrefs, BRE alternation) — an arm would be a lie |
+| never offered | 18 | nodes only other frontends' transforms build: `AddressOf`, `Deref`, `TypeAssert`, `CgoCall`, `ElementRead`, `FieldRead`, `FieldGrab`, `FieldStrip`, `FieldStripEnd`, `CharExtract`, `StrSplice`, `Substitute`, `ReadLine`, `Spread`, `MapLiteral`, `NewlineStrip`, `CloneDeep`, `CutAt` |
+
+### Per family: which node carries it now (probe-verified, 0 spawn)
+
+`tr` → `CharTranslate` (ranges expanded by the lowering; `-d`/`-cd`
+included, also inside `$(...)`); `wc` → `WordCount`/`TextFilter`; `head`/
+`tail` → `TakeLines`/`TextFilter`; `uniq` → `UniqLines`/`TextFilter`;
+`cut -d/-f` → `TextFilter`; static `sort` → `SortLines`;
+`${v:1:3}` → `SubStrExtract`; `${#v}`/`${#a[@]}` → `StrLen`/`ArrayLen`
+(constant-folded when the array is static); `${v#x}`/`${v%x}` →
+`AffixStrip`/`CutsetTrim` (folded to a literal when the base is static);
+`read a b` / `IFS` splits → `Split`/`FieldExtract`; `[[ $x == a* ]]` →
+`StringAffix`; `basename`/`dirname` → `PathName`; `case ${v^^}` →
+`CaseTransform`; trimmed accumulator reads → `StringTrim` (fires in
+`parse-test-with-source`); `[ -ef ]`/`[ -nt ]`/`[ -N ]` → the three `Fs*`
+predicates; `rm`/`mkdir`/`touch` → `FsCommand` (pass 12).
+
+### What deliberately still spawns, per family
+
+| word | corpus sites (programs/sites) | why |
+|---|---|---|
+| grep | 13 / 20 programs | `RegSub`/`RegexpFind` refused — no regex engine |
+| sed | 9 | same (the `s///` and address forms) |
+| awk | 8 | interpreter |
+| sort | 8 programs | locale collation (`sort` orders `a A b B`); `LC_ALL=C` is not knowable at render time |
+| wc | 4 | `wc -L` (display width), multi-file aligned columns, or a stage behind grep/sed |
+| head | 3 | `-c`, `-q/-v`, multi-operand headers, or a stage behind an unruly producer |
+| tr | 3 | `tr` in a pipeline whose sibling stage spawns (the `tr` itself is native) |
+| xargs | 3 | interpreter |
+| bc | 2 | arbitrary-precision evaluator (shared-wasm route, not `std`) |
+| cat | 2 | `cat f \| sort` and `cat *.txt` (pass 12's documented refusals) |
+| perl, tee, cut, od, tail | 1–2 each | interpreter; file+stdout; `cut -c`/file operand; dump format; `tail -n +M` |
+
+### Census
+
+| metric | p6–p10 (before pass 11) | tip (p18) |
+|---|---|---|
+| programs with a statically visible spawn word | 81 | **62** |
+| distinct spawn words | 15 | 15 |
+| spawn programs / `__sh_spawn` sites | 153 / 476 | **153 / 476** |
+| helper defs / call sites | 1,027 / 3,065 | 1,027 / 3,065 |
+| `__sh_q` / `__sh_wq` call sites | 223 / 140 | 223 / 140 |
+| `__sh_split_ifs` / `__sh_read_fields` | 80 / 18 | 80 / 18 |
+
+The 81→62 drop is pass 11's heredoc `cat`; the text-node manifest work that
+removed the `tr`/`cut`/`head`/`wc`/`uniq` spawns landed before this
+worktree's p6, so its effect is already inside the 81. The helper counts
+are flat because the remaining spawns still build their `bash -c` strings:
+every one of them is a refused word in the table above, not a text op that
+could have been a node.
+
+### Gates (p18, this exact code)
+
+`./fail` identical; `./fail-shir` identical (tie order only);
+`harness/fail-rs` **540 / 8 / 7, identical fail set, `resumed=0`** (fresh
+out dir); `cargo test --lib` **1,901 passed, 62 red, set identical to the
+pass-9 baseline**; rs, pl, estree renders **0 changed**. The only commit
+this pass added is the coverage test, which changes no render.
