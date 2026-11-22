@@ -117,12 +117,18 @@ round costs one small commit plus one release asset.
 `harness/golden-nightly.sh` is installed as
 
 ```
-14 3 * * * /mnt/wsl/projects/sh2loop/harness/golden-nightly.sh >>/mnt/wsl/projects/sh2loop/loop-golden.log 2>&1
+14 3 * * * HOME=/home/john /home/john/src/sh2loop/harness/golden-nightly.sh >>/home/john/src/sh2loop/loop-golden.log 2>&1
 ```
 
-(install idempotently with `harness/golden-nightly.sh --install-cron`; the
-path is machine state, not in git — re-run it if the tree moves, the same rule
-as `reap-orphan-examples.sh`).
+(install idempotently with `harness/golden-nightly.sh --install-cron`; every
+path in the line is derived from the script itself, so it is machine state,
+not in git — re-run it if the tree moves, the same rule as
+`reap-orphan-examples.sh`.)
+
+The release asset needs the GitHub CLI (`gh release create`). Without `gh` the
+round still records its sets, commits `INDEX.tsv` and pushes it — the repo
+update — and logs that the asset was skipped; install and authenticate `gh`
+to publish assets again.
 
 It takes `.golden-nightly.lock` (no two rounds, and no round racing a
 hand-run `golden-render.sh`), fast-forwards its clone of `gmatht/sh2examples`

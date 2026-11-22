@@ -2,12 +2,11 @@
 # harness/golden-nightly.sh — record a render round into gmatht/sh2examples
 # and publish it as a release. Driven by a cron entry at 03:14 local:
 #
-#   SHELL=/bin/bash
-#   PATH=/usr/local/bin:/usr/bin:/bin
-#   14 3 * * * /mnt/wsl/projects/sh2loop/harness/golden-nightly.sh >>/mnt/wsl/projects/sh2loop/loop-golden.log 2>&1
+#   14 3 * * * HOME=<user home> <this checkout>/harness/golden-nightly.sh >> <this checkout>/loop-golden.log 2>&1
 #
-# (install with --install-cron; the path is machine state, not in git, and a
-# tree move must re-run it — same rule as reap-orphan-examples.sh.)
+# (install with --install-cron; it derives every path from THIS file, so the
+# entry survives a tree move — re-run it after one rather than hand-editing a
+# stale absolute path, same rule as reap-orphan-examples.sh.)
 #
 # WHAT IT DOES, and why in this order:
 #   1. Take the render lock. A round rewrites `renders/` under the record
@@ -50,7 +49,8 @@ CLONE="${SH2_GOLDEN_CLONE:-$HOME/.cache/sh2examples}"
 REMOTE="${SH2_GOLDEN_REMOTE:-gh}"
 REPO="gmatht/sh2examples"
 DRY=0; JOBS=2; BACKENDS=""; LIMIT=0
-CRON_LINE='14 3 * * * /mnt/wsl/projects/sh2loop/harness/golden-nightly.sh >>/mnt/wsl/projects/sh2loop/loop-golden.log 2>&1'
+CRON_HOME="${HOME:-$(getent passwd "$(id -u)" | cut -d: -f6)}"
+CRON_LINE="14 3 * * * HOME=$CRON_HOME $ROOT/harness/golden-nightly.sh >>$ROOT/loop-golden.log 2>&1"
 
 say()  { printf '%s golden-nightly: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 fail() { printf '%s golden-nightly: FAILED: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; exit 1; }
@@ -168,11 +168,20 @@ if [ "$DRY" = 1 ]; then
   exit 0
 fi
 
-"$GH" release create "$tag" "$tarfile" --repo "$REPO" \
-  --title "Render sets $round" --notes-file "$notes" >/dev/null \
-  || { rm -f "$notes" "$tarfile"; fail "gh release create failed"; }
-say "release: https://github.com/$REPO/releases/tag/$tag"
+if [ -x "$GH" ]; then
+  "$GH" release create "$tag" "$tarfile" --repo "$REPO" \
+    --title "Render sets $round" --notes-file "$notes" >/dev/null \
+    || { rm -f "$notes" "$tarfile"; fail "gh release create failed"; }
+  say "release: https://github.com/$REPO/releases/tag/$tag"
+else
+  # The INDEX commit IS the repo update; the tarball is a release asset. With
+  # no GitHub CLI the round still records and pushes, and says what it skipped
+  # (install `gh` and authenticate it to publish assets again).
+  say "no GitHub CLI at $GH — release asset $tag NOT published; the INDEX commit is still pushed"
+fi
 
-[ "$index_changed" = 1 ] && { git -C "$CLONE" push -q "$REMOTE" HEAD:main || fail "push failed"; }
+if [ "$index_changed" = 1 ]; then
+  git -C "$CLONE" push -q "$REMOTE" HEAD:main || { rm -f "$notes" "$tarfile"; fail "push failed"; }
+fi
 rm -f "$notes" "$tarfile"
 say "done (index_changed=$index_changed, renders before=$renders_before)"
