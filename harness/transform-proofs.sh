@@ -5,10 +5,12 @@
 #   ./harness/transform-proofs.sh            # manifests + named session dirs
 #   ./harness/transform-proofs.sh --list     # show what would be checked
 #
-# Checked today (6 sessions, all green — measured 2026-10-23):
+# Checked today (9 claims, all green — measured 2026-11-22 on Isabelle2026):
 #   proofs/ (DivModPow2, I32Provable, BigIntRange, IntervalFloor),
-#   proofs/ArithIdentity, sh2perl/docs/fm/TextOps, verif/ (MemorySafety),
-#   and the per-manifest claim in core-requests/…/div-mod-pow2.rs.
+#   proofs/ArithIdentity, sh2perl/docs/fm/TextOps, sh2perl/docs/fm/TextSemantics
+#   (TextFilter), sh2perl/docs/fm/FsSemantics (FsSameFile, FsNewerThan,
+#   FsModifiedSinceRead), sh2perl/docs/fm/FsCommands (FsCommand), verif/
+#   (MemorySafety), and the three per-manifest claims in core-requests/.
 #
 # To add a session: add its directory to SESSION_DIRS below AND give it a
 # ROOT with `quick_and_dirty = false`. NOTHING is discovered by walking the
@@ -86,6 +88,9 @@ SESSION_DIRS=(
     proofs/ArithIdentity
     proofs/StringAccumulator
     sh2perl/docs/fm/TextOps
+    sh2perl/docs/fm/TextSemantics
+    sh2perl/docs/fm/FsSemantics
+    sh2perl/docs/fm/FsCommands
     verif
 )
 dirs=""
