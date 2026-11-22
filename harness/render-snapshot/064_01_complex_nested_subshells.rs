@@ -25,12 +25,7 @@ fn __sh_q(s: &str) -> String {
 }
 
 fn __sh_wq(ws: &[String]) -> String {
-    let mut o = String::new();
-    for (i, w) in ws.iter().enumerate() {
-        if i > 0 { o.push(' '); }
-        o.push_str(&__sh_q(w));
-    }
-    o
+    ws.iter().map(|w| __sh_q(w)).collect::<Vec<_>>().join(" ")
 }
 
 fn __sh_spawn(cmd: &str, input: Option<&[u8]>) -> i32 {
@@ -87,34 +82,34 @@ fn __sh_sink(b: &[u8]) {
 fn main() -> std::process::ExitCode {
     __SHV___ps_tmp1.with(|v| *v.borrow_mut() = {
     let __cap_oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __old = __SH_OUT.lock().unwrap().take();
+    let __sh_savedout = __SH_OUT.lock().unwrap().take();
     *__SH_OUT.lock().unwrap() = Some(Vec::new());
     let __cap_oldin = __SH_STDIN.lock().unwrap().take();
     __SH_RC.store(__sh_run("'mktemp'"), Ordering::Relaxed);
     *__SH_STDIN.lock().unwrap() = __cap_oldin;
-    let __cap = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __old;
+    let __sh_captured = __SH_OUT.lock().unwrap().take().unwrap();
+    *__SH_OUT.lock().unwrap() = __sh_savedout;
     __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __cap_oldout);
-    let mut __s = String::from_utf8_lossy(&__cap).to_string();
-    while __s.ends_with('\n') { __s.pop(); }
-    __s
+    let mut __sh_str = String::from_utf8_lossy(&__sh_captured).to_string();
+    while __sh_str.ends_with('\n') { __sh_str.pop(); }
+    __sh_str
 });
     {
         let __oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
         __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = Some(std::fs::File::create(&__SHV___ps_tmp1.with(|v| v.borrow().clone())).unwrap_or_else(|_| std::fs::File::open("/dev/null").unwrap())));
         __SHV___ps_tmp0.with(|v| *v.borrow_mut() = {
     let __cap_oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __old = __SH_OUT.lock().unwrap().take();
+    let __sh_savedout = __SH_OUT.lock().unwrap().take();
     *__SH_OUT.lock().unwrap() = Some(Vec::new());
     let __cap_oldin = __SH_STDIN.lock().unwrap().take();
     __SH_RC.store(__sh_run("'mktemp'"), Ordering::Relaxed);
     *__SH_STDIN.lock().unwrap() = __cap_oldin;
-    let __cap = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __old;
+    let __sh_captured = __SH_OUT.lock().unwrap().take().unwrap();
+    *__SH_OUT.lock().unwrap() = __sh_savedout;
     __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __cap_oldout);
-    let mut __s = String::from_utf8_lossy(&__cap).to_string();
-    while __s.ends_with('\n') { __s.pop(); }
-    __s
+    let mut __sh_str = String::from_utf8_lossy(&__sh_captured).to_string();
+    while __sh_str.ends_with('\n') { __sh_str.pop(); }
+    __sh_str
 });
         {
             let __oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
@@ -133,34 +128,34 @@ fn main() -> std::process::ExitCode {
     }
     __SHV___ps_tmp3.with(|v| *v.borrow_mut() = {
     let __cap_oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __old = __SH_OUT.lock().unwrap().take();
+    let __sh_savedout = __SH_OUT.lock().unwrap().take();
     *__SH_OUT.lock().unwrap() = Some(Vec::new());
     let __cap_oldin = __SH_STDIN.lock().unwrap().take();
     __SH_RC.store(__sh_run("'mktemp'"), Ordering::Relaxed);
     *__SH_STDIN.lock().unwrap() = __cap_oldin;
-    let __cap = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __old;
+    let __sh_captured = __SH_OUT.lock().unwrap().take().unwrap();
+    *__SH_OUT.lock().unwrap() = __sh_savedout;
     __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __cap_oldout);
-    let mut __s = String::from_utf8_lossy(&__cap).to_string();
-    while __s.ends_with('\n') { __s.pop(); }
-    __s
+    let mut __sh_str = String::from_utf8_lossy(&__sh_captured).to_string();
+    while __sh_str.ends_with('\n') { __sh_str.pop(); }
+    __sh_str
 });
     {
         let __oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
         __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = Some(std::fs::File::create(&__SHV___ps_tmp3.with(|v| v.borrow().clone())).unwrap_or_else(|_| std::fs::File::open("/dev/null").unwrap())));
         __SHV___ps_tmp2.with(|v| *v.borrow_mut() = {
     let __cap_oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __old = __SH_OUT.lock().unwrap().take();
+    let __sh_savedout = __SH_OUT.lock().unwrap().take();
     *__SH_OUT.lock().unwrap() = Some(Vec::new());
     let __cap_oldin = __SH_STDIN.lock().unwrap().take();
     __SH_RC.store(__sh_run("'mktemp'"), Ordering::Relaxed);
     *__SH_STDIN.lock().unwrap() = __cap_oldin;
-    let __cap = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __old;
+    let __sh_captured = __SH_OUT.lock().unwrap().take().unwrap();
+    *__SH_OUT.lock().unwrap() = __sh_savedout;
     __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __cap_oldout);
-    let mut __s = String::from_utf8_lossy(&__cap).to_string();
-    while __s.ends_with('\n') { __s.pop(); }
-    __s
+    let mut __sh_str = String::from_utf8_lossy(&__sh_captured).to_string();
+    while __sh_str.ends_with('\n') { __sh_str.pop(); }
+    __sh_str
 });
         {
             let __oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());

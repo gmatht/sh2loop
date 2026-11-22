@@ -84,97 +84,6 @@ fn __sh_run_traps() {
     for h in hs { let _ = __sh_spawn(&h, None); }
 }
 
-fn __sh_rm(argv: &[String]) -> i32 {
-    let mut force = false;
-    let mut recursive = false;
-    let mut dir_ok = false;
-    let mut end_opts = false;
-    let mut ops: Vec<&String> = Vec::new();
-    for a in argv {
-        if !end_opts {
-            if a == "--" { end_opts = true; continue; }
-            if a.len() > 1 && a.starts_with('-') {
-                for c in a[1..].chars() {
-                    match c {
-                        'f' => force = true,
-                        'r' | 'R' => recursive = true,
-                        'd' => dir_ok = true,
-                        _ => { eprintln!("rm: invalid option -- '{}'", c); return 1; }
-                    }
-                }
-                continue;
-            }
-        }
-        ops.push(a);
-    }
-    if ops.is_empty() {
-        if force { return 0; }
-        eprintln!("rm: missing operand");
-        return 1;
-    }
-    let mut rc = 0;
-    for p in ops {
-        let path = std::path::Path::new(p);
-        let meta = match std::fs::symlink_metadata(path) {
-            Ok(m) => m,
-            Err(e) => {
-                if force && e.kind() == std::io::ErrorKind::NotFound { continue; }
-                eprintln!("rm: cannot remove '{}': {}", p, e);
-                rc = 1;
-                continue;
-            }
-        };
-        let is_dir = meta.is_dir();
-        if is_dir && !recursive && !dir_ok {
-            eprintln!("rm: cannot remove '{}': Is a directory", p);
-            rc = 1;
-            continue;
-        }
-        let res = if is_dir {
-            if recursive { std::fs::remove_dir_all(path) } else { std::fs::remove_dir(path) }
-        } else {
-            std::fs::remove_file(path)
-        };
-        if let Err(e) = res {
-            if force && e.kind() == std::io::ErrorKind::NotFound { continue; }
-            eprintln!("rm: cannot remove '{}': {}", p, e);
-            rc = 1;
-        }
-    }
-    rc
-}
-
-fn __sh_mktemp(dir: bool, tmpl: &str) -> String {
-    let t = if tmpl.is_empty() {
-        let d = std::env::var("TMPDIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/tmp".to_string());
-        format!("{}/tmp.XXXXXXXXXX", d.trim_end_matches('/'))
-    } else {
-        tmpl.to_string()
-    };
-    let base = t.trim_end_matches('X').to_string();
-    let nx = t.len() - base.len();
-    let nx = if nx == 0 { 10 } else { nx };
-    let cs: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    for n in 0..100000u64 {
-        let seed = (std::process::id() as u64).wrapping_mul(1_000_003)
-            ^ n.wrapping_mul(7_919)
-            ^ std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.subsec_nanos() as u64)
-                .unwrap_or(0);
-        let mut x = seed | 1;
-        let mut s = base.clone();
-        for _ in 0..nx { s.push(cs[(x % 62) as usize] as char); x /= 62; }
-        let ok = if dir {
-            std::fs::create_dir(&s).is_ok()
-        } else {
-            std::fs::OpenOptions::new().write(true).create_new(true).open(&s).is_ok()
-        };
-        if ok { return s; }
-    }
-    String::new()
-}
-
 fn __sh_sink(b: &[u8]) {
     let mut used = false;
     __SH_OUTFILE_TL.with(|v| { if let Some(f) = v.borrow_mut().as_mut() { let _ = std::io::Write::write_all(f, b); used = true; } });
@@ -194,8 +103,32 @@ fn main() -> std::process::ExitCode {
     print!("=== Network Commands ===\n");
     print!("=== Process Management Commands ===\n");
     __SH_RC.store(0, Ordering::Relaxed);
-    __SHV_d.with(|v| *v.borrow_mut() = { let __c = __sh_mktemp(true, &""); __SH_RC.store(if __c.is_empty() { 1 } else { 0 }, Ordering::Relaxed); __c });
-    { let __b = { let __d = __SHV_d.with(|v| v.borrow().clone()); let __r = std::env::set_current_dir(&__d); if __r.is_ok() { std::env::set_var("PWD", std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default()); } __SH_RC.store(if __r.is_ok() { 0 } else { 1 }, Ordering::Relaxed); __r.is_ok() }; __SH_RC.store(if __b { 0 } else { 1 }, Ordering::Relaxed); if !__b {
+    __SHV_d.with(|v| *v.borrow_mut() = { let __sh_ch = {
+        let __tmpl: &str = "";
+        let __sh_text = if __tmpl.is_empty() {
+            let __sh_tmpdir = std::env::var("TMPDIR").ok().filter(|__sh_tmpdir| !__sh_tmpdir.is_empty()).unwrap_or_else(|| "/tmp".to_string());
+            format!("{}/tmp.XXXXXXXXXX", __sh_tmpdir.trim_end_matches('/'))
+        } else {
+            __tmpl.to_string()
+        };
+        let __base = __sh_text.trim_end_matches('X').to_string();
+        let __sh_suffix = { let __sh_num = __sh_text.len() - __base.len(); if __sh_num == 0 { 10 } else { __sh_num } };
+        let __sh_alphabet: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        '__sh_mkloop: {
+            for __sh_num in 0..100000u64 {
+                let __seed = (std::process::id() as u64).wrapping_mul(1_000_003)
+                    ^ __sh_num.wrapping_mul(7_919)
+                    ^ std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|__sh_clock| __sh_clock.subsec_nanos() as u64).unwrap_or(0);
+                let mut __sh_state = __seed | 1;
+                let mut __sh_path = __base.clone();
+                for _ in 0..__sh_suffix { __sh_path.push(__sh_alphabet[(__sh_state % 62) as usize] as char); __sh_state /= 62; }
+                let __sh_ok = if true { std::fs::create_dir(&__sh_path).is_ok() } else { std::fs::OpenOptions::new().write(true).create_new(true).open(&__sh_path).is_ok() };
+                if __sh_ok { break '__sh_mkloop __sh_path; }
+            }
+            String::new()
+        }
+    }; __SH_RC.store(if __sh_ch.is_empty() { 1 } else { 0 }, Ordering::Relaxed); __sh_ch });
+    { let __sh_buf = { let __sh_dir = __SHV_d.with(|v| v.borrow().clone()); let __sh_res = std::env::set_current_dir(&__sh_dir); if __sh_res.is_ok() { std::env::set_var("PWD", std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default()); } __SH_RC.store(if __sh_res.is_ok() { 0 } else { 1 }, Ordering::Relaxed); __sh_res.is_ok() }; __SH_RC.store(if __sh_buf { 0 } else { 1 }, Ordering::Relaxed); if !__sh_buf {
         __sh_run_traps();
         std::process::exit(1);
     }
@@ -203,15 +136,15 @@ fn main() -> std::process::ExitCode {
     print!("=== Checksum Commands ===\n");
     let _ = std::fs::write("test_checksum.txt".to_string(), "test content\n".to_string());
     __SH_RC.store(0, Ordering::Relaxed);
-    let sha256_result = { let (__c, __r) = __sh_capture_rc("'sha256sum' 'test_checksum.txt'"); __SH_RC.store(__r, Ordering::Relaxed); __c };
+    let sha256_result = { let (__sh_ch, __sh_res) = __sh_capture_rc("'sha256sum' 'test_checksum.txt'"); __SH_RC.store(__sh_res, Ordering::Relaxed); __sh_ch };
     __sh_print_words(&[vec![format!("SHA256 result: {}", sha256_result.clone())]], true, false);
     __SH_RC.store(0, Ordering::Relaxed);
-    let sha512_result = { let (__c, __r) = __sh_capture_rc("'sha512sum' 'test_checksum.txt'"); __SH_RC.store(__r, Ordering::Relaxed); __c };
+    let sha512_result = { let (__sh_ch, __sh_res) = __sh_capture_rc("'sha512sum' 'test_checksum.txt'"); __SH_RC.store(__sh_res, Ordering::Relaxed); __sh_ch };
     __sh_print_words(&[vec![format!("SHA512 result: {}", sha512_result.clone())]], true, false);
     __SH_RC.store(0, Ordering::Relaxed);
     let strings_result = {
     let __cap_oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __old = __SH_OUT.lock().unwrap().take();
+    let __sh_savedout = __SH_OUT.lock().unwrap().take();
     *__SH_OUT.lock().unwrap() = Some(Vec::new());
     let __cap_oldin = __SH_STDIN.lock().unwrap().take();
     let mut __sh_pbuf0: Vec<u8> = Vec::new();
@@ -219,12 +152,12 @@ fn main() -> std::process::ExitCode {
     __SH_RC.store(__sh_spawn(&format!("{} | {}", "'strings' 'test_binary.txt'".to_string(), "'head' '-3'".to_string()), Some(&__sh_pbuf0)), Ordering::Relaxed);
     __SH_PIPESTATUS.lock().unwrap().push(__SH_RC.load(Ordering::Relaxed));
     *__SH_STDIN.lock().unwrap() = __cap_oldin;
-    let __cap = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __old;
+    let __sh_captured = __SH_OUT.lock().unwrap().take().unwrap();
+    *__SH_OUT.lock().unwrap() = __sh_savedout;
     __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __cap_oldout);
-    let mut __s = String::from_utf8_lossy(&__cap).to_string();
-    while __s.ends_with('\n') { __s.pop(); }
-    __s
+    let mut __sh_str = String::from_utf8_lossy(&__sh_captured).to_string();
+    while __sh_str.ends_with('\n') { __sh_str.pop(); }
+    __sh_str
 };
     print!("Strings result:\n");
     __sh_print_words(&[vec![strings_result.clone()]], true, false);
@@ -232,40 +165,107 @@ fn main() -> std::process::ExitCode {
     __SH_RC.store(0, Ordering::Relaxed);
     let tee_result = {
     let __cap_oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __old = __SH_OUT.lock().unwrap().take();
+    let __sh_savedout = __SH_OUT.lock().unwrap().take();
     *__SH_OUT.lock().unwrap() = Some(Vec::new());
     let __cap_oldin = __SH_STDIN.lock().unwrap().take();
     let mut __sh_pbuf1: Vec<u8> = Vec::new();
     __SH_PIPESTATUS.lock().unwrap().clear();
     {
     let __sh_oldout2 = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __old = __SH_OUT.lock().unwrap().take();
+    let __sh_savedout = __SH_OUT.lock().unwrap().take();
     *__SH_OUT.lock().unwrap() = Some(Vec::new());
     __sh_puts("test output\n");
     __SH_RC.store(0, Ordering::Relaxed);
     __sh_pbuf1 = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __old;
+    *__SH_OUT.lock().unwrap() = __sh_savedout;
     __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __sh_oldout2);
     __SH_PIPESTATUS.lock().unwrap().push(__SH_RC.load(Ordering::Relaxed));
 }
     __SH_RC.store(__sh_spawn("'tee' 'test_tee.txt'", Some(&__sh_pbuf1)), Ordering::Relaxed);
     __SH_PIPESTATUS.lock().unwrap().push(__SH_RC.load(Ordering::Relaxed));
     *__SH_STDIN.lock().unwrap() = __cap_oldin;
-    let __cap = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __old;
+    let __sh_captured = __SH_OUT.lock().unwrap().take().unwrap();
+    *__SH_OUT.lock().unwrap() = __sh_savedout;
     __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __cap_oldout);
-    let mut __s = String::from_utf8_lossy(&__cap).to_string();
-    while __s.ends_with('\n') { __s.pop(); }
-    __s
+    let mut __sh_str = String::from_utf8_lossy(&__sh_captured).to_string();
+    while __sh_str.ends_with('\n') { __sh_str.pop(); }
+    __sh_str
 };
     __sh_print_words(&[vec![format!("Tee result: {}", tee_result.clone())]], true, false);
     print!("=== Perl Command ===\n");
     __SH_RC.store(0, Ordering::Relaxed);
-    let perl_result = { let (__c, __r) = __sh_capture_rc("'perl' '-e' 'print \"Hello from Perl\\n\"'"); __SH_RC.store(__r, Ordering::Relaxed); __c };
+    let perl_result = { let (__sh_ch, __sh_res) = __sh_capture_rc("'perl' '-e' 'print \"Hello from Perl\\n\"'"); __SH_RC.store(__sh_res, Ordering::Relaxed); __sh_ch };
     __sh_print_words(&[vec![format!("Perl result: {}", perl_result.clone())]], true, false);
     __SH_RC.store(0, Ordering::Relaxed);
-    __SH_RC.store(__sh_rm(&vec!["-f".to_string(), "test_checksum.txt".to_string(), "test_tee.txt".to_string()]), Ordering::Relaxed);
-    { let __d = "/".to_string(); let __r = std::env::set_current_dir(&__d); if __r.is_ok() { std::env::set_var("PWD", std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default()); } __SH_RC.store(if __r.is_ok() { 0 } else { 1 }, Ordering::Relaxed); };
-    __SH_RC.store(__sh_rm(&vec!["-r".to_string(), "-f".to_string(), __SHV_d.with(|v| v.borrow().clone())]), Ordering::Relaxed);
+    {
+        let mut __sh_status: i32 = 0;
+        let err_text = |__e: &std::io::Error| -> String { match __e.kind() {
+            std::io::ErrorKind::NotFound => "No such file or directory".to_string(),
+            std::io::ErrorKind::PermissionDenied => "Permission denied".to_string(),
+            std::io::ErrorKind::AlreadyExists => "File exists".to_string(),
+            std::io::ErrorKind::IsADirectory => "Is a directory".to_string(),
+            std::io::ErrorKind::NotADirectory => "Not a directory".to_string(),
+            _ => format!("{}", __e) } };
+        for __sh_path in &vec!["test_checksum.txt".to_string(), "test_tee.txt".to_string()] {
+            match std::fs::symlink_metadata(__sh_path) {
+                Ok(__sh_mapped) => {
+            if __sh_mapped.is_dir() {
+                eprintln!("rm: cannot remove '{}': Is a directory", __sh_path);
+                __sh_status = 1;
+                continue;
+            }
+            let __sh_res = std::fs::remove_file(__sh_path);
+                    if let Err(__sh_err) = __sh_res {
+                        if __sh_err.kind() == std::io::ErrorKind::NotFound { /* -f: a missing path is not an error */ } else {
+                            eprintln!("rm: cannot remove '{}': {}", __sh_path, err_text(&__sh_err));
+                            __sh_status = 1;
+                        }
+                    }
+                }
+                Err(__sh_err) => {
+                        if __sh_err.kind() == std::io::ErrorKind::NotFound { /* -f: a missing path is not an error */ } else {
+                            eprintln!("rm: cannot remove '{}': {}", __sh_path, err_text(&__sh_err));
+                            __sh_status = 1;
+                        }
+                }
+            }
+        }
+        __SH_RC.store(__sh_status, Ordering::Relaxed);
+    }
+    { let __sh_dir = "/".to_string(); let __sh_res = std::env::set_current_dir(&__sh_dir); if __sh_res.is_ok() { std::env::set_var("PWD", std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default()); } __SH_RC.store(if __sh_res.is_ok() { 0 } else { 1 }, Ordering::Relaxed); };
+    {
+        let mut __sh_status: i32 = 0;
+        let err_text = |__e: &std::io::Error| -> String { match __e.kind() {
+            std::io::ErrorKind::NotFound => "No such file or directory".to_string(),
+            std::io::ErrorKind::PermissionDenied => "Permission denied".to_string(),
+            std::io::ErrorKind::AlreadyExists => "File exists".to_string(),
+            std::io::ErrorKind::IsADirectory => "Is a directory".to_string(),
+            std::io::ErrorKind::NotADirectory => "Not a directory".to_string(),
+            _ => format!("{}", __e) } };
+        for __sh_path in &vec![__SHV_d.with(|v| v.borrow().clone())] {
+            match std::fs::symlink_metadata(__sh_path) {
+                Ok(__sh_mapped) => {
+            let __sh_res = if __sh_mapped.is_dir() {
+                std::fs::remove_dir_all(__sh_path)
+            } else {
+                std::fs::remove_file(__sh_path)
+            };
+                    if let Err(__sh_err) = __sh_res {
+                        if __sh_err.kind() == std::io::ErrorKind::NotFound { /* -f: a missing path is not an error */ } else {
+                            eprintln!("rm: cannot remove '{}': {}", __sh_path, err_text(&__sh_err));
+                            __sh_status = 1;
+                        }
+                    }
+                }
+                Err(__sh_err) => {
+                        if __sh_err.kind() == std::io::ErrorKind::NotFound { /* -f: a missing path is not an error */ } else {
+                            eprintln!("rm: cannot remove '{}': {}", __sh_path, err_text(&__sh_err));
+                            __sh_status = 1;
+                        }
+                }
+            }
+        }
+        __SH_RC.store(__sh_status, Ordering::Relaxed);
+    }
     std::process::ExitCode::from(__SH_RC.load(Ordering::Relaxed) as u8)
 }
