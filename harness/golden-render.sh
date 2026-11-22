@@ -48,6 +48,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/golden-lib.sh"
 
 WS="$(gl_workspace)" || gl_die "cannot find the workspace (a repo with sh2perl/Cargo.toml)"
+# The renderers locate the workspace by walking UP from their cwd until they
+# find `sh2perl/frontends`, so a run started anywhere else renders nothing and
+# reports `cannot locate the workspace root` — measured: identical command from
+# /home/john exits 1, from the workspace exits 0. cron starts its jobs in
+# $HOME, so the nightly round would record a whole set of refusals; pin the
+# root the script already knows instead of depending on the caller's cwd.
+export OTRANSPILER_ROOT="${OTRANSPILER_ROOT:-$WS}"
 
 # defaults (also read by the record-root block on the main path)
 BACKENDS=(); JOBS=1; LIMIT=0; OUT=""; DRY=0; FORCE=0; STAMP_ONLY=0; INIT_INBOX=1
