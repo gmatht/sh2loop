@@ -48,6 +48,9 @@ PROOF_SESSIONS = [
     "proofs",
     "proofs/ArithIdentity",
     "sh2perl/docs/fm/TextOps",
+    "sh2perl/docs/fm/TextSemantics",
+    "sh2perl/docs/fm/FsSemantics",
+    "sh2perl/docs/fm/FsCommands",
     "verif",
 ]
 
