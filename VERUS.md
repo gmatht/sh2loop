@@ -18,6 +18,8 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 |---|---|---|---|
 | `proofs/verus/interval.rs` | `transforms/i32_provable.rs` (`arith_bounds`) | 5 verified, 0 errors | **RETIRED** — target never landed, see P0(iv); gate-verified as a retired record, outside every total |
 | `proofs/verus/i32_bounds_exec.rs` | same, exec-carrying full-enum form | 7 verified, 0 errors | **RETIRED** — target never landed, see P0(iv); gate-verified as a retired record, outside every total |
+| `proofs/verus/arith_identity.rs` | `transforms/arith_identity.rs` — the registered identity table (`- 0`, `* 1`, `1 *`, `/ 1`, `0 / positive`, and `+ 0` only under the integer domain) | 19 verified, 0 errors | landed P19, gated — `the_registered_rewrite_is_sound`: for every store and tree the fold preserves value AND divide-by-zero (`Option` equality); gates pinned by refutation (`0/0`, `0/-5`, `x*0`, `x-x`, `x%1` stay; `+ 0` folds only when `full`) |
+| `proofs/verus/div_mod_pow2.rs` | `transforms/div_mod_pow2.rs` — the SHIFTABLE verdict's non-negativity guard | 7 verified, 0 errors | landed P19, gated — `firing_guard`: fire => `0 <= ev(dividend)` by induction on the evidence type; refusals pinned; the divisor-test => `2^k` equivalence and the consumers' `>>`/`&` arithmetic are named as not proved here (see P19) |
 | `proofs/verus/escape_classes.rs` | **verdict analysis**: `transforms/escape_classes.rs` `class_of` over the C consumer (`c_backend.rs:9929`) | 14 verified, 0 errors | landed, gated — see P12 |
 | `proofs/verus/f32_narrow.rs` | **verdict analysis**: `transforms/f32_narrow.rs` form table + `operand_exact` | 8 verified, 0 errors | landed, gated — see P12 |
 | `proofs/verus/optimize_stmts.rs` | `src/ir.rs::optimize_stmts` Pass 1 | 8 verified, 0 errors | committed `84bb46cb7`, local-only |
@@ -703,16 +705,14 @@ names must not also be classified away. It exits non-zero otherwise.
 ```
 $ perl harness/verus-audit.pl
 verus-audit: 101 files (76 transforms + 25 shIR, mod.rs excluded)
-  modelled        89
-  isabelle         4  (arith_identity div_mod_pow2 for_recovery bigint_range)
+  modelled        91
+  isabelle         2  (for_recovery bigint_range)
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
   gap              0  ()
-  [transforms] modelled 70, gap 0, isabelle 3, non-transform 3, non-law 0
+  [transforms] modelled 72, gap 0, isabelle 1, non-transform 3, non-law 0
   [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
   classified (non-modelled), reasons audited above:
-    isabelle       arith_identity         integer identities proved in Isabelle (ArithDec/ArithWidth/ArithIdentity) [proofs/ArithIdentity/ArithIdentity.thy]
-    isabelle       div_mod_pow2           division/shift identity proved in Isabelle [proofs/DivModPow2/DivModPow2.thy]
     isabelle       for_recovery           while->for counter-value law proved in Isabelle [proofs/ForRecovery/ForRecovery.thy]
     nontransform   planner                manifest loader + candidate solver called by the lifts; no `transform()` entry point [evidence: no_entry]
     nontransform   shir_native_stmt       Perl-renderer-local statement canonicaliser (only caller is `shir_to_perl`); its per-shape folds are the Perl renderer's A1, measured by the Perl corpus gate, not a transform [evidence: perl_renderer_only]
@@ -729,20 +729,57 @@ verus-audit: 101 files (76 transforms + 25 shIR, mod.rs excluded)
   contradictions   0
 OK: every file classified, every named file exists
 ```
-
-So: **70 of the 76 transforms** and **19 of the 25 shIR passes** have a model
-(89 of 101 files); the gap set is **empty**, with the 4 Isabelle proofs, the 7
+So: **72 of the 76 transforms** and **19 of the 25 shIR passes** have a model
+(91 of 101 files); the gap set is **empty**, with the 2 Isabelle proofs, the 7
 non-transform files and the one non-law counted explicitly.
 
-**The six transforms without a Verus model, one by one (audited, not asserted).**
-Three are proved in Isabelle, and the audit verifies the named theory file
+**The four transforms without a Verus model, one by one (audited, not asserted).**
+One is proved in Isabelle, and the audit verifies the named theory file
 exists and declares that theory:
 
 | transform | Isabelle evidence |
 |---|---|
-| `arith_identity` | `proofs/ArithIdentity/ArithIdentity.thy` (with ArithDec/ArithWidth) |
-| `div_mod_pow2` | `proofs/DivModPow2/DivModPow2.thy` |
 | `for_recovery` | `proofs/ForRecovery/ForRecovery.thy` |
+
+`arith_identity` and `div_mod_pow2` are no longer in this list: both now
+carry a Verus model, gated at an exact obligation count and registered in
+the audit's coverage map, so the audit derives `modelled` from the row
+rather than from this paragraph.
+
+- `arith_identity` (`proofs/verus/arith_identity.rs`, **19** needed
+  obligations). The registered rule table — `x - 0`, `x * 1`, `1 * x`,
+  `x / 1`, `0 / positive-literal`, and the integer-gated `x + 0` /
+  `0 + x` — is applied by `simplify` to the tree and the theorem
+  `the_registered_rewrite_is_sound` states, for EVERY store and tree,
+  `ev(env, simplify(a, full)) == ev(env, a)` over `Option` values, so the
+  fold preserves the divide-by-zero as well as the value. The gates are
+  pinned by refutation: `0/0` and `0/-5` stay unfolded (folding `0/0`
+  swallows the error), `x*0`, `0*x`, `x-x`, `x%1` stay unfolded, and
+  `+ 0` folds only when `full` (the `int_domain()` flag), which is the
+  float-domain safety property the code exists for. Wrapping is out of
+  model and stated: every rule returns a subterm or a literal the original
+  also computes, exact for wrapping i64 too.
+
+- `div_mod_pow2` (`proofs/verus/div_mod_pow2.rs`, **7**). The pass rewrites
+  nothing: it sets a SHIFTABLE annotation, and its own obligation is
+  "fire ==> the dividend is provably non-negative". `firing_guard` proves
+  exactly that by induction on the evidence type (`Num(n)` with `n >= 0`,
+  or `+`/`*` of two proven operands), and the refusals are pinned
+  (`-`, `/`, `%`, a variable, a negative literal, and a product of two
+  negatives — positive but refused). `negative_dividend_breaks_the_rewrite`
+  records why the guard exists: truncating `-3/2` is `-1` while the
+  flooring shift is `-2`. Named, NOT proved here: (a) the divisor test
+  (`n > 1 && n & (n-1) == 0 && n < 2^31`) implies `n == 2^k` with
+  `1 <= k <= 30` — this needs an induction whose step uses the hypothesis,
+  and `by (bit_vector)` in this Verus build bit-blasts only closed goals,
+  so the step is not discharged here; the law is carried by
+  `proofs/DivModPow2/DivModPow2.thy`, which this environment cannot rebuild
+  (no Isabelle binary; the distribution mirrors are unreachable from the
+  host); and (b) the consumers' `>>`/`&` arithmetic, which is the
+  backend's obligation — the module documents that the verdict has no
+  consumer in this tree at all. The test surface for (a) is the pass's own
+  `pow2` cases (`fires_on_nonneg_dividend_by_pow2`,
+  `refuses_every_flipped_guard`).
 
 Three are not transforms, and the audit verifies the source fact that makes
 that true — not just a label: `planner` (manifest loader + candidate solver,
@@ -897,8 +934,8 @@ transform rung remains.
 
 | transform / analysis | class | status | note |
 |---|---|---|---|
-| `div_mod_pow2` | analysis (non-neg verdict) | **I** + manifest | `proof/` next to the offer; negative control kept |
-| `arith_identity` | value folds + error guards | **I** | 29 lemmas; guards proved load-bearing by refutation |
+| `div_mod_pow2` | analysis (non-neg verdict) | **V** (7) | guard proved by induction; divisor-test equivalence and consumer arithmetic named as not proved (Isabelle `DivModPow2` has the bit-level law) |
+| `arith_identity` | value folds + error guards | **V** (19) | rule table preserves value AND divide-by-zero; `+0` gate proved load-bearing |
 | `for_recovery` | loop recovery | **I (trace only)** | iteration-trace identity; **proved path unreachable for shell input** (parser wraps operands in `Arith`) — true theorem, dead contract |
 | `i32_provable` | analysis (`abs_bound` + `arith_bounds`) | **I** (`abs_bound`/`is_i32`) + **V-retired** (`arith_bounds`, 2 files) | Verus pair retired P0(iv) — target never landed; Isabelle `abs_bound` stands |
 | `dead_fn_elim` | elimination | **V** (Passes 1–4) | Lit-fragment census gap flagged, not proved |
@@ -1539,3 +1576,56 @@ accepted, 15 refused), each compiled and run against bash in the same
 fixture; accepted is measured as a CHANGED emission over the `text-ops`
 baseline and refused as byte-identity. Go and Zig were not executed
 (`go=none zig=none`).
+
+**P19 — the first two verdict/value transforms move from Isabelle-only to
+gated Verus models.** `arith_identity` and `div_mod_pow2` were the two
+easiest of the six documented exceptions: both had Isabelle theories, but
+the audit could only verify that the theory FILE existed and declared the
+right session name, so neither was derived from a checked proof object of
+its own semantics.
+
+This environment has no Isabelle binary (and the distribution mirrors —
+TUM and the three known mirrors — are unreachable from the host: TUM stalls
+at zero bytes, the mirrors answer 404/timeout), so no new Isabelle text
+could be machine-checked here. Rather than write uncheckable Isabelle or
+relabel the exceptions, the two obligations were stated and discharged in
+Verus, the prover this tree already gates:
+
+- `arith_identity.rs` (19 obligations). The rule TABLE as registered —
+  `x - 0`, `x * 1`, `1 * x`, `x / 1`, `0 / positive-literal`, plus
+  `x + 0` / `0 + x` only under `int_domain()` — is modelled as
+  `simplify`, and `the_registered_rewrite_is_sound` proves for every
+  store and tree that evaluation is preserved as an `Option` (so a
+  divide-by-zero stays a divide-by-zero). The refusal half is pinned by
+  refutation, and the `+ 0` gate is proved load-bearing in both
+  directions (`full = true` folds, `full = false` does not).
+- `div_mod_pow2.rs` (7 obligations). The pass rewrites nothing; its own
+  obligation is the verdict's guard, and `firing_guard` proves
+  fire => `0 <= ev(dividend)` by induction on the evidence type, with the
+  refusals pinned and the truncating-vs-flooring divergence recorded.
+
+Registration is the audit's own derivation, not a note: both names left
+`%ISABELLE`, both entered `%COVER` (so `modelled` comes from the model
+file existing at the mapped path), both carry a `VERUS.md` row, and
+`harness/verus-gate.sh` asserts the EXACT obligation counts 19 and 7, so a
+weakened model fails the gate even when Verus exits 0. Negative control: removing
+`proofs/verus/arith_identity.rs` makes the audit NAME the transform and
+FAIL — `cover map: arith_identity -> proofs/verus/arith_identity.rs (no
+such model)`, `stale rows 1`, exit 1 — and the gate fail on the missing
+file; the audit returned to `unexplained 0, unclassified 0, stale rows 0,
+contradictions 0` after restoring it. (The `%COVER` entry, not the row, is
+what derives `modelled`, which is why deleting the row alone stays green:
+the row is documentation, the cover map is the derivation.)
+
+What is deliberately NOT claimed, and is written in each model's header:
+`div_mod_pow2`'s divisor test => `n == 2^k` (needs a bit-induction whose
+step uses a hypothesis, which `by (bit_vector)` does not do in this Verus
+build) and the consumers' `>>`/`&` arithmetic (the backend's obligation;
+the verdict has no consumer in this tree). The Isabelle development
+`proofs/DivModPow2/DivModPow2.thy` still carries the bit-level law; it
+could not be rebuilt here. Mutant sweep: five widenings of the
+`arith_identity` model — drop the positive-divisor guard, ungate `+ 0`,
+add `x * 0`, add `x / 0 -> x`, and make `0 + x` return `x` — are all RED
+(1-4 by the refusal pins, the last by `the_registered_rewrite_is_sound` at
+18/1), so the obligations are load-bearing rather than decorative. No
+transform code was changed; a proof attempt found no bug.

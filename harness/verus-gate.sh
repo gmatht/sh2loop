@@ -57,6 +57,11 @@ MODELS=(
   "array_len_fold.rs:10:40"
   "const_status_cond.rs:35:60"
 
+  # The two P19 verdict/value models (arith_identity's identity table with
+  # error preservation, and div_mod_pow2's non-negativity guard).
+  "arith_identity.rs:19:60"
+  "div_mod_pow2.rs:7:60"
+
   # CONDITIONAL, NOT TIER 1: background-decide. Subshell-vs-thread under `&`
   # relative to a stated model (the subshell inherits variable reads, discards
   # writes, shares stdout). `thread_equals_fork` proves the THREAD routing

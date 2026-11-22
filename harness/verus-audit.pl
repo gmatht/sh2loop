@@ -45,10 +45,8 @@ my $verus_md = File::Spec->catfile($root, 'VERUS.md');
 # names the THEORY FILE that carries the law; the audit checks it exists and
 # declares the matching `theory` name, so "isabelle" is a measured claim.
 my %ISABELLE = (
-    'arith_identity' => { why => 'integer identities proved in Isabelle (ArithDec/ArithWidth/ArithIdentity)',
-                          theory => 'proofs/ArithIdentity/ArithIdentity.thy', name => 'ArithIdentity' },
-    'div_mod_pow2'   => { why => 'division/shift identity proved in Isabelle',
-                          theory => 'proofs/DivModPow2/DivModPow2.thy', name => 'DivModPow2' },
+    # arith_identity and div_mod_pow2 moved to Verus models (P19): the
+    # audit derives 'modelled' from the VERUS.md row + %COVER entry below.
     'for_recovery'   => { why => 'while->for counter-value law proved in Isabelle',
                           theory => 'proofs/ForRecovery/ForRecovery.thy', name => 'ForRecovery' },
     'bigint_range'   => { why => 'big-integer range law proved in Isabelle',
@@ -86,6 +84,7 @@ my %GAP = (
 my %COVER = (
     'affix_strip_fold'      => 'list_folds.rs',
     'append_to_store'       => 'append_store.rs',
+    'arith_identity'        => 'arith_identity.rs',
     'arith_normalize'       => 'arith_folds.rs',
     'bc_float_clean'        => 'arith_folds.rs',
     'brace_fold'            => 'list_folds.rs',
@@ -94,6 +93,7 @@ my %COVER = (
     'const_condition_elim'  => 'elim_trio.rs',
     'const_str_cmp_fold'    => 'const_cmp_folds.rs',
     'default_empty_fold'    => 'string_folds.rs',
+    'div_mod_pow2'          => 'div_mod_pow2.rs',
     'else_if_flatten'       => 'elseif_flatten.rs',
     'i32_provable'          => 'i32_emit.rs',
     'interp_fold'           => 'string_folds.rs',
