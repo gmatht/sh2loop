@@ -1,6 +1,6 @@
 #!/bin/bash
 # harness/golden-nightly.sh — record a render round into gmatht/sh2examples
-# and publish it as a release. Driven by a cron entry at 03:14 local:
+# (the rendered sets are committed files) . Driven by a cron entry at 03:14:
 #
 #   14 3 * * * HOME=<user home> <this checkout>/harness/golden-nightly.sh >> <this checkout>/loop-golden.log 2>&1
 #
@@ -15,20 +15,22 @@
 #   2. Render every backend with a renderer (--all --jobs 2: this box
 #      wedges on IO when several builds compile at once, and a cron job that
 #      competes with the worker fleet is a self-inflicted outage).
-#   3. Publish: tar the sets, `gh release create`, then commit ONLY
-#      INDEX.tsv (sets/ stays gitignored — multi-MB generated text in git is
-#      the "tracked target/" mistake, docs/CLEAN_GIT.md).
+#   3. Publish: commit the sets themselves, with INDEX.tsv. The rendered text
+#      IS the record, so it is tracked file-by-file like any other source. It
+#      used to be tarred into a release asset instead (sets-<round>.tar.gz);
+#      nothing consumed those, and every round that could not upload left an
+#      INDEX row naming a set no one could retrieve.
 #   4. Push. The clone is owned by this script only; it never merges, never
 #      force-pushes, and refuses to publish on top of local commits it did
 #      not make (someone edited the record by hand → report, don't guess).
 #
 # Contract: it may fail (unlike the zig cache cleaner, a failure here has no
 # caller to redden), but it must LEAVE NOTHING BEHIND: no uncommitted renders
-# in the clone, no half-created release, no lock.
+# in the clone, no half-made commit, no lock.
 #
 # Options:
-#   --dry-run           render + build the tarball, publish nothing, and
-#                       restore the clone (INDEX.tsv and sets) afterwards
+#   --dry-run           render, publish nothing, and restore the clone
+#                       (INDEX.tsv and sets) afterwards
 #   --backends a,b      restrict the round (default: all with a renderer)
 #   --jobs N            render parallelism (default 2)
 #   --limit N           first N examples per backend (a smoke round)
@@ -42,10 +44,8 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # cron gives a job almost no environment (this box's cron has no HOME or even
 # PATH), so everything this script calls is pinned to an absolute path below.
-# `gh` lives in /usr/bin, not /usr/local/bin.
 export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
-export HOME="${HOME:-/root}"          # git/gh want $HOME; cron may not set it
-GH="$(command -v gh || echo /usr/bin/gh)"
+export HOME="${HOME:-/root}"          # git wants $HOME; cron may not set it
 CLONE="${SH2_GOLDEN_CLONE:-$HOME/.cache/sh2examples}"
 REMOTE="${SH2_GOLDEN_REMOTE:-gh}"
 REPO="gmatht/sh2examples"
@@ -110,7 +110,7 @@ git -C "$CLONE" merge -q --ff-only "$REMOTE/main" || fail "could not fast-forwar
 before_index="$(sha256sum "$CLONE/INDEX.tsv" 2>/dev/null | awk '{print $1}')"
 # A trial round is not a published round: keep the pre-render INDEX.tsv and set
 # list so the dry-run exit can put both back. Otherwise the trial leaves a row
-# for a set whose tarball it deletes, and the next real round pushes that row.
+# for a set the exit then deletes, and the next real round commits that row.
 index_backup="$(mktemp)"
 cp -f "$CLONE/INDEX.tsv" "$index_backup" 2>/dev/null || true
 sets_before="$(mktemp)"
@@ -129,26 +129,25 @@ tail -5 "$CLONE/.nightly-render.log" | sed 's/^/  | /'
 rm -f "$CLONE/.nightly-render.log"
 
 round="$(date -u +%Y%m%dT%H%M%SZ)"
-tag="sets-${round}"
-tarfile="$CLONE/../sh2examples-sets-$round.tar.gz"
-tar czf "$tarfile" -C "$CLONE" sets INDEX.tsv || fail "tar failed"
-say "tarball: $(du -h "$tarfile" | cut -f1) at $tarfile"
 
-# ── 4. index commit (only if it changed) ────────────────────────────────
-git -C "$CLONE" add INDEX.tsv sets/README.md
-index_changed=0
+# ── 4. commit the round (sets + INDEX.tsv) ──────────────────────────────
+# -A over `sets`: the round adds directories, and a pruned set is a deletion
+# that must be recorded rather than left as an untracked difference.
+git -C "$CLONE" add -A -- sets INDEX.tsv || fail "git add failed"
+changed=0
 if ! git -C "$CLONE" diff --cached --quiet; then
-  index_changed=1
+  changed=1
+  nfiles="$(git -C "$CLONE" diff --cached --name-only | wc -l)"
   if [ "$DRY" = 1 ]; then
-    say "[dry-run] would commit INDEX.tsv"
+    say "[dry-run] would commit $nfiles file(s) (sets + INDEX.tsv)"
   else
     git -C "$CLONE" -c user.name="sh2examples nightly" \
       -c user.email="gmatht-nightly@users.noreply.github.com" \
-      commit -q -m "INDEX: render round $round" || fail "commit failed"
+      commit -q -m "sets: render round $round ($nfiles files)" || fail "commit failed"
   fi
 fi
 
-# ── 5. release ──────────────────────────────────────────────────────────
+# ── 5. summary ──────────────────────────────────────────────────────────
 notes="$(mktemp)"
 {
   echo "Nightly render round \`$round\` (automated)."
@@ -167,18 +166,18 @@ print("| %s | %s | %s | %s | %s | %s |" % (
 PY
   done
   echo
-  echo "Sets are directories inside the tarball: \`render.json\` (the stamp: renderer"
+  echo "Each set is a committed directory: \`render.json\` (the stamp: renderer"
   echo "sha256, worktree sha/ahead/behind/dirty, per-file corpus sha), \`MANIFEST.tsv\`,"
   echo "\`renders/\`, and \`patches/tracked.patch\` when the renderer worktree had"
   echo "uncommitted lowering."
 } > "$notes"
+sed 's/^/  | /' "$notes"
 
 if [ "$DRY" = 1 ]; then
-  say "[dry-run] notes:"; sed 's/^/  | /' "$notes"
-  [ "$index_changed" = 1 ] && say "[dry-run] clone has a staged INDEX change"
-  # Unstage INDEX.tsv, restore its pre-render content, and drop the set dirs
-  # this trial created: the clone must look exactly as the trial found it.
-  git -C "$CLONE" reset -q -- INDEX.tsv 2>/dev/null || true
+  [ "$changed" = 1 ] && say "[dry-run] clone has a staged change (sets + INDEX.tsv)"
+  # Unstage the round, restore INDEX.tsv's pre-render content, and drop the set
+  # dirs this trial created: the clone must look exactly as the trial found it.
+  git -C "$CLONE" reset -q -- sets INDEX.tsv 2>/dev/null || true
   [ -s "$index_backup" ] && cp -f "$index_backup" "$CLONE/INDEX.tsv"
   after_index="$(sha256sum "$CLONE/INDEX.tsv" 2>/dev/null | awk '{print $1}')"
   [ "$after_index" = "$before_index" ] || fail "could not restore $CLONE/INDEX.tsv after the dry run"
@@ -187,26 +186,13 @@ if [ "$DRY" = 1 ]; then
     sdir="$(basename "$sdir")"
     command grep -qxF "$sdir" "$sets_before" || rm -rf "${CLONE:?}/sets/$sdir"
   done
-  rm -f "$notes" "$tarfile" "$index_backup" "$sets_before"
+  rm -f "$notes" "$index_backup" "$sets_before"
   say "[dry-run] done — nothing published, record clone restored"
   exit 0
 fi
-rm -f "$index_backup" "$sets_before"
+rm -f "$notes" "$index_backup" "$sets_before"
 
-if [ -x "$GH" ]; then
-  "$GH" release create "$tag" "$tarfile" --repo "$REPO" \
-    --title "Render sets $round" --notes-file "$notes" >/dev/null \
-    || { rm -f "$notes" "$tarfile"; fail "gh release create failed"; }
-  say "release: https://github.com/$REPO/releases/tag/$tag"
-else
-  # The INDEX commit IS the repo update; the tarball is a release asset. With
-  # no GitHub CLI the round still records and pushes, and says what it skipped
-  # (install `gh` and authenticate it to publish assets again).
-  say "no GitHub CLI at $GH — release asset $tag NOT published; the INDEX commit is still pushed"
+if [ "$changed" = 1 ]; then
+  git -C "$CLONE" push -q "$REMOTE" HEAD:main || fail "push failed"
 fi
-
-if [ "$index_changed" = 1 ]; then
-  git -C "$CLONE" push -q "$REMOTE" HEAD:main || { rm -f "$notes" "$tarfile"; fail "push failed"; }
-fi
-rm -f "$notes" "$tarfile"
-say "done (index_changed=$index_changed, renders before=$renders_before)"
+say "done (changed=$changed, renders before=$renders_before)"
