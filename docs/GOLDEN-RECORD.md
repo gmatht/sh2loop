@@ -137,6 +137,8 @@ backend `--jobs 2` (this box wedges on IO when several compiles overlap),
 tars the sets, creates the release, and commits **only** `INDEX.tsv`.
 
 Trial runs: `harness/golden-nightly.sh --dry-run --backends fish --limit 3`
-(renders and builds the tarball, publishes nothing). The first real round will
-also carry full sets for every backend with a `shir_render` binary; the
-existing rust/go/c/fish sets were recorded by hand.
+(renders and builds the tarball, publishes nothing, and restores the record
+clone — no staged `INDEX.tsv` row and no set left behind, so a trial cannot
+feed a row for an unpublished tarball into the next real round). The first
+real round will also carry full sets for every backend with a `shir_render`
+binary; the existing rust/go/c/fish sets were recorded by hand.

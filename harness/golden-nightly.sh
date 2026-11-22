@@ -27,7 +27,8 @@
 # in the clone, no half-created release, no lock.
 #
 # Options:
-#   --dry-run           render + build the tarball, publish nothing
+#   --dry-run           render + build the tarball, publish nothing, and
+#                       restore the clone (INDEX.tsv and sets) afterwards
 #   --backends a,b      restrict the round (default: all with a renderer)
 #   --jobs N            render parallelism (default 2)
 #   --limit N           first N examples per backend (a smoke round)
@@ -102,6 +103,13 @@ fi
 git -C "$CLONE" merge -q --ff-only "$REMOTE/main" || fail "could not fast-forward to $REMOTE/main"
 
 before_index="$(sha256sum "$CLONE/INDEX.tsv" 2>/dev/null | awk '{print $1}')"
+# A trial round is not a published round: keep the pre-render INDEX.tsv and set
+# list so the dry-run exit can put both back. Otherwise the trial leaves a row
+# for a set whose tarball it deletes, and the next real round pushes that row.
+index_backup="$(mktemp)"
+cp -f "$CLONE/INDEX.tsv" "$index_backup" 2>/dev/null || true
+sets_before="$(mktemp)"
+ls -1 "$CLONE/sets" 2>/dev/null >"$sets_before" || true
 
 # ── 3. render ────────────────────────────────────────────────────────────
 renders_before="$(git -C "$CLONE" ls-tree -r --name-only HEAD -- sets | wc -l)"
@@ -163,10 +171,22 @@ PY
 if [ "$DRY" = 1 ]; then
   say "[dry-run] notes:"; sed 's/^/  | /' "$notes"
   [ "$index_changed" = 1 ] && say "[dry-run] clone has a staged INDEX change"
-  rm -f "$notes" "$tarfile"
-  say "[dry-run] done — nothing published"
+  # Unstage INDEX.tsv, restore its pre-render content, and drop the set dirs
+  # this trial created: the clone must look exactly as the trial found it.
+  git -C "$CLONE" reset -q -- INDEX.tsv 2>/dev/null || true
+  [ -s "$index_backup" ] && cp -f "$index_backup" "$CLONE/INDEX.tsv"
+  after_index="$(sha256sum "$CLONE/INDEX.tsv" 2>/dev/null | awk '{print $1}')"
+  [ "$after_index" = "$before_index" ] || fail "could not restore $CLONE/INDEX.tsv after the dry run"
+  for sdir in "$CLONE"/sets/*/; do
+    [ -d "$sdir" ] || continue
+    sdir="$(basename "$sdir")"
+    command grep -qxF "$sdir" "$sets_before" || rm -rf "${CLONE:?}/sets/$sdir"
+  done
+  rm -f "$notes" "$tarfile" "$index_backup" "$sets_before"
+  say "[dry-run] done — nothing published, record clone restored"
   exit 0
 fi
+rm -f "$index_backup" "$sets_before"
 
 if [ -x "$GH" ]; then
   "$GH" release create "$tag" "$tarfile" --repo "$REPO" \
