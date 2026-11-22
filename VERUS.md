@@ -710,6 +710,20 @@ verus-audit: 101 files (76 transforms + 25 shIR, mod.rs excluded)
   gap              0  ()
   [transforms] modelled 70, gap 0, isabelle 3, non-transform 3, non-law 0
   [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
+  classified (non-modelled), reasons audited above:
+    isabelle       arith_identity         integer identities proved in Isabelle (ArithDec/ArithWidth/ArithIdentity) [proofs/ArithIdentity/ArithIdentity.thy]
+    isabelle       div_mod_pow2           division/shift identity proved in Isabelle [proofs/DivModPow2/DivModPow2.thy]
+    isabelle       for_recovery           while->for counter-value law proved in Isabelle [proofs/ForRecovery/ForRecovery.thy]
+    nontransform   planner                manifest loader + candidate solver called by the lifts; no `transform()` entry point [evidence: no_entry]
+    nontransform   shir_native_stmt       Perl-renderer-local statement canonicaliser (only caller is `shir_to_perl`); its per-shape folds are the Perl renderer's A1, measured by the Perl corpus gate, not a transform [evidence: perl_renderer_only]
+    nontransform   sub                    placeholder stub: `transform()` returns false for every program [evidence: stub_false]
+    isabelle       bigint_range           big-integer range law proved in Isabelle [proofs/BigIntRange/BigIntRange.thy]
+    nontransform   context                PassContext plumbing, no rewrite [evidence: unregistered]
+    nonlaw         frontend_types         A2 verdict filter + std i64 parse: no rewrite law (see VERUS.md) [evidence: none]
+    nontransform   interval               interval ANALYSIS (numeric ranges), no program rewrite [evidence: unregistered]
+    nontransform   metric                 sh2.* tally (the commit signal), no rewrite [evidence: unregistered]
+    nontransform   transform              trait scaffolding for passes, no rewrite [evidence: unregistered]
+  unexplained      0
   unclassified     0
   stale rows       0
   contradictions   0
@@ -719,6 +733,35 @@ OK: every file classified, every named file exists
 So: **70 of the 76 transforms** and **19 of the 25 shIR passes** have a model
 (89 of 101 files); the gap set is **empty**, with the 4 Isabelle proofs, the 7
 non-transform files and the one non-law counted explicitly.
+
+**The six transforms without a Verus model, one by one (audited, not asserted).**
+Three are proved in Isabelle, and the audit verifies the named theory file
+exists and declares that theory:
+
+| transform | Isabelle evidence |
+|---|---|
+| `arith_identity` | `proofs/ArithIdentity/ArithIdentity.thy` (with ArithDec/ArithWidth) |
+| `div_mod_pow2` | `proofs/DivModPow2/DivModPow2.thy` |
+| `for_recovery` | `proofs/ForRecovery/ForRecovery.thy` |
+
+Three are not transforms, and the audit verifies the source fact that makes
+that true — not just a label: `planner` (manifest loader + candidate solver,
+no `transform()` entry point and absent from `transforms::all()`), `sub`
+(placeholder stub whose `transform()` is literally `return false`, and
+absent from `transforms::all()`), and `shir_native_stmt` (a 61 KB
+Perl-renderer-local statement canonicaliser: absent from `transforms::all()`,
+and its only non-example call sites are the two inside `shir_to_perl` in
+`src/ir.rs`). Their per-shape folds are the Perl renderer's A1 contract,
+measured by the Perl corpus gate; they never enter the transform pipeline,
+have no name and no manifest, and no backend can select or receive them.
+
+Every one of those facts is re-measured on each audit run: if a
+"non-transform" is registered in `transforms::all()`, if the `sub` stub grows
+a body, if `shir_native_stmt` gains a caller outside `shir_to_perl`, or if a
+named theory file is missing or declares another theory, the audit prints
+`unexplained` and exits non-zero. Both failure directions were exercised as
+negative controls (a temporary registry entry, and a temporarily removed
+theory), then reverted; the audit returned to `unexplained 0`.
 
 **The remaining gaps, each with the code fact that blocks a law** (the audit
 prints the names; this is what each one needs):

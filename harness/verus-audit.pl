@@ -41,20 +41,36 @@ my $sp   = File::Spec->catdir($root, 'sh2perl');
 my $verus_md = File::Spec->catfile($root, 'VERUS.md');
 
 # ---------------------------------------------------------------- classification
-# Proved in the Isabelle development (docs/isabelle/, not Verus).
-my %ISABELLE = map { $_ => 'proved in Isabelle (the not-Verus development)' }
-    qw(arith_identity div_mod_pow2 for_recovery bigint_range);
+# Proved in the Isabelle development (docs/isabelle/, not Verus). Each entry
+# names the THEORY FILE that carries the law; the audit checks it exists and
+# declares the matching `theory` name, so "isabelle" is a measured claim.
+my %ISABELLE = (
+    'arith_identity' => { why => 'integer identities proved in Isabelle (ArithDec/ArithWidth/ArithIdentity)',
+                          theory => 'proofs/ArithIdentity/ArithIdentity.thy', name => 'ArithIdentity' },
+    'div_mod_pow2'   => { why => 'division/shift identity proved in Isabelle',
+                          theory => 'proofs/DivModPow2/DivModPow2.thy', name => 'DivModPow2' },
+    'for_recovery'   => { why => 'while->for counter-value law proved in Isabelle',
+                          theory => 'proofs/ForRecovery/ForRecovery.thy', name => 'ForRecovery' },
+    'bigint_range'   => { why => 'big-integer range law proved in Isabelle',
+                          theory => 'proofs/BigIntRange/BigIntRange.thy', name => 'BigIntRange' },
+);
 
-# Not a rewrite at all: registry/plumbing/planner entries that live in the
-# transform directory but do not rewrite a program.
+# Not a transform at all. Every entry carries the FACT the audit verifies:
+#   unregistered       — the module is not in `transforms::all()`'s vec
+#   stub_false         — `transform()` is a placeholder that returns false
+#   perl_renderer_only — not registered, and the only non-example call sites
+#                        are in `shir_to_perl` (src/ir.rs)
 my %NON_TRANSFORM = (
-    'planner'          => 'dispatch/planning, no program rewrite',
-    'sub'              => 'substitution helper module',
-    'shir_native_stmt' => 'statement-shape helper, no rewrite',
-    'context'          => 'PassContext plumbing, no rewrite',
-    'metric'           => 'sh2.* tally (the commit signal), no rewrite',
-    'transform'        => 'trait scaffolding for passes, no rewrite',
-    'interval'         => 'interval ANALYSIS (numeric ranges), no program rewrite',
+    'planner'          => { why => 'manifest loader + candidate solver called by the lifts; no `transform()` entry point',
+                            evidence => 'no_entry' },
+    'sub'              => { why => 'placeholder stub: `transform()` returns false for every program',
+                            evidence => 'stub_false' },
+    'shir_native_stmt' => { why => 'Perl-renderer-local statement canonicaliser (only caller is `shir_to_perl`); its per-shape folds are the Perl renderer\'s A1, measured by the Perl corpus gate, not a transform',
+                            evidence => 'perl_renderer_only' },
+    'context'          => { why => 'PassContext plumbing, no rewrite', evidence => 'unregistered' },
+    'metric'           => { why => 'sh2.* tally (the commit signal), no rewrite', evidence => 'unregistered' },
+    'transform'        => { why => 'trait scaffolding for passes, no rewrite', evidence => 'unregistered' },
+    'interval'         => { why => 'interval ANALYSIS (numeric ranges), no program rewrite', evidence => 'unregistered' },
 );
 
 # Real rewrite laws with no proof yet — the measured backlog. Keep this list in
@@ -92,8 +108,88 @@ my %COVER = (
 # Files that are a rewrite in shape but for which NO bash-side law exists.
 # VERUS.md's non-law heading records the code fact for each.
 my %NONLAW = (
-    'frontend_types' => 'A2 verdict filter + std i64 parse: no rewrite law (see VERUS.md)',
+    'frontend_types' => { why => 'A2 verdict filter + std i64 parse: no rewrite law (see VERUS.md)' },
 );
+
+# ---------------------------------------------------------------- source facts
+# The registry the classification is checked against: every
+# `( "name", <module>::transform )` entry inside `pub fn all()`.
+sub transform_registry {
+    my $f = File::Spec->catfile($sp, 'src', 'transforms.rs');
+    open(my $fh, '<', $f) or return (undef, "cannot read src/transforms.rs: $!");
+    my (%reg, $in, $depth);
+    while (my $line = <$fh>) {
+        if (!$in) {
+            if ($line =~ /pub fn all\(\)/) { $in = 1; $depth = 0 }
+            next;
+        }
+        while ($line =~ /\b([a-z_][a-z0-9_]*)::(?:transform|transform_\w+|inline_pure_fns)\b/g) {
+            $reg{$1} = 1;
+        }
+        $depth += ($line =~ tr/{//) - ($line =~ tr/}//);
+        last if $line =~ /^\}/ || ($depth <= 0 && $line =~ /^\s*\]/);
+    }
+    close($fh);
+    return (\%reg, undef);
+}
+
+my ($REG, $reg_err) = transform_registry();
+die "verus-audit: $reg_err\n" unless $REG;
+
+sub slurp {
+    my ($path) = @_;
+    open(my $fh, '<', $path) or return undef;
+    local $/; my $t = <$fh>; close($fh); return $t;
+}
+
+# '' when the recorded evidence holds, else a failure string.
+sub evidence_error {
+    my ($name, $kind) = @_;
+    if ($kind eq 'unregistered') {
+        return "$name is registered in transforms::all()" if $REG->{$name};
+        return '';
+    }
+    if ($kind eq 'no_entry') {
+        return "$name is registered in transforms::all()" if $REG->{$name};
+        my $src = slurp(File::Spec->catfile($sp, 'src', 'transforms', "$name.rs"));
+        return "cannot read transforms/$name.rs" unless defined $src;
+        return "transforms/$name.rs grew a pub fn transform" if $src =~ /pub fn transform\b/;
+        return '';
+    }
+    if ($kind eq 'stub_false') {
+        return "$name is registered in transforms::all()" if $REG->{$name};
+        my $src = slurp(File::Spec->catfile($sp, 'src', 'transforms', "$name.rs"));
+        return "cannot read transforms/$name.rs" unless defined $src;
+        return '' if $src =~ /pub fn transform\([^)]*\)\s*->\s*bool\s*\{\s*false\s*\}/s;
+        return "transforms/$name.rs transform() is no longer a `return false` stub";
+    }
+    if ($kind eq 'perl_renderer_only') {
+        return "$name is registered in transforms::all()" if $REG->{$name};
+        my @callers;
+        for my $f (glob(File::Spec->catfile($sp, 'src', '**', '*.rs')),
+                   glob(File::Spec->catfile($sp, 'src', '*.rs'))) {
+            next if $f =~ m{/examples/};
+            my $t = slurp($f) // next;
+            push @callers, $f if $t =~ /\bshir_native_stmt::transform\b/;
+        }
+        my @rel = sort map { my $x = $_; $x =~ s{^\Q$sp\E/}{}r } @callers;
+        return "call sites are (@rel), not only src/ir.rs" unless @rel == 1 && $rel[0] eq 'src/ir.rs';
+        my $ir = slurp(File::Spec->catfile($sp, 'src', 'ir.rs')) // '';
+        return 'src/ir.rs has no shir_to_perl' unless $ir =~ /fn shir_to_perl\b/;
+        return '';
+    }
+    return "unknown evidence kind '$kind'";
+}
+
+# Isabelle: the theory file must exist and declare the theory it is filed as.
+sub isabelle_error {
+    my ($name, $e) = @_;
+    my $path = File::Spec->catfile($sp, split m{/}, $e->{theory});
+    my $t = slurp($path);
+    return "missing theory $e->{theory}" unless defined $t;
+    return '' if $t =~ /^theory\s+\Q$e->{name}\E\b/m;
+    return "$e->{theory} does not declare `theory $e->{name}`";
+}
 
 # ---------------------------------------------------------------- file lists
 sub rs_files {
@@ -142,7 +238,8 @@ while (my $line = <$fh>) {
 close($fh);
 
 # ---------------------------------------------------------------- classify
-my (@modelled, @isabelle, @nontransform, @nonlaw, @gap, @unclassified, @contradiction);
+my (@modelled, @isabelle, @nontransform, @nonlaw, @gap, @unclassified, @contradiction,
+    @unexplained, @reasons);
 my %covered;
 my %by_group;   # group => { modelled, gap, isabelle, nontransform, nonlaw }
 for my $group (['transforms', \@transforms], ['shir', \@shir]) {
@@ -161,6 +258,26 @@ for my $group (['transforms', \@transforms], ['shir', \@shir]) {
                 : $hit                 ? 'modelled'
                 :                        'unclassified';
         $by_group{$label}{$cls}++;
+        # a non-modelled classification must carry a reason AND the fact the
+        # reason names must still hold in the tree (registry / theory / stub)
+        if ($cls eq 'isabelle') {
+            my $bad = isabelle_error($name, $ISABELLE{$name});
+            push @unexplained, "$label/$name: $bad" if $bad ne '';
+            push @reasons, sprintf("    %-14s %-22s %s [%s]", 'isabelle', $name,
+                $ISABELLE{$name}{why}, $ISABELLE{$name}{theory});
+        } elsif ($cls eq 'nontransform' || $cls eq 'nonlaw') {
+            my $e = $cls eq 'nontransform' ? $NON_TRANSFORM{$name} : $NONLAW{$name};
+            if (defined $e->{evidence}) {
+                my $bad = evidence_error($name, $e->{evidence});
+                push @unexplained, "$label/$name: $bad" if $bad ne '';
+            }
+            push @reasons, sprintf("    %-14s %-22s %s [evidence: %s]", $cls, $name,
+                $e->{why}, $e->{evidence} // 'none');
+        } elsif ($cls eq 'gap') {
+            my $why = $GAP{$name} // '';
+            push @unexplained, "$label/$name: gap with no recorded reason" if $why eq '';
+            push @reasons, sprintf("    %-14s %-22s %s [gap]", 'gap', $name, $why);
+        }
         if ($cls eq 'modelled')      { push @modelled, $name }
         elsif ($cls eq 'isabelle')   { push @isabelle, $name }
         elsif ($cls eq 'nontransform') { push @nontransform, $name }
@@ -175,18 +292,19 @@ for my $group (['transforms', \@transforms], ['shir', \@shir]) {
 }
 
 my $total = @transforms + @shir;
-my $ok = (!@unclassified && !@stale && !@contradiction);
+my $ok = (!@unclassified && !@stale && !@contradiction && !@unexplained);
 
 if ($json) {
-    printf qq({"total":%d,"modelled":%d,"isabelle":%d,"nontransform":%d,"nonlaw":%d,"gap":%d,"transforms":%d,"shir":%d,"ok":%s,"by_group":{"transforms":{"modelled":%d,"gap":%d,"isabelle":%d,"nontransform":%d,"nonlaw":%d},"shir":{"modelled":%d,"gap":%d,"isabelle":%d,"nontransform":%d,"nonlaw":%d}}}\n),
+    printf qq({"total":%d,"modelled":%d,"isabelle":%d,"nontransform":%d,"nonlaw":%d,"gap":%d,"transforms":%d,"shir":%d,"ok":%s,"unexplained":%d,"unclassified":%d,"stale":%d,"contradictions":%d,"by_group":{"transforms":{"modelled":%d,"gap":%d,"isabelle":%d,"nontransform":%d,"nonlaw":%d},"shir":{"modelled":%d,"gap":%d,"isabelle":%d,"nontransform":%d,"nonlaw":%d}}}\n),
         $total, scalar @modelled, scalar @isabelle, scalar @nontransform, scalar @nonlaw,
         scalar @gap, scalar @transforms, scalar @shir, $ok ? 'true' : 'false',
-        $by_group{transforms}{modelled}, $by_group{transforms}{gap},
-        $by_group{transforms}{isabelle}, $by_group{transforms}{nontransform},
-        $by_group{transforms}{nonlaw},
-        $by_group{shir}{modelled}, $by_group{shir}{gap},
-        $by_group{shir}{isabelle}, $by_group{shir}{nontransform},
-        $by_group{shir}{nonlaw};
+        scalar @unexplained, scalar @unclassified, scalar @stale, scalar @contradiction,
+        ($by_group{transforms}{modelled} // 0), ($by_group{transforms}{gap} // 0),
+        ($by_group{transforms}{isabelle} // 0), ($by_group{transforms}{nontransform} // 0),
+        ($by_group{transforms}{nonlaw} // 0),
+        ($by_group{shir}{modelled} // 0), ($by_group{shir}{gap} // 0),
+        ($by_group{shir}{isabelle} // 0), ($by_group{shir}{nontransform} // 0),
+        ($by_group{shir}{nonlaw} // 0);
 } elsif (!$quiet) {
     printf "verus-audit: %d files (%d transforms + %d shIR, mod.rs excluded)\n",
         $total, scalar @transforms, scalar @shir;
@@ -202,6 +320,12 @@ if ($json) {
             $by_group{$g}{isabelle} // 0, $by_group{$g}{nontransform} // 0,
             $by_group{$g}{nonlaw} // 0;
     }
+    if (@reasons) {
+        print "  classified (non-modelled), reasons audited above:\n";
+        print "$_\n" for @reasons;
+    }
+    printf "  unexplained      %d%s\n", scalar @unexplained,
+        @unexplained ? "\n    " . join("\n    ", @unexplained) : '';
     printf "  unclassified     %d%s\n", scalar @unclassified,
         @unclassified ? '  ' . join(' ', @unclassified) : '';
     printf "  stale rows       %d%s\n", scalar @stale,
