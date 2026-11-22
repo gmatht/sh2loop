@@ -38,6 +38,16 @@ use File::Temp qw(tempdir);
 
 $| = 1;
 
+# Both sides must sort a glob the same way: bash uses the LOCALE's collation,
+# while the estree runtime's `globExpand` (harness/sh2-namespace.mjs) sorts by
+# bytes. Under this box's locale the two disagree as soon as a directory holds
+# more than the two files a case creates — measured: in the workspace root bash
+# orders `allowed_qx_calls.txt` before `a.txt` and the runtime orders it after,
+# so `beh_singlequote_glob_literal` was comparing collations instead of the
+# quoting it is about. C is the collation the rest of the gates already assume
+# (PLAN's "LC_ALL=C name-for-name diff").
+$ENV{LC_ALL} = 'C';
+
 my $root = dirname(dirname(abs_path($0)));   # workspace root (this script lives in harness/)
 my $sh2perl = "$root/sh2perl";
 # the CLI is the WORKSPACE crate (sh2loop/otranspilerl); dump_ast is a
@@ -65,7 +75,11 @@ sub run_bash {
     open my $fh, '>', $f or die "write $f: $!";
     print $fh "$src\n";
     close $fh;
-    my $out = `timeout 15 bash $f 2>/dev/null`;
+    # Run IN the case's directory: `touch a.txt b.txt; echo *.txt` must glob the
+    # files it just made, not whatever the workspace root happens to hold (and
+    # the old cwd dropped `a.txt`/`b.txt` into the workspace, ignored by
+    # .gitignore so no one noticed).
+    my $out = `cd "$dir" && timeout 15 bash "$f" 2>/dev/null`;
     return ($out, $dir);
 }
 
@@ -76,11 +90,15 @@ sub run_estree {
     open my $fh, '>', $f or die "write $f: $!";
     print $fh "$src\n";
     close $fh;
-    my $json = `$otranspilerl_cli --target estree $f 2>/dev/null`;
+    # The RENDER is the step that resolves a glob, so it must see the same
+    # directory the program will run in (and `cd` there means the CLI cannot
+    # find the workspace by walking up — pin OTRANSPILER_ROOT, the documented
+    # override in otranspilerl/src/lib.rs).
+    my $json = `cd "$dir" && OTRANSPILER_ROOT="$root" "$otranspilerl_cli" --target estree "$f" 2>/dev/null`;
     open my $of, '>', "$dir/out.json" or die "write: $!";
     print $of $json;
     close $of;
-    my $out = `node $root/harness/estree-runner.mjs $dir/out.json --source $f 2>/dev/null`;
+    my $out = `cd "$dir" && node "$root/harness/estree-runner.mjs" "$dir/out.json" --source "$f" 2>/dev/null`;
     return ($out, $dir);
 }
 
