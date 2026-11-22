@@ -19,7 +19,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/interval.rs` | `transforms/i32_provable.rs` (`arith_bounds`) | 5 verified, 0 errors | **RETIRED** — target never landed, see P0(iv); gate-verified as a retired record, outside every total |
 | `proofs/verus/i32_bounds_exec.rs` | same, exec-carrying full-enum form | 7 verified, 0 errors | **RETIRED** — target never landed, see P0(iv); gate-verified as a retired record, outside every total |
 | `proofs/verus/arith_identity.rs` | `transforms/arith_identity.rs` — the registered identity table (`- 0`, `* 1`, `1 *`, `/ 1`, `0 / positive`, and `+ 0` only under the integer domain) | 19 verified, 0 errors | landed P19, gated — `the_registered_rewrite_is_sound`: for every store and tree the fold preserves value AND divide-by-zero (`Option` equality); gates pinned by refutation (`0/0`, `0/-5`, `x*0`, `x-x`, `x%1` stay; `+ 0` folds only when `full`) |
-| `proofs/verus/div_mod_pow2.rs` | `transforms/div_mod_pow2.rs` — the SHIFTABLE verdict's non-negativity guard | 7 verified, 0 errors | landed P19, gated — `firing_guard`: fire => `0 <= ev(dividend)` by induction on the evidence type; refusals pinned; the divisor-test => `2^k` equivalence and the consumers' `>>`/`&` arithmetic are named as not proved here (see P19) |
+| `proofs/verus/div_mod_pow2.rs` | `transforms/div_mod_pow2.rs` — the SHIFTABLE verdict: non-negativity guard, divisor shape, and the shift/mask laws | 32 verified, 0 errors | landed P19, gated — `the_annotation_is_exact`: fire => `0 <= ev(dividend)`, the divisor is `2^k` with `1 <= k <= 30`, and for every `u64` operand `x / n == x >> k` and `x % n == x & (n - 1)`; the halving induction and bit laws are closed implications so `bit_vector` carries each premise; only the absent CONSUMER's emission is out of scope |
 | `proofs/verus/escape_classes.rs` | **verdict analysis**: `transforms/escape_classes.rs` `class_of` over the C consumer (`c_backend.rs:9929`) | 14 verified, 0 errors | landed, gated — see P12 |
 | `proofs/verus/f32_narrow.rs` | **verdict analysis**: `transforms/f32_narrow.rs` form table + `operand_exact` | 8 verified, 0 errors | landed, gated — see P12 |
 | `proofs/verus/optimize_stmts.rs` | `src/ir.rs::optimize_stmts` Pass 1 | 8 verified, 0 errors | committed `84bb46cb7`, local-only |
@@ -760,26 +760,29 @@ rather than from this paragraph.
   model and stated: every rule returns a subterm or a literal the original
   also computes, exact for wrapping i64 too.
 
-- `div_mod_pow2` (`proofs/verus/div_mod_pow2.rs`, **7**). The pass rewrites
-  nothing: it sets a SHIFTABLE annotation, and its own obligation is
-  "fire ==> the dividend is provably non-negative". `firing_guard` proves
-  exactly that by induction on the evidence type (`Num(n)` with `n >= 0`,
-  or `+`/`*` of two proven operands), and the refusals are pinned
-  (`-`, `/`, `%`, a variable, a negative literal, and a product of two
-  negatives — positive but refused). `negative_dividend_breaks_the_rewrite`
-  records why the guard exists: truncating `-3/2` is `-1` while the
-  flooring shift is `-2`. Named, NOT proved here: (a) the divisor test
+- `div_mod_pow2` (`proofs/verus/div_mod_pow2.rs`, **32**). The pass rewrites
+  nothing: it sets a SHIFTABLE annotation when the divisor passes the bit
+  test and the dividend is provably non-negative. Everything the annotation
+  claims is discharged. `firing_guard` proves fire => `0 <= ev(dividend)` by
+  induction on the evidence type; `pow2_is_a_shift` proves the divisor test
   (`n > 1 && n & (n-1) == 0 && n < 2^31`) implies `n == 2^k` with
-  `1 <= k <= 30` — this needs an induction whose step uses the hypothesis,
-  and `by (bit_vector)` in this Verus build bit-blasts only closed goals,
-  so the step is not discharged here; the law is carried by
-  `proofs/DivModPow2/DivModPow2.thy`, which this environment cannot rebuild
-  (no Isabelle binary; the distribution mirrors are unreachable from the
-  host); and (b) the consumers' `>>`/`&` arithmetic, which is the
-  backend's obligation — the module documents that the verdict has no
-  consumer in this tree at all. The test surface for (a) is the pass's own
-  `pow2` cases (`fires_on_nonneg_dividend_by_pow2`,
-  `refuses_every_flipped_guard`).
+  `1 <= k <= 30`, by halving induction; `shift_is_division` and
+  `mask_is_modulo` prove, for EVERY `u64` operand, `x / 2^k == x >> k` and
+  `x % 2^k == x & (2^k - 1)`; and `the_annotation_is_exact` combines them
+  into the single contract a consumer must meet. The bit-level steps are
+  stated as CLOSED implications (`P ==> Q` inside the asserted goal), which
+  is how this Verus build's `by (bit_vector)` sees the premise — it
+  bit-blasts a closed goal and otherwise treats hypotheses as opaque.
+  `negative_dividend_breaks_the_rewrite` records why the guard exists
+  (truncating `-3/2 = -1` vs flooring `-2`), and the refusals are pinned
+  (`-`, `/`, `%`, a variable, a negative literal, and a product of two
+  negatives — positive but refused).
+
+  Out of scope, named and not proved: the CONSUMER's emission. The module
+  records that the verdict has no consumer in this tree (`shiftable` is read
+  only by its own tests), so a law about what some other backend prints is a
+  property of code that is not here; `the_annotation_is_exact` is the
+  contract such a consumer owes, and no claim is made about a renderer.
 
 Three are not transforms, and the audit verifies the source fact that makes
 that true — not just a label: `planner` (manifest loader + candidate solver,
@@ -934,7 +937,7 @@ transform rung remains.
 
 | transform / analysis | class | status | note |
 |---|---|---|---|
-| `div_mod_pow2` | analysis (non-neg verdict) | **V** (7) | guard proved by induction; divisor-test equivalence and consumer arithmetic named as not proved (Isabelle `DivModPow2` has the bit-level law) |
+| `div_mod_pow2` | analysis (non-neg verdict) | **V** (32) | guard, divisor shape (`2^k`, `1<=k<=30`) and both shift/mask laws proved; only the absent consumer's emission is out of scope |
 | `arith_identity` | value folds + error guards | **V** (19) | rule table preserves value AND divide-by-zero; `+0` gate proved load-bearing |
 | `for_recovery` | loop recovery | **I (trace only)** | iteration-trace identity; **proved path unreachable for shell input** (parser wraps operands in `Arith`) — true theorem, dead contract |
 | `i32_provable` | analysis (`abs_bound` + `arith_bounds`) | **I** (`abs_bound`/`is_i32`) + **V-retired** (`arith_bounds`, 2 files) | Verus pair retired P0(iv) — target never landed; Isabelle `abs_bound` stands |
@@ -1599,15 +1602,17 @@ Verus, the prover this tree already gates:
   divide-by-zero stays a divide-by-zero). The refusal half is pinned by
   refutation, and the `+ 0` gate is proved load-bearing in both
   directions (`full = true` folds, `full = false` does not).
-- `div_mod_pow2.rs` (7 obligations). The pass rewrites nothing; its own
-  obligation is the verdict's guard, and `firing_guard` proves
-  fire => `0 <= ev(dividend)` by induction on the evidence type, with the
-  refusals pinned and the truncating-vs-flooring divergence recorded.
+- `div_mod_pow2.rs` (32 obligations). The pass rewrites nothing, so its
+  obligations are the verdict's: `firing_guard` (fire => non-negative
+  dividend), `pow2_is_a_shift` (the bit test => `n == 2^k`, `1 <= k <= 30`,
+  by halving induction) and the shift/mask laws for every `u64` operand,
+  combined in `the_annotation_is_exact`. The refusals are pinned and the
+  truncating-vs-flooring divergence recorded.
 
 Registration is the audit's own derivation, not a note: both names left
 `%ISABELLE`, both entered `%COVER` (so `modelled` comes from the model
 file existing at the mapped path), both carry a `VERUS.md` row, and
-`harness/verus-gate.sh` asserts the EXACT obligation counts 19 and 7, so a
+`harness/verus-gate.sh` asserts the EXACT obligation counts 19 and 32, so a
 weakened model fails the gate even when Verus exits 0. Negative control: removing
 `proofs/verus/arith_identity.rs` makes the audit NAME the transform and
 FAIL — `cover map: arith_identity -> proofs/verus/arith_identity.rs (no
@@ -1618,14 +1623,20 @@ what derives `modelled`, which is why deleting the row alone stays green:
 the row is documentation, the cover map is the derivation.)
 
 What is deliberately NOT claimed, and is written in each model's header:
-`div_mod_pow2`'s divisor test => `n == 2^k` (needs a bit-induction whose
-step uses a hypothesis, which `by (bit_vector)` does not do in this Verus
-build) and the consumers' `>>`/`&` arithmetic (the backend's obligation;
-the verdict has no consumer in this tree). The Isabelle development
-`proofs/DivModPow2/DivModPow2.thy` still carries the bit-level law; it
-could not be rebuilt here. Mutant sweep: five widenings of the
-`arith_identity` model — drop the positive-divisor guard, ungate `+ 0`,
-add `x * 0`, add `x / 0 -> x`, and make `0 + x` return `x` — are all RED
-(1-4 by the refusal pins, the last by `the_registered_rewrite_is_sound` at
-18/1), so the obligations are load-bearing rather than decorative. No
+the consumer's emission for `div_mod_pow2`. The module records that the
+verdict has no consumer in this tree, so a law about a backend's printed
+`>>`/`&` would be an obligation about code that is not here — out of scope,
+named, and not faked. The arithmetic such a consumer would need is what
+`the_annotation_is_exact` states and proves on the target word. The Isabelle
+development `proofs/DivModPow2/DivModPow2.thy` still carries its own
+bit-level treatment; it could not be rebuilt here (no Isabelle binary,
+mirrors unreachable), so it is corroboration, not the proof of record.
+
+Mutant sweep — every model change that weakens or
+strengthens a proved claim goes RED: `arith_identity` (5/5: drop the
+positive-divisor guard, ungate `+ 0`, add `x * 0`, add `x / 0 -> x`, make
+`0 + x` return `x`; 1-4 by the refusal pins, the last by the soundness
+theorem at 18/1) and `div_mod_pow2` (drop the halving step 31/1, remove
+`n > 1` from the divisor test, and tighten the shift bound to `k <= 29`
+31/1 — the last shows the proved `k <= 30` is tight). No
 transform code was changed; a proof attempt found no bug.

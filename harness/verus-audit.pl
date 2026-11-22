@@ -247,7 +247,12 @@ for my $group (['transforms', \@transforms], ['shir', \@shir]) {
     for my $name (@$files) {
         my $cover = $COVER{$name};
         if ($cover && !-f File::Spec->catfile($sp, 'proofs', 'verus', $cover)) {
-            push @stale, "cover map: $name -> proofs/verus/$cover (no such model)";
+            my $msg = "cover map: $name -> proofs/verus/$cover (no such model)";
+            push @stale, $msg;
+            # a cover entry that names a model the tree does not have is an
+            # UNEXPLAINED coverage claim: report it as such, not just as a
+            # table/tree disagreement.
+            push @unexplained, $msg;
         }
         my $hit = ($mentioned{$name} || $cover) ? 1 : 0;
         if (!$mentioned{$name} && $cover) { $covered{$name} = $cover }
