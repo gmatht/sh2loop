@@ -13703,3 +13703,61 @@ are unchanged: `RegSub`/`RegexpFind` (no POSIX BRE/ERE matcher), locale
 `sort` collation, `awk`/`perl`/`xargs`, `bc`, `tee`/`od`, `wc -L`,
 `cut -c`/`--complement`, the per-variable thread-local store, `__SH_RC`
 and string-typed arithmetic.
+
+## Delivery audit — the plan's checklist, item by item (2026-11-22)
+
+The audit asked what of the approved plan was still open on this tree. Two
+things were, and both were verification rather than implementation: pass 6's
+`fs-lift` and pass 12's `fs-cmd-lift` transformations had landed with no
+model. Their proofs and harnesses were produced, measured and committed on
+2026-11-22 (`c6ee7e40f` / `dcbd46fa` / `1c42a59d` and `0f95b6406` /
+`e779fc74` / `a6883642`). Everything else the plan commits to was already on
+`master`; the table is the evidence, measured in one session on this tree.
+
+| plan item | state | evidence |
+|---|---|---|
+| Rust OFFERS the cross-backend nodes the core produces, instead of keeping `Exec` and spawning `bash -c` | CLOSED | `node_manifest("rs")` declares **24 tags, each with a real arm**; `rust_manifest_and_renderer_agree` partitions the 44 shared expr nodes into **24 DECLARED / 2 REFUSED / 18 NEVER-OFFERED** and fails if a node lands in none of them |
+| the 14 node tags that had no Rust arm at plan time | CLOSED | 12 are declared and rendered (`Split`, `ArrayLen`, `WordCount`, `CharTranslate`, `PathName`, `SubStrExtract`, `TakeLines`, `RegCount`, `StringTrim`, `StringAffix`, `CutsetTrim`, `RepeatStr`); `RegSub`/`RegexpFind` are REFUSED with the recorded reason (`std` has no regex engine) — the plan's reducible-not-eliminable half |
+| class 3+7 text ops: split/`read_fields`, `substr`, `replace`, trim/affix, path name, by-line filters, `tr`, `sort`, `uniq`, `cut`, `wc`, `head` | CLOSED | the existing transforms (`text_ops`, `affix-strip-fold`, `split-fold`, `text-filter-lift`) build the nodes and the arms render them; `node_parity_` runs **64 cases over 15 families**, each asserting the render contains no `__sh_spawn(` and comparing stdout, stderr and exit status with bash byte for byte |
+| class 5 command emulation | CLOSED to the plan's scope | `rm`/`mkdir`/`touch` are one `FsCommand` node (`fs-cmd-lift`, model 31 obligations); `cat` folds into `TextFilter`/`cat-read`; `mktemp`/`sleep` render natively where their RESULT is observable; the remaining words are the documented refusals below |
+| class 6 stat/identity predicates | CLOSED | the `Fs*` predicate nodes plus `fs-lift` (model 26 obligations); the native predicates and the `-r`/`-w`/`-x`, `-nt`/`-ot`, `$HOSTNAME`, `basename`/`dirname` repairs are measured by pass 10's 320-probe and access matrices |
+| class 8 structural (`thread_local!` store, `__SH_RC`, string arithmetic, golfed names) | CLOSED BY DECISION | the plan's per-node lever is v156's helper golfing (landed); the residual counts are the runtime's storage and status representation — 138 programs with `__SHV_`, 366 with `__SH_RC`, 64 with `parse::<i64>` — which no node arm removes. The plan lists this class among the deliberate exclusions, so it stays excluded rather than being re-scoped here |
+| a model for every landed node family | CLOSED | `fs_cmd_lift.rs` **31 verified, 0 errors**, 27/27 mutants red, anchor 19/19 (`failed=0`); `fs_lift.rs` **26 verified, 0 errors**, 24/24 mutants red, anchor 19/19 (`failed=0`); both registered in `harness/verus-gate.sh` |
+| the byte-level witness per family | CLOSED | pass 14's parity tables (49 text/string + 15 fs cases) |
+
+### Census: plan-time vs this tree
+
+| metric | plan-time (`330660db3`) | final tree |
+|---|---|---|
+| programs rendered | 548 | 548 |
+| helpers-free programs | 192 | **242** |
+| programs with helpers | 356 | **306** (194 plumbing-only) |
+| distinct `__sh_*` callees | 58 | **46** |
+| helper defs / call sites | — | 1,027 / 3,065 |
+| bytes | — | 1,814,200 |
+| programs containing `__sh_spawn(` / spawn sites | — | **153 / 476** |
+| programs with a statically visible spawn word | 78 (plan's count; 16 distinct words) | **49 distinct programs (62 program-word hits, 15 words)** |
+| spawn words | 16 | **15** — `grep` 13, `sed` 9, `awk` 8, `sort` 8, `wc` 4, `xargs` 3, `tr` 3, `head` 3, `tee` 2, `perl` 2, `bc` 2, `cat` 2, `tail` 1, `cut` 1, `od` 1 |
+| `__SHV_` / `__SH_RC` / `parse::<i64>` programs | 139 / 371 / 64 | 138 / 366 / 64 |
+
+Every surviving spawn word is one of the plan's reducible-not-eliminable
+shapes: the regex engines (`grep`, `sed`), locale collation (`sort`),
+the interpreters (`awk`, `perl`, `xargs`), `bc`'s arbitrary precision,
+`tee`'s file+stdout pair, `od`'s dump formats, `wc -L`, `cut -c`/a file
+operand, `tail -n +M`, and `cat`'s glob/non-foldable-consumer forms. No
+shape the plan calls eliminable still spawns.
+
+### Gates on the final tree (this session)
+
+| gate | result |
+|---|---|
+| `harness/verus-gate.sh` | **158 passed, 0 failed, 0 skipped**, 3 retired records — every registered model including both new ones |
+| `cargo test --lib` | **1,935 passed, 62 failed — red set identical to the pass-9 baseline** (LC_ALL=C name-for-name diff, 63 entries) |
+| `./fail` | FAIL set identical to p19 (3 Perl failures) |
+| `harness/fail-rs` | **540 / 8 / 7, set identical to p19, `resumed=0`** |
+| `node_parity_` | **2 passed, 64 cases**, every case asserting no `__sh_spawn(` and bash parity |
+| `rust_manifest_and_renderer_agree` | **passed** (24 declared / 2 refused / 18 never-offered; partition assert) |
+| `harness/rust-idiom-census.sh` | the final-tree column above |
+| anchors / mutants | fs-cmd-lift 19/19 and 27/27; fs-lift 19/19 and 24/24 |
+
+Nothing pushed, no PR.
