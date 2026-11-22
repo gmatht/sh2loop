@@ -97,8 +97,13 @@ if ! git -C "$CLONE" remote get-url "$REMOTE" >/dev/null 2>&1; then
   git -C "$CLONE" remote get-url origin >/dev/null 2>&1 && REMOTE=origin
 fi
 git -C "$CLONE" fetch -q "$REMOTE" || fail "fetch from $REMOTE failed"
-if ! git -C "$CLONE" merge-base --is-ancestor "$REMOTE/main" HEAD; then
-  fail "$CLONE has local commits $REMOTE/main does not — someone is editing the record by hand; not publishing over them"
+# Refuse only when HEAD has commits the remote lacks (hand edits in the clone).
+# The opposite test — "is the remote contained in HEAD" — also rejects a clone
+# that is merely BEHIND, which is the normal state after any commit lands from
+# another machine, and would wedge every later round before the ff-only merge
+# below could pull it.
+if ! git -C "$CLONE" merge-base --is-ancestor HEAD "$REMOTE/main"; then
+  fail "$CLONE has commits $REMOTE/main does not (or has diverged) — someone is editing the record by hand; not publishing over them"
 fi
 git -C "$CLONE" merge -q --ff-only "$REMOTE/main" || fail "could not fast-forward to $REMOTE/main"
 
