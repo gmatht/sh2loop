@@ -101,6 +101,9 @@ MODELS=(
   # the file-predicate lift: the operand parse (a plain var read or one of the
   # three static literal forms) and the GNU missing-operand tables
   "fs_lift.rs:26:60"
+  # the text-filter lift: the static producer and filter tables, the
+  # op-per-stage law and the `;`-encoding guards
+  "text_filter_lift.rs:30:60"
   "not_folds.rs:13:40"
   "const_cmp_folds.rs:14:40"
   "elim_trio.rs:22:40"

@@ -42,6 +42,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/grep_pcre.rs` | `transforms/grep_pcre.rs` — `grep -P 'PCRE'` → `grep -E 'ERE'`: the argv rewrite (flag word, `--` separator, pattern slot, operands) and the syntax-directed token table over the accepted fragment, with the refusal set; the PCRE↔ERE *language* equivalences are out of model and measured by the anchor | 47 verified, 0 errors | landed 2026-11-21, gated — see P17. Repaired a real defect: the dropped `--` separator made `grep -P -- -x` a usage error |
 | `proofs/verus/fs_lift.rs` | `transforms/fs_lift.rs` — `[ A -ef B ]` / `-nt` / `-ot` / `-N A` becomes the three `fs.*` predicate nodes: every accepted operand is a plain variable read or one of the three static literal forms (so the node carries bash's path bytes), the operands keep their order and the flag its direction, and the three GNU truth tables (existence, dev/ino, strict `-N`, the missing-side rule) are stated independently of the lift | 26 verified, 0 errors | landed 2026-11-22, gated — see PLAN pass 10. 24/24 mutants red; 19/19 anchored shapes (12 accepted, 7 refused), compiled and run against bash |
 | `proofs/verus/fs_cmd_lift.rs` | `transforms/fs_cmd_lift.rs` — a statement-position `exec rm/mkdir/touch` with plain literal words becomes the shared `FsCommand` node: the walk is TAG-ONLY (same command and argv at every leaf), a plain word carries no glob/expansion/quote/space byte, and the flag tables (`rm` f/r/R/d, `mkdir` p/v, `touch` none) are the renderer's; the node's own rendering is the pre-existing `native_fs_stmt` contract, measured by the anchor | 31 verified, 0 errors | landed 2026-11-22, gated — see PLAN pass 12. 27/27 mutants red; the anchor asserts the Rust emission is byte-identical with and without the lift (19/19 shapes) |
+| `proofs/verus/text_filter_lift.rs` | `transforms/text_filter_lift.rs` — a pipeline of a static producer (`echo`/`printf`/`seq`/`cat PATH`) and the small text filters (`wc`/`head`/`tail`/`uniq`/`cut -d/-f`) becomes one `TextFilter` node: every stage is one all-literal call, the producer/filter tables are acceptance predicates, the emitted op list has one entry per filter in stage order, and a `;` in a carried path or delimiter (or a zero/empty/range cut field) refuses, because the node joins its ops with `;` | 30 verified, 0 errors | landed 2026-11-22, gated — see P18. 28/28 mutants red; 24/24 anchored shapes (9 accepted, 15 refused), compiled and run against bash |
 | `proofs/verus/not_folds.rs` | `not_identity` (double-negation + rust-gated flip) | 13 verified, 0 errors | in-tree 2026-11-09, gated — see P7 |
 | `proofs/verus/const_cmp_folds.rs` | `const_str_cmp_fold` (literal Eq/Ne + Not-wrapped + globMatch) | 14 verified, 0 errors | in-tree 2026-11-09, gated — see P8 |
 | `proofs/verus/array_len_fold.rs` | `transforms/array_len_fold.rs` (`fold`) | 10 verified, 0 errors | landed, gated — see P2 |
@@ -701,13 +702,13 @@ names must not also be classified away. It exits non-zero otherwise.
 
 ```
 $ perl harness/verus-audit.pl
-verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
-  modelled        86
+verus-audit: 101 files (76 transforms + 25 shIR, mod.rs excluded)
+  modelled        89
   isabelle         4  (arith_identity div_mod_pow2 for_recovery bigint_range)
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
   gap              0  ()
-  [transforms] modelled 67, gap 0, isabelle 3, non-transform 3, non-law 0
+  [transforms] modelled 70, gap 0, isabelle 3, non-transform 3, non-law 0
   [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
   unclassified     0
   stale rows       0
@@ -715,8 +716,8 @@ verus-audit: 98 files (73 transforms + 25 shIR, mod.rs excluded)
 OK: every file classified, every named file exists
 ```
 
-So: **67 of the 73 transforms** and **19 of the 25 shIR passes** have a model
-(86 of 98 files); the gap set is **empty**, with the 4 Isabelle proofs, the 7
+So: **70 of the 76 transforms** and **19 of the 25 shIR passes** have a model
+(89 of 101 files); the gap set is **empty**, with the 4 Isabelle proofs, the 7
 non-transform files and the one non-law counted explicitly.
 
 **The remaining gaps, each with the code fact that blocks a law** (the audit
@@ -1466,3 +1467,32 @@ so those gates refuse in the `./fail` perl pipeline and firing must be
 measured per accepting target (`--target rs` for case-lowering). No code
 changed for this (fleet-wide naming; filed as an observation, not a
 fix in this effort).
+
+**P18 — `text_filter_lift`: the static text pipeline.** DONE — proved
+(Verus, 30 obligations, 0 errors). `transforms/text_filter_lift.rs` folds a
+literal-producer pipeline into one `TextFilter` node. Modelled: the stage
+shape (one call, all-literal argv); the producer table (`echo`'s leading
+`-e/-n/-E` scan, with the newline flag and the four legal escapes,
+`printf`'s single `%`-free format, `seq A B` with positive bounds and
+`B >= A`, `cat PATH` with one non-empty, non-dash, `;`-free path); the
+filter table (`wc -l|-w|-c` with no operand, `head/tail -N` and `-n N`
+with a positive count and no `+`, bare `uniq`, and `cut -d D -f LIST` with
+a one-character, non-`;` delimiter and a comma list of positive fields in
+either flag order); the op-per-stage law (`filters_of_len` plus
+`the_second_stage_is_a_filter`, so a dropped, duplicated or reordered op
+is red); and the `;`-encoding guards (a `;` path, a `;` delimiter, an
+empty or zero field, a range and a multi-character delimiter all refuse).
+Refusals pinned: an interpreter stage, `tee`, multi-file `head`, `tail
+-f`, `tail -n +M`, `head -c`, `cut -c`, `wc -L` and the operand form,
+`uniq -c`, `cat` with no operand, a one-stage pipeline, a dynamic word and
+a two-statement stage. Out of model, stated in-file and here: the node
+renderer's A1 (the producer bytes, the filter outputs, `cat`'s read-error
+text), the `format!` spelling of the op string, `parse::<i64>` overflow,
+and the statement walk. Mutants: `harness/mut-text-filter-lift.py`,
+**28/28 red**, each naming an obligation (`pin_*`,
+`the_second_stage_is_a_filter`, `filters_of_len`), none `E0xxx`.
+Anchored: `harness/anchor-text-filter-lift.sh`, **24/24** shapes (9
+accepted, 15 refused), each compiled and run against bash in the same
+fixture; accepted is measured as a CHANGED emission over the `text-ops`
+baseline and refused as byte-identity. Go and Zig were not executed
+(`go=none zig=none`).
