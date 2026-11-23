@@ -144,7 +144,41 @@ fn main() -> std::process::ExitCode {
         }
         __SH_RC.store(__sh_run(&__sh_wq(&vec!["sort".to_string(), __SHV___ps_tmp0.with(|v| v.borrow().clone())])), Ordering::Relaxed);
         let __ps_saved_rc = __SH_RC.load(Ordering::Relaxed);
-        __SH_RC.store(__sh_run(&__sh_wq(&vec!["rm".to_string(), "-f".to_string(), __SHV___ps_tmp0.with(|v| v.borrow().clone())])), Ordering::Relaxed);
+        {
+            let mut __sh_status: i32 = 0;
+            let err_text = |__e: &std::io::Error| -> String { match __e.kind() {
+                std::io::ErrorKind::NotFound => "No such file or directory".to_string(),
+                std::io::ErrorKind::PermissionDenied => "Permission denied".to_string(),
+                std::io::ErrorKind::AlreadyExists => "File exists".to_string(),
+                std::io::ErrorKind::IsADirectory => "Is a directory".to_string(),
+                std::io::ErrorKind::NotADirectory => "Not a directory".to_string(),
+                _ => format!("{}", __e) } };
+            for __sh_path in &vec![__SHV___ps_tmp0.with(|v| v.borrow().clone())] {
+                match std::fs::symlink_metadata(__sh_path) {
+                    Ok(__sh_mapped) => {
+                if __sh_mapped.is_dir() {
+                    eprintln!("rm: cannot remove '{}': Is a directory", __sh_path);
+                    __sh_status = 1;
+                    continue;
+                }
+                let __sh_res = std::fs::remove_file(__sh_path);
+                        if let Err(__sh_err) = __sh_res {
+                            if __sh_err.kind() == std::io::ErrorKind::NotFound { /* -f: a missing path is not an error */ } else {
+                                eprintln!("rm: cannot remove '{}': {}", __sh_path, err_text(&__sh_err));
+                                __sh_status = 1;
+                            }
+                        }
+                    }
+                    Err(__sh_err) => {
+                            if __sh_err.kind() == std::io::ErrorKind::NotFound { /* -f: a missing path is not an error */ } else {
+                                eprintln!("rm: cannot remove '{}': {}", __sh_path, err_text(&__sh_err));
+                                __sh_status = 1;
+                            }
+                    }
+                }
+            }
+            __SH_RC.store(__sh_status, Ordering::Relaxed);
+        }
         __SH_RC.store(__ps_saved_rc, Ordering::Relaxed);
         __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __oldout);
     }
@@ -212,13 +246,81 @@ fn main() -> std::process::ExitCode {
         }
         __SH_RC.store(__sh_run(&__sh_wq(&vec!["sort".to_string(), __SHV___ps_tmp2.with(|v| v.borrow().clone())])), Ordering::Relaxed);
         let __ps_saved_rc = __SH_RC.load(Ordering::Relaxed);
-        __SH_RC.store(__sh_run(&__sh_wq(&vec!["rm".to_string(), "-f".to_string(), __SHV___ps_tmp2.with(|v| v.borrow().clone())])), Ordering::Relaxed);
+        {
+            let mut __sh_status: i32 = 0;
+            let err_text = |__e: &std::io::Error| -> String { match __e.kind() {
+                std::io::ErrorKind::NotFound => "No such file or directory".to_string(),
+                std::io::ErrorKind::PermissionDenied => "Permission denied".to_string(),
+                std::io::ErrorKind::AlreadyExists => "File exists".to_string(),
+                std::io::ErrorKind::IsADirectory => "Is a directory".to_string(),
+                std::io::ErrorKind::NotADirectory => "Not a directory".to_string(),
+                _ => format!("{}", __e) } };
+            for __sh_path in &vec![__SHV___ps_tmp2.with(|v| v.borrow().clone())] {
+                match std::fs::symlink_metadata(__sh_path) {
+                    Ok(__sh_mapped) => {
+                if __sh_mapped.is_dir() {
+                    eprintln!("rm: cannot remove '{}': Is a directory", __sh_path);
+                    __sh_status = 1;
+                    continue;
+                }
+                let __sh_res = std::fs::remove_file(__sh_path);
+                        if let Err(__sh_err) = __sh_res {
+                            if __sh_err.kind() == std::io::ErrorKind::NotFound { /* -f: a missing path is not an error */ } else {
+                                eprintln!("rm: cannot remove '{}': {}", __sh_path, err_text(&__sh_err));
+                                __sh_status = 1;
+                            }
+                        }
+                    }
+                    Err(__sh_err) => {
+                            if __sh_err.kind() == std::io::ErrorKind::NotFound { /* -f: a missing path is not an error */ } else {
+                                eprintln!("rm: cannot remove '{}': {}", __sh_path, err_text(&__sh_err));
+                                __sh_status = 1;
+                            }
+                    }
+                }
+            }
+            __SH_RC.store(__sh_status, Ordering::Relaxed);
+        }
         __SH_RC.store(__ps_saved_rc, Ordering::Relaxed);
         __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __oldout);
     }
     __SH_RC.store(__sh_run(&__sh_wq(&vec!["diff".to_string(), __SHV___ps_tmp1.with(|v| v.borrow().clone()), __SHV___ps_tmp3.with(|v| v.borrow().clone())])), Ordering::Relaxed);
     let __ps_saved_rc = __SH_RC.load(Ordering::Relaxed);
-    __SH_RC.store(__sh_run(&__sh_wq(&vec!["rm".to_string(), "-f".to_string(), __SHV___ps_tmp1.with(|v| v.borrow().clone()), __SHV___ps_tmp3.with(|v| v.borrow().clone())])), Ordering::Relaxed);
+    {
+        let mut __sh_status: i32 = 0;
+        let err_text = |__e: &std::io::Error| -> String { match __e.kind() {
+            std::io::ErrorKind::NotFound => "No such file or directory".to_string(),
+            std::io::ErrorKind::PermissionDenied => "Permission denied".to_string(),
+            std::io::ErrorKind::AlreadyExists => "File exists".to_string(),
+            std::io::ErrorKind::IsADirectory => "Is a directory".to_string(),
+            std::io::ErrorKind::NotADirectory => "Not a directory".to_string(),
+            _ => format!("{}", __e) } };
+        for __sh_path in &vec![__SHV___ps_tmp1.with(|v| v.borrow().clone()), __SHV___ps_tmp3.with(|v| v.borrow().clone())] {
+            match std::fs::symlink_metadata(__sh_path) {
+                Ok(__sh_mapped) => {
+            if __sh_mapped.is_dir() {
+                eprintln!("rm: cannot remove '{}': Is a directory", __sh_path);
+                __sh_status = 1;
+                continue;
+            }
+            let __sh_res = std::fs::remove_file(__sh_path);
+                    if let Err(__sh_err) = __sh_res {
+                        if __sh_err.kind() == std::io::ErrorKind::NotFound { /* -f: a missing path is not an error */ } else {
+                            eprintln!("rm: cannot remove '{}': {}", __sh_path, err_text(&__sh_err));
+                            __sh_status = 1;
+                        }
+                    }
+                }
+                Err(__sh_err) => {
+                        if __sh_err.kind() == std::io::ErrorKind::NotFound { /* -f: a missing path is not an error */ } else {
+                            eprintln!("rm: cannot remove '{}': {}", __sh_path, err_text(&__sh_err));
+                            __sh_status = 1;
+                        }
+                }
+            }
+        }
+        __SH_RC.store(__sh_status, Ordering::Relaxed);
+    }
     __SH_RC.store(__ps_saved_rc, Ordering::Relaxed);
     println!("done: {}", __SH_RC.load(Ordering::Relaxed));
     __SH_RC.store(0, Ordering::Relaxed);
