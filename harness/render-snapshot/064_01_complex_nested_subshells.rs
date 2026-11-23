@@ -80,37 +80,59 @@ fn __sh_sink(b: &[u8]) {
 
 #[allow(non_upper_case_globals)]
 fn main() -> std::process::ExitCode {
-    __SHV___ps_tmp1.with(|v| *v.borrow_mut() = {
-    let __cap_oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __sh_savedout = __SH_OUT.lock().unwrap().take();
-    *__SH_OUT.lock().unwrap() = Some(Vec::new());
-    let __cap_oldin = __SH_STDIN.lock().unwrap().take();
-    __SH_RC.store(__sh_run("'mktemp'"), Ordering::Relaxed);
-    *__SH_STDIN.lock().unwrap() = __cap_oldin;
-    let __sh_captured = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __sh_savedout;
-    __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __cap_oldout);
-    let mut __sh_str = String::from_utf8_lossy(&__sh_captured).to_string();
-    while __sh_str.ends_with('\n') { __sh_str.pop(); }
-    __sh_str
-});
+    __SHV___ps_tmp1.with(|v| *v.borrow_mut() = { let __sh_ch = {
+        let __tmpl: &str = "";
+        let __sh_text = if __tmpl.is_empty() {
+            let __sh_tmpdir = std::env::var("TMPDIR").ok().filter(|__sh_tmpdir| !__sh_tmpdir.is_empty()).unwrap_or_else(|| "/tmp".to_string());
+            format!("{}/tmp.XXXXXXXXXX", __sh_tmpdir.trim_end_matches('/'))
+        } else {
+            __tmpl.to_string()
+        };
+        let __base = __sh_text.trim_end_matches('X').to_string();
+        let __sh_suffix = { let __sh_num = __sh_text.len() - __base.len(); if __sh_num == 0 { 10 } else { __sh_num } };
+        let __sh_alphabet: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        '__sh_mkloop: {
+            for __sh_num in 0..100000u64 {
+                let __seed = (std::process::id() as u64).wrapping_mul(1_000_003)
+                    ^ __sh_num.wrapping_mul(7_919)
+                    ^ std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|__sh_clock| __sh_clock.subsec_nanos() as u64).unwrap_or(0);
+                let mut __sh_state = __seed | 1;
+                let mut __sh_path = __base.clone();
+                for _ in 0..__sh_suffix { __sh_path.push(__sh_alphabet[(__sh_state % 62) as usize] as char); __sh_state /= 62; }
+                let __sh_ok = if false { std::fs::create_dir(&__sh_path).is_ok() } else { std::fs::OpenOptions::new().write(true).create_new(true).open(&__sh_path).is_ok() };
+                if __sh_ok { break '__sh_mkloop __sh_path; }
+            }
+            String::new()
+        }
+    }; __SH_RC.store(if __sh_ch.is_empty() { 1 } else { 0 }, Ordering::Relaxed); __sh_ch });
     {
         let __oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
         __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = Some(std::fs::File::create(&__SHV___ps_tmp1.with(|v| v.borrow().clone())).unwrap_or_else(|_| std::fs::File::open("/dev/null").unwrap())));
-        __SHV___ps_tmp0.with(|v| *v.borrow_mut() = {
-    let __cap_oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __sh_savedout = __SH_OUT.lock().unwrap().take();
-    *__SH_OUT.lock().unwrap() = Some(Vec::new());
-    let __cap_oldin = __SH_STDIN.lock().unwrap().take();
-    __SH_RC.store(__sh_run("'mktemp'"), Ordering::Relaxed);
-    *__SH_STDIN.lock().unwrap() = __cap_oldin;
-    let __sh_captured = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __sh_savedout;
-    __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __cap_oldout);
-    let mut __sh_str = String::from_utf8_lossy(&__sh_captured).to_string();
-    while __sh_str.ends_with('\n') { __sh_str.pop(); }
-    __sh_str
-});
+        __SHV___ps_tmp0.with(|v| *v.borrow_mut() = { let __sh_ch = {
+            let __tmpl: &str = "";
+            let __sh_text = if __tmpl.is_empty() {
+                let __sh_tmpdir = std::env::var("TMPDIR").ok().filter(|__sh_tmpdir| !__sh_tmpdir.is_empty()).unwrap_or_else(|| "/tmp".to_string());
+                format!("{}/tmp.XXXXXXXXXX", __sh_tmpdir.trim_end_matches('/'))
+            } else {
+                __tmpl.to_string()
+            };
+            let __base = __sh_text.trim_end_matches('X').to_string();
+            let __sh_suffix = { let __sh_num = __sh_text.len() - __base.len(); if __sh_num == 0 { 10 } else { __sh_num } };
+            let __sh_alphabet: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+            '__sh_mkloop: {
+                for __sh_num in 0..100000u64 {
+                    let __seed = (std::process::id() as u64).wrapping_mul(1_000_003)
+                        ^ __sh_num.wrapping_mul(7_919)
+                        ^ std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|__sh_clock| __sh_clock.subsec_nanos() as u64).unwrap_or(0);
+                    let mut __sh_state = __seed | 1;
+                    let mut __sh_path = __base.clone();
+                    for _ in 0..__sh_suffix { __sh_path.push(__sh_alphabet[(__sh_state % 62) as usize] as char); __sh_state /= 62; }
+                    let __sh_ok = if false { std::fs::create_dir(&__sh_path).is_ok() } else { std::fs::OpenOptions::new().write(true).create_new(true).open(&__sh_path).is_ok() };
+                    if __sh_ok { break '__sh_mkloop __sh_path; }
+                }
+                String::new()
+            }
+        }; __SH_RC.store(if __sh_ch.is_empty() { 1 } else { 0 }, Ordering::Relaxed); __sh_ch });
         {
             let __oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
             __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = Some(std::fs::File::create(&__SHV___ps_tmp0.with(|v| v.borrow().clone())).unwrap_or_else(|_| std::fs::File::open("/dev/null").unwrap())));
@@ -126,37 +148,59 @@ fn main() -> std::process::ExitCode {
         __SH_RC.store(__ps_saved_rc, Ordering::Relaxed);
         __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __oldout);
     }
-    __SHV___ps_tmp3.with(|v| *v.borrow_mut() = {
-    let __cap_oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __sh_savedout = __SH_OUT.lock().unwrap().take();
-    *__SH_OUT.lock().unwrap() = Some(Vec::new());
-    let __cap_oldin = __SH_STDIN.lock().unwrap().take();
-    __SH_RC.store(__sh_run("'mktemp'"), Ordering::Relaxed);
-    *__SH_STDIN.lock().unwrap() = __cap_oldin;
-    let __sh_captured = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __sh_savedout;
-    __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __cap_oldout);
-    let mut __sh_str = String::from_utf8_lossy(&__sh_captured).to_string();
-    while __sh_str.ends_with('\n') { __sh_str.pop(); }
-    __sh_str
-});
+    __SHV___ps_tmp3.with(|v| *v.borrow_mut() = { let __sh_ch = {
+        let __tmpl: &str = "";
+        let __sh_text = if __tmpl.is_empty() {
+            let __sh_tmpdir = std::env::var("TMPDIR").ok().filter(|__sh_tmpdir| !__sh_tmpdir.is_empty()).unwrap_or_else(|| "/tmp".to_string());
+            format!("{}/tmp.XXXXXXXXXX", __sh_tmpdir.trim_end_matches('/'))
+        } else {
+            __tmpl.to_string()
+        };
+        let __base = __sh_text.trim_end_matches('X').to_string();
+        let __sh_suffix = { let __sh_num = __sh_text.len() - __base.len(); if __sh_num == 0 { 10 } else { __sh_num } };
+        let __sh_alphabet: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        '__sh_mkloop: {
+            for __sh_num in 0..100000u64 {
+                let __seed = (std::process::id() as u64).wrapping_mul(1_000_003)
+                    ^ __sh_num.wrapping_mul(7_919)
+                    ^ std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|__sh_clock| __sh_clock.subsec_nanos() as u64).unwrap_or(0);
+                let mut __sh_state = __seed | 1;
+                let mut __sh_path = __base.clone();
+                for _ in 0..__sh_suffix { __sh_path.push(__sh_alphabet[(__sh_state % 62) as usize] as char); __sh_state /= 62; }
+                let __sh_ok = if false { std::fs::create_dir(&__sh_path).is_ok() } else { std::fs::OpenOptions::new().write(true).create_new(true).open(&__sh_path).is_ok() };
+                if __sh_ok { break '__sh_mkloop __sh_path; }
+            }
+            String::new()
+        }
+    }; __SH_RC.store(if __sh_ch.is_empty() { 1 } else { 0 }, Ordering::Relaxed); __sh_ch });
     {
         let __oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
         __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = Some(std::fs::File::create(&__SHV___ps_tmp3.with(|v| v.borrow().clone())).unwrap_or_else(|_| std::fs::File::open("/dev/null").unwrap())));
-        __SHV___ps_tmp2.with(|v| *v.borrow_mut() = {
-    let __cap_oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
-    let __sh_savedout = __SH_OUT.lock().unwrap().take();
-    *__SH_OUT.lock().unwrap() = Some(Vec::new());
-    let __cap_oldin = __SH_STDIN.lock().unwrap().take();
-    __SH_RC.store(__sh_run("'mktemp'"), Ordering::Relaxed);
-    *__SH_STDIN.lock().unwrap() = __cap_oldin;
-    let __sh_captured = __SH_OUT.lock().unwrap().take().unwrap();
-    *__SH_OUT.lock().unwrap() = __sh_savedout;
-    __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = __cap_oldout);
-    let mut __sh_str = String::from_utf8_lossy(&__sh_captured).to_string();
-    while __sh_str.ends_with('\n') { __sh_str.pop(); }
-    __sh_str
-});
+        __SHV___ps_tmp2.with(|v| *v.borrow_mut() = { let __sh_ch = {
+            let __tmpl: &str = "";
+            let __sh_text = if __tmpl.is_empty() {
+                let __sh_tmpdir = std::env::var("TMPDIR").ok().filter(|__sh_tmpdir| !__sh_tmpdir.is_empty()).unwrap_or_else(|| "/tmp".to_string());
+                format!("{}/tmp.XXXXXXXXXX", __sh_tmpdir.trim_end_matches('/'))
+            } else {
+                __tmpl.to_string()
+            };
+            let __base = __sh_text.trim_end_matches('X').to_string();
+            let __sh_suffix = { let __sh_num = __sh_text.len() - __base.len(); if __sh_num == 0 { 10 } else { __sh_num } };
+            let __sh_alphabet: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+            '__sh_mkloop: {
+                for __sh_num in 0..100000u64 {
+                    let __seed = (std::process::id() as u64).wrapping_mul(1_000_003)
+                        ^ __sh_num.wrapping_mul(7_919)
+                        ^ std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|__sh_clock| __sh_clock.subsec_nanos() as u64).unwrap_or(0);
+                    let mut __sh_state = __seed | 1;
+                    let mut __sh_path = __base.clone();
+                    for _ in 0..__sh_suffix { __sh_path.push(__sh_alphabet[(__sh_state % 62) as usize] as char); __sh_state /= 62; }
+                    let __sh_ok = if false { std::fs::create_dir(&__sh_path).is_ok() } else { std::fs::OpenOptions::new().write(true).create_new(true).open(&__sh_path).is_ok() };
+                    if __sh_ok { break '__sh_mkloop __sh_path; }
+                }
+                String::new()
+            }
+        }; __SH_RC.store(if __sh_ch.is_empty() { 1 } else { 0 }, Ordering::Relaxed); __sh_ch });
         {
             let __oldout = __SH_OUTFILE_TL.with(|v| v.borrow_mut().take());
             __SH_OUTFILE_TL.with(|v| *v.borrow_mut() = Some(std::fs::File::create(&__SHV___ps_tmp2.with(|v| v.borrow().clone())).unwrap_or_else(|_| std::fs::File::open("/dev/null").unwrap())));
