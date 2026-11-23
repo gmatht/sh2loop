@@ -23,6 +23,70 @@ Covers three related work items:
 > `examples/*.sh`; every gitlink in the last 60 workspace commits has 555; and none of the 267
 > submodule commits that touch `examples/` (out of 4,991 reachable) has 563 or 564. Treat 563 as
 > another tree state, and the v156 numbers as the ones that hold here.*
+> - v157: **Rust output: the duplicate `mktemp` polyfill is deleted, four helper bodies become `std`
+>   one-liners, and the largest remaining class is measured and left for its own round.**
+>   Method is v119's, on this tree: render the corpus to a `before` dump, record bytes, apply one
+>   change at a time, re-render and `diff -r` the two dumps as the CANARY — every changed file read,
+>   none assumed. Corpus is the pinned 555 `examples/*.sh` (548 non-empty renders).
+>   (1) **`mktemp` existed twice.** A 31-line registry helper `__sh_mktemp(dir, tmpl)` AND a ~30-line
+>   inline uniqueness loop spelled at every capture-position call site. The inline copy is deleted;
+>   the site now emits `__sh_mktemp(dir, tmpl)` + the same `__SH_RC` store, and requests the helper
+>   (`add_helper("mktemp")`, already in `HELPER_ORDER`). `'__sh_mkloop` blocks **166 → 0**; the helper
+>   renders in **50** programs. Net bytes are ~neutral for a single-call file (the loop moves, it does
+>   not shrink) — the win is that `main()` no longer carries a 30-line polyfill per call, and one loop
+>   cannot drift from another.
+>   (2) **`__sh_q` → `format!` + `str::replace`**: `format!("'{}'", s.replace('\'', "'\\''"))`,
+>   char-for-char the old loop's output, in **74** programs.
+>   (3) **`__sh_pow` → `wrapping_pow`**: `a.wrapping_pow(b.clamp(0, u32::MAX as i64) as u32)`. bash
+>   rejects a negative exponent (`2**-1` is an arithmetic error), and the old counting loop fell
+>   through to 1 — clamping to 0 gives exactly that. **Trap, recorded because the gate caught it:**
+>   the first spelling was `u32::try_from(b).unwrap_or(0)`, which needs `TryFrom` in scope; emitted
+>   files are compiled by bare `rustc`, whose default edition predates the 2021 prelude, so it is
+>   `E0599` there. `harness/fail-rs` flagged `063_01_deeply_nested_arithmetic` as `FAIL-rustc`.
+>   (4) **`err_text`'s five `ErrorKind` arms are `.into()`**, not `.to_string()` — it is a `&str` that
+>   is being made into the closure's `String` (**69** programs).
+>   (5) **Three leftover `match c.spawn() { Ok(x) => x, Err(_) => … }` in helper bodies became the
+>   let-else form** v117 established at the 304 call sites (`__sh_cap_bytes`, `__sh_capture_rc`,
+>   `__sh_spawn`; **191** programs).
+>   (6) **`__sh_replace` and `__sh_substr`, rewritten but not measurable here.** `__sh_replace`'s scan
+>   built a `String` per probe (and a throwaway `Vec<char>`); it now walks `char_indices` boundaries
+>   and probes borrowed slices. `__sh_substr` drops its `Vec<char>` for `clamp` + `skip`/`take`. Both
+>   helpers render in **0** programs on this corpus (`inline_sh_replace`/`inline_sh_substr` cover the
+>   literal call sites), so the corpus cannot verify them: a differential harness compiled the OLD and
+>   NEW bodies side by side over a matrix (7 strings incl. non-ASCII; substr 12 offsets × 11 lengths
+>   incl. negatives and `i64::MIN`; replace 11 patterns × 3 replacements × both/all) with a stand-in
+>   matcher — **0 mismatches**. Two edges recorded: `len = i64::MAX` used to panic (slice range) and
+>   now clamps; and **a pattern whose shortest match is EMPTY (`*`, `""`) loops forever in BOTH
+>   implementations** — pre-existing, not touched, and the reason those patterns are excluded.
+>   **Measured over all 555 renders** (`du -sb` of the two dumps): **1,871,107 → 1,788,292 bytes
+>   (−82,815, −4.43%)**, **203 files changed, 0 grew**. Diagnostics on the 203 changed renders:
+>   `rustc --emit=metadata` warning lines **51 → 51**, error lines **406 → 406** (no new `unused`).
+>   **Gates.** `harness/fail-rs` (cleared first — it is resumable and would otherwise report a stale
+>   pass count): **540 pass / 4 `FAIL-rustc` / 4 `FAIL-equiv` / 7 `SKIP-bashn` of 555**. All eight are
+>   proven pre-existing, not asserted: the four compile failures compile-fail identically at HEAD and
+>   their renders are byte-identical (`010_substring_loop`, `param-expand-hash`,
+>   `param-expand-hash-sameline`, `parse-dollar-brace-hash-hash`); two equiv failures
+>   (`test-bracket-command-sub`, `test-expr-backtick`) are byte-identical renders; the other two
+>   (`double-bracket-and-chain`, `regexpattern-eats-close-paren`) differ only by the `q`/let-else
+>   respelling, and both binaries, run against the same example from identically seeded directories,
+>   produce identical stdout and rc. `cargo test --lib` **1938 pass / 62 fail with a failure set
+>   IDENTICAL to HEAD's** — re-measured by swapping `git show HEAD:src/rust_backend.rs` in and out, NOT
+>   v119's 1763/46, which this tree has outgrown. `perl fail-shir` exit 0. `./fail` **552 pass / 3 fail**,
+>   all three Perl reds pre-existing (`064_01_complex_nested_subshells`, `064_hard_to_generate` are
+>   documented; `unclosed-param-expansion`'s `--target pl` render is byte-identical at HEAD).
+>   **`harness/py-rust-gate.sh` could not run**: `sh2perl/frontends/` is empty in this checkout, so it
+>   reported 0/0 cases — an unrunnable check, not a pass.
+>   **One test re-pointed, never loosened.** `fs_commands_and_stat_predicates_render_natively` listed
+>   `__sh_mktemp(` among helpers that must NOT be emitted — that was the inline spelling. The case now
+>   pins what it names (mktemp renders with the native primitives `create_new(true)`, `TMPDIR`,
+>   `create_dir(&s)`), i.e. never a `bash -c mktemp` spawn.
+>   **Measured and NOT taken: the `"lit".to_string()` class.** **2,177 sites in 293 renders → 1,540 in
+>   293.** The 637 gone are (4) and the mktemp inline; what remains is emitted by `rust_str_expr`, the
+>   type-driven "I need an owned String" form, and is redundant only in argument position
+>   (`format!`/`print!` take `&str`, and `== "lit"` works against a `String`). A safe fold needs an
+>   argument-position-aware pass with its own canary; a blind text substitution would break
+>   `let x: String = "a".to_string()` and the `"a".to_string() + &b` shape. Left as the next round's
+>   candidate rather than smuggled in here.
 > - v156: **Rust output: native `std` at the call site instead of the polyfill.** The renderer now
 >   lowers whole classes of emitted `__sh_*` helpers to native Rust, and the surviving helpers were
 >   golfed. Five changes, each with a pinned test:
