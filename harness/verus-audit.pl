@@ -45,11 +45,12 @@ my $verus_md = File::Spec->catfile($root, 'VERUS.md');
 # names the THEORY FILE that carries the law; the audit checks it exists and
 # declares the matching `theory` name, so "isabelle" is a measured claim.
 my %ISABELLE = (
-    # arith_identity, div_mod_pow2 and for_recovery moved to Verus models
-    # (P19/P20): the audit derives 'modelled' from the VERUS.md row +
-    # %COVER entry below.
-    'bigint_range'   => { why => 'big-integer range law proved in Isabelle',
-                          theory => 'proofs/BigIntRange/BigIntRange.thy', name => 'BigIntRange' },
+    # arith_identity, div_mod_pow2, for_recovery (P19/P20) and bigint_range
+    # (P21) moved to Verus models: the audit derives 'modelled' from the
+    # VERUS.md row + %COVER entry below.  EMPTY since P21: every pass whose
+    # law once lived in the Isabelle development now has a Verus model, and
+    # the (unbuildable here) theory is named as a cross-check in the model's
+    # header instead of being counted as coverage.
 );
 
 # Not a transform at all. Every entry carries the FACT the audit verifies:
@@ -86,6 +87,7 @@ my %COVER = (
     'arith_identity'        => 'arith_identity.rs',
     'arith_normalize'       => 'arith_folds.rs',
     'bc_float_clean'        => 'arith_folds.rs',
+    'bigint_range'          => 'bigint_range.rs',
     'brace_fold'            => 'list_folds.rs',
     'builtin'               => 'builtin_lift.rs',
     'const_capture_fold'    => 'capture_folds.rs',

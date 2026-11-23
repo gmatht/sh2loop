@@ -62,6 +62,11 @@ MODELS=(
   "arith_identity.rs:19:60"
   "div_mod_pow2.rs:32:60"
   "for_recovery.rs:22:60"
+  # P21: the big-integer range analysis (shir_passes/bigint_range.rs).
+  # `range_sound` is the consumer law (reported interval bounds every value),
+  # built from the floor-div/mod characterisation, the per-operator laws,
+  # the pinned refusals and four counterexample theorems.
+  "bigint_range.rs:48:400"
 
   # CONDITIONAL, NOT TIER 1: background-decide. Subshell-vs-thread under `&`
   # relative to a stated model (the subshell inherits variable reads, discards

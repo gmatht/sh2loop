@@ -21,6 +21,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/arith_identity.rs` | `transforms/arith_identity.rs` — the registered identity table (`- 0`, `* 1`, `1 *`, `/ 1`, `0 / positive`, and `+ 0` only under the integer domain) | 19 verified, 0 errors | landed P19, gated — `the_registered_rewrite_is_sound`: for every store and tree the fold preserves value AND divide-by-zero (`Option` equality); gates pinned by refutation (`0/0`, `0/-5`, `x*0`, `x-x`, `x%1` stay; `+ 0` folds only when `full`) |
 | `proofs/verus/div_mod_pow2.rs` | `transforms/div_mod_pow2.rs` — the SHIFTABLE verdict: non-negativity guard, divisor shape, and the shift/mask laws | 32 verified, 0 errors | landed P19, gated — `the_annotation_is_exact`: fire => `0 <= ev(dividend)`, the divisor is `2^k` with `1 <= k <= 30`, and for every `u64` operand `x / n == x >> k` and `x % n == x & (n - 1)`; the halving induction and bit laws are closed implications so `bit_vector` carries each premise; only the absent CONSUMER's emission is out of scope |
 | `proofs/verus/for_recovery.rs` | `transforms/for_recovery.rs` — the counter-while -> `Range` For recovery | 22 verified, 0 errors | landed P20, gated — the accepted ASCENDING shapes preserve the counter trace and trip count (`while_run == for_run`) through the `fires` guard; the escape guard, the structural refusals and the whole `end` table are pinned; FOUR real divergences are recorded as counterexample theorems, not closed (descending loops are reversed, `continue` is invisible to the expression-only body scan, and both `i64` corners of the `end` table wrap) |
+| `proofs/verus/bigint_range.rs` | `shir_passes/bigint_range.rs` — the big-integer range analysis (`big_arith_range`, its consumer contract) | 48 verified, 0 errors | landed P21, gated — `range_sound` (THEOREM OF RECORD): if `st` respects every interval in `env`, the interval `range_of(a, env)` reports bounds `ev(a, st)` — the analysis's own tree, evaluated in Python semantics (`//`/`%` floor, `**`, comparisons, conditional, `bhull` join). Built from the floor-div/mod characterisation on a positive divisor (`x == b*q + r`, `0 <= r < b`, `fmod == x % b`), residue bounds for a negative divisor, dividend/divisor monotonicity (via the sign-directed form `fdiv(x,b) == -((-x-1)/b)-1`), the four-corner product bound, the `%` sign rules and the `//` corner table under its `r0 > 0` guard. Refusals pinned (`/`, bitwise, `x % 0`, straddling divisor, non-positive `//` divisor, `**` non-point/oversized/negative exponent) beside the accepted table. Four counterexample theorems record real divergences: a `//` corner table is unsound once the divisor interval reaches 0 (`-6 // -1 = 6` vs corner max `1`), a `%` corner table is unsound even for negative divisors (`-8 % -5 = -3`), the `//` guard is conservative in the negative half (exhaustive probe: no counterexample), and `%`'s sign rule is an over-approximation (`[0,8]` vs true max `3`). The Isabelle cross-check (`proofs/BigIntRange/BigIntRange.thy`) could not be rebuilt here and is NOT part of the bar; the `**` digit-length caps, `Index`/`sizeof`/float-cast node refusals (they only refuse more) and the whole-program widening fixpoint are named out of scope in the model header |
 | `proofs/verus/escape_classes.rs` | **verdict analysis**: `transforms/escape_classes.rs` `class_of` over the C consumer (`c_backend.rs:9929`) | 14 verified, 0 errors | landed, gated — see P12 |
 | `proofs/verus/f32_narrow.rs` | **verdict analysis**: `transforms/f32_narrow.rs` form table + `operand_exact` | 8 verified, 0 errors | landed, gated — see P12 |
 | `proofs/verus/optimize_stmts.rs` | `src/ir.rs::optimize_stmts` Pass 1 | 8 verified, 0 errors | committed `84bb46cb7`, local-only |
@@ -706,18 +707,17 @@ names must not also be classified away. It exits non-zero otherwise.
 ```
 $ perl harness/verus-audit.pl
 verus-audit: 101 files (76 transforms + 25 shIR, mod.rs excluded)
-  modelled        92
-  isabelle         1  (bigint_range)
+  modelled        93
+  isabelle         0  ()
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
   gap              0  ()
   [transforms] modelled 73, gap 0, isabelle 0, non-transform 3, non-law 0
-  [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
+  [shir] modelled 20, gap 0, isabelle 0, non-transform 4, non-law 1
   classified (non-modelled), reasons audited above:
     nontransform   planner                manifest loader + candidate solver called by the lifts; no `transform()` entry point [evidence: no_entry]
     nontransform   shir_native_stmt       Perl-renderer-local statement canonicaliser (only caller is `shir_to_perl`); its per-shape folds are the Perl renderer's A1, measured by the Perl corpus gate, not a transform [evidence: perl_renderer_only]
     nontransform   sub                    placeholder stub: `transform()` returns false for every program [evidence: stub_false]
-    isabelle       bigint_range           big-integer range law proved in Isabelle [proofs/BigIntRange/BigIntRange.thy]
     nontransform   context                PassContext plumbing, no rewrite [evidence: unregistered]
     nonlaw         frontend_types         A2 verdict filter + std i64 parse: no rewrite law (see VERUS.md) [evidence: none]
     nontransform   interval               interval ANALYSIS (numeric ranges), no program rewrite [evidence: unregistered]
@@ -729,9 +729,11 @@ verus-audit: 101 files (76 transforms + 25 shIR, mod.rs excluded)
   contradictions   0
 OK: every file classified, every named file exists
 ```
-So: **73 of the 76 transforms** and **19 of the 25 shIR passes** have a model
-(92 of 101 files); the gap set is **empty**, with the one remaining Isabelle
-proof, the 7 non-transform files and the one non-law counted explicitly.
+So: **73 of the 76 transforms** and **20 of the 25 shIR passes** have a model
+(93 of 101 files); the gap set is **empty**, with the 7 non-transform files
+and the one non-law counted explicitly, and **no Isabelle theory counted as
+coverage any more** (`isabelle 0`): `bigint_range`, the last one, is a gated
+Verus model since P21.
 
 **No transform is left without a Verus model (P20).** `for_recovery` was the
 last one, carried by an Isabelle theory the audit could only name. It now has
@@ -905,7 +907,7 @@ transform rung remains.
 | `dead_fn_elim` | elimination | **V** (Passes 1–4) | Lit-fragment census gap flagged, not proved |
 | `dead_store_elim` | elimination | **V** (core) | droppable scalar class only; found 2 real bugs next door |
 | `optimize_stmts` (`ir.rs`) | elimination (Pass 1) | **V** | Pass 0.5 folding separate, unproved |
-| `bigint_range` (`shir_passes`) | analysis | **I** | pre-fix twin refuted in-file (`v0_not_sound`) |
+| `bigint_range` (`shir_passes`) | analysis | **V** (48) | `range_sound`: reported interval bounds every value, from the floor-div/mod characterisation, per-operator laws, pinned refusals and four recorded divergences; the Isabelle theory is an unbuildable cross-check, not coverage |
 | `interval` (`shir_passes`) | analysis (floor walk) | **I** | imports BigIntRange; release-wrap `*` arm fixed with proof |
 | `text_ops` (wc part) | node lowering | **I** (`docs/fm/TextOps`) | `lowered_wc_sound`; pre-fix emission recorded refuted |
 | `maskable` (`shir_passes`) | analysis | uncommitted WIP | theory file untracked, session wired in an uncommitted `proofs/ROOT` edit (which the `proofs/` gate build would then attempt); build status unknown, not in the measured gate set |
@@ -1661,3 +1663,61 @@ the post-loop scan from `fires`, and asserting the DESCENDING traces equal
 the model makes the audit print
 `cover map: for_recovery -> proofs/verus/for_recovery.rs (no such model)`
 under `unexplained 1` and exit 1; restoring it is green.
+
+**P21 — `bigint_range`: the last Isabelle-only entry becomes a Verus model, and
+two operator tables are pinned as unsound without their guards.** The pass does
+not rewrite: it REFINES, reporting per-name intervals over the unbounded
+integers that a consumer reads to pick a representation. So the law owed is
+SOUNDNESS of the reported interval, and that is what `range_sound` states and
+Verus discharges for the analysis's own tree (point, var, `+`, `-`, `*`, `%`,
+`//`, `**`, unary `-`, comparison, conditional with the `bhull` join).
+
+- `bigint_range.rs` (48 obligations). The bridge from the code's shape to the
+  laws is the floor-division characterisation on a positive divisor:
+  `tdiv`/`tmod` plus the sign adjustment of `floor_div`/`floor_mod` give
+  exactly the mathematical floor quotient and residue (`x == b*q + r`,
+  `0 <= r < b`, and the residue IS the Euclidean `x % b`), which is where
+  Python's floor semantics and Verus's Euclidean `%` are reconciled. On top of
+  that: `fdiv_mono_x` (monotone in the dividend), `fdiv_mono_b` (monotone in
+  the divisor in the direction its sign dictates, via the sign-directed form
+  `fdiv(x,b) == -((-x-1)/b)-1` for `b > 0`, `x <= 0`), `mul_sound` (the four
+  corner products bound every product in the rectangle), the `%` sign rules
+  (`[0, r1-1]` for a positive divisor, `[r0+1, 0]` for a negative one) and
+  `div_corner_sound` (the `//` four-corner table is sound exactly under the
+  guard `r0 > 0`). Refusals are pinned as `None` theorems (`/`, bitwise,
+  `x % 0`, a divisor range straddling 0, a non-positive `//` divisor, `**`
+  non-point/oversized/negative exponent) beside the accepted rows of the same
+  table, so each refusal is shown to exclude only what it names.
+
+What the attempt FOUND, recorded as counterexample theorems (not closed, not
+weakened, the analysis untouched):
+
+1. **A `//` corner table is unsound at the pole.** Over `x = -6`, `b` in
+   `[-4, 1]` the corners give `max 1`, but `-6 // -1 = 6`. The `r0 > 0` guard is
+   load-bearing, and `div_corner_sound` proves the guarded table sound.
+2. **A `%` corner table is unsound even for negative divisors.** Over `x = -8`,
+   `b` in `[-6, -4]` the corners give `[-2, 0]`, but `-8 % -5 = -3`. That is why
+   the `%` arm uses sign rules, whose soundness is proved.
+3. **The `//` guard is conservative in the negative half.** An exhaustive probe
+   (`l0,l1` in `[-8,8]`, `r0,r1` in `[-6,6]`, wholly negative divisor
+   intervals) finds NO corner counterexample, yet the analysis refuses every
+   such range: precision loss, not unsoundness.
+4. **`%`'s sign rule is an over-approximation.** `[-5,3] % [2,9]` is reported
+   `[0,8]` while the largest reachable residue is `3`; a consumer must not read
+   a reported interval as exact.
+
+Out of scope, named in the model header: the Isabelle theory
+(`proofs/BigIntRange/BigIntRange.thy` — no binary, mirrors unreachable; it is a
+cross-check, NOT the theorem of record), the `**` digit-length caps and the
+`Index`/`sizeof`/float-cast refusals (they only refuse more, so they cannot
+falsify `range_sound`), the whole-program widening fixpoint (the model proves
+the per-node table against a sound incoming environment, which is the
+consumer-facing contract), and i64/u64 selection/rendering.
+
+Mutants: the `%` positive-divisor rule tightened to `[0, r1-2]`, the `//` guard
+widened to `r0 >= 0`, the `*` hull replaced by the two diagonal products, and
+`mul_sound`'s corner bound narrowed to the `l0*r0`/`l1*r1` pair — each goes RED
+on the operator it names. Negative control: removing
+`proofs/verus/bigint_range.rs` makes the audit print
+`cover map: bigint_range -> proofs/verus/bigint_range.rs (no such model)` under
+`unexplained 1` and exit 1, naming the transform; restoring it is green.
