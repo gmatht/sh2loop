@@ -6,6 +6,5 @@ fn main() -> std::process::ExitCode {
     print!("hello\r\n");
     __SH_RC.store(0, Ordering::Relaxed);
     println!("exit: {}", __SH_RC.load(Ordering::Relaxed));
-    __SH_RC.store(0, Ordering::Relaxed);
     std::process::ExitCode::SUCCESS
 }
