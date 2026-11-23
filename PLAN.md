@@ -87,6 +87,17 @@ Covers three related work items:
 >   argument-position-aware pass with its own canary; a blind text substitution would break
 >   `let x: String = "a".to_string()` and the `"a".to_string() + &b` shape. Left as the next round's
 >   candidate rather than smuggled in here.
+>   **Re-measured after a concurrent commit clobbered the file.** `b3f678ca4` ("text nodes: strip arms
+>   coerce the text, splits honour the runtime IFS") was committed from a copy of `src/rust_backend.rs`
+>   taken BEFORE this round, so it silently deleted all six of v157's hunks while keeping its own
+>   work — a stale-copy commit, which reads as a clean fast-forward. `aa0cc2490` re-applies them
+>   3-way on top (no conflicts; the text-node change and its 48 test lines stay). On that merged base
+>   the round measures **1,871,978 → 1,789,163 (−82,815, −4.42%)**, and `cargo test --lib` is **1940
+>   pass / 62 fail with the same failure set** as the pre-round baseline (the two extra passes are the
+>   concurrent tests commit). The identical delta is the evidence that the re-apply restored exactly
+>   the hunks that were lost. Lesson worth keeping: after any commit that touches this file, check
+>   `git show HEAD:src/rust_backend.rs` for the markers you own — a revert by stale copy is invisible
+>   to `git log` and to a green gate.
 > - v156: **Rust output: native `std` at the call site instead of the polyfill.** The renderer now
 >   lowers whole classes of emitted `__sh_*` helpers to native Rust, and the surviving helpers were
 >   golfed. Five changes, each with a pinned test:
