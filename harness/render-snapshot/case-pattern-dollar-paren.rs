@@ -3,7 +3,7 @@ fn __sh_capture_rc(cmd: &str) -> (String, i32) {
     c.arg("-c").arg(cmd);
     c.stdout(std::process::Stdio::piped());
     c.stdin(std::process::Stdio::inherit());
-    let mut ch = match c.spawn() { Ok(x) => x, Err(_) => return (String::new(), 1) };
+    let Ok(mut ch) = c.spawn() else { return (String::new(), 1) };
     let mut out = Vec::new();
     if let Some(mut so) = ch.stdout.take() {
         let _ = std::io::Read::read_to_end(&mut so, &mut out);

@@ -21,6 +21,37 @@ fn __sh_puts(s: &str) {
     __sh_sink(s.as_bytes());
 }
 
+fn __sh_mktemp(dir: bool, tmpl: &str) -> String {
+    let t = if tmpl.is_empty() {
+        let d = std::env::var("TMPDIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/tmp".to_string());
+        format!("{}/tmp.XXXXXXXXXX", d.trim_end_matches('/'))
+    } else {
+        tmpl.to_string()
+    };
+    let base = t.trim_end_matches('X').to_string();
+    let nx = t.len() - base.len();
+    let nx = if nx == 0 { 10 } else { nx };
+    let cs: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    for n in 0..100000u64 {
+        let seed = (std::process::id() as u64).wrapping_mul(1_000_003)
+            ^ n.wrapping_mul(7_919)
+            ^ std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos() as u64)
+                .unwrap_or(0);
+        let mut x = seed | 1;
+        let mut s = base.clone();
+        for _ in 0..nx { s.push(cs[(x % 62) as usize] as char); x /= 62; }
+        let ok = if dir {
+            std::fs::create_dir(&s).is_ok()
+        } else {
+            std::fs::OpenOptions::new().write(true).create_new(true).open(&s).is_ok()
+        };
+        if ok { return s; }
+    }
+    String::new()
+}
+
 fn __sh_sink(b: &[u8]) {
     let mut used = false;
     __SH_OUTFILE_TL.with(|v| { if let Some(f) = v.borrow_mut().as_mut() { let _ = std::io::Write::write_all(f, b); used = true; } });
@@ -31,31 +62,7 @@ fn __sh_sink(b: &[u8]) {
 
 #[allow(non_upper_case_globals)]
 fn main() -> std::process::ExitCode {
-    __SHV_tmpf.with(|v| *v.borrow_mut() = { let __sh_ch = {
-        let __tmpl: &str = "/tmp/clobber_test.XXXXXX";
-        let __sh_text = if __tmpl.is_empty() {
-            let __sh_tmpdir = std::env::var("TMPDIR").ok().filter(|__sh_tmpdir| !__sh_tmpdir.is_empty()).unwrap_or_else(|| "/tmp".to_string());
-            format!("{}/tmp.XXXXXXXXXX", __sh_tmpdir.trim_end_matches('/'))
-        } else {
-            __tmpl.to_string()
-        };
-        let __base = __sh_text.trim_end_matches('X').to_string();
-        let __sh_suffix = { let __sh_num = __sh_text.len() - __base.len(); if __sh_num == 0 { 10 } else { __sh_num } };
-        let __sh_alphabet: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-        '__sh_mkloop: {
-            for __sh_num in 0..100000u64 {
-                let __seed = (std::process::id() as u64).wrapping_mul(1_000_003)
-                    ^ __sh_num.wrapping_mul(7_919)
-                    ^ std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|__sh_clock| __sh_clock.subsec_nanos() as u64).unwrap_or(0);
-                let mut __sh_state = __seed | 1;
-                let mut __sh_path = __base.clone();
-                for _ in 0..__sh_suffix { __sh_path.push(__sh_alphabet[(__sh_state % 62) as usize] as char); __sh_state /= 62; }
-                let __sh_ok = if false { std::fs::create_dir(&__sh_path).is_ok() } else { std::fs::OpenOptions::new().write(true).create_new(true).open(&__sh_path).is_ok() };
-                if __sh_ok { break '__sh_mkloop __sh_path; }
-            }
-            String::new()
-        }
-    }; __SH_RC.store(if __sh_ch.is_empty() { 1 } else { 0 }, Ordering::Relaxed); __sh_ch });
+    __SHV_tmpf.with(|v| *v.borrow_mut() = { let __sh_ch = __sh_mktemp(false, "/tmp/clobber_test.XXXXXX"); __SH_RC.store(if __sh_ch.is_empty() { 1 } else { 0 }, Ordering::Relaxed); __sh_ch });
     {
         __SH_RC.store(0, Ordering::Relaxed);
     }
@@ -85,11 +92,11 @@ __SH_RC.load(Ordering::Relaxed) == 0
     {
         let mut __sh_status: i32 = 0;
         let err_text = |__e: &std::io::Error| -> String { match __e.kind() {
-            std::io::ErrorKind::NotFound => "No such file or directory".to_string(),
-            std::io::ErrorKind::PermissionDenied => "Permission denied".to_string(),
-            std::io::ErrorKind::AlreadyExists => "File exists".to_string(),
-            std::io::ErrorKind::IsADirectory => "Is a directory".to_string(),
-            std::io::ErrorKind::NotADirectory => "Not a directory".to_string(),
+            std::io::ErrorKind::NotFound => "No such file or directory".into(),
+            std::io::ErrorKind::PermissionDenied => "Permission denied".into(),
+            std::io::ErrorKind::AlreadyExists => "File exists".into(),
+            std::io::ErrorKind::IsADirectory => "Is a directory".into(),
+            std::io::ErrorKind::NotADirectory => "Not a directory".into(),
             _ => format!("{}", __e) } };
         for __sh_path in &vec![__SHV_tmpf.with(|v| v.borrow().clone())] {
             match std::fs::symlink_metadata(__sh_path) {

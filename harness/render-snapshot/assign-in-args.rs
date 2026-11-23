@@ -38,7 +38,7 @@ fn __sh_spawn(cmd: &str, input: Option<&[u8]>) -> i32 {
         }
     }
     if input.is_some() { c.stdin(std::process::Stdio::piped()); }
-    let mut ch = match c.spawn() { Ok(x) => x, Err(_) => return 1 };
+    let Ok(mut ch) = c.spawn() else { return 1 };
     if let Some(data) = input {
         if let Some(mut si) = ch.stdin.take() { let _ = std::io::Write::write_all(&mut si, &data); }
     }

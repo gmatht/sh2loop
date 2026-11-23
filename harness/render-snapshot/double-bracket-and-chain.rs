@@ -10,13 +10,7 @@ static __SH_STDIN_PATH: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync
 static __SH_PIPESTATUS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
 
 fn __sh_q(s: &str) -> String {
-    let mut o = String::with_capacity(s.len() + 8);
-    o.push('\'');
-    for c in s.chars() {
-        if c == '\'' { o.push_str("'\\''"); } else { o.push(c); }
-    }
-    o.push('\'');
-    o
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 fn __sh_puts(s: &str) {
@@ -48,7 +42,7 @@ fn __sh_spawn(cmd: &str, input: Option<&[u8]>) -> i32 {
         }
     }
     if input.is_some() { c.stdin(std::process::Stdio::piped()); }
-    let mut ch = match c.spawn() { Ok(x) => x, Err(_) => return 1 };
+    let Ok(mut ch) = c.spawn() else { return 1 };
     if let Some(data) = input {
         if let Some(mut si) = ch.stdin.take() { let _ = std::io::Write::write_all(&mut si, &data); }
     }
