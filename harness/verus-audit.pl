@@ -99,6 +99,7 @@ my %COVER = (
     'else_if_flatten'       => 'elseif_flatten.rs',
     'i32_provable'          => 'i32_emit.rs',
     'interp_fold'           => 'string_folds.rs',
+    'maskable'              => 'maskable.rs',
     'not_identity'          => 'not_folds.rs',
     'seq_range_for'         => 'seq_range.rs',
     'test_simplification'   => 'test_folds.rs',

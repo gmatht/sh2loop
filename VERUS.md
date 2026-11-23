@@ -116,7 +116,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/counted_while_forinit.rs` | `transforms/counted_while_forinit.rs` (init + counter-while + step → ForInit) | 13 verified, 0 errors | landed, gated — arith-lowering sweep |
 | `proofs/verus/scc.rs` | `shir_passes/scc.rs` (SCC contract + condensation acyclicity) | 21 verified, 0 errors | landed, gated — verdict-analyses sweep |
 | `proofs/verus/used_before_decl.rs` | `shir_passes/used_before_decl.rs` (must-defined dataflow) | 15 verified, 0 errors | landed, gated — verdict-analyses sweep |
-| `proofs/verus/maskable.rs` | `shir_passes/maskable.rs` (mask_threshold soundness) | 12 verified, 0 errors | landed, gated — verdict-analyses sweep |
+| `proofs/verus/maskable.rs` | `shir_passes/maskable.rs` (mask_threshold soundness) | 82 verified, 0 errors | landed P22, gated — stated on the analysis's own tree (`E`/`ev` with truncating `/`,`%`, `const_value`/`fold`, `counter_shape` as the `linear_parts` shape table, `nested_mods`/`nested_min`/`skel`/`mask_threshold`). Proved: fold preservation (`fold_ev`, `const_ev`); the fold-aware overflow guard (`no_overflow` = `const_value(fold e) = Some v ⇒ fits v` conjoined over children, because the fold recombines constants it never re-checks); the linear/square threshold arithmetic (`lin_bound`, `sq_bound`) and the per-shape steps (`lin_step`, `sq_step`); the nested-mod join (`jmin_left`/`jmin_right`, `mod_bounds`, `trunc_mod_bounds`); the 64-bit width law `is_pow2_lit d ⇒ d = 2^k, k ≤ 62` (`pow2_has_a_shift`) and, for that k, mask = `%` and shift = `//` (`mask_is_modulo`, `shift_is_division`, `the_mask_arithmetic_is_exact`) by `div_mod_pow2.rs`'s bit-vector technique — no width claim assumed. Refusals pinned beside accepted rows (non-positive divisor, `init_ge_zero` false, foreign var, negative coefficient, negative constant, nested `/`, cubic) plus `the_table_accepts_the_shapes_it_should`, so each refusal excludes only what it names. Three divergences recorded as counterexample theorems (non-pow2 divisor accepted by the shared table while masking is exact only for powers of two; a wrapping constant accepted as unconstrained — `i64::MAX*2` read as positive i128 while the machine value is `-2`; the fold-manufactured out-of-range literal `(5 % 8) + i64::MAX`). **OPEN, named in the model header**: the arbitrary-tree consumer law `skel_bounds`/`threshold_bounds` — all of its per-shape steps are proved, but Verus will not unfold `fold(e)`/`skel(e,lt)` from a datatype-equality hypothesis, so the case analysis is not closed; the law is left stated, not weakened |
 | `proofs/verus/lifetime.rs` | `shir_passes/lifetime.rs` (span coverage + escape conservatism) | 14 verified, 0 errors | landed, gated — verdict-analyses sweep |
 | `proofs/verus/numstr.rs` | `shir_passes/numstr.rs` (seed-table consistency) | 11 verified, 0 errors | landed, gated — verdict-analyses sweep |
 | `proofs/verus/numeric_observed.rs` | `shir_passes/numeric_observed.rs` (marked ==> all-uses-numeric) | 10 verified, 0 errors | landed, gated — verdict-analyses sweep |
@@ -910,7 +910,7 @@ transform rung remains.
 | `bigint_range` (`shir_passes`) | analysis | **V** (48) | `range_sound`: reported interval bounds every value, from the floor-div/mod characterisation, per-operator laws, pinned refusals and four recorded divergences; the Isabelle theory is an unbuildable cross-check, not coverage |
 | `interval` (`shir_passes`) | analysis (floor walk) | **I** | imports BigIntRange; release-wrap `*` arm fixed with proof |
 | `text_ops` (wc part) | node lowering | **I** (`docs/fm/TextOps`) | `lowered_wc_sound`; pre-fix emission recorded refuted |
-| `maskable` (`shir_passes`) | analysis | uncommitted WIP | theory file untracked, session wired in an uncommitted `proofs/ROOT` edit (which the `proofs/` gate build would then attempt); build status unknown, not in the measured gate set |
+| `maskable` (`shir_passes`) | analysis | **V** (82) | `proofs/verus/maskable.rs`, landed P22 and gated at `maskable.rs:82:200`; the Isabelle theory this row used to name is retired (it never built) — the Verus model is the theorem of record |
 | `redundant_store_elim` | elimination | **V** (fixed pass, 53) | landed in-tree, gated; 3 soundness fixes landed with it (source-level Ext-WIP rebase still pending) |
 | `copy_propagation` | propagation | **V** (substitution core, 27) | same census/purge shape as the proved elims |
 | `function_purity` | analysis (verdict) | **V** (verdict soundness, 41) | verdict gates `inline_pure_fns` — wrong verdict = miscompile |
@@ -1721,3 +1721,52 @@ on the operator it names. Negative control: removing
 `proofs/verus/bigint_range.rs` makes the audit print
 `cover map: bigint_range -> proofs/verus/bigint_range.rs (no such model)` under
 `unexplained 1` and exit 1, naming the transform; restoring it is green.
+
+**P22 — `maskable`: the threshold arithmetic becomes a model on the analysis's own
+tree, and the widths are proved rather than assumed.** The pass asks one question —
+"under this bound, is this dividend a nonneg i64, so masking/shifting is exact?" —
+so the law owed is that question, stated over `E`/`ev` (the i128 reading with the
+truncating `/`,`%` the analysis computes), `const_value`/`fold` and the
+`linear_parts` shape table, not over a transcription of the walk.
+
+- `maskable.rs` (82 obligations). The old model proved the four threshold formulas
+  against oracle-classified shapes; this one keeps those obligations and adds the
+  semantic layer they presuppose: `fold_ev` (folding preserves evaluation),
+  `const_ev`, and — the piece the fold itself cannot give — `no_overflow`, which
+  conjoins `const_value (fold e) = Some v ⇒ fits v` over every child, because the
+  fold recombines constants it never re-checks. On top of that the linear/square
+  steps (`lin_step`, `sq_step`), the nested-mod join (`jmin_left`,
+  `jmin_right`, `mod_bounds`, `trunc_mod_bounds`) and the width law:
+  `is_pow2_lit d ⇒ d = 2^k with k <= 62` (`pow2_has_a_shift`, a halving induction
+  that `2^63 > i64::MAX` rules out) and, at that k, `x % 2^k == x & (2^k - 1)` and
+  `x / 2^k == x >> k` for every `x` (`mask_is_modulo`, `shift_is_division`,
+  `the_mask_arithmetic_is_exact`, `every_accepted_divisor_has_a_shift`) — the
+  bit-vector technique already proved in `div_mod_pow2.rs`, so no width claim is
+  assumed anywhere.
+- Refusals are pinned as `None`/reject theorems beside the accepted rows of the
+  same table (non-positive divisor, `init_ge_zero` false, foreign var, negative
+  coefficient, negative constant, nested `/`, cubic, dynamic-divisor `%`), with
+  `the_table_accepts_the_shapes_it_should` proving the accepted side, so each
+  refusal is shown to exclude only what it names.
+- Three divergences are counterexample theorems, source untouched: the shared
+  threshold table accepts a **non-power-of-two** divisor (`3 & 2 = 2` where
+  `3 % 3 = 0`), so the pow2 gate really is the caller's; a **wrapping constant**
+  (`i64::MAX * 2`) is accepted as an unconstrained `INF` because `const_value` has
+  no i64 range check, while its machine value is `-2`; and the **fold manufactures**
+  an out-of-range literal (`(5 % 8) + i64::MAX` folds to `9223372036854775812`,
+  above `i64::MAX`), which is exactly why `no_overflow` has to re-check the
+  recombined parent.
+
+Out of scope, named in the model header: the **arbitrary-tree consumer law**
+`skel_bounds`/`threshold_bounds` (every per-shape step is proved; the case analysis
+over `e`'s constructor is not closed, because a datatype equality hypothesis does
+not unfold `fold(e)`/`skel(e, lt)`, so the law stays stated rather than narrowed),
+the accumulator rule, and the caller-side pow2/i64 gates.
+
+Mutants: `lin_t` accepting a negative coefficient (81 verified / 1 error — the
+negative-coefficient refusal goes red), `jmin` taking the max instead of the min
+(80/2), and the square arm's `lt` bracket collapsed onto the `le` one (81/1 — the
+accepted-square row goes red). Each restored, re-checked at 82/0. Negative
+control: removing `proofs/verus/maskable.rs` makes the audit print
+`cover map: maskable -> proofs/verus/maskable.rs (no such model)` under
+`unexplained 1` and exit 1; restoring it is green.

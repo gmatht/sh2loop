@@ -729,11 +729,19 @@ MODELS=(
   # red 13v/2e.
   "used_before_decl.rs:15:40"
   # Verdict-analyses sweep (Tier-1): mask_threshold soundness
-  # (maskable.rs 430 lines). Square bracket by compute, linear
-  # inversion via lemma_mul_inequality, divisor/pow2 gates; shape
-  # classifiers and isqrt as oracles. 6 unit-test pins. Mutant
-  # (le-arm off-by-one) red 10v/2e.
-  "maskable.rs:12:40"
+  # (maskable.rs 430 lines). Stated on the analysis's own tree (E/ev,
+  # const_value/fold, counter_shape as the linear_parts table,
+  # nested_min/skel/mask_threshold): fold preservation, the fold-aware
+  # overflow guard, lin/square threshold arithmetic and the nested-mod
+  # join, the 64-bit width law (is_pow2 => d = 2^k, k <= 62; mask = %,
+  # shift = //) by the div_mod_pow2 bit-vector technique, refusals beside
+  # accepted rows, and the three divergences as counterexample theorems.
+  # The arbitrary-tree skel_bounds/threshold_bounds law is NAMED OPEN in
+  # the model header (Verus will not unfold fold(e) from a datatype
+  # equality). 6 unit-test pins. Mutants: lin_t accepting a negative
+  # coefficient (81v/1e), jmin as max (80v/2e), square lt bracket
+  # collapsed onto le (81v/1e).
+  "maskable.rs:82:200"
   # Verdict-analyses sweep (Tier-1): span coverage + consumption
   # liveness + escape-conservatism (lifetime.rs 1190 lines). Census
   # walk as oracle. 10 pins mirror the 12 unit tests. Mutant (shrunk
