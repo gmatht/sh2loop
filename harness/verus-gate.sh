@@ -61,6 +61,7 @@ MODELS=(
   # error preservation, and div_mod_pow2's non-negativity guard).
   "arith_identity.rs:19:60"
   "div_mod_pow2.rs:32:60"
+  "for_recovery.rs:22:60"
 
   # CONDITIONAL, NOT TIER 1: background-decide. Subshell-vs-thread under `&`
   # relative to a stated model (the subshell inherits variable reads, discards

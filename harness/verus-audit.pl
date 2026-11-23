@@ -45,10 +45,9 @@ my $verus_md = File::Spec->catfile($root, 'VERUS.md');
 # names the THEORY FILE that carries the law; the audit checks it exists and
 # declares the matching `theory` name, so "isabelle" is a measured claim.
 my %ISABELLE = (
-    # arith_identity and div_mod_pow2 moved to Verus models (P19): the
-    # audit derives 'modelled' from the VERUS.md row + %COVER entry below.
-    'for_recovery'   => { why => 'while->for counter-value law proved in Isabelle',
-                          theory => 'proofs/ForRecovery/ForRecovery.thy', name => 'ForRecovery' },
+    # arith_identity, div_mod_pow2 and for_recovery moved to Verus models
+    # (P19/P20): the audit derives 'modelled' from the VERUS.md row +
+    # %COVER entry below.
     'bigint_range'   => { why => 'big-integer range law proved in Isabelle',
                           theory => 'proofs/BigIntRange/BigIntRange.thy', name => 'BigIntRange' },
 );
@@ -94,6 +93,7 @@ my %COVER = (
     'const_str_cmp_fold'    => 'const_cmp_folds.rs',
     'default_empty_fold'    => 'string_folds.rs',
     'div_mod_pow2'          => 'div_mod_pow2.rs',
+    'for_recovery'          => 'for_recovery.rs',
     'else_if_flatten'       => 'elseif_flatten.rs',
     'i32_provable'          => 'i32_emit.rs',
     'interp_fold'           => 'string_folds.rs',

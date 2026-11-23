@@ -20,6 +20,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/i32_bounds_exec.rs` | same, exec-carrying full-enum form | 7 verified, 0 errors | **RETIRED** — target never landed, see P0(iv); gate-verified as a retired record, outside every total |
 | `proofs/verus/arith_identity.rs` | `transforms/arith_identity.rs` — the registered identity table (`- 0`, `* 1`, `1 *`, `/ 1`, `0 / positive`, and `+ 0` only under the integer domain) | 19 verified, 0 errors | landed P19, gated — `the_registered_rewrite_is_sound`: for every store and tree the fold preserves value AND divide-by-zero (`Option` equality); gates pinned by refutation (`0/0`, `0/-5`, `x*0`, `x-x`, `x%1` stay; `+ 0` folds only when `full`) |
 | `proofs/verus/div_mod_pow2.rs` | `transforms/div_mod_pow2.rs` — the SHIFTABLE verdict: non-negativity guard, divisor shape, and the shift/mask laws | 32 verified, 0 errors | landed P19, gated — `the_annotation_is_exact`: fire => `0 <= ev(dividend)`, the divisor is `2^k` with `1 <= k <= 30`, and for every `u64` operand `x / n == x >> k` and `x % n == x & (n - 1)`; the halving induction and bit laws are closed implications so `bit_vector` carries each premise; only the absent CONSUMER's emission is out of scope |
+| `proofs/verus/for_recovery.rs` | `transforms/for_recovery.rs` — the counter-while -> `Range` For recovery | 22 verified, 0 errors | landed P20, gated — the accepted ASCENDING shapes preserve the counter trace and trip count (`while_run == for_run`) through the `fires` guard; the escape guard, the structural refusals and the whole `end` table are pinned; FOUR real divergences are recorded as counterexample theorems, not closed (descending loops are reversed, `continue` is invisible to the expression-only body scan, and both `i64` corners of the `end` table wrap) |
 | `proofs/verus/escape_classes.rs` | **verdict analysis**: `transforms/escape_classes.rs` `class_of` over the C consumer (`c_backend.rs:9929`) | 14 verified, 0 errors | landed, gated — see P12 |
 | `proofs/verus/f32_narrow.rs` | **verdict analysis**: `transforms/f32_narrow.rs` form table + `operand_exact` | 8 verified, 0 errors | landed, gated — see P12 |
 | `proofs/verus/optimize_stmts.rs` | `src/ir.rs::optimize_stmts` Pass 1 | 8 verified, 0 errors | committed `84bb46cb7`, local-only |
@@ -705,15 +706,14 @@ names must not also be classified away. It exits non-zero otherwise.
 ```
 $ perl harness/verus-audit.pl
 verus-audit: 101 files (76 transforms + 25 shIR, mod.rs excluded)
-  modelled        91
-  isabelle         2  (for_recovery bigint_range)
+  modelled        92
+  isabelle         1  (bigint_range)
   non-transform    7  (planner shir_native_stmt sub context interval metric transform)
   non-law          1  (frontend_types)
   gap              0  ()
-  [transforms] modelled 72, gap 0, isabelle 1, non-transform 3, non-law 0
+  [transforms] modelled 73, gap 0, isabelle 0, non-transform 3, non-law 0
   [shir] modelled 19, gap 0, isabelle 1, non-transform 4, non-law 1
   classified (non-modelled), reasons audited above:
-    isabelle       for_recovery           while->for counter-value law proved in Isabelle [proofs/ForRecovery/ForRecovery.thy]
     nontransform   planner                manifest loader + candidate solver called by the lifts; no `transform()` entry point [evidence: no_entry]
     nontransform   shir_native_stmt       Perl-renderer-local statement canonicaliser (only caller is `shir_to_perl`); its per-shape folds are the Perl renderer's A1, measured by the Perl corpus gate, not a transform [evidence: perl_renderer_only]
     nontransform   sub                    placeholder stub: `transform()` returns false for every program [evidence: stub_false]
@@ -729,60 +729,21 @@ verus-audit: 101 files (76 transforms + 25 shIR, mod.rs excluded)
   contradictions   0
 OK: every file classified, every named file exists
 ```
-So: **72 of the 76 transforms** and **19 of the 25 shIR passes** have a model
-(91 of 101 files); the gap set is **empty**, with the 2 Isabelle proofs, the 7
-non-transform files and the one non-law counted explicitly.
+So: **73 of the 76 transforms** and **19 of the 25 shIR passes** have a model
+(92 of 101 files); the gap set is **empty**, with the one remaining Isabelle
+proof, the 7 non-transform files and the one non-law counted explicitly.
 
-**The four transforms without a Verus model, one by one (audited, not asserted).**
-One is proved in Isabelle, and the audit verifies the named theory file
-exists and declares that theory:
+**No transform is left without a Verus model (P20).** `for_recovery` was the
+last one, carried by an Isabelle theory the audit could only name. It now has
+`proofs/verus/for_recovery.rs` (22 obligations, gated at an exact count and
+registered in the audit's coverage map), so `modelled` is derived from the
+row rather than asserted beside it. The Isabelle development remains as
+corroboration for the ascending half; it could not be rebuilt here.
 
-| transform | Isabelle evidence |
-|---|---|
-| `for_recovery` | `proofs/ForRecovery/ForRecovery.thy` |
-
-`arith_identity` and `div_mod_pow2` are no longer in this list: both now
-carry a Verus model, gated at an exact obligation count and registered in
-the audit's coverage map, so the audit derives `modelled` from the row
-rather than from this paragraph.
-
-- `arith_identity` (`proofs/verus/arith_identity.rs`, **19** needed
-  obligations). The registered rule table — `x - 0`, `x * 1`, `1 * x`,
-  `x / 1`, `0 / positive-literal`, and the integer-gated `x + 0` /
-  `0 + x` — is applied by `simplify` to the tree and the theorem
-  `the_registered_rewrite_is_sound` states, for EVERY store and tree,
-  `ev(env, simplify(a, full)) == ev(env, a)` over `Option` values, so the
-  fold preserves the divide-by-zero as well as the value. The gates are
-  pinned by refutation: `0/0` and `0/-5` stay unfolded (folding `0/0`
-  swallows the error), `x*0`, `0*x`, `x-x`, `x%1` stay unfolded, and
-  `+ 0` folds only when `full` (the `int_domain()` flag), which is the
-  float-domain safety property the code exists for. Wrapping is out of
-  model and stated: every rule returns a subterm or a literal the original
-  also computes, exact for wrapping i64 too.
-
-- `div_mod_pow2` (`proofs/verus/div_mod_pow2.rs`, **32**). The pass rewrites
-  nothing: it sets a SHIFTABLE annotation when the divisor passes the bit
-  test and the dividend is provably non-negative. Everything the annotation
-  claims is discharged. `firing_guard` proves fire => `0 <= ev(dividend)` by
-  induction on the evidence type; `pow2_is_a_shift` proves the divisor test
-  (`n > 1 && n & (n-1) == 0 && n < 2^31`) implies `n == 2^k` with
-  `1 <= k <= 30`, by halving induction; `shift_is_division` and
-  `mask_is_modulo` prove, for EVERY `u64` operand, `x / 2^k == x >> k` and
-  `x % 2^k == x & (2^k - 1)`; and `the_annotation_is_exact` combines them
-  into the single contract a consumer must meet. The bit-level steps are
-  stated as CLOSED implications (`P ==> Q` inside the asserted goal), which
-  is how this Verus build's `by (bit_vector)` sees the premise — it
-  bit-blasts a closed goal and otherwise treats hypotheses as opaque.
-  `negative_dividend_breaks_the_rewrite` records why the guard exists
-  (truncating `-3/2 = -1` vs flooring `-2`), and the refusals are pinned
-  (`-`, `/`, `%`, a variable, a negative literal, and a product of two
-  negatives — positive but refused).
-
-  Out of scope, named and not proved: the CONSUMER's emission. The module
-  records that the verdict has no consumer in this tree (`shiftable` is read
-  only by its own tests), so a law about what some other backend prints is a
-  property of code that is not here; `the_annotation_is_exact` is the
-  contract such a consumer owes, and no claim is made about a renderer.
+`arith_identity`, `div_mod_pow2` and `for_recovery` are no longer in this
+list: each carries a Verus model, gated at an exact obligation count and
+registered in the audit's coverage map, so the audit derives `modelled` from
+the row rather than from this paragraph.
 
 Three are not transforms, and the audit verifies the source fact that makes
 that true — not just a label: `planner` (manifest loader + candidate solver,
@@ -939,7 +900,7 @@ transform rung remains.
 |---|---|---|---|
 | `div_mod_pow2` | analysis (non-neg verdict) | **V** (32) | guard, divisor shape (`2^k`, `1<=k<=30`) and both shift/mask laws proved; only the absent consumer's emission is out of scope |
 | `arith_identity` | value folds + error guards | **V** (19) | rule table preserves value AND divide-by-zero; `+0` gate proved load-bearing |
-| `for_recovery` | loop recovery | **I (trace only)** | iteration-trace identity; **proved path unreachable for shell input** (parser wraps operands in `Arith`) — true theorem, dead contract |
+| `for_recovery` | loop recovery | **V** (22) | ascending shapes: trace + trip-count identity through the `fires` guard, escape/structural refusals pinned; **dormant on shell input** (parser wraps operands in `Arith`, so the guard never matches); four divergences recorded as counterexamples (see P20) |
 | `i32_provable` | analysis (`abs_bound` + `arith_bounds`) | **I** (`abs_bound`/`is_i32`) + **V-retired** (`arith_bounds`, 2 files) | Verus pair retired P0(iv) — target never landed; Isabelle `abs_bound` stands |
 | `dead_fn_elim` | elimination | **V** (Passes 1–4) | Lit-fragment census gap flagged, not proved |
 | `dead_store_elim` | elimination | **V** (core) | droppable scalar class only; found 2 real bugs next door |
@@ -1173,9 +1134,13 @@ Coverage syncs registered for all six (baselines committed, sabotage-
 tested, mapped tests executed: 7+6+6+3 PASS, arith/test_folds pins
 UNMIRRORED — suite-less sources, recorded).
 
-**Explicitly deprioritized.** `for_recovery` / `counted_arith_forinit`: prove nothing until the firing defect is fixed —
+**Explicitly deprioritized.** `counted_arith_forinit` (and
+`counted_while_forinit`): prove nothing until its firing defect is fixed —
 the repo's own lesson is that a green proof over an unreachable path is a
-true theorem about a dead contract. Backend emitters (`fbdev_gpu*`,
+true theorem about a dead contract. `for_recovery` itself was taken on in
+P20 anyway, with its dormancy *named in the model header* rather than
+hidden, because its rewrite law is stateable and checking it is what found
+the two real defects (descending reversal, `continue`). Backend emitters (`fbdev_gpu*`,
 `shir_native_stmt`, …): no semantics to state preservation against, and
 `text_ops`' provable fragment is already done. `process_subst` /
 `background_decide`: process and exec semantics are Tier 3, no model will
@@ -1640,3 +1605,59 @@ theorem at 18/1) and `div_mod_pow2` (drop the halving step 31/1, remove
 `n > 1` from the divisor test, and tighten the shift bound to `k <= 29`
 31/1 — the last shows the proved `k <= 30` is tight). No
 transform code was changed; a proof attempt found no bug.
+
+**P20 — `for_recovery`: the last transform without a Verus model, and two
+real defects found in it.** The pass rewrites `i = a; while (i <op> b) { B;
+i = i ± 1 }` into `For { var: i, iter: Range { start: lo, end: hi } }` with
+the `end` table `Lt -> b-1`, `Le -> b`, `Gt -> b+1`, `Ge -> b`, normalising
+to `lo <= hi` and refusing an empty range.
+
+- `for_recovery.rs` (22 obligations). The accepted ASCENDING shapes are
+  proved to preserve the counter trace and the trip count
+  (`lt_`/`le_recovery_preserves_the_trace`, and again through `fires`,
+  which mirrors `try_convert_at`'s guard order: tail-is-increment, body
+  scan, post-loop scan, the preceding `i = literal`, then the table). The
+  escape guard is proved load-bearing in general (`while_final_lt`: the
+  `while` leaves the counter AT the bound, the `For` at its last iterated
+  value) rather than by example, and every structural refusal plus the
+  whole `end` table is pinned (`the_structural_guards_refuse`,
+  `the_table_refuses_what_it_cannot_express`).
+
+What the attempt FOUND — four divergences, recorded as counterexample
+theorems and reported, not patched (the transform code is untouched):
+
+1. **Descending loops are reversed.** `(Gt, -1)` and `(Ge, -1)` are
+   accepted, but the bounds are normalised to `lo <= hi`, so the `For`
+   runs ascending. `i=3; while [ $i -gt 0 ]; do echo $i; i=$((i-1));
+   done` prints `3 2 1`; the recovered `For 1..=3` prints `1 2 3`.
+   `descending_recovery_reverses_the_order` proves the heads differ for
+   every descending shape with `a >= b+2`.
+2. **`continue` is invisible to the guard.** The body scan walks
+   expressions only, and `IrStmt::Continue` has none, so a body containing
+   `continue` is accepted; in the `while` it skips the trailing increment
+   (the counter stalls), in the `For` it advances.
+   `a_continue_body_breaks_the_law` proves the accepted shape's traces
+   differ for every fuel above the `For`'s trip count.
+3. **Both `i64` corners of the `end` table wrap.**
+   `the_gt_corner_wraps_and_invents_a_loop` (at `i64_max` the `Gt` arm
+   computes `i64_min`, so an EMPTY while becomes a 2^64-iteration range)
+   and `the_lt_corner_wraps_and_invents_a_loop` (symmetrically at
+   `i64_min`). The table uses `b ± 1` with no checked op.
+4. The post-loop value divergence (why the escape scan exists) — guarded,
+   so not a defect; proved generally rather than as an instance.
+
+Out of scope, named: the RENDERERS that print `For`/`Range` (the laws are
+about the IR and the trace a consumer must reproduce), and the fact that
+the pass is DORMANT on shell input — the audit's own front-end note says
+the parser wraps the lowered comparison operands in `Arith`, so
+`loop_cond`'s `Var/Int` match never sees them. That is a reachability fact
+about the parser, measured in this tree, not a law the model can state;
+the laws hold for the IR shapes `fires` describes.
+
+Mutant sweep, all RED: the `Lt` arm returning `b` instead of `b-1`
+(expression simplifies to false), dropping the empty-range refusal, dropping
+the post-loop scan from `fires`, and asserting the DESCENDING traces equal
+(21/1 — the divergence is real, not vacuous). Negative control: removing
+the model makes the audit print
+`cover map: for_recovery -> proofs/verus/for_recovery.rs (no such model)`
+under `unexplained 1` and exit 1; restoring it is green.
