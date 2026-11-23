@@ -23,6 +23,77 @@ Covers three related work items:
 > `examples/*.sh`; every gitlink in the last 60 workspace commits has 555; and none of the 267
 > submodule commits that touch `examples/` (out of 4,991 reachable) has 563 or 564. Treat 563 as
 > another tree state, and the v156 numbers as the ones that hold here.*
+> - v158: **Rust output: `"literal".to_string()` is folded out of argument position (293 sites, two
+>   compiler-checked classes), and the leftover item-6 helper bodies are closed out with measured
+>   numbers — two of four rejected on measurement.** Method is v119's, re-baselined against this tree
+>   (the tree moved twice during the round): render all 555 `examples/*.sh` to a `before` dump,
+>   apply, re-render, `diff -r` the dumps as the canary (every changed file read), `du -sb` both.
+>   (1) **Formatting-macro arguments** — new pass `fold_lit_to_string_in_fmt_args`, called right after
+>   `strip_str_lit_refs` in `shir_to_rust`. A literal whose `.to_string()` is a **depth-0 argument of
+>   a formatting macro** (`format!`/`print!`/`println!`/`eprint!`/`eprintln!`/`write!`/`writeln!`/
+>   `panic!`/`assert`/`assert_eq`/`assert_ne`/`unreachable!`) **and that ends the argument** (`,` or
+>   the macro's `)`) loses the call — those macros take any `Display`, so the owned `String` is
+>   overhead. **180 sites in 76 renders, −2,160 bytes.**
+>   (2) **Allowlisted callee arguments**, same pass: `std::fs::write`, `std::fs::File::create`,
+>   `std::env::set_var`, `String::from`. Every parameter there is `impl AsRef<Path>` /
+>   `AsRef<[u8]>` / `AsRef<OsStr>` / `From<&str>`, i.e. a `&str` already satisfies the callee.
+>   **113 sites in 28 renders, −1,356 bytes.** `.push_str` was in the prototype's list and folded
+>   **0** sites here, so it is not in the emitter's list.
+>   (3) **`__sh_out_bytes`'s buffer binding is gone**: `let mut o = std::io::stdout().lock();
+>   let _ = o.write_all(&buf);` → `let _ = std::io::stdout().lock().write_all(&buf);`
+>   (**−19 bytes, 1 render**). The plan's "`write_all` over a mapped iterator" shape does not exist:
+>   `write_all` takes `&[u8]`, so the bytes are genuinely one contiguous buffer.
+>   **Corpus: 1,789,163 → 1,785,628 bytes (−3,535, −0.198%)**, **89 renders changed, 0 grew**;
+>   `"lit".to_string()` sites **1,542 → 1,249** (293 folded). Diagnostics over the 89 changed renders,
+>   measured with a working invocation (see the correction below): `rustc --crate-name prog <f> -o
+>   <bin>`, warnings **48 → 48**, errors **14 → 14**; compiled before/after, **82 compile in both and
+>   there are 0 new failures**, the 7 that fail do so in both (the corpus' pre-existing
+>   `regex`/BigInt programs, which need a cargo project).
+>   **Not a blind fold; survivors classified, not assumed.** The first version had no depth guard and
+>   rewrote `println!("{}", greet("World".to_string()))` to `greet("World")`, breaking **19 renders**
+>   with `E0308 expected String, found &str` — that is what "depth 0" and "must end the argument"
+>   buy, and `&`-prefixed literals (`strip_str_lit_refs`' shape) are never touched. The survivors were
+>   then classified by blind-folding **every** remaining site (1,332 sites, 260 renders changed) and
+>   compiling each render before and after: **146 renders fail to compile** — those literals are
+>   genuinely type-required (`String` bindings/fields, `RefCell<String>` stores, `Vec<String>`
+>   elements, user calls like `greet(String)`, `__sh_sink(&[u8])`). The other **101 compile**, and their
+>   shapes are recorded rather than folded: **62** comparison operands (`x == "lit".to_string()`),
+>   **38** `let`-bindings, **16** `vec![…]` elements, **21** call arguments to callees with no known
+>   signature, the rest receivers/`+`. Folding those removes no argument — it **changes a binding's or
+>   an element's type** (`String` → `&'static str`, `Vec<String>` → `Vec<&str>`), a different and much
+>   larger claim than "this macro needs no owned `String`". Recorded as considered-not-taken, with the
+>   measurement standing in for the guess.
+>   **Item 6, the rest — two taken, two rejected on measurement.** `__sh_puts` is already one call
+>   (`__sh_sink(s.as_bytes())`): **0 bytes** available. `Command::stdout(if want_out {
+>   Stdio::piped() } else { Stdio::inherit() })` is **99** characters against the existing guard's
+>   **59** (`if want_out { c.stdout(Stdio::piped()); }`) — **+40 bytes × 151 renders ≈ +6 KB**:
+>   rejected. `__sh_out_bytes`: taken above. Inline format args "only where the file already uses the
+>   inline spelling": the body that would need it (`__sh_brace`) renders in **0** programs here —
+>   **0 bytes**.
+>   **Gates.** `harness/fail-rs` (cleared first — it resumes from `verdicts.log`): **540 pass / 4
+>   `FAIL-rustc` / 4 `FAIL-equiv` / 7 `SKIP-bashn` of 555**, the same eight names v157 listed
+>   (`010_substring_loop`, `param-expand-hash`, `param-expand-hash-sameline`,
+>   `parse-dollar-brace-hash-hash`; `double-bracket-and-chain`, `regexpattern-eats-close-paren`,
+>   `test-bracket-command-sub`, `test-expr-backtick`). `cargo test --lib` **1941 pass / 62 fail** — one
+>   more pass than HEAD's 1940 (the new test `lit_to_string_is_folded_only_in_flat_format_args`) with a
+>   failure set **IDENTICAL** to a HEAD baseline re-measured in this round by swapping
+>   `git show HEAD:src/rust_backend.rs` in and out. **Three tests re-pointed, never loosened**:
+>   `sinks_kept_when_used`, `sigless_fn_never_redirected_prints_natively` and
+>   `function_bodies_are_runtime_free_when_redirect_free` pinned
+>   `std::fs::write("/tmp/…".to_string(), "…".to_string())`; they now pin the folded spelling, which
+>   is the stricter claim (the exact native call, no `.to_string()` left anywhere in it).
+>   `perl fail-shir` exit 0. **`harness/py-rust-gate.sh` still cannot run** (`sh2perl/frontends/` is
+>   empty in this checkout) — an unrunnable check, not a pass.
+>   **Correction to v157's entry.** v157's census claimed `rustc --emit=metadata` warnings 51 → 51 /
+>   errors 406 → 406. That invocation **does not compile anything on this machine**: `rustc
+>   --emit=metadata -o /dev/null` fails with `couldn't create a temp dir: Permission denied` — so those
+>   numbers are **withdrawn**. The census above replaces them for v158's renders (v157's own renders
+>   were not re-censused, so v157 has no valid diagnostic figure).
+>   **Collision note, again.** Another worker edits this same file concurrently; its uncommitted
+>   124-line test block (referencing `drop_dead_rc_stores`, which only its own patch defines) landed in
+>   this worktree twice during the round. It is **not** part of this change — that is why `cargo test
+>   --lib` compiles here — and their patch was neither committed nor reverted (kept at
+>   `/tmp/v158/other_worker.patch`). Success was checked against the committed file, not the worktree.
 > - v157: **Rust output: the duplicate `mktemp` polyfill is deleted, four helper bodies become `std`
 >   one-liners, and the largest remaining class is measured and left for its own round.**
 >   Method is v119's, on this tree: render the corpus to a `before` dump, record bytes, apply one
