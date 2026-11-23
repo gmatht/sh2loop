@@ -36,7 +36,7 @@ OUT="${OUT_TMP:-/dev/stdout}"
 
 fail() { echo "verus-sync-coverage($MODEL): FATAL: $*" >&2; exit 1; }
 
-[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize"
+[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize"
 # A model may span several source files (the P6 sweep groups folds by
 # family). model_srcs lists them; SRC is the first (legacy single-file
 # uses keep working).
@@ -67,6 +67,7 @@ model_srcs() {
     scc) echo "scc" ;;
     used_before_decl) echo "used_before_decl" ;;
     maskable) echo "maskable" ;;
+    process_subst) echo "process_subst" ;;
     lifetime) echo "lifetime" ;;
     numstr) echo "numstr" ;;
     numeric_observed) echo "numeric_observed" ;;
@@ -230,6 +231,19 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     elseif_flatten:pin_chain_flattens_fully) echo else_if_flatten:a_bare_nested_if_chain_flattens_fully ;;
     elseif_flatten:pin_extra_statements_keep_nesting) echo else_if_flatten:an_else_with_extra_statements_keeps_its_nesting ;;
     elseif_flatten:pin_selection_preserved) echo else_if_flatten:else_if_becomes_an_elsif ;;
+    process_subst:pin_arg_preserves_output) echo process_subst:process_in_materializes_to_temp_file ;;
+    process_subst:pin_arg_no_residue) echo process_subst:process_in_materializes_to_temp_file ;;
+    process_subst:pin_arg_preserves_other) echo UNMIRRORED ;;
+    process_subst:pin_stdin_preserves_output) echo process_subst:mapfile_gets_stdin_redirect_not_arg ;;
+    process_subst:pin_stdin_no_residue) echo process_subst:mapfile_gets_stdin_redirect_not_arg ;;
+    process_subst:pin_retarget_preserves_output) echo process_subst:while_done_process_in_producer_writes_and_consumer_reads ;;
+    process_subst:pin_retarget_no_residue) echo process_subst:while_done_process_in_producer_writes_and_consumer_reads ;;
+    process_subst:pin_pipe_preserves_output) echo process_subst:pipeline_process_ins_hoist_outside_the_pipeline ;;
+    process_subst:pin_pipe_no_residue) echo process_subst:pipeline_process_ins_hoist_outside_the_pipeline ;;
+    process_subst:pin_call_preserves_output) echo process_subst:capture_context_is_materialized ;;
+    process_subst:pin_call_preserves_output_on_failure) echo UNMIRRORED ;;
+    process_subst:pin_call_no_residue_on_success) echo UNMIRRORED ;;
+    process_subst:pin_call_residue_on_failure) echo UNMIRRORED ;;
     seq_range:pin_two_arg_lifts) echo seq_range_for:two_arg_seq_lifts_to_range ;;
     seq_range:pin_one_arg_starts_at_one) echo seq_range_for:one_arg_seq_starts_at_one ;;
     seq_range:pin_descending_is_empty) echo seq_range_for:descending_seq_is_an_empty_range ;;
@@ -1057,6 +1071,29 @@ case "$MODEL" in
     sgrep -q "VER_INF" \
       || fail "VER_INF not found in source"
     echo "guard INF bound: PRESENT"
+    ;;
+  process_subst)
+    # The three rewrite entry points: statement redirect, call-form
+    # redirect, and pipeline-stage hoist. Each is a distinct routing path
+    # the model's decision tree must cover.
+    sgrep -q "fn materialize_redirect" \
+      || fail "materialize_redirect not found in source"
+    echo "guard stmt redirect entry: PRESENT"
+    sgrep -q "fn materialize_redirect_call" \
+      || fail "materialize_redirect_call not found in source"
+    echo "guard call-form redirect entry: PRESENT"
+    sgrep -q "fn hoist_pipeline_procsub" \
+      || fail "hoist_pipeline_procsub not found in source"
+    echo "guard pipeline hoist entry: PRESENT"
+    sgrep -q "fn stdin_only_command" \
+      || fail "stdin_only_command not found in source"
+    echo "guard stdin-only table: PRESENT"
+    sgrep -q '"process-in"' \
+      || fail "process-in mode not found in source"
+    echo "guard process-in mode: PRESENT"
+    sgrep -q '"process-out"' \
+      || fail "process-out mode not found in source"
+    echo "guard process-out mode: PRESENT"
     ;;
   lifetime)
     # The lifetime analysis entry.

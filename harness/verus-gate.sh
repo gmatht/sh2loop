@@ -79,12 +79,23 @@ MODELS=(
   # prints nothing where the sibling shell prints 7. Excluded from VERUS.md's
   # Tier-1 totals.
   "background_decide.rs:27:40"
-  # CONDITIONAL, NOT TIER 1: process-subst (the fd-carrying `<( )` shapes).
-  # The materialization lemma: the consumer's input is exactly the producer's
-  # output, the temp path is unlinked, other temps are untouched, and the
-  # negative control proves the fd/mode inversion the pass's own tests pin
-  # yields an EMPTY consumer input. Excluded from the Tier-1 totals.
-  "process_subst.rs:6:40"
+  # CONDITIONAL, NOT TIER 1: process-subst (the fd-carrying `<( )` / `>( )`
+  # shapes). The routing decision tree (Mode × Consumer × stdin-only ×
+  # SpecKind) drives `lower(...)`: PIn preserves producer->consumer bytes and
+  # removes the temp on every routing shape (Arg/StdinOnly/Retarget/PipeStage/
+  # CallForm), except CallForm-on-failure where `and` preserves exec status and
+  # leaves the temp (pinned); POut preserves consumer->producer bytes and
+  # removes the temp on every routing shape. Refusals pinned: Plain mode not
+  # materialized, process mode needs ok, stdin_only table exact. Divergences
+  # (source untouched): rm clobbers $? on plain-sequence lowerings (pinned) vs
+  # CallForm PIn-only `and` preserving failure status; POut-before-consumer and
+  # PIn-after-consumer orderings are counterexample theorems; fd/mode inversion
+  # is the negative control (empty consumer input). Mutants: PIn Read/Fill swap
+  # in lower_pin_arg (50v/1e, pin_arg_preserves_output), POut ReadProd/WriteTmp
+  # swap in lower_pout_arg (50v/1e, pout_arg_producer_gets_consumer_bytes), Rm
+  # keeps status (49v/2e, rm_clobbers_status_pin_arg/pout_arg). Excluded from
+  # Tier-1 totals.
+  "process_subst.rs:51:200"
   "copy_propagation.rs:27:40"
   "function_purity.rs:41:40"
   "test_lowering.rs:25:40"
@@ -1233,6 +1244,7 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:scc:sh2perl/proofs/verus/scc_sync.txt"
   "harness/verus-sync-coverage.sh:used_before_decl:sh2perl/proofs/verus/used_before_decl_sync.txt"
   "harness/verus-sync-coverage.sh:maskable:sh2perl/proofs/verus/maskable_sync.txt"
+  "harness/verus-sync-coverage.sh:process_subst:sh2perl/proofs/verus/process_subst_sync.txt"
   "harness/verus-sync-coverage.sh:lifetime:sh2perl/proofs/verus/lifetime_sync.txt"
   "harness/verus-sync-coverage.sh:numstr:sh2perl/proofs/verus/numstr_sync.txt"
   "harness/verus-sync-coverage.sh:numeric_observed:sh2perl/proofs/verus/numeric_observed_sync.txt"

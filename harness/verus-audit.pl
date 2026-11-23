@@ -101,6 +101,7 @@ my %COVER = (
     'interp_fold'           => 'string_folds.rs',
     'maskable'              => 'maskable.rs',
     'not_identity'          => 'not_folds.rs',
+    'process_subst'         => 'process_subst.rs',
     'seq_range_for'         => 'seq_range.rs',
     'test_simplification'   => 'test_folds.rs',
     'text_capture_fold'     => 'capture_folds.rs',
