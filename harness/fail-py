@@ -1,0 +1,84 @@
+#!/bin/bash
+# harness/fail-py — CORE-PATH python equivalence gate: otranspilerl-cli
+# --target py -> python3 -> run vs bash, over the whole examples corpus.
+#
+# The py frontend's gates (frontend-stdout.sh, py-rust-gate.sh) render the
+# FRONTEND's programs to other targets; the core's own `--target py`
+# emission path had no full-corpus executed-stdout gate. This is the python
+# twin of harness/fail-rs, so every renderer change to python_backend.rs is
+# judged on what the program DOES, not on the shape of its text.
+#
+# Contract (copied from fail-rs where it matters):
+#   - stdin at EOF; `env -u BASH_ENV` for the reference (the agent harness
+#     redefines grep/timeout via BASH_ENV — a poisoned reference scores
+#     faithful translations as failures);
+#   - per-example private dir holding prog.sh only, capture files OUTSIDE
+#     it (an example that enumerates the directory must see the same set);
+#   - timeout 15 per side; rc must be equal and neither may be 124;
+#   - byte-for-byte stdout compare, each side through cap-capture.pl (a
+#     runaway render must not fill the page cache — see AGENTS.md).
+#
+# RESUMABLE: one verdict line per example is appended to $OUT/verdicts.log
+# and examples already verdicted are skipped on relaunch (this box kills
+# session leaders; a relaunch continues, it does not restart).
+#
+# Usage: harness/fail-py [prefix]
+# Env:   CLI=...  OTRANSPILERL_BIN=...   EX=... corpus dir
+#        PY_GATE_OUT=... (default /tmp/fail_py)   TMO=15
+# Exit: 0 iff every non-skipped example matches.
+set -u
+exec </dev/null
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CLI="${OTRANSPILERL_BIN:-${CLI:-$ROOT/otranspilerl/target/debug/otranspilerl-cli}}"
+EX="${EX:-$ROOT/sh2perl/examples}"
+OUT="${PY_GATE_OUT:-/tmp/fail_py}"
+TMO="${TMO:-15}"
+prefix="${1:-}"
+LOG="$OUT/verdicts.log"
+CAP="$ROOT/harness/cap-capture.pl"
+mkdir -p "$OUT"; touch "$LOG"
+[ -x "$CLI" ] || { echo "fail-py: CLI missing: $CLI (build otranspilerl-cli)" >&2; exit 2; }
+command -v python3 >/dev/null || { echo "fail-py: python3 not installed" >&2; exit 2; }
+command -v perl >/dev/null || { echo "fail-py: perl (cap-capture) not installed" >&2; exit 2; }
+
+pass=0; fail=0; skip=0; resumed=0
+for f in "$EX"/"$prefix"*.sh; do
+  [ -f "$f" ] || continue
+  name=$(basename "$f" .sh)
+  if command grep -q "^$name " "$LOG" 2>/dev/null; then resumed=$((resumed+1)); continue; fi
+  if ! bash -n "$f" 2>/dev/null; then
+    echo "$name SKIP-bashn" >> "$LOG"; skip=$((skip+1)); continue
+  fi
+  py="$OUT/$name.py"
+  if ! "$CLI" --target py "$f" > "$py" 2>"$OUT/$name.emiterr" || [ ! -s "$py" ]; then
+    # a concurrent rebuild unlinks the CLI briefly: one retry, like fail-rs
+    sleep 3
+    if ! "$CLI" --target py "$f" > "$py" 2>"$OUT/$name.emiterr" || [ ! -s "$py" ]; then
+      echo "$name FAIL-emit" >> "$LOG"; fail=$((fail+1)); continue
+    fi
+  fi
+  d="$OUT/d_$name"; rm -rf "$d"; mkdir -p "$d"
+  cp "$f" "$d/prog.sh"
+  cp "$py" "$d/prog.py"
+  ref="$OUT/$name.ref"; act="$OUT/$name.out"
+  : >"$ref"; : >"$act"
+  bash_rc=0
+  ( cd "$d" && env -u BASH_ENV timeout "$TMO" bash prog.sh ) 2>/dev/null | perl "$CAP" 1048576 stdout > "$ref"
+  bash_rc=${PIPESTATUS[0]}
+  py_rc=0
+  ( cd "$d" && timeout "$TMO" python3 prog.py ) 2>/dev/null | perl "$CAP" 1048576 stdout > "$act"
+  py_rc=${PIPESTATUS[0]}
+  if [ "$py_rc" != 124 ] && [ "$bash_rc" != 124 ] && [ "$py_rc" = "$bash_rc" ] \
+     && cmp -s "$ref" "$act"; then
+    echo "$name PASS" >> "$LOG"; pass=$((pass+1)); rm -rf "$d"
+  else
+    echo "$name FAIL-equiv bash_rc=$bash_rc py_rc=$py_rc" >> "$LOG"
+    fail=$((fail+1))
+    { echo "=== EQUIV FAIL: $name bash_rc=$bash_rc py_rc=$py_rc"; diff "$ref" "$act" | head -10; } >> "$OUT/fails.txt"
+  fi
+done
+
+total=$((pass + fail + skip))
+echo "fail-py: PASS=$pass FAIL=$fail SKIP=$skip resumed=$resumed (of $total)"
+echo "  verdicts: $LOG   fails: $OUT/fails.txt"
+[ "$fail" -eq 0 ]

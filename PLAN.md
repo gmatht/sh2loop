@@ -13907,3 +13907,60 @@ shape the plan calls eliminable still spawns.
 | anchors / mutants | fs-cmd-lift 19/19 and 27/27; fs-lift 19/19 and 24/24 |
 
 Nothing pushed, no PR.
+
+## Milestone — Python output: idiomatic + efficient, shIR-first
+
+Scope: shared shIR work first, then the Python renderer. One commit in
+`sh2perl` (explicit paths) plus the workspace gitlink/harness commit.
+
+### Shared shIR work
+
+- `shir_passes/status_reads.rs` — `program_reads_status(&IrProgram)`: structural
+  `getVar("?")`/status-call scan with a conservative `Debug`-text fallback.
+- `transforms/loop_int_lift.rs` — `transform_with_types` (typed entry only):
+  `for i in "1" "2"` with an Int verdict becomes `[1, 2]`, but only when the
+  body never OBSERVES `i` as text (Str `$i`, `getVar("i")`, `Ident`, nested
+  binding, interpolation, unknown node → refuse). Not in `all()`: the shared
+  pipeline runs before type verdicts exist; it is an offer (§11).
+- `transforms/redundant_store_elim.rs` — a `For` binding counts as a store at
+  loop entry, so a preceding pure store with no intervening read is dead.
+
+### Python renderer (`src/python_backend.rs`)
+
+| item | result |
+|---|---|
+| lazy status | quiet tail → no register at all, `sys.exit(0)`; otherwise TAIL mode: only the last top-level statement maintains the register, every earlier store/reset and all `__sh_ran*` flags are dropped, `sys.exit(__sh_rc)` stays exact |
+| hoist only real unset reads | `first_touch_writes` over the IR (RHS read before store, impure-call RHS is a read, `for` var only when the iterable is provably non-empty) |
+| typed arithmetic | no `__sh_atoi(int(x))`, no `__sh_atoi(<literal>)`; `/`/`%` operands that can yield `""` still coerced |
+| f-strings for scalar reads | scalar `Var`/`getVar` (incl. `$?`/`$$`) go into the f-string; `__sh_scalar` only for possibly-list values |
+| per-use helpers | `__sh_scalar`/`__sh_param_or`/`_set`/`_req` each emitted only if referenced (scalar is a dependency of all three); env seeds gated on a program-text scan; no duplicate `import os` |
+| line comments | `# line N` behind `SH2_PY_LINE_COMMENTS=1` (default off) |
+| fnValue direct-call | NOT implemented (left for a follow-up; the `print(sh2_fnValue(…))` + `StringIO` path remains) |
+
+### Census (`harness/py-idiom-census.sh`, rendered corpus)
+
+| metric | baseline | now |
+|---|---|---|
+| lines | 42,239 | **30,677** |
+| `__sh_rc = 0` | 3,710 | **1,807** (target <500 — MISSED) |
+| `__sh_scalar(` | 1,482 | **126** |
+| `__sh_atoi(` | 282 | **202** (`atoi(int(`: 0, literal: 0) |
+| helper defs | 2,109 | **1,113** |
+| `# line N` | 1,348 | **0** |
+| TODO | 100 / 62 files | 98 / 60 |
+
+The rc target is missed because 145 corpus programs read `$?` and keep the full
+register. Narrowing those to "store live only until the next read" is the
+documented follow-up; it needs a per-statement liveness fact, not a program
+wide one.
+
+### Gates (this session)
+
+| gate | result |
+|---|---|
+| `harness/fail-py` (new) | **547 pass / 1 fail / 7 skip** of 555 — the one fail is `057_case`, whose `$0` is `prog.sh` under bash and `prog.py` under the rendered program; it fails identically with the pinned pre-change CLI |
+| `cargo test --lib` (sh2perl) | 1,955 passed / 66 failed — red set **identical to HEAD** (verified by stashing this change and diffing the FAILED lists), plus 10 new passing tests |
+| `./fail` | same 3 Perl failures as HEAD |
+| `./fail-estree` | 502 stdout mismatches, same as HEAD |
+| `harness/golden-render.sh --backends python` | NOT run |
+| `./setup_backends.sh --backend-gate python` | not run — `backends/python` worktree does not exist in this checkout |
