@@ -1489,7 +1489,7 @@ no model until the invariant is written AND a firing witness exists.
 | `counted_while_forinit` | same for shell `BinOp`/text conds | rewrite; 0/563 isolated AND in-pipeline pre-fix (Arith-wrap defect, witnessed live on 031) — FIXED 2026-10-26: `counter_step` now also accepts `Arith(Bin{Var,+/- ,Num≠0})`, the exact shell lowering of `i=$((i±1))`, mirroring the BinOp arm (same purity, same nonzero gate); 7 new unit tests (failing-first verified); **9/563 fire** (IR-level ForInit gain, all ./fail-green); C backend consumes the ForInit in its standard scoped form |
 
 **P12 — the provable VERDICT analyses.** DONE — proved 2026-10-28
-(`escape_classes.rs`, 14 obligations, `f32_narrow.rs`, 8 obligations;
+(`escape_classes.rs`, 14 obligations, `f32_narrow.rs`, 10 obligations;
 gate-registered `escape_classes.rs:14:40`, `f32_narrow.rs:10:40`, both
 with coverage syncs). Of the five "VERDICT analyses" proposed for the P4 treatment, two are
 proved here and the other three are recorded as out of Tier 1 (`background_decide` is process/exec, the
