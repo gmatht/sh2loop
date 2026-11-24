@@ -129,6 +129,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/exec_call_fold.rs` | `transforms/exec_call_fold.rs` (payload-free Exec in carrier → canonical exec call) | 8 verified, 0 errors | landed, gated — carrier-canonicalization |
 | `proofs/verus/interp_lit_merge.rs` | `transforms/interp_lit_merge.rs` (frozen-literal Expr part → Lit + adjacent-Lit merge) | 24 verified, 0 errors | landed, gated — part-canonicalization |
 | `proofs/verus/strip.rs` | `shir_passes/strip.rs` (ForInit → Block(init + While) + continue splice; first-class `Continue` ONLY — the legacy `Expr(Call("continue"))` arm was deleted upstream in `9928671cd`, so the model no longer claims that fix) | 38 verified, 0 errors | landed, gated — forinit-lowering; **UNIVERSAL LAW** `strip_preserves_run` + invariant `splice_run_agrees` added 2026-11-24 (was pins-only), re-pinned 12 → 38 |
+| `proofs/verus/loop_int_lift.rs` | `transforms/loop_int_lift.rs` (literal string list → `Int` elements, when the loop variable carries the caller's INT verdict and the body never reads it as text) | 22 verified, 0 errors | landed, gated — text→int lift; **UNIVERSAL LAW** `lift_sound` (binding agreement: `eval(body, var := Text(s)) == eval(body, var := Int(k))` for every canonical element with no text-read of `var`) + invariants `stmt_agrees` / `eval_agrees` added 2026-11-24 |
 | `proofs/verus/counted_arith_forinit.rs` | `transforms/counted_arith_forinit.rs` (structured-Arith counted-while → ForInit) | 12 verified, 0 errors | landed, gated — arith-recovery |
 | `proofs/verus/arr_load_fwd.rs` | **RETIRED** — the `arr_load_fwd` transform was DELETED from the core (it imported helpers the crate had made private; §(d)(vii)); the model is a superseded-design record, outside every total | 37 verified, 0 errors | retired, gate-kept — element-forward |
 | `proofs/verus/isolate_accumulate.rs` | `transforms/isolate_accumulate.rs` (single-use pure temp → inlined use) | 18 verified, 0 errors | landed, gated — temp-isolation |
@@ -255,6 +256,58 @@ pins 6). The aggregate totals in this section (1858 / 1875 / 1889, the
 80-model row) are the 2026-11-08/09 measurements of a smaller gate and are
 NOT re-derived for this row either, per the same convention; the gate's own
 run is the authority.
+
+**Update 2026-11-24 (third row): `loop_int_lift.rs` — a NEW model, the
+audit's transform-side unclassified entry.** `transforms/loop_int_lift.rs`
+rewrites a `for` over a LITERAL list of canonical decimal strings to `Int`
+elements, on two gates: the caller's verdict says the loop variable is
+INT-typed, and the body never reads it as text. The law is not a syntactic
+identity — it is a BINDING agreement, `lift_sound`: for every canonical
+spelling `s`, every integer `k` equal to its value, and every body with no
+text-read of `var`, `eval(body, var := Text(s)) == eval(body, var := Int(k))`.
+The model carries BOTH views of a value (`num` and `txt`), which is what
+keeps the guard load-bearing instead of decorative: under a text read the
+`txt` view is the original spelling `s` on one side and
+`render(canonical_value(s))` on the other, while bash's arithmetic coercion
+(`coerce_text`) collapses the numeric view only for a canonical spelling. The
+induction is `stmt_agrees` over `eval_agrees`, plus `num_view_agrees` for the
+numeric projection (`Arith` is permitted to mention the variable — the
+source's `expr_reads_as_text(Arith(_)) = false`). The list-level gate is
+`lift_iter_ok` (verdict AND every element canonical — one leading-zero
+element refuses the whole list) with `lift_iter_sound`. 22 verified, 0
+errors, gate id `loop_int_lift.rs:22:40`. Mutants, measured 2026-11-24 on the
+final file: dropping the body guard from the law (the pass lifts a body that
+reads the variable as text) is red 21v/1e with the failure at the
+`stmt_agrees` call INSIDE `lift_sound`; widening the guard DEFINITION so a
+bare `Var` is no longer a text read is red 15v/3e (`eval_agrees`'s assertion
+and `pin_text_read_blocks`); dropping `is_canonical` from the law is red
+21v/1e on the law's own calls; accepting leading zeros is red 19v/3e but ONLY
+through the fidelity pins — reported rather than papered over, because for a
+body that reads the variable arithmetically "007" and 7 ARE indistinguishable
+and the numeric law still holds; the refusal is defence against a use the
+syntactic guard does not see. The primary mutant was run on the real file,
+restored byte-identically (sha256 `982d9818…` identical before and after) and
+re-verified clean. Sync: `loop_int_lift` in the model lists, 11 pin_map
+entries (7 mapped onto the source's 5 unit tests, 4 conscious UNMIRRORED —
+`"0"`, `""` and the non-digit spelling have no isolating test), 11 guards (7
+source shapes: the four walkers, the `Arith` arm, the verdict+body gate line,
+the per-element lift; plus the law, its two invariants and the law's
+body-guard premise BY NAME), baseline `proofs/verus/loop_int_lift_sync.txt`
+(proof-fns 17, pins 11). The audit's OTHER unclassified entry,
+`shir/status_reads`, is an analysis (no rewrite) and is NOT filed under
+`non-transform`, which would claim there is nothing to prove. It is recorded
+in the audit's GAP list (`%GAP` in `harness/verus-audit.pl`) with the two laws
+it owes named: register soundness (`program_reads_status(prog) == false` ⇒ the
+program never observes `$?`, which is what lets a backend drop `__sh_rc`
+wholesale) and store liveness (`live[i] == false` ⇒ store i is unobservable by
+every later `$?` read and by the process exit). Both are Tier 2: they need a
+register semantics over the ~45-variant `IrExpr`/`IrStmt` surface, not a
+rewrite identity — the same reason `interval` is unproved. The audit therefore
+reports `gap 1 (status_reads)` and `unclassified 0`, exit 0. The aggregates (1858 / 1875 / 1889, the 80-model row) are
+NOT re-derived for this row either — the gate's own run is the authority.
+The §(b).3 sentence counting mutants (38 over 36 models) is likewise a frozen
+aggregate and is NOT re-derived; this row contributes its own four measured
+mutants, listed above.
 
 The retired i32 pair (`interval.rs` 5, `i32_bounds_exec.rs` 7 — target never
 landed, §(d) P0(iv)) is 12 obligations that count toward no Tier-1 total — the gate still verifies
@@ -994,6 +1047,7 @@ and the remaining obligations are Tier 3.
 | `seq_range_for` | loop recovery | **V** (word list, 11) | seq-words identity proved P11; fires on `for-in-seq` shapes |
 | `ternary_desugar` | lowering | **V** (cond normalize, 9) | branch-selection proved P11; ingress-only (C frontend) |
 | `strip` | forinit lowering: Block(init ++ [While(cond, splice(body) ++ step)]) | **V** (`strip.rs`, 38) | run preservation is a THEOREM: `strip_preserves_run` for every step/body/iteration budget (straight step premise, the source's assignment step), carried by `splice_run_agrees` + `cat_runs`; 6 unit-test pins kept as fidelity witnesses; 1 unit test |
+| `loop_int_lift` | text→int lift: `for` over a literal canonical-decimal list → `Int` elements (INT verdict + no text-read of the variable) | **V** (`loop_int_lift.rs`, 22) | binding agreement is a THEOREM: `lift_sound` — `eval(body, var := Text(s)) == eval(body, var := Int(k))` for every canonical element with no text-read of `var`, carried by `eval_agrees`/`stmt_agrees` + `num_view_agrees`; list gate `lift_iter_ok`/`lift_iter_sound`; 11 unit-test pins (7 mapped, 4 UNMIRRORED) |
 | `shir_passes` analyses (`lifetime`, `loop_opt`, `numstr`, `numeric_observed`, `scc`, `used_before_decl`, …) | analyses/passes | T2 (mostly) | no verdict-soundness theorems; obligations unexamined per-pass |
 
 ## (d) Priority order (importance × feasibility)

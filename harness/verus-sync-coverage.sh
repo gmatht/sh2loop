@@ -36,7 +36,7 @@ OUT="${OUT_TMP:-/dev/stdout}"
 
 fail() { echo "verus-sync-coverage($MODEL): FATAL: $*" >&2; exit 1; }
 
-[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize"
+[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize"
 # A model may span several source files (the P6 sweep groups folds by
 # family). model_srcs lists them; SRC is the first (legacy single-file
 # uses keep working).
@@ -80,6 +80,7 @@ model_srcs() {
     exec_call_fold) echo "exec_call_fold" ;;
     interp_lit_merge) echo "interp_lit_merge" ;;
     strip) echo "strip" ;;
+    loop_int_lift) echo "loop_int_lift" ;;
     counted_arith_forinit) echo "counted_arith_forinit" ;;
     arr_load_fwd) echo "arr_load_fwd" ;;
     isolate_accumulate) echo "isolate_accumulate" ;;
@@ -460,6 +461,20 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     # nearest, the for-init splice test, exercises the consumer, not the
     # verdict — so this is a conscious UNMIRRORED rather than a guessed map.
     strip:pin_continue_verdict) echo UNMIRRORED ;;
+    loop_int_lift:pin_no_verdict_no_lift) echo loop_int_lift:refuses_without_verdict ;;
+    loop_int_lift:pin_all_canonical_lifts) echo loop_int_lift:lifts_int_typed_loop ;;
+    loop_int_lift:pin_lift_fires) echo loop_int_lift:lifts_int_typed_loop ;;
+    loop_int_lift:pin_canonical_forms) echo loop_int_lift:lifts_int_typed_loop ;;
+    loop_int_lift:pin_text_read_blocks) echo loop_int_lift:refuses_when_the_body_uses_the_var_as_text ;;
+    loop_int_lift:pin_arith_read_allowed) echo loop_int_lift:lifts_when_the_body_is_arithmetic ;;
+    loop_int_lift:pin_leading_zero_refused) echo loop_int_lift:refuses_leading_zero_and_non_decimal ;;
+    loop_int_lift:pin_minus_zero_refused) echo loop_int_lift:refuses_leading_zero_and_non_decimal ;;
+    # No source test isolates these shapes: the refusal test drives "+1",
+    # "1 ", "1x" (non-canonical text) and "" is never built at all, so the
+    # empty-spelling and non-digit pins are conscious UNMIRRORED.
+    loop_int_lift:pin_plain_zero_ok) echo UNMIRRORED ;;
+    loop_int_lift:pin_empty_refused) echo UNMIRRORED ;;
+    loop_int_lift:pin_non_digit_refused) echo UNMIRRORED ;;
     counted_arith_forinit:pin_incdec_step_folds) echo counted_arith_forinit:prefix_incdec_step_recovers ;;
     counted_arith_forinit:pin_expr_step_normalizes) echo counted_arith_forinit:expr_incdec_step_recovers ;;
     counted_arith_forinit:pin_plus_one_step_folds) echo counted_arith_forinit:plus_one_assign_recovers ;;
@@ -1288,6 +1303,53 @@ case "$MODEL" in
     command grep -q "straight(step)" "$PRF" \
       || fail "strip law's straight(step) premise not found in the model"
     echo "guard law premise straight(step): PRESENT"
+    ;;
+  loop_int_lift)
+    # The lift's two gates in the source: the caller's INT verdict AND the
+    # body not reading the variable as text. Both live on ONE line — the
+    # model's `lift_iter_ok` premise and its `!stmt_text_reads` premise must
+    # keep matching it.
+    sgrep -q "fn canonical_int" \
+      || fail "canonical_int gate not found in source"
+    echo "guard canonical-int gate: PRESENT"
+    sgrep -q "fn mentions_var" \
+      || fail "mentions_var walker not found in source"
+    echo "guard text-mention walker: PRESENT"
+    sgrep -q "fn expr_reads_as_text" \
+      || fail "expr_reads_as_text walker not found in source"
+    echo "guard expr text-read walker: PRESENT"
+    sgrep -q "fn stmts_read_as_text" \
+      || fail "stmts_read_as_text walker not found in source"
+    echo "guard stmt text-read walker: PRESENT"
+    # A numeric context is NOT a text read (the law's one allowance).
+    sgrep -q "IrExpr::Arith(_) => false," \
+      || fail "numeric-context arm not found in source"
+    echo "guard numeric-context arm: PRESENT"
+    # The lift site: verdict + body guard, then the per-element rewrite.
+    sgrep -q "int_typed.contains(var) && !stmts_read_as_text(body, var)" \
+      || fail "verdict+body gate not found in source"
+    echo "guard verdict and body gate: PRESENT"
+    sgrep -q "IrExpr::Str(s, _) => canonical_int(s).map(IrExpr::Int)" \
+      || fail "per-element lift not found in source"
+    echo "guard per-element lift: PRESENT"
+    # THE LAW AND ITS INVARIANT, by name. The pin scan above only sees
+    # `proof fn pin_*`, so the binding-agreement theorem and the per-node
+    # lemma that carries its induction are guarded here.
+    command grep -q "proof fn lift_sound(" "$PRF" \
+      || fail "loop_int_lift's law lift_sound not found in the model"
+    echo "guard law lift_sound: PRESENT"
+    command grep -q "proof fn stmt_agrees(" "$PRF" \
+      || fail "loop_int_lift's body invariant stmt_agrees not found in the model"
+    echo "guard invariant stmt_agrees: PRESENT"
+    command grep -q "proof fn eval_agrees(" "$PRF" \
+      || fail "loop_int_lift's expression invariant eval_agrees not found in the model"
+    echo "guard invariant eval_agrees: PRESENT"
+    # The law's premise shape: canonical shape, value equality and the
+    # body guard. A model that widens any of them proves a different
+    # theorem than the pass it claims to cover.
+    command grep -q '!stmt_text_reads(body, var),' "$PRF" \
+      || fail "loop_int_lift law's body-guard premise not found in the model"
+    echo "guard law premise !stmt_text_reads(body, var): PRESENT"
     ;;
   counted_arith_forinit)
     # The +1 step gate: all three spellings (IncDec, +=, Bin+).

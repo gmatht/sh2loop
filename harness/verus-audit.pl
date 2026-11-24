@@ -76,6 +76,18 @@ my %NON_TRANSFORM = (
 # audit fails if a file here is also named by a table row.
 my %GAP = (
     # empty since 2026-11-21: `grep_pcre` closed by P17.
+    # 2026-11-24: the ANALYSIS gap, recorded rather than filed away.
+    # `shir_passes/status_reads.rs` rewrites nothing, so filing it under
+    # NON_TRANSFORM would claim there is nothing to prove. It does owe two
+    # soundness laws, and they are the reason a backend may drop a store:
+    #   program_sound — `program_reads_status(prog) == false` implies the
+    #                   program never observes the register (no false
+    #                   negative; the renderer drops `__sh_rc` wholesale);
+    #   store_dead    — `live[i] == false` implies store i is unobservable
+    #                   by every later `$?` read and by the process exit.
+    # Both are Tier 2: they need a register semantics over the ~45-variant
+    # IR, not a rewrite identity. See VERUS.md's 2026-11-24 note.
+    'status_reads' => 'ANALYSIS (no rewrite): register soundness (`program_reads_status == false` => no `$?` read) and store liveness (`live[i] == false` => store i unobservable) are OWED, Tier 2 — a register semantics over the full IR, not a rewrite identity',
 );
 
 # Models that prove a pass whose SOURCE file has a different name — the

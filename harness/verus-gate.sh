@@ -847,6 +847,27 @@ MODELS=(
   # -> 36v/2e in splice_run_agrees; premise deleted from the law ->
   # 37v/1e. Baseline: strip_sync.txt.
   "strip.rs:38:40"
+  # Text->Int loop lift (Tier-1): a `for` over a LITERAL list of canonical
+  # decimal strings, when the variable carries an INT verdict and the body
+  # never reads it as text. THE LAW is a binding-agreement theorem —
+  # `lift_sound`: for every canonical element, every integer equal to its
+  # value, and every body with no text-read of the variable,
+  # eval(body, var := Text(s)) == eval(body, var := Int(k)). The model
+  # carries BOTH views of a value (`num` + `txt`) so the guard is
+  # load-bearing rather than decorative: under a text read the `txt` view is
+  # the original spelling `s` on one side and `render(canonical_value(s))` on
+  # the other; arithmetically the two collapse, and that collapse is the
+  # theorem. Plus a whole-list gate (`lift_iter_ok`: verdict AND every
+  # element canonical) and 11 unit-test pins (7 mapped, 4 UNMIRRORED —
+  # "0"/""/non-digit spellings have no isolating test). Mutants (measured
+  # 2026-11-24 on the 22-obligation file): body guard dropped from the law
+  # -> 21v/1e, precondition at the `stmt_agrees` call INSIDE `lift_sound`;
+  # guard DEFINITION widened (a bare Var not a text read) -> 15v/3e in
+  # `eval_agrees` + `pin_text_read_blocks`; `is_canonical` dropped from the
+  # law -> 21v/1e inside the law; leading zeros accepted -> 19v/3e, caught
+  # by the pins (numerically "007" == 7, so the law alone does not see it —
+  # see the model header). Baseline: loop_int_lift_sync.txt.
+  "loop_int_lift.rs:22:40"
   # Arith-recovery (Tier-1): structured-Arith counted-while -> ForInit
   # (counted_arith_forinit.rs 383 lines). Trace identity; three +1
   # step spellings + Arith-cond gates; 6 unit-test pins. Mutant
@@ -1272,6 +1293,7 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:exec_call_fold:sh2perl/proofs/verus/exec_call_fold_sync.txt"
   "harness/verus-sync-coverage.sh:interp_lit_merge:sh2perl/proofs/verus/interp_lit_merge_sync.txt"
   "harness/verus-sync-coverage.sh:strip:sh2perl/proofs/verus/strip_sync.txt"
+  "harness/verus-sync-coverage.sh:loop_int_lift:sh2perl/proofs/verus/loop_int_lift_sync.txt"
   "harness/verus-sync-coverage.sh:counted_arith_forinit:sh2perl/proofs/verus/counted_arith_forinit_sync.txt"
   "harness/verus-sync-coverage.sh:isolate_accumulate:sh2perl/proofs/verus/isolate_accumulate_sync.txt"
   "harness/verus-sync-coverage.sh:lane_private:sh2perl/proofs/verus/lane_private_sync.txt"
