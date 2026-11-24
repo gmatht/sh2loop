@@ -828,14 +828,25 @@ MODELS=(
   "interp_lit_merge.rs:24:40"
   # ForInit-lowering (Tier-1): ForInit -> Block(init + While) with the
   # step spliced before every first-class continue (strip.rs).
-  # Splice-shape identity over fuel-bounded loop combinators; 4
-  # unit-test pins. The model was WRITTEN with a soundness fix for the
-  # legacy `Expr(Call("continue"))` shape (leveled continue skipped the
-  # step); commit 9928671cd deleted that arm and its unit test, so the
-  # model is re-pinned WITHOUT it and the fix claim is withdrawn — see
-  # the model's SOURCE DRIFT note. Mutant (step before Break) red 11v/2e
-  # on the 13-obligation version. No *_sync.txt baseline.
-  "strip.rs:12:40"
+  # UNIVERSAL LAW, not pins: strip_preserves_run proves the ForInit and
+  # lowered-While combinators compute the same store for every step,
+  # body and iteration budget over straight-line steps, with
+  # splice_run_agrees as the per-iteration step-agreement invariant and
+  # cat_runs as the append law; strip_preserves_lowering lifts it to the
+  # Block(init ++ [While]) shape the pass emits. Statement runs are
+  # structural (cons-list blocks, no fuel) because a statement budget
+  # shared with the loop makes the equality measurably false at small
+  # fuel; fuel is the loop's iteration count only. 6 unit-test pins are
+  # kept as fidelity witnesses. The model was WRITTEN with a soundness
+  # fix for the legacy `Expr(Call("continue"))` shape (leveled continue
+  # skipped the step); commit 9928671cd deleted that arm and its unit
+  # test, so the model is re-pinned WITHOUT it and the fix claim is
+  # withdrawn — see the model's SOURCE DRIFT note. Mutants (measured
+  # 2026-11-24 on the 38-obligation file): lowering drops the splice ->
+  # 37v/1e inside strip_preserves_run; step spliced after the continue
+  # -> 36v/2e in splice_run_agrees; premise deleted from the law ->
+  # 37v/1e. Baseline: strip_sync.txt.
+  "strip.rs:38:40"
   # Arith-recovery (Tier-1): structured-Arith counted-while -> ForInit
   # (counted_arith_forinit.rs 383 lines). Trace identity; three +1
   # step spellings + Arith-cond gates; 6 unit-test pins. Mutant

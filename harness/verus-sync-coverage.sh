@@ -1268,6 +1268,26 @@ case "$MODEL" in
     sgrep -q "IrStmt::Block(" \
       || fail "Block lowering shape not found in source"
     echo "guard Block lowering shape: PRESENT"
+    # THE LAW AND ITS INVARIANT, by name. The pin scan above only sees
+    # `proof fn pin_*`, so the run-preservation theorem and the
+    # step-agreement lemma that carries its induction are guarded here.
+    # A model that drops or renames them is drift even if its pin set
+    # and obligation count happen to match.
+    command grep -q "proof fn strip_preserves_run(" "$PRF" \
+      || fail "strip's run-preservation law strip_preserves_run not found in the model"
+    echo "guard law strip_preserves_run: PRESENT"
+    command grep -q "proof fn splice_run_agrees(" "$PRF" \
+      || fail "strip's loop invariant splice_run_agrees not found in the model"
+    echo "guard invariant splice_run_agrees: PRESENT"
+    # The law's premise shape must be the source's step class: the step
+    # is a straight-line assignment, so `straight(step)` is required. A
+    # model that widens the premise (or drops it) would prove a
+    # different theorem than the pass it claims to cover.
+    command grep -q "requires" "$PRF" \
+      || fail "strip law carries no requires clause"
+    command grep -q "straight(step)" "$PRF" \
+      || fail "strip law's straight(step) premise not found in the model"
+    echo "guard law premise straight(step): PRESENT"
     ;;
   counted_arith_forinit)
     # The +1 step gate: all three spellings (IncDec, +=, Bin+).

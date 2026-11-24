@@ -128,7 +128,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/grep_o.rs` | `transforms/grep_o.rs` (grep -o shapes → grepMatches) | 19 verified, 0 errors | landed, gated — suites-then-proofs trio, re-authored 2026-10-30 |
 | `proofs/verus/exec_call_fold.rs` | `transforms/exec_call_fold.rs` (payload-free Exec in carrier → canonical exec call) | 8 verified, 0 errors | landed, gated — carrier-canonicalization |
 | `proofs/verus/interp_lit_merge.rs` | `transforms/interp_lit_merge.rs` (frozen-literal Expr part → Lit + adjacent-Lit merge) | 24 verified, 0 errors | landed, gated — part-canonicalization |
-| `proofs/verus/strip.rs` | `shir_passes/strip.rs` (ForInit → Block(init + While) + continue splice; first-class `Continue` ONLY — the legacy `Expr(Call("continue"))` arm was deleted upstream in `9928671cd`, so the model no longer claims that fix) | 12 verified, 0 errors | landed, gated — forinit-lowering, re-pinned 2026-11-08 |
+| `proofs/verus/strip.rs` | `shir_passes/strip.rs` (ForInit → Block(init + While) + continue splice; first-class `Continue` ONLY — the legacy `Expr(Call("continue"))` arm was deleted upstream in `9928671cd`, so the model no longer claims that fix) | 38 verified, 0 errors | landed, gated — forinit-lowering; **UNIVERSAL LAW** `strip_preserves_run` + invariant `splice_run_agrees` added 2026-11-24 (was pins-only), re-pinned 12 → 38 |
 | `proofs/verus/counted_arith_forinit.rs` | `transforms/counted_arith_forinit.rs` (structured-Arith counted-while → ForInit) | 12 verified, 0 errors | landed, gated — arith-recovery |
 | `proofs/verus/arr_load_fwd.rs` | **RETIRED** — the `arr_load_fwd` transform was DELETED from the core (it imported helpers the crate had made private; §(d)(vii)); the model is a superseded-design record, outside every total | 37 verified, 0 errors | retired, gate-kept — element-forward |
 | `proofs/verus/isolate_accumulate.rs` | `transforms/isolate_accumulate.rs` (single-use pure temp → inlined use) | 18 verified, 0 errors | landed, gated — temp-isolation |
@@ -214,13 +214,47 @@ both passes; only 064_hard is in `failing_tests.txt`).
 **Update 2026-11-24: `f32_narrow.rs` 8 -> 10, and its row now names a law.**
 The P12 verdict analysis was, with `strip.rs`, one of only two models whose
 proof content was pins only -- every other model of record already carried a
-stated theorem for its transform. Its correctness law `verdict_is_exact` is now proved
+stated theorem for its transform. `strip.rs`, the other one, got its law the
+same day (next paragraph), so as of 2026-11-24 no model of record is
+pins-only. Its correctness law `verdict_is_exact` is now proved
 (10 verified, 0 errors, gate id `f32_narrow.rs:10:40`), so the two per-file
 rows above read 10 and define the symbols the model actually carries. The
 aggregate totals in this section (1858 / 1875 / 1889 and the 80-model row)
 are the 2026-11-08/09 measurements of a smaller gate and are NOT re-derived
 for this one row, per this file's convention; the gate's own run is the
 authority, and it prints the per-file count for every entry.
+
+**Update 2026-11-24 (second row): `strip.rs` 12 -> 38, the last pins-only
+model.** `strip` is the one model with loop combinators, so its law needed a
+step-agreement invariant strong enough to carry the induction, not a table.
+The file now proves `strip_preserves_run`: for every store, cond id, step,
+body and ITERATION budget, a straight-line step (`straight(step)` — the
+source's step is `i = i + 1`) makes the ForInit combinator and the lowered
+While combinator return the same store, with `strip_preserves_lowering`
+lifting that to `Block(init ++ [While(cond, splice(body) ++ step)])`. The
+per-iteration invariant is `splice_run_agrees` — a spliced body falls through
+to the same store, a `continue` ends with the step run exactly once on top of
+it, a `break` leaves with the step skipped — joined to `cat_runs` for the
+appended trailing step. Statement runs became structural (cons-list blocks,
+no fuel) because with a statement budget shared with the loop the equality is
+measurably FALSE at small fuel (body `[Write(0,1), Continue]`, step
+`[Write(1,2)]`, budget 4: ForInit `{0:1, 1:2}` vs lowered `{0:1}`); fuel
+survives only as the loop's iteration count. 38 obligations, 0 errors,
+gate id `strip.rs:38:40`. Mutants, all measured: the lowering drops the
+splice (`cat(body, step)`) is red at 37 verified / 1 error with three
+assertion failures INSIDE `strip_preserves_run` (Next, Cont and Brk paths —
+the law, not a pin); splicing the step AFTER the `Continue` is red at 36/2 in
+`splice_run_agrees`; deleting `requires straight(step)` from the law is red
+at 37/1 on the law's own calls. The primary mutant was run on the real file,
+restored byte-identically (sha256 `931e9f69…` identical before and after) and
+re-verified clean. Sync: the model lists, the 6 pin_map entries (unchanged
+names) and 3 new guards BY NAME (`strip_preserves_run`, `splice_run_agrees`,
+the `straight(step)` premise) in `verus-sync-coverage.sh`, with
+`proofs/verus/strip_sync.txt` regenerated (proof-fns 6 -> 30, new proof sha,
+pins 6). The aggregate totals in this section (1858 / 1875 / 1889, the
+80-model row) are the 2026-11-08/09 measurements of a smaller gate and are
+NOT re-derived for this row either, per the same convention; the gate's own
+run is the authority.
 
 The retired i32 pair (`interval.rs` 5, `i32_bounds_exec.rs` 7 — target never
 landed, §(d) P0(iv)) is 12 obligations that count toward no Tier-1 total — the gate still verifies
@@ -239,7 +273,9 @@ twice — netting to exactly 1858, the gate's own sum), so they are replaced by
 the measured split above rather than re-derived. Every per-file count in the table
 is the number the pinned binary reports for that file today, except `strip.rs`,
 re-pinned 13 → 12 on 2026-11-08 when its target lost the legacy-continue splice
-arm (see that model's SOURCE DRIFT note).
+arm (see that model's SOURCE DRIFT note) and again 12 → 38 on 2026-11-24 when
+it gained `strip_preserves_run`; 38 is what the pinned binary reports for the
+law-bearing file.
 
 The **conditional models** (`const_status_cond.rs`, `background_decide.rs`,
 `process_subst.rs`) are gated but excluded from those totals: each mentions the
@@ -957,7 +993,8 @@ and the remaining obligations are Tier 3.
 | `else_if_flatten` | restructuring | **V** (chain, 22) | branch-selection proved P11; structural rule |
 | `seq_range_for` | loop recovery | **V** (word list, 11) | seq-words identity proved P11; fires on `for-in-seq` shapes |
 | `ternary_desugar` | lowering | **V** (cond normalize, 9) | branch-selection proved P11; ingress-only (C frontend) |
-| `shir_passes` analyses (`lifetime`, `loop_opt`, `numstr`, `numeric_observed`, `scc`, `strip`, `used_before_decl`, …) | analyses/passes | T2 (mostly) | no verdict-soundness theorems; obligations unexamined per-pass |
+| `strip` | forinit lowering: Block(init ++ [While(cond, splice(body) ++ step)]) | **V** (`strip.rs`, 38) | run preservation is a THEOREM: `strip_preserves_run` for every step/body/iteration budget (straight step premise, the source's assignment step), carried by `splice_run_agrees` + `cat_runs`; 6 unit-test pins kept as fidelity witnesses; 1 unit test |
+| `shir_passes` analyses (`lifetime`, `loop_opt`, `numstr`, `numeric_observed`, `scc`, `used_before_decl`, …) | analyses/passes | T2 (mostly) | no verdict-soundness theorems; obligations unexamined per-pass |
 
 ## (d) Priority order (importance × feasibility)
 
@@ -1483,7 +1520,7 @@ no model until the invariant is written AND a firing witness exists.
 | `numstr` | seeding soundness: the vars × params fixpoint marks exactly the numerically-seeded cells | analysis; 10 unit tests |
 | `numeric_observed` | int-homing soundness: a numeric-observed cell is never text-observed (every read reaches output through numeric coercion) | analysis; 11 unit tests |
 | `scc` | cluster soundness: the reported SCCs are exactly the call-graph cycles (eligibility fixpoint over mutual recursion) | analysis; 6 unit tests |
-| `strip` | strip preservation: removing the stripped nodes preserves the run | rewrite; 1 unit test |
+| `strip` | strip preservation: removing the stripped nodes preserves the run | rewrite; 1 unit test — **PROVED 2026-11-24** (`strip.rs`, 38): `strip_preserves_run` + `splice_run_agrees`, `strip.rs:38:40` |
 | `used_before_decl` | uninit soundness: a flagged read is definitely uninitialized on every path (conservative dataflow) | analysis; 11 unit tests |
 | `counted_arith_forinit` | recovery preservation: structured-Arith counted-`while` + trailing `v+=1`/`v++` denotes the same iteration as `ForInit` (`$?`-read veto, no counter write/escape) | rewrite; 6 unit tests; shell-corpus sweep 2026-10-26: 0/563 (frontend-shape CONFIRMED for shell input — shell `[ $i -lt N ]` conds are `test` calls, never `Arith` (only `while ((…))` qualifies; the 2 corpus files with those refuse on body/step gates, correctly); 0/563 isolated AND in-pipeline) |
 | `counted_while_forinit` | same for shell `BinOp`/text conds | rewrite; 0/563 isolated AND in-pipeline pre-fix (Arith-wrap defect, witnessed live on 031) — FIXED 2026-10-26: `counter_step` now also accepts `Arith(Bin{Var,+/- ,Num≠0})`, the exact shell lowering of `i=$((i±1))`, mirroring the BinOp arm (same purity, same nonzero gate); 7 new unit tests (failing-first verified); **9/563 fire** (IR-level ForInit gain, all ./fail-green); C backend consumes the ForInit in its standard scoped form |
