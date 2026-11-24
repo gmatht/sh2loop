@@ -23,7 +23,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/for_recovery.rs` | `transforms/for_recovery.rs` — the counter-while -> `Range` For recovery | 22 verified, 0 errors | landed P20, gated — the accepted ASCENDING shapes preserve the counter trace and trip count (`while_run == for_run`) through the `fires` guard; the escape guard, the structural refusals and the whole `end` table are pinned; FOUR real divergences are recorded as counterexample theorems, not closed (descending loops are reversed, `continue` is invisible to the expression-only body scan, and both `i64` corners of the `end` table wrap) |
 | `proofs/verus/bigint_range.rs` | `shir_passes/bigint_range.rs` — the big-integer range analysis (`big_arith_range`, its consumer contract) | 48 verified, 0 errors | landed P21, gated — `range_sound` (THEOREM OF RECORD): if `st` respects every interval in `env`, the interval `range_of(a, env)` reports bounds `ev(a, st)` — the analysis's own tree, evaluated in Python semantics (`//`/`%` floor, `**`, comparisons, conditional, `bhull` join). Built from the floor-div/mod characterisation on a positive divisor (`x == b*q + r`, `0 <= r < b`, `fmod == x % b`), residue bounds for a negative divisor, dividend/divisor monotonicity (via the sign-directed form `fdiv(x,b) == -((-x-1)/b)-1`), the four-corner product bound, the `%` sign rules and the `//` corner table under its `r0 > 0` guard. Refusals pinned (`/`, bitwise, `x % 0`, straddling divisor, non-positive `//` divisor, `**` non-point/oversized/negative exponent) beside the accepted table. Four counterexample theorems record real divergences: a `//` corner table is unsound once the divisor interval reaches 0 (`-6 // -1 = 6` vs corner max `1`), a `%` corner table is unsound even for negative divisors (`-8 % -5 = -3`), the `//` guard is conservative in the negative half (exhaustive probe: no counterexample), and `%`'s sign rule is an over-approximation (`[0,8]` vs true max `3`). The Isabelle cross-check (`proofs/BigIntRange/BigIntRange.thy`) could not be rebuilt here and is NOT part of the bar; the `**` digit-length caps, `Index`/`sizeof`/float-cast node refusals (they only refuse more) and the whole-program widening fixpoint are named out of scope in the model header |
 | `proofs/verus/escape_classes.rs` | **verdict analysis**: `transforms/escape_classes.rs` `class_of` over the C consumer (`c_backend.rs:9929`) | 14 verified, 0 errors | landed, gated — see P12 |
-| `proofs/verus/f32_narrow.rs` | **verdict analysis**: `transforms/f32_narrow.rs` form table + `operand_exact` | 8 verified, 0 errors | landed, gated — see P12 |
+| `proofs/verus/f32_narrow.rs` | **verdict analysis**: `transforms/f32_narrow.rs` form table + `operand_exact` | 10 verified, 0 errors | landed, gated — `verdict_is_exact` (THEOREM OF RECORD): every form `combine` accepts preserves f32-exactness for EVERY operand pair, with the two IEEE facts it cannot derive in `real` carried as named hypotheses (`zero_is_exact`, `negation_is_exact`); `verdict_exact_lit` is the literal lane, the fold stays a stated contract (`combine_exact_lit`). Mutant: `form_ok`'s `+` arm widened to every add is red at 9 verified / 1 error on the assertion that extracts the accepted form's zero. See P12 |
 | `proofs/verus/optimize_stmts.rs` | `src/ir.rs::optimize_stmts` Pass 1 | 8 verified, 0 errors | committed `84bb46cb7`, local-only |
 | `proofs/verus/optimize_fold.rs` | **Pass 0.5**: `fold_stmt`/`fold_arith_ast` + the `fold_bin_op`/`fold_un_op`/`pow_wrapping` tables | 23 verified, 0 errors | landed 2026-11-20, gated — refusal table + `pow_sq == pow` (mod 2^64). In-domain value half; wrap arms not modelled. Sync: `harness/fold-table-extract.sh` |
 | `proofs/verus/dead_fn_elim.rs` | `transforms/dead_fn_elim.rs` Passes 1–4 | 25 verified, 0 errors | committed `46ec35566`, local-only |
@@ -80,7 +80,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/seq_range.rs` | `transforms/seq_range_for.rs` (seq words) | 11 verified, 0 errors | landed, gated — see P11 |
 | `proofs/verus/ternary_desugar.rs` | `transforms/ternary_desugar.rs` (cond normalize) | 9 verified, 0 errors | landed, gated — see P11 |
 | `proofs/verus/escape_classes.rs` | **verdict analysis**: `transforms/escape_classes.rs` `class_of` over the C consumer (`c_backend.rs:9929`) | 14 verified, 0 errors | landed, gated — see P12 |
-| `proofs/verus/f32_narrow.rs` | **verdict analysis**: `transforms/f32_narrow.rs` form table + `operand_exact` | 8 verified, 0 errors | landed, gated — see P12 |
+| `proofs/verus/f32_narrow.rs` | **verdict analysis**: `transforms/f32_narrow.rs` form table + `operand_exact` | 10 verified, 0 errors | landed, gated — `verdict_is_exact` (THEOREM OF RECORD): every form `combine` accepts preserves f32-exactness for EVERY operand pair, with the two IEEE facts it cannot derive in `real` carried as named hypotheses (`zero_is_exact`, `negation_is_exact`); `verdict_exact_lit` is the literal lane, the fold stays a stated contract (`combine_exact_lit`). Mutant: `form_ok`'s `+` arm widened to every add is red at 9 verified / 1 error on the assertion that extracts the accepted form's zero. See P12 |
 | `proofs/verus/c_eqne_emit.rs` | **C generator**: `c_backend.rs` `expr()` Eq\|Ne arm (`str_cmp_valued` decision) | 11 verified, 0 errors | landed, gated — see `C_UB_PROOF.md` §14a |
 | `proofs/verus/c_checked_arith.rs` | **C generator**: `c_backend.rs` checked i64 tier (`tiered_i64_expr` / `tiered_store_general` + spec arm) | 38 verified, 0 errors | landed, gated — see `C_UB_PROOF.md` §13 |
 | `proofs/verus/c_arr_cap.rs` | **C generator**: `array_fixed_caps` / `array_cap()` sizing + the reset emitter's write guard | 13 verified, 0 errors | landed, gated — corpus scan `harness/c-arr-cap-scan.sh`: 555/563 examples rendered, 72 fixed tables, 0 bulk > cap, 0 at-cap above their bulk (see PLAN 2026-11-09) |
@@ -210,6 +210,17 @@ lemmas), `c_decl_coverage` 51 → 54, and the corpus A/B over the two fixed
 passes shows no new failures (the three perl corpus failures — 064_01,
 064_hard, unclosed-param-expansion — reproduce with HEAD's versions of
 both passes; only 064_hard is in `failing_tests.txt`).
+
+**Update 2026-11-24: `f32_narrow.rs` 8 -> 10, and its row now names a law.**
+The P12 verdict analysis was, with `strip.rs`, one of only two models whose
+proof content was pins only -- every other model of record already carried a
+stated theorem for its transform. Its correctness law `verdict_is_exact` is now proved
+(10 verified, 0 errors, gate id `f32_narrow.rs:10:40`), so the two per-file
+rows above read 10 and define the symbols the model actually carries. The
+aggregate totals in this section (1858 / 1875 / 1889 and the 80-model row)
+are the 2026-11-08/09 measurements of a smaller gate and are NOT re-derived
+for this one row, per this file's convention; the gate's own run is the
+authority, and it prints the per-file count for every entry.
 
 The retired i32 pair (`interval.rs` 5, `i32_bounds_exec.rs` 7 — target never
 landed, §(d) P0(iv)) is 12 obligations that count toward no Tier-1 total — the gate still verifies
@@ -1479,7 +1490,7 @@ no model until the invariant is written AND a firing witness exists.
 
 **P12 — the provable VERDICT analyses.** DONE — proved 2026-10-28
 (`escape_classes.rs`, 14 obligations, `f32_narrow.rs`, 8 obligations;
-gate-registered `escape_classes.rs:14:40`, `f32_narrow.rs:8:40`, both
+gate-registered `escape_classes.rs:14:40`, `f32_narrow.rs:10:40`, both
 with coverage syncs). Of the five "VERDICT analyses" proposed for the P4 treatment, two are
 proved here and the other three are recorded as out of Tier 1 (`background_decide` is process/exec, the
 standing Tier-3 rule; `sync_ok_loops` criterion 1 is a wall-clock
@@ -1500,7 +1511,26 @@ rule, not coverage.
 `*±1`/`*±0`, `/±1`) and `operand_exact`'s round-trip rule, with the
 refusals pinned (`%` never; general `*` of two exact floats refused —
 the `4097.0*4097.0` hazard; `16777217`-style int operands refused).
-Seven pins UNMIRRORED; mutant (dropped `*` arm) red at 7/1. Firing: the
+**As of 2026-11-24 the table is a LAW, not pins only** (10 verified;
+the 2026-10-28 state was 8, pins alone): `verdict_is_exact` takes the
+verdict to the value (`verdict_exact(fv, v)`, "dom = Float && exact ⇒
+`f32_exact(v)`"), states the computed value as `bin_val` over `real`,
+and closes every one of the four `form_ok` arms, so `combine`'s
+`exact = operand_exact(l) && operand_exact(r) && <table>` is a proved
+fact for arbitrary exact operands rather than a table nobody checked.
+Two IEEE facts are CARRIED as named hypotheses, not smuggled in:
+`zero_is_exact` and `negation_is_exact` (rounding commutes with `-`,
+needed by `* -1` and `/ -1`); the literal lane is `verdict_exact_lit`
+and the literal FOLD is the stated contract `combine_exact_lit`. The
+7 pins stay UNMIRRORED (pin scan sees `pin_*` only), so the two law
+symbols are guarded BY NAME in the sync manifest
+(`guard law verdict_is_exact`, `guard literal lane verdict_exact_lit`)
+plus the premise guard `let exact = operand_exact(l)` in the source.
+Mutant kept: dropping the `*` arm from `form_ok` is refuted by
+`pin_general_mul_not_form`. New load-bearing mutant: widening
+`form_ok`'s `+` arm to EVERY add (`(op == op_add())`) is red at
+9 verified / 1 error, on the `assert(is_zero(r))` that extracts the
+accepted form's zero — the law, not the pin, is what fails. Firing: the
 verdict set is empty on shell input by construction (Python-frontend
 consumer) — the proof is for Cython/estree float homing.
 Coverage syncs registered for both (`verus-sync-coverage.sh:` model

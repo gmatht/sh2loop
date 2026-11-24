@@ -142,9 +142,12 @@ MODELS=(
   # be defeated by an indexed access; any mark forbids Local. f32-narrow:
   # the exactness-preserving form table (`combine`'s non-literal arm) and
   # the `operand_exact` round-trip rule that decides `cdef float` /
-  # `Math.fround` homes.
+  # `Math.fround` homes -- now a LAW, not pins only: `verdict_is_exact`
+  # proves every accepted form preserves f32-exactness for every operand
+  # pair (two named IEEE rounding facts carried as hypotheses), and
+  # `verdict_exact_lit` is the literal lane.
   "escape_classes.rs:14:40"
-  "f32_narrow.rs:8:40"
+  "f32_narrow.rs:10:40"
   # The C generator's own Eq/Ne emission decision (c_backend.rs `expr()`
   # + `str_cmp_valued`) — the first model aimed at a RENDER decision
   # rather than a shared shIR->shIR pass. Proves the strcmp arm total,

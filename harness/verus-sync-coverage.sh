@@ -252,9 +252,11 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     ternary_desugar:pin_testarith_normalizes) echo UNMIRRORED ;;
     ternary_desugar:pin_other_refuses) echo UNMIRRORED ;;
     ternary_desugar:pin_branch_preserved) echo UNMIRRORED ;;
-    # P12 — the two verdict analyses are ANALYSIS-ONLY (no unit suite in
-    # either source), so every pin is UNMIRRORED by design; the living
-    # tie is the guarded consumer/table below, not a mapped test.
+    # P12 — the two verdict analyses. escape_classes is analysis-only (no
+    # unit suite in the source), so every pin is UNMIRRORED by design and
+    # the living tie is the guarded consumer below. f32_narrow's pins stay
+    # UNMIRRORED too, but its correctness LAW is guarded by name in the
+    # f32_narrow guard block (the manifest's pin scan only sees `pin_*`).
     escape_classes:pin_*) echo UNMIRRORED ;;
     escape_classes:pin_local_accepted_without_store_ok) echo UNMIRRORED ;;
     escape_classes:pin_acc_ok_matches_consumer) echo UNMIRRORED ;;
@@ -976,6 +978,24 @@ case "$MODEL" in
     command grep -q "f32_narrow::is_f32_var" "$root/sh2perl/src/c_backend.rs" \
       || fail "C consumer f32 arm not found in c_backend.rs"
     echo "guard C consumer f32 arm: PRESENT"
+    # THE LAW, by name. The pin scan above only sees `proof fn pin_*`, so
+    # the correctness theorems are guarded here: the value-taking verdict
+    # form, the theorem over the whole table, and the literal lane. A
+    # model that drops or renames them is drift even if its pin set and
+    # obligation count happen to match.
+    command grep -q "proof fn verdict_is_exact(" "$PRF" \
+      || fail "f32_narrow's correctness law verdict_is_exact not found in the model"
+    echo "guard law verdict_is_exact: PRESENT"
+    command grep -q "proof fn verdict_exact_lit(" "$PRF" \
+      || fail "f32_narrow's literal lane verdict_exact_lit not found in the model"
+    echo "guard literal lane verdict_exact_lit: PRESENT"
+    # The law's premise shape must be the source's: non-literal exactness
+    # is `operand_exact(l) && operand_exact(r) && <form table>`, i.e. the
+    # model's `combine_exact_nonlit`. Dropping an operand conjunct in the
+    # source would make the law stronger than the pass it claims to cover.
+    sgrep -q "let exact = operand_exact(l)" \
+      || fail "combine's operand_exact conjunction not found in source"
+    echo "guard combine_exact_nonlit premise: PRESENT"
     ;;
   append_store)
     # The counted-loop shape: ForInit header with 0-init and +1 step.
