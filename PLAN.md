@@ -13964,3 +13964,65 @@ wide one.
 | `./fail-estree` | 502 stdout mismatches, same as HEAD |
 | `harness/golden-render.sh --backends python` | NOT run |
 | `./setup_backends.sh --backend-gate python` | not run — `backends/python` worktree does not exist in this checkout |
+
+## Milestone — per-statement status liveness (rc census 1,807 → 475)
+
+The lazy-status milestone kept the whole register for any program with a `$?`
+reader (1,807 `__sh_rc = 0` lines, target <500 missed). This pass makes the
+store itself conditional: a store no reader can reach before the next one is
+dropped, and a store whose value is provably 0 is folded into the reads instead
+of emitted.
+
+### Shared shIR work (`shir_passes/status_reads.rs`)
+
+- `status_liveness(&IrProgram) -> StatusLiveness{main, bodies, init_observed}` —
+  backward pass per statement list: `need` starts true (the exit code observes
+  the last store); a store stays live iff a later read can reach it before the
+  next definite store. Function/sub bodies are analysed as their own lists
+  (`bodies`), nested if/case/loop bodies per statement
+  (`stmt_nested_reads_before_store`).
+- `stmt_definitely_stores_status` / `expr_definitely_stores_status` (now `pub`):
+  Assign (single target, no asm, **no command substitution** — `x=$(cmd)`
+  renders as `x = __sh_bash(…)` and writes nothing), Declare (unless its init is
+  a capture), DeclareArray, Output, WriteFile, Exit, the control-flow arms (each
+  clears the status first), and Expr except `grepMatches`/`pipeline`/`redirect`/
+  `fnValue`.
+- A body whose FIRST read has no preceding own store observes the caller's
+  status → the whole program keeps every store (escape rule, as before).
+- `init_observed` now also covers the MAIN list (a read before any of its
+  stores), which is what the initialiser decision needs.
+
+### Python renderer (`src/python_backend.rs`)
+
+| item | result |
+|---|---|
+| liveness-driven stores | `rc_live` gates every reset/store from `rc_live_stmt` (main) / `rc_live_fns` (per body) |
+| known-0 folding | `rc_reset()` records "the register provably holds 0" instead of emitting; `$?` reads then fold to the literal 0 (f-string `"0"`, bare `0`). Any emitted `__sh_rc =` write clears the claim; compound statements clear it after the merge |
+| statement-level only | a reset folds only at the enclosing top-level statement's depth — inside a branch or loop body the store is real (it has to survive the merge) |
+| `{ … }` inline | a bare block renders in the enclosing list, so its claim carries over (no merge) |
+| initialiser | emitted only when the register's initial value is observable (`init_observed`, a last statement that does not store, or a rendered reader) and decided after the body/subs render |
+| `if` discipline | the leading reset is committed only when the condition does not itself store; an empty `else` always restores the 0 (the condition may have stored) |
+| loop discipline | `rc_reset_now` skips a store the path already proves is 0 (the program starts at 0) |
+
+### Census (`harness/py-idiom-census.sh`, rendered corpus)
+
+| metric | before this pass | now |
+|---|---|---|
+| lines | 30,677 | **28,737** |
+| `__sh_rc = 0` | 1,807 | **475** (target <500 — met) |
+| `__sh_scalar(` | 126 | 126 |
+| `__sh_atoi(` | 202 | 202 |
+| helper defs | 1,113 | 1,113 |
+| TODO | 98 / 60 files | 98 / 60 |
+
+What is left is the honest floor: one `__sh_rc = 0` per program whose first
+`$?` read precedes any store, the `else:` restore, the loop-body stores a
+post-loop read can observe, and the `__sh_cap` helper's success store (read by
+`sh2_redirect` and by `$?` after `x=$(cmd)`).
+
+### Gates (this exact code)
+
+| gate | result |
+|---|---|
+| `harness/fail-py` | **547 pass / 1 fail / 7 skip** of 555 — the one fail is the pre-existing `057_case` `$0`-name artifact |
+| `cargo test --lib` (sh2perl) | 1,963 passed / 66 failed — same red set as HEAD (`factor_fl0_no_stub` and the other 65 are in the recorded baseline logs) |
