@@ -231,15 +231,9 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     elseif_flatten:pin_chain_flattens_fully) echo else_if_flatten:a_bare_nested_if_chain_flattens_fully ;;
     elseif_flatten:pin_extra_statements_keep_nesting) echo else_if_flatten:an_else_with_extra_statements_keeps_its_nesting ;;
     elseif_flatten:pin_selection_preserved) echo else_if_flatten:else_if_becomes_an_elsif ;;
-    process_subst:pin_arg_preserves_output) echo process_subst:process_in_materializes_to_temp_file ;;
-    process_subst:pin_arg_no_residue) echo process_subst:process_in_materializes_to_temp_file ;;
-    process_subst:pin_arg_preserves_other) echo UNMIRRORED ;;
-    process_subst:pin_stdin_preserves_output) echo process_subst:mapfile_gets_stdin_redirect_not_arg ;;
-    process_subst:pin_stdin_no_residue) echo process_subst:mapfile_gets_stdin_redirect_not_arg ;;
-    process_subst:pin_retarget_preserves_output) echo process_subst:while_done_process_in_producer_writes_and_consumer_reads ;;
-    process_subst:pin_retarget_no_residue) echo process_subst:while_done_process_in_producer_writes_and_consumer_reads ;;
-    process_subst:pin_pipe_preserves_output) echo process_subst:pipeline_process_ins_hoist_outside_the_pipeline ;;
-    process_subst:pin_pipe_no_residue) echo process_subst:pipeline_process_ins_hoist_outside_the_pipeline ;;
+    process_subst:pin_seq_preserves_output) echo process_subst:process_in_materializes_to_temp_file ;;
+    process_subst:pin_seq_no_residue) echo process_subst:process_in_materializes_to_temp_file ;;
+    process_subst:pin_seq_preserves_other) echo UNMIRRORED ;;
     process_subst:pin_call_preserves_output) echo process_subst:capture_context_is_materialized ;;
     process_subst:pin_call_preserves_output_on_failure) echo UNMIRRORED ;;
     process_subst:pin_call_no_residue_on_success) echo UNMIRRORED ;;
