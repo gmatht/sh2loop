@@ -36,7 +36,7 @@ OUT="${OUT_TMP:-/dev/stdout}"
 
 fail() { echo "verus-sync-coverage($MODEL): FATAL: $*" >&2; exit 1; }
 
-[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize"
+[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize"
 # A model may span several source files (the P6 sweep groups folds by
 # family). model_srcs lists them; SRC is the first (legacy single-file
 # uses keep working).
@@ -81,6 +81,7 @@ model_srcs() {
     interp_lit_merge) echo "interp_lit_merge" ;;
     strip) echo "strip" ;;
     loop_int_lift) echo "loop_int_lift" ;;
+    status_reads) echo "status_reads" ;;
     counted_arith_forinit) echo "counted_arith_forinit" ;;
     arr_load_fwd) echo "arr_load_fwd" ;;
     isolate_accumulate) echo "isolate_accumulate" ;;
@@ -98,7 +99,7 @@ SRCS="$(model_srcs "$MODEL")"
 # analyses live in shir_passes/).
 model_dir() {
   case "$1" in
-    scc|used_before_decl|maskable|lifetime|numstr|numeric_observed|strip|lane_private|analysis|loop_opt|restructure|optimize) echo "shir_passes" ;;
+    scc|used_before_decl|maskable|lifetime|numstr|numeric_observed|strip|lane_private|analysis|loop_opt|restructure|optimize|status_reads) echo "shir_passes" ;;
     # c_backend.rs lives at the crate root (src/c_backend.rs), so the
     # dir part is empty — paths below collapse to src/<file>.rs.
     c_decl_coverage) echo "" ;;
@@ -461,6 +462,17 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     # nearest, the for-init splice test, exercises the consumer, not the
     # verdict — so this is a conscious UNMIRRORED rather than a guessed map.
     strip:pin_continue_verdict) echo UNMIRRORED ;;
+    status_reads:pin_stores_before_the_nearest_read_are_dropped) echo status_reads:stores_before_the_nearest_read_are_dropped ;;
+    status_reads:pin_stores_after_the_last_read_keep_only_the_exit_store) echo status_reads:stores_after_the_last_read_keep_only_the_exit_store ;;
+    status_reads:pin_each_read_keeps_the_store_it_observes) echo status_reads:each_read_keeps_the_store_it_observes ;;
+    status_reads:pin_last_statement_store_is_live_without_a_reader) echo status_reads:last_statement_store_is_live_without_a_reader ;;
+    status_reads:pin_bare_exit_reads_the_status) echo status_reads:bare_exit_reads_the_status ;;
+    status_reads:pin_nested_after_write_keeps_the_store) echo UNMIRRORED ;;
+    status_reads:pin_dead_store_is_unobservable) echo UNMIRRORED ;;
+    status_reads:pin_exit_observes_the_kept_store) echo UNMIRRORED ;;
+    status_reads:pin_init_read_needs_the_initialiser) echo UNMIRRORED ;;
+    status_reads:pin_empty_list) echo UNMIRRORED ;;
+    status_reads:pin_single_read_is_live) echo UNMIRRORED ;;
     loop_int_lift:pin_no_verdict_no_lift) echo loop_int_lift:refuses_without_verdict ;;
     loop_int_lift:pin_all_canonical_lifts) echo loop_int_lift:lifts_int_typed_loop ;;
     loop_int_lift:pin_lift_fires) echo loop_int_lift:lifts_int_typed_loop ;;
@@ -1303,6 +1315,44 @@ case "$MODEL" in
     command grep -q "straight(step)" "$PRF" \
       || fail "strip law's straight(step) premise not found in the model"
     echo "guard law premise straight(step): PRESENT"
+    ;;
+  status_reads)
+    # The source's backward scan is the contract the model transcribes.
+    # need starts true (the exit/caller reads the last store).
+    sgrep -Fq 'let mut need = true;' \
+      || fail "status_reads need-initialiser not found in source"
+    echo "guard need starts true: PRESENT"
+    # Read case: live = later_needs || (!stores && nested); need = true.
+    sgrep -Fq 'live[i] = later_needs' \
+      || fail "status_reads read-case live assignment not found in source"
+    echo "guard read-case live assignment: PRESENT"
+    sgrep -Fq '|| (!stores && stmt_nested_reads_before_store(&stmts[i]));' \
+      || fail "status_reads nested-self-observation term not found in source"
+    echo "guard nested self-observation term: PRESENT"
+    # Store case: live = later_needs; reset need when a later reader needs it.
+    sgrep -Fq 'if later_needs && stores {' \
+      || fail "status_reads store-reset gate not found in source"
+    echo "guard store-reset gate: PRESENT"
+    sgrep -Fq 'need = false;' \
+      || fail "status_reads need reset not found in source"
+    echo "guard need reset: PRESENT"
+    # The scan function name anchors the model to the source.
+    sgrep -Fq 'fn body_store_liveness' \
+      || fail "body_store_liveness not found in source"
+    echo "guard body_store_liveness: PRESENT"
+    # Key law names in the model.
+    command grep -Fq "proof fn dead_store_law(" "$PRF" \
+      || fail "status_reads law dead_store_law not found in the model"
+    echo "guard law dead_store_law: PRESENT"
+    command grep -Fq "proof fn reader_sees_live_store(" "$PRF" \
+      || fail "status_reads law reader_sees_live_store not found in the model"
+    echo "guard law reader_sees_live_store: PRESENT"
+    command grep -Fq "proof fn no_reader_keeps_only_the_exit_store(" "$PRF" \
+      || fail "status_reads law no_reader_keeps_only_the_exit_store not found in the model"
+    echo "guard law no_reader_keeps_only_the_exit_store: PRESENT"
+    command grep -Fq "proof fn scan_agrees(" "$PRF" \
+      || fail "status_reads scan_agrees not found in the model"
+    echo "guard lemma scan_agrees: PRESENT"
     ;;
   loop_int_lift)
     # The lift's two gates in the source: the caller's INT verdict AND the

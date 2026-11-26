@@ -868,6 +868,7 @@ MODELS=(
   # by the pins (numerically "007" == 7, so the law alone does not see it —
   # see the model header). Baseline: loop_int_lift_sync.txt.
   "loop_int_lift.rs:22:40"
+  "status_reads.rs:28:40"
   # Arith-recovery (Tier-1): structured-Arith counted-while -> ForInit
   # (counted_arith_forinit.rs 383 lines). Trace identity; three +1
   # step spellings + Arith-cond gates; 6 unit-test pins. Mutant
@@ -1294,6 +1295,7 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:interp_lit_merge:sh2perl/proofs/verus/interp_lit_merge_sync.txt"
   "harness/verus-sync-coverage.sh:strip:sh2perl/proofs/verus/strip_sync.txt"
   "harness/verus-sync-coverage.sh:loop_int_lift:sh2perl/proofs/verus/loop_int_lift_sync.txt"
+  "harness/verus-sync-coverage.sh:status_reads:sh2perl/proofs/verus/status_reads_sync.txt"
   "harness/verus-sync-coverage.sh:counted_arith_forinit:sh2perl/proofs/verus/counted_arith_forinit_sync.txt"
   "harness/verus-sync-coverage.sh:isolate_accumulate:sh2perl/proofs/verus/isolate_accumulate_sync.txt"
   "harness/verus-sync-coverage.sh:lane_private:sh2perl/proofs/verus/lane_private_sync.txt"

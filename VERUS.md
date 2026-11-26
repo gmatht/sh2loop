@@ -130,6 +130,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/interp_lit_merge.rs` | `transforms/interp_lit_merge.rs` (frozen-literal Expr part → Lit + adjacent-Lit merge) | 24 verified, 0 errors | landed, gated — part-canonicalization |
 | `proofs/verus/strip.rs` | `shir_passes/strip.rs` (ForInit → Block(init + While) + continue splice; first-class `Continue` ONLY — the legacy `Expr(Call("continue"))` arm was deleted upstream in `9928671cd`, so the model no longer claims that fix) | 38 verified, 0 errors | landed, gated — forinit-lowering; **UNIVERSAL LAW** `strip_preserves_run` + invariant `splice_run_agrees` added 2026-11-24 (was pins-only), re-pinned 12 → 38 |
 | `proofs/verus/loop_int_lift.rs` | `transforms/loop_int_lift.rs` (literal string list → `Int` elements, when the loop variable carries the caller's INT verdict and the body never reads it as text) | 22 verified, 0 errors | landed, gated — text→int lift; **UNIVERSAL LAW** `lift_sound` (binding agreement: `eval(body, var := Text(s)) == eval(body, var := Int(k))` for every canonical element with no text-read of `var`) + invariants `stmt_agrees` / `eval_agrees` added 2026-11-24 |
+| `proofs/verus/status_reads.rs` | `shir_passes/status_reads.rs` (backward `$?`-liveness scan: which definite stores are observable by a later `$?` read or by the process exit) | 28 verified, 0 errors | landed, gated — analysis liveness/soundness; **LAWS** `dead_store_law` (dead store unobservable) + `reader_sees_live_store` / `no_reader_keeps_only_the_exit_store` (every read and the exit observe a kept store or init) + `scan_agrees`/`live_agrees` bridging scan→closed form; 11 pins (5 mapped to source tests, 6 UNMIRRORED including 3 body-localization source tests by design) |
 | `proofs/verus/counted_arith_forinit.rs` | `transforms/counted_arith_forinit.rs` (structured-Arith counted-while → ForInit) | 12 verified, 0 errors | landed, gated — arith-recovery |
 | `proofs/verus/arr_load_fwd.rs` | **RETIRED** — the `arr_load_fwd` transform was DELETED from the core (it imported helpers the crate had made private; §(d)(vii)); the model is a superseded-design record, outside every total | 37 verified, 0 errors | retired, gate-kept — element-forward |
 | `proofs/verus/isolate_accumulate.rs` | `transforms/isolate_accumulate.rs` (single-use pure temp → inlined use) | 18 verified, 0 errors | landed, gated — temp-isolation |
@@ -293,21 +294,49 @@ entries (7 mapped onto the source's 5 unit tests, 4 conscious UNMIRRORED —
 source shapes: the four walkers, the `Arith` arm, the verdict+body gate line,
 the per-element lift; plus the law, its two invariants and the law's
 body-guard premise BY NAME), baseline `proofs/verus/loop_int_lift_sync.txt`
-(proof-fns 17, pins 11). The audit's OTHER unclassified entry,
-`shir/status_reads`, is an analysis (no rewrite) and is NOT filed under
-`non-transform`, which would claim there is nothing to prove. It is recorded
-in the audit's GAP list (`%GAP` in `harness/verus-audit.pl`) with the two laws
-it owes named: register soundness (`program_reads_status(prog) == false` ⇒ the
-program never observes `$?`, which is what lets a backend drop `__sh_rc`
-wholesale) and store liveness (`live[i] == false` ⇒ store i is unobservable by
-every later `$?` read and by the process exit). Both are Tier 2: they need a
-register semantics over the ~45-variant `IrExpr`/`IrStmt` surface, not a
-rewrite identity — the same reason `interval` is unproved. The audit therefore
-reports `gap 1 (status_reads)` and `unclassified 0`, exit 0. The aggregates (1858 / 1875 / 1889, the 80-model row) are
+(proof-fns 17, pins 11). The aggregates (1858 / 1875 / 1889, the 80-model row) are
 NOT re-derived for this row either — the gate's own run is the authority.
 The §(b).3 sentence counting mutants (38 over 36 models) is likewise a frozen
 aggregate and is NOT re-derived; this row contributes its own four measured
 mutants, listed above.
+
+**Update 2026-11-26: `status_reads.rs` — closes the audit's `status_reads`
+GAP.** `shir_passes/status_reads.rs` rewrites nothing; it is the backward
+`$?`-liveness scan the Python backend uses to drop dead `__sh_rc = …` stores.
+The model proves the two laws that make that drop sound, over a one-register
+machine whose per-statement facts are exactly what the source computes:
+`reads` = `stmt_reads_status_in(s,false)`, `stores` =
+`stmt_definitely_stores_status(s)`, `nested` =
+`stmt_nested_reads_before_store(s)`. `live` is the source's backward scan
+(`scan`/`live_step`, `need` starts `true`), and `scan_agrees`/`live_agrees`
+prove it equal to the closed form `observed_after`/`live_closed` — the bridge
+is a theorem, not an assumption. `dead_store_law` proves an un-live definite
+store is unobservable by any `$?` read and by the process exit;
+`reader_sees_live_store` / `no_reader_keeps_only_the_exit_store` prove every
+read and the exit observe a kept store or `init()`. 28 verified, 0 errors,
+gate id `status_reads.rs:28:40`.
+
+Mutants (final file, restored byte-identically, sha256 `4ce84f0547e07d6d…`):
+(a) drop `dead_store_law` premise `!live(list)[i]` → 27 verified, 1 error;
+(b) store no longer resets `need` → simplification failure on
+`pin_stores_before_the_nearest_read_are_dropped` (`[true,true,true] ==
+[false,true,true]`, no verified/error count); (c) drop `!st.stores &&
+st.nested` self-observation → simplification failure on
+`pin_nested_after_write_keeps_the_store` (`[true,false,true] ==
+[true,true,true]`); (d) drop `observed_after` read anchor → 25 verified, 3
+errors. The nested-self-observation case is load-bearing, not decorative.
+
+Not modelled / owed: `stmt_reads_status_in`'s may-over-approximation over the
+~30-variant IR (including the `$?`-in-Debug fallback) is a traversal-totality
+obligation, not proved here; per-body localization and the `escaped`
+caller-status case are sound by construction but not modelled as a
+caller/body machine (the 3 body-localization source tests are UNMIRRORED by
+design). The model header and this paragraph state that boundary explicitly.
+Sync: `status_reads` in model_srcs/model_dir/pin_map/guard, baseline
+`proofs/verus/status_reads_sync.txt`; 11 pins (5 mapped to source liveness
+tests, 6 UNMIRRORED). The audit now reports `gap 0` and `unclassified 0`,
+exit 0. Aggregates (model count, verified/total obligation counts, mutant
+totals) are frozen and NOT re-derived; the gate's full run is the authority.
 
 The retired i32 pair (`interval.rs` 5, `i32_bounds_exec.rs` 7 — target never
 landed, §(d) P0(iv)) is 12 obligations that count toward no Tier-1 total — the gate still verifies
