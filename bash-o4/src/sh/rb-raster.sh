@@ -229,8 +229,17 @@ rb_resize() {
   rbrs_h=$((rbrs_h + 0))
   if [ "$rbrs_w" -lt 8 ]; then rbrs_w=8; fi
   if [ "$rbrs_h" -lt 8 ]; then rbrs_h=8; fi
+  # 4 digits per side keep disp_w/disp_h (5-byte strings on the C path)
+  # intact. The 1024-row ceiling is the ROW STORE's (RFB_ROWS holds one
+  # hex string per row for the `pixels` backend); `blocks` draws into the
+  # C surface, which has no row cap, so it may go to UHD height — that
+  # ceiling is what silently refused 1920x1080 (and half-sheared the
+  # 1440p preset) before.
   if [ "$rbrs_w" -gt 4096 ]; then rbrs_w=4096; fi
-  if [ "$rbrs_h" -gt 1024 ]; then rbrs_h=1024; fi
+  case ${MIMECROFT_DRAW:-blocks} in
+    pixels) if [ "$rbrs_h" -gt 1024 ]; then rbrs_h=1024; fi ;;
+    *)      if [ "$rbrs_h" -gt 2160 ]; then rbrs_h=2160; fi ;;
+  esac
   # arithmetic, not a plain copy: RFBW/RFBH are INT scalars and they sit
   # in the rasterizer's inner loop bounds — assigning the string arguments
   # straight in makes them char* (measured: `atoll(RFBH)` in every row

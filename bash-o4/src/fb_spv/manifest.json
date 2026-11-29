@@ -3,15 +3,15 @@
   "flags": [
     "-V"
   ],
-  "mode": "raw-glslang (no spirv-opt), deterministic embed",
+  "mode": "raw-glslang (no spirv-opt), deterministic embed; blocks varyings noperspective (screen-space, fbdev tri_shaded)",
   "shaders": {
     "blocks.vert.spv": {
-      "bytes": 7288,
-      "sha256": "d740ffa979ffc46a315ea35e917b8c20c24d93a4039dfc89146c4c4b4086b16d"
+      "bytes": 7312,
+      "sha256": "e4a426e4dc569dbb65c90af9da1f004182639ef2ef4404d459a1080976f49acb"
     },
     "blocks.frag.spv": {
-      "bytes": 8056,
-      "sha256": "a61f9ed8aa4ece4e62a84ce2db69746b20fd0570d7e084858375cf2f3f9d2f58"
+      "bytes": 8380,
+      "sha256": "6341d3c0f30d56a3b9f3138ff2a992dae8348de14e856f36a3358b7c0de060e0"
     },
     "overlay.vert.spv": {
       "bytes": 4656,

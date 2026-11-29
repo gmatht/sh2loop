@@ -39,7 +39,9 @@ struct GpuState {
     // Deterministic embedded SPIR-V (cached in binary; no runtime compile).
     bv: &'static [u8],
     bf: &'static [u8],
+    #[allow(dead_code)]
     ov: &'static [u8],
+    #[allow(dead_code)]
     of_: &'static [u8],
     last_err: CString,
 }
@@ -83,6 +85,12 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_last_error(buf: *mut c_char, len: usize)
 
 fn embedded_shaders() -> (&'static [u8], &'static [u8], &'static [u8], &'static [u8]) {
     (fb_spv::BLOCKS_VERT, fb_spv::BLOCKS_FRAG, fb_spv::OVERLAY_VERT, fb_spv::OVERLAY_FRAG)
+}
+
+/// Precompiled fb_proof SPIR-V, same blobs the live gpu-ffi path already uses.
+pub fn fb_proof_builtin_spv() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let (bv, bf, ov, of_) = embedded_shaders();
+    (bv.to_vec(), bf.to_vec(), ov.to_vec(), of_.to_vec())
 }
 
 /// The host quad the generated stage pair draws, as the bridge sees it.
@@ -175,6 +183,19 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_close(handle: *mut c_void) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         drop(Box::from_raw(handle as *mut GpuState));
     }));
+}
+
+/// One pass over the read-back RGBA frame: mirror both axes (undoing the
+/// point reflection `reflect_scene` applied) and write BGRX directly into the
+/// caller's buffer. This used to be TWO per-pixel loops with a full-size
+/// temporary between them; at 640x480 and above that conversion, not the
+/// GPU work, dominated the frame time the FPS probe measured.
+unsafe fn write_bgrx(rgba: &[u8], out: *mut u8, w: usize, h: usize) {
+    // One shared implementation with the batched path, so the per-draw and
+    // batched frames produce byte-identical output.
+    let n = w * h * 4;
+    let dst = std::slice::from_raw_parts_mut(out, n);
+    crate::fb_draw::RasterRunner::rgba_to_bgrx_mirrored(rgba, dst, w, h);
 }
 
 fn mk_push(
@@ -277,7 +298,18 @@ fn parse_blocks_payload(payload: *const c_char) -> Result<Vec<f32>, String> {
         out.push((v[3] * 1000.0) as f32);
         out.push((v[4] * 1000.0) as f32); out.push((v[5] * 1000.0) as f32);
         out.push(v[6] as f32); out.push(v[7] as f32);
-        out.push(v[8] as f32); out.push(v[9] as f32); out.push(v[10] as f32); out.push(0.0f32);
+        out.push(v[8] as f32);
+        // TEXTURE SLOT: the record's own, field 9 of the payload (`tx`).
+        // It used to be pinned to 0, the identity layer of grey_atlas(),
+        // because that was the only atlas and fbdev.c's block rasterizer
+        // never applied a texture: passing 9 there sampled CRACK_TEX and
+        // tinted the frame (measured: 577k pixels, max_abs=497, refused by
+        // the parity gate). Both sides texture now — the host uploads the
+        // game's atlas (bash_o4_fb_gpu_upload_atlas) and fbdev.c samples
+        // T_tex — so the slot has to travel, or every face samples the
+        // identity layer and the GPU frame is the flat one again.
+        out.push(v[9] as f32);
+        out.push(v[10] as f32); out.push(0.0f32);
     }
     Ok(out)
 }
@@ -307,7 +339,74 @@ fn reflect_scene(records: &mut [f32], cam_x: &mut f32, cam_z: &mut f32, shift: &
     for rec in records.chunks_exact_mut(12) {
         rec[0] = -rec[0]; // x
         rec[2] = -rec[2]; // z
+        // THE CUBE TURNS WITH THE CAMERA. Negating the camera and the
+        // centre is a 180-degree turn about y; a cube whose own extents
+        // stay positive does not turn with them, so the reflected eye sees
+        // the face that was pointing AWAY (measured on the game's own first
+        // frame: the near face read shade 800 where fbdev's rasterizer --
+        // and the game's bash renderer -- draw 600). Rotating sx/sz with
+        // the rest of the scene puts the same face, and the same shade,
+        // back in front. y stays positive: the turn is about y, so a y flip
+        // here would move the top face's shade onto the bottom.
+        rec[3] = -rec[3]; // sx
+        rec[5] = -rec[5]; // sz
     }
+}
+
+/// fbdev.c's FACE CULL, reproduced: a record whose interior contains the eye
+/// draws nothing at all.
+///
+/// `fbdev.c` culls per face against the world eye (`FACE_N`: a face is drawn
+/// only when the eye is on its outward side, which is exact for a convex,
+/// closed cube). When the eye is INSIDE the cube every face is back-facing,
+/// so the CPU draws nothing — correctly, since a solid cube's interior is not
+/// visible from within it.
+///
+/// The device used to draw those faces anyway and let the depth buffer resolve
+/// them, which is the same picture EVERYWHERE EXCEPT THIS ONE CASE: a face
+/// that wraps the eye survives the near clip as a sliver at w == near, whose
+/// projection covers the whole viewport at depth 0 — NEARER than every slab —
+/// so it painted its flat shade over the entire frame. That was the occasional
+/// "flat single-shade" frame the parity gate refused at 893320 px structural,
+/// 0 tint. MIMEcroft's demo walks the player through the EXIT block (a white
+/// cube, side shade 600 = 153, exactly the flat colour measured) and for the
+/// frame or two the eye spends inside it the device showed nothing but 153
+/// while the CPU showed the corridor.
+///
+/// Reproduced exactly from the dumped payload (/tmp/zz2-payload.txt) at any
+/// camera with the eye inside that cube: 96.99% structural, 74490 px at
+/// 320x240 and 893320 at 720p. Rasterizer culling is NOT the way to express
+/// this here — the pinned cube index list does not wind all twelve triangles
+/// consistently, so a winding test removes visible faces (measured: the
+/// known-good payload went 0 -> 40/46% structural and a single cube from
+/// byte-identical to 49% with CULL_BACK and CULL_FRONT) — so the rule is
+/// applied to the record list instead, which is exact for a convex cube and
+/// identical to what fbdev.c does per face.
+fn drop_eye_inside(records: &mut Vec<f32>, ex: f64, ey: f64, ez: f64) -> usize {
+    let before = records.len() / 12;
+    let mut i = 0usize;
+    while i * 12 < records.len() {
+        let o = i * 12;
+        let (cx, cy, cz) = (records[o] as f64, records[o + 1] as f64, records[o + 2] as f64);
+        // extents are MILLI in this buffer (world units * 1000), so half an
+        // extent is /2000 — the same conversion fbdev.c does at the payload
+        // boundary.
+        let hx = records[o + 3] as f64 / 2000.0;
+        let hy = records[o + 4] as f64 / 2000.0;
+        let hz = records[o + 5] as f64 / 2000.0;
+        if hx > 0.0
+            && hy > 0.0
+            && hz > 0.0
+            && (ex - cx).abs() < hx
+            && (ey - cy).abs() < hy
+            && (ez - cz).abs() < hz
+        {
+            records.drain(o..o + 12);
+        } else {
+            i += 1;
+        }
+    }
+    before - records.len() / 12
 }
 
 /// Draw parsed `fb_blocks` payload. Returns 0 on success (GPU frame ready for
@@ -333,6 +432,14 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_draw_blocks_text(
             // implied here — host decides. Refuse to guess scene state.
             return Err("blocks: empty payload (refused)".to_string());
         }
+        // fbdev.c's face cull, applied before the reflection (the eye and
+        // the centres must be in the same space): see drop_eye_inside.
+        let dropped = drop_eye_inside(&mut records, cam_x as f64, cam_y as f64, cam_z as f64);
+        if records.is_empty() {
+            return Err(format!(
+                "blocks: all records contain the eye ({dropped} culled, nothing visible)"
+            ));
+        }
         let (mut cx, mut cz, mut sh) = (cam_x, cam_z, shift);
         reflect_scene(&mut records, &mut cx, &mut cz, &mut sh);
         let push = mk_push(cx, cam_y, cz, cos_yaw, sin_yaw, sh, view_w, view_h, flags);
@@ -352,6 +459,135 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_draw_blocks_text(
             -1
         }
     }
+}
+
+/// Open a batched frame: every later `draw_*` call on this handle RECORDS
+/// into one command buffer instead of submitting. `bash_o4_fb_gpu_end_frame_bgrx`
+/// closes it with exactly one submit, one fence wait and one readback.
+/// Returns 0 on success, nonzero on refusal (caller keeps the per-draw path).
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_begin_frame(handle: *mut c_void) -> c_int {
+    if handle.is_null() {
+        set_err("begin_frame: null handle");
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        st.runner.begin_frame()
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(e); -1 }
+        Err(_) => { set_err("begin_frame panicked"); -1 }
+    }
+}
+
+/// Close the batched frame and write the frame's pixels into `out` as BGRX
+/// (the same un-mirroring `bash_o4_fb_gpu_readback_bgrx` does). One submit,
+/// one fence wait, one readback — the batching contract. Nonzero on refusal;
+/// the caller must keep the CPU frame.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_end_frame_bgrx(
+    handle: *mut c_void, out: *mut u8, out_len: usize,
+) -> c_int {
+    if handle.is_null() || out.is_null() {
+        set_err("end_frame: null");
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        let need = (st.width as usize) * (st.height as usize) * 4;
+        if out_len < need {
+            return Err(format!("end_frame: out_len {out_len} < {need}"));
+        }
+        let (w, h) = (st.width as usize, st.height as usize);
+        let dst = std::slice::from_raw_parts_mut(out, need);
+        st.runner.end_frame_bgrx(dst)?;
+        let _ = (w, h);
+        Ok(())
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(e); -1 }
+        Err(_) => { set_err("end_frame panicked"); -1 }
+    }
+}
+
+/// Submit the open batched frame without waiting for the GPU fence. The
+/// caller must later call `bash_o4_fb_gpu_end_frame_collect_bgrx` before
+/// reading pixels or starting a new frame. Returns 0 on success.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_end_frame_submit(handle: *mut c_void) -> c_int {
+    if handle.is_null() {
+        set_err("end_frame_submit: null handle");
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        st.runner.end_frame_submit_only()
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(e); -1 }
+        Err(_) => { set_err("end_frame_submit panicked"); -1 }
+    }
+}
+
+/// Wait for a previously submitted frame and write BGRX pixels into `out`.
+/// Returns 0 on success.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_end_frame_collect_bgrx(
+    handle: *mut c_void, out: *mut u8, out_len: usize,
+) -> c_int {
+    if handle.is_null() || out.is_null() {
+        set_err("end_frame_collect: null");
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        let need = (st.width as usize) * (st.height as usize) * 4;
+        if out_len < need {
+            return Err(format!("end_frame_collect: out_len {out_len} < {need}"));
+        }
+        let dst = std::slice::from_raw_parts_mut(out, need);
+        st.runner.end_frame_collect_bgrx(dst)
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(e); -1 }
+        Err(_) => { set_err("end_frame_collect panicked"); -1 }
+    }
+}
+
+/// Abandon the batched frame (a pass refused mid-frame). Nothing is
+/// submitted; the caller replays the frame on the CPU.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_cancel_frame(handle: *mut c_void) -> c_int {
+    if handle.is_null() {
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let st = &mut *(handle as *mut GpuState);
+        st.runner.cancel_frame();
+    }));
+    if res.is_err() { set_err("cancel_frame panicked"); return -1; }
+    0
+}
+
+/// Batching evidence: ops recorded in the last frame, submissions and
+/// readbacks performed. Returns 0 on success.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_frame_stats(
+    handle: *mut c_void, ops: *mut u32, submits: *mut u64, readbacks: *mut u64,
+) -> c_int {
+    if handle.is_null() {
+        return -1;
+    }
+    let st = &mut *(handle as *mut GpuState);
+    if !ops.is_null() { *ops = st.runner.frame_op_count(); }
+    if !submits.is_null() { *submits = st.runner.frame_submits; }
+    if !readbacks.is_null() { *readbacks = st.runner.frame_readbacks; }
+    0
 }
 
 /// Read back the current color image into `out` as **BGRX** bytes (B,G,R,255
@@ -378,17 +614,7 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_readback_bgrx(
             return Err(format!("readback: out_len {out_len} < {need}"));
         }
         let rgba = st.runner.readback()?;
-        let bgrx = RasterRunner::rgba8_to_bgrx(&rgba);
-        {
-            let (w, h) = (st.width as usize, st.height as usize);
-            for y in 0..h {
-                for x in 0..w {
-                    let src = ((h - 1 - y) * w + (w - 1 - x)) * 4;
-                    let dst = (y * w + x) * 4;
-                    ptr::copy_nonoverlapping(bgrx.as_ptr().add(src), out.add(dst), 4);
-                }
-            }
-        }
+        write_bgrx(&rgba, out, st.width as usize, st.height as usize);
         Ok(())
     }));
     match res {

@@ -28,6 +28,21 @@ crate-type = ["rlib", "cdylib"]
 name = "bash-O4"
 path = "src/main.rs"
 
+# The host rasterizer is SHIPPED in the dev profile: play.sh builds and
+# runs `target/debug/bash-O4`, and the game dlopens the dev `libbash_o4.so`.
+# Its per-pixel readback/convert loops are therefore on the frame path, and
+# at -O0 the 720p BGRX conversion alone measured ~25 ms/frame against a
+# 16.9 ms budget for 59 fps (the same trap play.sh already documents for the
+# tcc-built C side). Optimizing this crate only keeps those loops at the
+# codegen any real compiler gives them; dependencies keep their dev profile
+# and their build time.
+[profile.dev.package.bash-o4]
+opt-level = 2
+
+[[bin]]
+name = "play"
+path = "src/bin/play.rs"
+
 [[bin]]
 name = "python-O4"
 path = "src/main_py.rs"

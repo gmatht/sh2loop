@@ -151,9 +151,21 @@ struct CubeRec { vec4 a; vec4 b; vec4 c; }; // (x,y,z,sx)(sy,sz,r,g)(b,tx,dam,pa
 layout(std430, set = 0, binding = 0) readonly buffer Blocks { CubeRec rec[]; };
 const float WNEAR = 0.01;        // fbdev.c:1180 W_NEAR
 const float DEPTH_FAR = 100000.0; // no device far plane; depth range (see docs)
+// INTERPOLATION IS SCREEN-SPACE (noperspective), NOT PERSPECTIVE-CORRECT.
+// fbdev's tri_shaded mixes the face's shade and texture corners with the
+// same screen-space barycentrics it uses for coverage
+// (`sh = w0*s0 + w1*s1 + w2*s2`, `iu = w0*u0 + ...` — fbdev.c:1303), so
+// its texture and shade warps linearly across a face. The default Vulkan
+// interpolation divides by the interpolated w instead, and on a face seen
+// at a grazing angle (a floor slab) with a near-clamped corner
+// (w = WNEAR = 0.01, ~500x the weight of the far corners) the two answers
+// diverge completely: measured, the GPU sampled ONE texel over most of
+// each floor face while the device tiled the whole texture across it.
+// Only vUv and vShade carry a per-face gradient, so only they need the
+// screen-space rule; vTint, vTex and vDmg are constant over a face.
 layout(location = 0) out vec3 vTint;
-layout(location = 1) out float vShade;
-layout(location = 2) out vec2 vUv;
+noperspective layout(location = 1) out float vShade;
+noperspective layout(location = 2) out vec2 vUv;
 layout(location = 3) flat out int vTex;
 layout(location = 4) flat out int vDmg;
 void main() {
@@ -213,8 +225,8 @@ pub fn blocks_fragment() -> String {
         r#"layout(set = 0, binding = 1) uniform sampler2DArray atlas;
 const int CRACK_LAYER = 9; // fbdev.c CRACK_TEX (crack lives in the atlas)
 layout(location = 0) in vec3 vTint;
-layout(location = 1) in float vShade;
-layout(location = 2) in vec2 vUv;
+noperspective layout(location = 1) in float vShade;
+noperspective layout(location = 2) in vec2 vUv;
 layout(location = 3) flat in int vTex;
 layout(location = 4) flat in int vDmg;
 layout(location = 0) out vec4 o;
@@ -237,9 +249,14 @@ void main() {
   int g = tg * tx.g / 128;
   int b = tb * tx.b / 128;
   // device y-down vs gl_FragCoord y-up: scanline/CRT/vignette math uses
-  // the flipped row (a same-phase flip shifts CRT bands on even heights)
+  // the flipped row (a same-phase flip shifts CRT bands on even heights).
+  // The flip constant is the view HEIGHT (cam1.w); cam1.z is the width
+  // (`vec4 cam1; // sin(yaw), shift, view_w, view_h`). Using cam1.z here
+  // put every corrupt-hash and scanline row at 1280-1-y instead of
+  // 720-1-y, so the corrupt noise landed on the mirrored rows and the
+  // parity gate saw a magenta panel where the device drew static.
   int px = int(gl_FragCoord.x);
-  int py = int(cam1.z) - 1 - int(gl_FragCoord.y);
+  int py = int(cam1.w) - 1 - int(gl_FragCoord.y);
   if ((cfg.x & 1) != 0) {
     if (py % 6 == 0) { r = r * 90 / 100; g = g * 90 / 100; b = b * 90 / 100; }
     int vx = px - int(cam1.z) / 2; if (vx < 0) vx = -vx;
@@ -265,10 +282,18 @@ void main() {
   if (r < 0) r = 0;
   if (g < 0) g = 0;
   if (b < 0) b = 0;
-  // device pack parity, incl. overbright bleed: (508<<16) keeps 0xFC
-  // and green overflow increments red (fbdev.c put_px packing).
-  // Alpha is OPAQUE (the device stores BGRX — no alpha channel — so
-  // the Vulkan target's alpha is 1.0, never the pack value / 255).
+  // CLAMP BEFORE PACKING, as the device does. fbdev's tri_shaded
+  // saturates the fragment stage's result (fr/fg/fb > 255 -> 255) before
+  // it packs, but the channels here are integers combined with shifts,
+  // so an unclamped value does not saturate: it spills its high bits
+  // into the next channel. A grass texel under a full-white tint is
+  // 255*140/128 = 279 on both sides; the device drew bright green and
+  // this stage drew a saturated magenta, so the parity gate refused the
+  // frame with a magenta floor. Alpha is OPAQUE (the device stores BGRX
+  // — no alpha channel — so the Vulkan target's alpha is 1.0).
+  if (r > 255) r = 255;
+  if (g > 255) g = 255;
+  if (b > 255) b = 255;
   uint packed = (uint(r) << 16u) | (uint(g) << 8u) | uint(b);
   o = vec4(vec3(float((packed >> 16u) & 0xFFu), float((packed >> 8u) & 0xFFu), float(packed & 0xFFu)) / 255.0, 1.0);
 }
@@ -622,6 +647,15 @@ pub fn compile_stage(
         ));
     }
     std::fs::read(&out).map_err(|e| format!("spirv readback: {e}"))
+}
+
+/// Precompiled fb_proof SPIR-V (embedded, deterministic, from src/fb_spv/).
+/// fb_proof reuses these directly instead of re-spawning glslangValidator per
+/// frame — that is what cuts the ~0.5s shader_compile line to ~0s on the
+/// reused-runner path. These are the SAME blobs the live gpu-ffi path already
+/// carries (fb_gpu_ffi::fb_proof_builtin_spv), so fb_proof never recompiles GLSL.
+pub fn fb_proof_spv() -> Result<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>), String> {
+    Ok(crate::fb_gpu_ffi::fb_proof_builtin_spv())
 }
 
 #[cfg(test)]

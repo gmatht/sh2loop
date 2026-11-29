@@ -513,6 +513,9 @@ pub fn run(args: &[String]) -> i32 {
 ///
 /// `arg` empty means 64x64; otherwise `WIDTHxHEIGHT` (both ≤ 4096).
 fn cmd_fb_proof(arg: &str) -> i32 {
+    if let Some(rest) = arg.strip_prefix("fps:") {
+        return cmd_fb_proof_fps(rest);
+    }
     let (w, h) = if arg.is_empty() {
         (64u32, 64u32)
     } else {
@@ -548,8 +551,147 @@ fn cmd_fb_proof(arg: &str) -> i32 {
     }
 }
 
+/// `--fb-proof=fps:N[@WxH]`: measure the proof scene's frame rate at `WxH`
+/// (default **1280x720**, the "fps @720p" target). Two warmup frames are
+/// discarded; the measured frames go through the batched frame path (one
+/// recording, one submit, one readback for the whole frame) and the same
+/// full-frame BGRX conversion the live fb0 path performs, so the number is
+/// the frame cost a player pays — not a record-only figure.
+///
+/// Prints one line on stdout: `fps: <mean> @ <W>x<H> (...)`. Exit 2 when no
+/// Vulkan device is present (usage-showing skip), 1 on a real failure.
+fn cmd_fb_proof_fps(arg: &str) -> i32 {
+    let (n_str, geom) = match arg.split_once('@') {
+        Some((n, g)) => (n, Some(g)),
+        None => (arg, None),
+    };
+    let frames: u32 = match n_str.parse() {
+        Ok(n) if n > 0 && n <= 100_000 => n,
+        _ => {
+            eprintln!("bash-O4: --fb-proof=fps:N wants a positive frame count, got {arg:?}");
+            return 2;
+        }
+    };
+    let (w, h) = match geom {
+        None => (1280u32, 720u32),
+        Some(g) => {
+            let Some((ws, hs)) = g.split_once('x') else {
+                eprintln!("bash-O4: --fb-proof=fps:N@WxH got {g:?}");
+                return 2;
+            };
+            match (ws.parse::<u32>(), hs.parse::<u32>()) {
+                (Ok(w), Ok(h)) if w > 0 && h > 0 && w <= 4096 && h <= 4096 => (w, h),
+                _ => {
+                    eprintln!("bash-O4: --fb-proof=fps:N@WxH wants 1..4096, got {g:?}");
+                    return 2;
+                }
+            }
+        }
+    };
+    if !crate::vkffi::has_compute_device() {
+        eprintln!("bash-O4: --fb-proof=fps: no Vulkan device (need lavapipe or a GPU)");
+        return 2;
+    }
+    match fb_proof_fps(frames, w, h) {
+        Ok(fps) => {
+            println!(
+                "fps: {fps:.1} @ {w}x{h} ({frames} frames, 1 submit + 1 readback per frame)"
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("bash-O4: --fb-proof=fps: {e}");
+            1
+        }
+    }
+}
+
+/// Mean fps of `frames` proof frames at `w`x`h`, through the batched path.
+/// Two warmup frames (pipeline compile, pool growth, first map) are rendered
+/// and discarded; the rest are timed as one run.
+pub fn fb_proof_fps(frames: u32, w: u32, h: u32) -> Result<f64, String> {
+    // Embedded SPIR-V: the same blobs the live gpu-ffi path dispatches, so
+    // the measurement needs no glslangValidator and no compile step.
+    let (bv, bf, ov, of_) = crate::fb_gpu_ffi::fb_proof_builtin_spv();
+    let mut runner = crate::fb_draw::RasterRunner::new(w, h)?;
+    // Grey identity atlas (128) + crack layer 9, as the proof/test path uses.
+    let mut atlas = Vec::with_capacity(10 * 16 * 4);
+    for layer in 0..10u32 {
+        for _ in 0..16 {
+            if layer == 9 {
+                atlas.extend_from_slice(&[200, 100, 50, 0]);
+            } else {
+                atlas.extend_from_slice(&[128, 128, 128, 255]);
+            }
+        }
+    }
+    let (_img, _mem, view) = runner.upload_atlas(&atlas, 10, 4)?;
+    let push = crate::fb_draw::PushConstants {
+        cam0: [0.0, 0.0, 0.0, 1.0],
+        cam1: [0.0, 0.0, w as f32, h as f32],
+        cfg: [0, 0, 0, 0],
+    };
+    // The proof scene: one red cube scaled to the canvas + one translucent
+    // green full-screen quad over it (exercises the blend path).
+    let s = (w.max(h) as f32) * 2000.0 / 64.0;
+    let blocks = [0.0, 0.5, 2.0, s, s, s, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let overlay = [0.0, 0.0, 2.0, 2.0, 0.0, 1.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0];
+    let mut bgrx = vec![0u8; (w as usize) * (h as usize) * 4];
+    let mut sink = 0u8;
+
+    for _ in 0..2 {
+        runner.begin_frame()?;
+        runner.draw_blocks(&bv, &bf, &blocks, &push, view)?;
+        runner.draw_overlay(&ov, &of_, &overlay, &push, view)?;
+        runner.end_frame_bgrx(&mut bgrx)?;
+        sink ^= bgrx[0];
+    }
+
+    let dbg = std::env::var_os("SH2_FPS_DEBUG").is_some();
+    let (mut t_draw, mut t_close) = (0f64, 0f64);
+    let t0 = std::time::Instant::now();
+    for _ in 0..frames {
+        let a = std::time::Instant::now();
+        runner.begin_frame()?;
+        runner.draw_blocks(&bv, &bf, &blocks, &push, view)?;
+        runner.draw_overlay(&ov, &of_, &overlay, &push, view)?;
+        let b = std::time::Instant::now();
+        // One submit + one fence wait + one readback + the BGRX write:
+        // the whole close half of a player frame.
+        runner.end_frame_bgrx(&mut bgrx)?;
+        let c = std::time::Instant::now();
+        t_draw += (b - a).as_secs_f64();
+        t_close += (c - b).as_secs_f64();
+        sink ^= bgrx[bgrx.len() - 1];
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    if dbg {
+        let n = frames as f64;
+        eprintln!(
+            "phase ms/frame: draw={:.2} submit+readback+bgrx={:.2} total={:.2}",
+            t_draw / n * 1e3,
+            t_close / n * 1e3,
+            secs / n * 1e3
+        );
+        // The batching contract, measured: the last frame shows ONE submit
+        // and ONE readback however many passes drew into it.
+        eprintln!(
+            "last frame: ops={} submits={} readbacks={}",
+            runner.frame_op_count(),
+            runner.frame_submits,
+            runner.frame_readbacks
+        );
+    }
+    // Keep the frames observable so the loop cannot be optimized away.
+    std::hint::black_box((&bgrx, sink));
+    if secs <= 0.0 {
+        return Err("measured zero time".to_string());
+    }
+    Ok(frames as f64 / secs)
+}
+
 /// The proof scene, as bytes: P6 `WxH 255` + RGB.
-fn fb_proof_ppm(w: u32, h: u32) -> Result<Vec<u8>, String> {
+pub fn fb_proof_ppm(w: u32, h: u32) -> Result<Vec<u8>, String> {
     let cache_root = crate::cache::cache_root(None);
     let dir = std::env::temp_dir().join(format!("bo4proof{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);

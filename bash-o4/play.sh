@@ -98,8 +98,15 @@ case $GEOM in
   *x*) FBW=${GEOM%x*}; FBH=${GEOM#*x}
        case $FBW in ''|*[!0-9]*) echo "play.sh: --size wants WxH (e.g. 800x600)" 1>&2; exit 2 ;; esac
        case $FBH in ''|*[!0-9]*) echo "play.sh: --size wants WxH (e.g. 800x600)" 1>&2; exit 2 ;; esac
-       if [ "$FBW" -gt 4096 ] || [ "$FBH" -gt 1024 ]; then
-         echo "play.sh: --size W<=4096 and H<=1024 (the rasterizer's row store)" 1>&2; exit 2
+       # the 1024-row ceiling is the bash rasterizer's row store, which
+       # only MIMECROFT_DRAW=pixels builds; the default blocks backend
+       # draws into the C surface (no row cap), so 1920x1080 is legal.
+       case ${MIMECROFT_DRAW:-blocks} in
+         pixels) MAXH=1024 ;;
+         *)      MAXH=2160 ;;
+       esac
+       if [ "$FBW" -gt 4096 ] || [ "$FBH" -gt "$MAXH" ]; then
+         echo "play.sh: --size W<=4096 and H<=$MAXH (${MIMECROFT_DRAW:-blocks} path)" 1>&2; exit 2
        fi ;;
   *) echo "play.sh: --size wants WxH (e.g. 800x600)" 1>&2; exit 2 ;;
 esac
@@ -339,7 +346,16 @@ if [ "$NATIVE" -eq 1 ] && command -v xdotool >/dev/null 2>&1; then
   while [ "$i" -lt 200 ]; do
     WIN_ID=$(xdotool search --name "MIMEcroft .fb0" 2>/dev/null | head -n 1)
     if [ "${WIN_ID:-}" != "" ]; then
+      # The window is a NORMAL MANAGED window (no override_redirect), so
+      # the path that works depends on the WM: EWMH's _NET_ACTIVE_WINDOW
+      # (windowactivate) on KWin/mutter, plain XSetInputFocus
+      # (windowfocus) on a WM without it. Try the polite one, check who
+      # actually holds the keyboard, and fall back — a window that is not
+      # focused swallows every keypress silently.
       xdotool windowactivate "$WIN_ID" 2>/dev/null || true
+      if [ "$(xdotool getwindowfocus 2>/dev/null)" != "$WIN_ID" ]; then
+        xdotool windowfocus "$WIN_ID" 2>/dev/null || true
+      fi
       break
     fi
     if ! kill -0 "$GAME_PID" 2>/dev/null; then break; fi

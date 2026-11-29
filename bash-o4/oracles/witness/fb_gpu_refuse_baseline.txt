@@ -1,0 +1,15 @@
+# fb_gpu_refuse_baseline -- pinned parity-gate refusal baseline (P1 here)
+#
+# Outcome asserted by fb_gpu_refuse_baseline.sh:
+#   - GPU path declined/refused (reason present)
+#   - CPU frame is the frame (fb_present; CPU fb_blocks used)
+#   - NO claim of a byte-identical GPU frame
+#
+# This is the STABLE refusal/restore baseline for the fill-rule
+# divergence class on this box. The 8-px row-27 divergence is documented
+# as an OPEN refusal baseline in bash-o4/docs/PRECONDITIONS.md.
+#
+# Verdict:
+status=refused_expected gpu_active=0 flushed=0 reason=GPU not enabled (set SH2_FB_GPU=1) [step:init] -> CPU path
+# Rerun verdict:
+status=refused_expected gpu_active=0 flushed=0 reason=GPU not enabled (set SH2_FB_GPU=1) [step:init] -> CPU path

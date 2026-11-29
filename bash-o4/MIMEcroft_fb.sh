@@ -164,7 +164,7 @@ found=(0 0 0 0 0 0 0 0 0 0)
 # shader's exact perspective), scaled to the treasure's projected size.
 LABEL_TEX0=21        # fb_texture slot of the first label
 LABEL_W=64           # label texture resolution (square, power of two)
-LABEL_VER=5          # label-generator version (cache key). BUMP ON ANY
+LABEL_VER=7          # label-generator version (cache key). BUMP ON ANY
                      # generator change so stale /tmp caches regenerate.
                      #   4 = glyph width: gl_col could reach the 4th (gap)
                      #       cell and read the NEXT row's col 0.
@@ -378,19 +378,27 @@ if [ "${FB0_GEOM:-}" != "" ]; then
       ;;
   esac
 fi
-# the surface must fit the row store and the size buffers: 4 digits per
-# side (disp_w/disp_h are 5-byte strings on the C path) and at most 1024
-# rows (RFB_ROWS' capacity). An impossible request is refused LOUDLY.
+# the surface must fit the size buffers: 4 digits per side (disp_w/disp_h
+# are 5-byte strings on the C path). The 1024-ROW ceiling belongs to
+# RFB_ROWS, the bash rasterizer's row store, which only the `pixels` draw
+# backend builds; the default `blocks` backend draws straight into the C
+# surface (fb_open → calloc(w*h*4), no row cap), so Full HD (1080 rows)
+# is a legal blocks surface — capping it there was the reason 1920x1080
+# silently fell back to 320x240. An impossible request is refused LOUDLY.
+case ${MIMECROFT_DRAW:-blocks} in
+  pixels) fb_maxh=1024 ;;
+  *)      fb_maxh=2160 ;;
+esac
 if [ "$fbd_w" -gt 0 ]; then
   case $fbd_w in ''|*[!0-9]*) fbd_bad=1 ;; esac
   case $fbd_h in ''|*[!0-9]*) fbd_bad=1 ;; esac
   if [ "$fbd_w" -gt 4096 ]; then fbd_bad=1; fi
-  if [ "$fbd_h" -gt 1024 ]; then fbd_bad=1; fi
+  if [ "$fbd_h" -gt $fb_maxh ]; then fbd_bad=1; fi
 fi
 if [ "$fbd_bad" -eq 1 ]; then
   # report and fall back to the default surface — a geometry nobody can
   # honour is refused, never half-adopted
-  echo "  fb0: ignoring FB0_GEOM='$fbg' (want WxH with W<=4096, H<=1024)"
+  echo "  fb0: ignoring FB0_GEOM='$fbg' (want WxH with W<=4096, H<=$fb_maxh)"
   fbd_w=0
   fbd_h=0
 fi
@@ -406,9 +414,9 @@ if [ "$fbv_arg" != "" ]; then
       case $fbv_w in ''|*[!0-9]*) fbv_w=0 ;; esac
       case $fbv_h in ''|*[!0-9]*) fbv_h=0 ;; esac
       if [ "$fbv_w" -gt 4096 ]; then fbv_w=0; fi
-      if [ "$fbv_h" -gt 1024 ]; then fbv_h=0; fi
+      if [ "$fbv_h" -gt $fb_maxh ]; then fbv_h=0; fi
       if [ "$fbv_w" -eq 0 ]; then
-        echo "  fb0: ignoring --view '$fbv_arg' (want WxH with W<=4096, H<=1024)"
+        echo "  fb0: ignoring --view '$fbv_arg' (want WxH with W<=4096, H<=$fb_maxh)"
         fbv_h=0
       fi
       ;;
@@ -2035,7 +2043,7 @@ rb_resize() {
   if [ "$rbrs_w" -lt 8 ]; then rbrs_w=8; fi
   if [ "$rbrs_h" -lt 8 ]; then rbrs_h=8; fi
   if [ "$rbrs_w" -gt 4096 ]; then rbrs_w=4096; fi
-  if [ "$rbrs_h" -gt 1024 ]; then rbrs_h=1024; fi
+  if [ "$rbrs_h" -gt $fb_maxh ]; then rbrs_h=$fb_maxh; fi
   # arithmetic, not a plain copy: RFBW/RFBH are INT scalars and they sit
   # in the rasterizer's inner loop bounds — assigning the string arguments
   # straight in makes them char* (measured: `atoll(RFBH)` in every row
@@ -2218,19 +2226,13 @@ rb_present() {
 # gets the backend's fast intrinsic.
 rb_show() {
   if [ "$RBD_BLOCKS" -eq 1 ]; then
-    # A KEY THAT ARRIVES MID-FRAME would be drained and DISCARDED by
-    # fbwin_present: it calls x_drain(NULL, 0) every frame to keep the X
-    # event queue from backing up, and a NULL output buffer means "throw
-    # the keys away". The loop's own poll (key_next) runs before the
-    # frame is drawn, so anything typed during the draw would be lost —
-    # exactly the frames where the player is holding a key. Poll once
-    # here, immediately before the present, and push anything found onto
-    # the queue file; the next frame's key_next picks it up through the
-    # same path the viewer's key bridge uses.
-    if [ "$RB_KEYS_FILE" != "" ]; then
-      rbp_k=$(fb_window_key)
-      if [ "$rbp_k" != "" ]; then echo "$rbp_k" >> "$RB_KEYS_FILE"; fi
-    fi
+    # NO KEY PLUMBING HERE. fbwin_present drains the X event queue every
+    # frame, and it used to DISCARD any KeyPress in it — so a key typed
+    # during a present went on the floor, and this function worked around
+    # it by popping one `fb_window_key` per frame into RB_KEYS_FILE. The
+    # device queues keys now (x_kq_push / x_kq_pop in fbwin.c), so a
+    # present moves them into the queue instead of dropping them and the
+    # window path no longer detours through the key file at all.
     fb_present
     return 0
   fi
@@ -2352,6 +2354,15 @@ rb_tex_load() {
   rbx_n=$5
   rbx_sz=$6
   rbx_rgba=$7
+  # THE DEVICE'S COPY, and it is not the same table as the one below.
+  # fb_blocks (runtime/fbdev.c) samples T_tex and only fb_texture fills
+  # it: FB_TEX_ACTIVE = (T_n > 0), so with no fb_texture call every face
+  # is drawn FLAT (measured: block floors pure white, walls a uniform
+  # purple, no texel detail anywhere). The RBTEX_* parse below is the
+  # non-blocks path's private copy for rb_frag, so it can never stand in
+  # for this call. Same arguments, same order, same plane strings — the
+  # device walks them with strtol and tolerates the leading space.
+  fb_texture $1 "$2" "$3" "$4" $5 $6 $7
   rbx_off=$RBTEX_TOTAL
   RBTEX_OFF[$rbx_idx]=$rbx_off
   RBTEX_SZ[$rbx_idx]=$rbx_sz
@@ -2385,6 +2396,70 @@ rb_tex_load() {
     rbx_k=$((rbx_k + 1))
   done
   RBTEX_TOTAL=$rbx_off
+}
+
+# rb_tex_load4: the same load for a texture whose R, G, B and A are all
+# real — four planes, four channels. rb_tex_load above is the chan=3/4
+# form shared with the block and crack uploads, and it keeps its meaning
+# (there plane 3 IS the alpha and the blue is unused), so a label, which
+# has an authored blue AND a per-texel alpha, needs this instead of
+# reinterpreting one as the other. Measured before this split: the ink
+# (248,244,214) a=255 landed as (248,244,255) — blue replaced by the
+# alpha, in the private shell copy below and in the device's T_tex.
+rb_tex_load4() {
+  rbx4_idx=$1
+  rbx4_rp=$2
+  rbx4_gp=$3
+  rbx4_bp=$4
+  rbx4_ap=$5
+  # one leading space per plane, as in rb_tex_load
+  rbx4_rp=${rbx4_rp# }
+  rbx4_gp=${rbx4_gp# }
+  rbx4_bp=${rbx4_bp# }
+  rbx4_ap=${rbx4_ap# }
+  rbx4_n=$6
+  rbx4_sz=$7
+  # the device's copy: the same four planes, stored as RGBA
+  fb_texture_rgba4 $1 "$2" "$3" "$4" "$5" $6 $7
+  rbx4_off=$RBTEX_TOTAL
+  RBTEX_OFF[$rbx4_idx]=$rbx4_off
+  RBTEX_SZ[$rbx4_idx]=$rbx4_sz
+  RBTEX_RGBA[$rbx4_idx]=1
+  rbx4_total=$((rbx4_n * rbx4_n))
+  rbx4_k=0
+  while [ "$rbx4_k" -lt "$rbx4_total" ]; do
+    case $rbx4_rp in
+      *" "*) rbx4_rv=${rbx4_rp%% *}; rbx4_rp=${rbx4_rp#* } ;;
+      *) rbx4_rv=$rbx4_rp; rbx4_rp="" ;;
+    esac
+    case $rbx4_gp in
+      *" "*) rbx4_gv=${rbx4_gp%% *}; rbx4_gp=${rbx4_gp#* } ;;
+      *) rbx4_gv=$rbx4_gp; rbx4_gp="" ;;
+    esac
+    case $rbx4_bp in
+      *" "*) rbx4_bv=${rbx4_bp%% *}; rbx4_bp=${rbx4_bp#* } ;;
+      *) rbx4_bv=$rbx4_bp; rbx4_bp="" ;;
+    esac
+    case $rbx4_ap in
+      *" "*) rbx4_av=${rbx4_ap%% *}; rbx4_ap=${rbx4_ap#* } ;;
+      *) rbx4_av=$rbx4_ap; rbx4_ap="" ;;
+    esac
+    if [ "$rbx4_rv" -lt 0 ]; then rbx4_rv=0; fi
+    if [ "$rbx4_rv" -gt 255 ]; then rbx4_rv=255; fi
+    if [ "$rbx4_gv" -lt 0 ]; then rbx4_gv=0; fi
+    if [ "$rbx4_gv" -gt 255 ]; then rbx4_gv=255; fi
+    if [ "$rbx4_bv" -lt 0 ]; then rbx4_bv=0; fi
+    if [ "$rbx4_bv" -gt 255 ]; then rbx4_bv=255; fi
+    if [ "$rbx4_av" -lt 0 ]; then rbx4_av=0; fi
+    if [ "$rbx4_av" -gt 255 ]; then rbx4_av=255; fi
+    RBTEX_R+=("$rbx4_rv")
+    RBTEX_G+=("$rbx4_gv")
+    RBTEX_B+=("$rbx4_bv")
+    RBTEX_A+=("$rbx4_av")
+    rbx4_off=$((rbx4_off + 1))
+    rbx4_k=$((rbx4_k + 1))
+  done
+  RBTEX_TOTAL=$rbx4_off
 }
 
 # rb_tex_sample SLOT U V (U/V milli-uv, may be negative — the floor
@@ -3838,14 +3913,19 @@ rb_o_rect_rot() {
   rb_o_fillquad
 }
 
-# rb_o_image CX CY W H SLOT — the I record: unrotated texture blit
+# rb_o_image CX CY W H SLOT [ROW] — the I record: unrotated texture blit
 # with the texel's own alpha (0 = skip, 255 = opaque, else blend).
+# SHARED, THREE CALLERS: the treasure nameplates (draw_treasure_labels),
+# the mime nameplates (draw_mime_labels) and the settings-menu texture
+# thumbs (sm_tex_thumb_line). The sixth argument is opt-in and empty for
+# every caller but the mime nameplate: see the putrun note below.
 rb_o_image() {
   rbov_qcx=$1
   rbov_qcy=$2
   rbov_qw=$3
   rbov_qh=$4
   rbov_ts=$5
+  rbov_qrow=$6
   rbov_tsz=${RBTEX_SZ[$rbov_ts]}
   if [ "$rbov_tsz" -le 0 ]; then return; fi
   rb_o_ndc $rbov_qcx $rbov_qcy
@@ -3903,7 +3983,24 @@ rb_o_image() {
         else
           if [ "$rbx_a" -ge 255 ]; then
             rb_mkhex $rbx_r $rbx_g $rbx_b
-            rb_putrun $rbov_x $rbov_y 1 "$rb_pxhex"
+            # putrun takes (Y, X0, N) — row first — and this call passes
+            # (x, y), i.e. it is mirrored across the diagonal. That is
+            # HEAD's behaviour and it STAYS that way for the default
+            # case: the routine is shared with the treasure nameplates
+            # (draw_treasure_labels) and the settings menu's texture
+            # thumbs (sm_tex_thumb_line), so a correction here re-renders
+            # their opaque texels as well.
+            # The mime nameplate cannot live with the mirrored call: its
+            # ink landed outside its own plate (and clipped off the
+            # bottom of the frame) while the translucent plate stayed
+            # put, so the name was illegible at every quad size. It opts
+            # in with the sixth argument; every other caller keeps the
+            # HEAD call byte for byte.
+            if [ "$rbov_qrow" = "row" ]; then
+              rb_putrun $rbov_y $rbov_x 1 "$rb_pxhex"
+            else
+              rb_putrun $rbov_x $rbov_y 1 "$rb_pxhex"
+            fi
           else
             rbov_fr=$rbx_r
             rbov_fg=$rbx_g
@@ -4157,17 +4254,58 @@ tex_upload_payload() { tup_idx=$1; tup_chan=$2
     tup_s=${tup_s#* }
     tup_rp="$tup_rp $tup_r"
     tup_gp="$tup_gp $tup_g"
-    tup_bp="$tup_bp $tup_b"
     if [ "$tup_chan" -eq 4 ]; then
+      # THE THIRD PLANE IS THE ALPHA. rb_tex_load walks one value per
+      # texel and fb_texture's rgba form reads plane 3 as A, so appending
+      # b AND a here left the plane twice as long as the texture: the
+      # loader read b,a,b,a, half the texels took the plate's blue as
+      # their opacity (the vertical stripes) and half took the real alpha.
+      # The blue is dropped deliberately — fb_texture zeroes B for an RGBA
+      # texture, so carrying it would only shift which channel is wrong.
       tup_a=${tup_s%% *}
       tup_s=${tup_s#* }
       tup_bp="$tup_bp $tup_a"
+    else
+      tup_bp="$tup_bp $tup_b"
     fi
     tup_n=$((tup_n + 1))
   done
   tup_rgba=0
   if [ "$tup_chan" -eq 4 ]; then tup_rgba=1; fi
   rb_tex_load $tup_idx "$tup_rp" "$tup_gp" "$tup_bp" $tup_size $tup_size $tup_rgba
+}
+
+# The four-plane splitter, for a payload that really carries r g b a and
+# wants all four kept (the label textures). Same stream layout and the
+# same leading size field as tex_upload_payload; the difference is that
+# nothing is reinterpreted or dropped.
+tex_upload_payload4() { tup4_idx=$1
+  tup4_s="$lt_payload"
+  tup4_first=${tup4_s%% *}
+  tup4_s=${tup4_s#* }
+  tup4_size=$tup4_first
+  tup4_rp=""
+  tup4_gp=""
+  tup4_bp=""
+  tup4_ap=""
+  tup4_n=0
+  tup4_max=$((tup4_size * tup4_size))
+  while [ "$tup4_n" -lt "$tup4_max" ]; do
+    tup4_r=${tup4_s%% *}
+    tup4_s=${tup4_s#* }
+    tup4_g=${tup4_s%% *}
+    tup4_s=${tup4_s#* }
+    tup4_b=${tup4_s%% *}
+    tup4_s=${tup4_s#* }
+    tup4_a=${tup4_s%% *}
+    tup4_s=${tup4_s#* }
+    tup4_rp="$tup4_rp $tup4_r"
+    tup4_gp="$tup4_gp $tup4_g"
+    tup4_bp="$tup4_bp $tup4_b"
+    tup4_ap="$tup4_ap $tup4_a"
+    tup4_n=$((tup4_n + 1))
+  done
+  rb_tex_load4 $tup4_idx "$tup4_rp" "$tup4_gp" "$tup4_bp" "$tup4_ap" $tup4_size $tup4_size
 }
 
 # synchronous cache replay / generation (main's load_textures and the
@@ -4495,10 +4633,12 @@ gen_label_tex() { gl_t=$1
     gl_y=$((gl_y + 1))
   done
   echo "$gl_payload" > "/tmp/mimecroft-label-$gl_name-64-$LABEL_VER"
-  # upload to the device as three planes (RGBA: the third plane is the
-  # nameplate's alpha, so the semi-transparent panel blends)
+  # upload all FOUR planes: the nameplate's blue is authored and its
+  # alpha is what makes the panel blend, so neither may stand in for
+  # the other (the chan=4 path above does exactly that with the crack's
+  # coverage, which is why the label upload does not use it)
   lt_payload=$gl_payload
-  tex_upload_payload $gl_idx 4
+  tex_upload_payload4 $gl_idx
 }
 
 # ─── MIME name banners (drawn above the mime cubes) ─────────────────
@@ -4582,6 +4722,17 @@ gen_mime_label_tex() { gm_t=$1
       fi
       if [ "$gl_ot" -eq 1 ]; then gl_r=248; gl_g=244; gl_b=214; gl_a=255; fi
       if [ "$gl_ot" -eq 2 ]; then gl_r=8; gl_g=6; gl_b=12; gl_a=255; fi
+      # FOUR CHANNELS, AND THE FOURTH IS THE ALPHA. This used to emit
+      # R G A here and upload as three channels, because the four-channel
+      # helper appended BOTH b and a to the single plane it hands
+      # rb_tex_load (that helper bug is fixed: the plane is the alpha now).
+      # A three-channel upload is the OPAQUE form — fb_texture stored the
+      # alpha as the texel's BLUE and forced a=255 — so the plate came out
+      # solid and its colour was literally the opacity ramp (measured
+      # (14,12,120) / (10,9,160): the 120/160 alphas, not the plate's
+      # 18/14 blue). Emitting the blue too and uploading RGBA makes the
+      # alpha arrive as alpha: a translucent nameplate, the same contract
+      # the treasure labels use.
       gl_payload="$gl_payload $gl_r $gl_g $gl_b $gl_a"
       gl_x=$((gl_x + 1))
     done
@@ -4589,7 +4740,7 @@ gen_mime_label_tex() { gm_t=$1
   done
   echo "$gl_payload" > "/tmp/mimecroft-mlabel-$gl_name-64-$LABEL_VER"
   lt_payload=$gl_payload
-  tex_upload_payload $gl_idx 4
+  tex_upload_payload4 $gl_idx
 }
 
 # generate + upload the four MIME banner textures (cached like labels)
@@ -5800,12 +5951,18 @@ treasure_label_visible() { tv_t=$1
 # pndc_w_ms/pndc_h_ms (size), all milli-NDC; pndc_x_ms = -1 = hidden.
 # project a 2D banner centred over world cell (pb_x, pb_z) — the
 # vertex shader's exact perspective (uCamYaw rotation via SCOS/SSIN,
-# 0.45 focal scale, uCamShift screen shift). pb_wpx×pb_hpx = the label
-# texture's text pixel size (keeps the glyph aspect undistorted),
-# pb_lw = the banner's world width (milli). Outputs pndc_x_ms/pndc_y_ms
+# 0.45 focal scale, uCamShift screen shift). pb_lw = the banner's world
+# width (milli); pb_wpx×pb_hpx describe the inset TEXT box only (the
+# blitted texture is the whole label plate). Outputs pndc_x_ms/pndc_y_ms
 # (centre) and pndc_w_ms/pndc_h_ms (size), all milli-NDC; pndc_x_ms =
 # -1 = hidden.
-project_banner() { pb_x=$1; pb_z=$2; pb_wpx=$3; pb_hpx=$4; pb_lw=$5
+# SHARED, TWO CALLERS: the treasure nameplates (project_label) and the
+# mime nameplates (draw_mime_labels). The sixth argument is opt-in and
+# empty for the treasure caller, which therefore keeps the HEAD geometry
+# (see the note at the maths below) byte for byte — the corrected geometry
+# is a mime-nameplate fix and re-rendering the treasure plates with it is
+# a separate, unmeasured change.
+project_banner() { pb_x=$1; pb_z=$2; pb_wpx=$3; pb_hpx=$4; pb_lw=$5; pb_fix=$6
   pndc_x_ms=-1
   pj_dx=$(( pb_x * 1000 - dpcx_ms ))
   pj_dz=$(( pb_z * 1000 - dpcz_ms ))
@@ -5818,11 +5975,35 @@ project_banner() { pb_x=$1; pb_z=$2; pb_wpx=$3; pb_hpx=$4; pb_lw=$5
   pj_rz=$(( (pj_dz * pj_c - pj_dx * pj_s) / 1000 ))
   pj_w=$(( 0 - pj_rz ))
   if [ "$pj_w" -lt 200 ]; then return 1; fi
-  pndc_x_ms=$(( pj_rx * 450 / (pj_w * 1000) + cam_shift_ms ))
-  pndc_y_ms=$(( pj_dy * 450 / (pj_w * 1000) ))
-  pndc_w_ms=$(( 450 * pb_lw / (pj_w * 1000) ))
-  pj_lh=$(( pb_lw * pb_hpx / pb_wpx ))
-  pndc_h_ms=$(( 450 * pj_lh / (pj_w * 1000) ))
+  if [ "$pb_fix" = "fix" ]; then
+    # pj_rx/pj_dy/pj_w are already milli-cells and the shader's 0.45
+    # focal maps a milli-cell to milli-NDC directly, so the size is
+    # 450*pb_lw/pj_w milli-NDC and the centre is 1000 (the fmt_ndc
+    # milli-NDC space is 0..2000 with 1000 = screen centre). The HEAD
+    # (pj_w * 1000) divided by 1000 again and dropped the 1000 offset,
+    # shrinking every banner into the 4×4 clamp at the bottom-left
+    # corner — which is why the mime nameplate was a 2-px corner sliver
+    # and illegible at every quad size.
+    pndc_x_ms=$(( 1000 + pj_rx * 450 / pj_w + cam_shift_ms ))
+    pndc_y_ms=$(( 1000 + pj_dy * 450 / pj_w ))
+    pndc_w_ms=$(( 450 * pb_lw / pj_w ))
+    # rb_o_image blits the WHOLE label texture, and the label plate is
+    # square (labels: gen_label_tex/gen_mime_label_tex paint LABEL_W×LABEL_W
+    # pixels with the glyphs inset at pb_wpx×pb_hpx), so the quad follows
+    # the plate's aspect. Deriving the height from the inset text box
+    # squashed a 64×64 plate into a 5:1 sliver.
+    pj_lh=$pb_lw
+    pndc_h_ms=$(( 450 * pj_lh / pj_w ))
+  else
+    # HEAD, unchanged, for the treasure nameplates: a cross-state frame
+    # diff must be able to say their pixels are identical to the
+    # pre-change build, and this is the only way to say it.
+    pndc_x_ms=$(( pj_rx * 450 / (pj_w * 1000) + cam_shift_ms ))
+    pndc_y_ms=$(( pj_dy * 450 / (pj_w * 1000) ))
+    pndc_w_ms=$(( 450 * pb_lw / (pj_w * 1000) ))
+    pj_lh=$(( pb_lw * pb_hpx / pb_wpx ))
+    pndc_h_ms=$(( 450 * pj_lh / (pj_w * 1000) ))
+  fi
   if [ "$pndc_w_ms" -lt 4 ]; then pndc_w_ms=4; fi
   if [ "$pndc_h_ms" -lt 4 ]; then pndc_h_ms=4; fi
   if [ "$pndc_x_ms" -lt 0 ]; then pndc_x_ms=0; fi
@@ -5944,7 +6125,7 @@ draw_mime_labels() {
         dml_t=${mtype[$dml_i]}
         dml_wpx=${mbw[$dml_t]}
         dml_hpx=${mbh[$dml_t]}
-        project_banner $dml_x $dml_z $dml_wpx $dml_hpx 1000
+        project_banner $dml_x $dml_z $dml_wpx $dml_hpx 1000 fix
         if [ "$pndc_x_ms" -ge 0 ]; then
           fmt_ndc $pndc_x_ms
           dml_cx=$fv
@@ -5955,7 +6136,10 @@ draw_mime_labels() {
           fmt_pos $pndc_h_ms
           dml_h=$fv
           dml_idx=$((MIME_LABEL_TEX0 + dml_t - 1))
-          rb_o_image $dml_cx $dml_cy $dml_w $dml_h $dml_idx
+          # the mime nameplate is the ONE caller that needs the
+          # row-first putrun (see rb_o_image); the treasure nameplates
+          # and the menu thumbs keep the shared default.
+          rb_o_image $dml_cx $dml_cy $dml_w $dml_h $dml_idx row
 
           mblx[$dml_i]=$pndc_x_ms
           mbly[$dml_i]=$pndc_y_ms
@@ -5987,16 +6171,49 @@ draw_hud_canvas() {
   # "HUD disappears" bug. hudb = this rebuild; the main loop's later gspan
   # "hud" then measures only the per-frame part (minimap + digits +
   # labels).
+  # THE HUD IS BUILT IN THE DEVICE'S OWN LAYER on the blocks path
+  # (fb_hud_layer): the primitives below then write a clean layer instead
+  # of the surface, so the HUD is drawn WHILE the GPU is still rendering
+  # the world it will sit on and fb_present composites the two after the
+  # read-back. That is the whole point — the read-back is where a Full HD
+  # frame's time goes (measured 15 ms at 1920x1080), and the HUD used to be
+  # serialised behind it. The layer is ERASED on activation, so every
+  # presented frame draws the whole HUD: no state carries between frames,
+  # and nothing may be skipped (a skipped element is a hole, not a stale
+  # pixel).
+  #
+  # Without that layer (pixels mode, a real /dev/fb0) the world must land
+  # FIRST, because its readback is written into the SAME surface this
+  # function draws into — collecting after the HUD would overwrite every
+  # HUD pixel with the world. No pending frame = a cheap no-op.
+  #
+  # THE DEVICE DECIDES, not the draw backend. fb_hud_layer returns 1 only
+  # when the layer really exists: it refuses on a real /dev/fb0 (whose HUD
+  # has to reach the device mapping, which a layer never does) and when
+  # the layer's memory cannot be had. `if fb_hud_layer 1` makes that
+  # verdict the branch, so a refusal falls back to collecting the world
+  # FIRST — the pixels-path order below — instead of trusting a layer that
+  # is not there and letting the read-back paint the HUD away.
+  hud_layer=0
+  if [ "$RBD_BLOCKS" -eq 1 ]; then
+    if fb_hud_layer 1; then
+      hud_layer=1
+    fi
+  fi
+  if [ "$hud_layer" -eq 0 ]; then
+    fb_world_collect
+  fi
   hud_static_was=$hud_static_dirty
   gspan "hudb"
   hud_build_static
   hud_static_dirty=0
-  # ONLY A REBUILD CLEARS ANYTHING. The static layer is replayed from the
-  # device's cached fill list when it did not change, so nothing was wiped
-  # and nothing has to be repainted: forcing digits_dirty every frame was
-  # redrawing ~30 glyph cells over a layer that was already correct
-  # (measured: 2 ms a frame of the `hud` bucket).
-  if [ "$hud_static_was" -eq 1 ]; then
+  # The simple fb0 path clears the WHOLE frame every render (rb_clear in
+  # render_frame wipes pixels, not a retained HUD layer), so every HUD
+  # element must be redrawn each presented frame.  The static base is
+  # replayed above; the dynamic parts below must not be gated on "dirty"
+  # flags that assume a persistent surface — a cleared frame with a
+  # skipped digit redraw is a blank/flash.
+  if [ "$hud_static_was" -eq 1 ] || [ "$hud_layer" -eq 1 ]; then
     # the rebuild wiped the whole layer — reset the dynamic-cell state
     # so the triangle, mime blips and labels are redrawn this frame
     prev_px=-1
@@ -6008,7 +6225,6 @@ draw_hud_canvas() {
       rmz[$dm_i]=-1
       dm_i=$((dm_i + 1))
     done
-    digits_dirty=1
     # the rebuild cleared the labels too — redraw them
     labels_dirty=1
   fi
@@ -6035,14 +6251,31 @@ draw_hud_canvas() {
     # flash moved back with the revert.)
     draw_flash
   fi
-  if [ "$digits_dirty" -eq 1 ]; then
-    draw_digits
-    digits_dirty=0
+  # Digits must survive a CLEARED frame: render_frame's rb_clear wipes
+  # every pixel, so on a frame that rendered (hud_swap) or rebuilt the
+  # static base the per-value skip gates in draw_digits are stale — an
+  # unchanged score/hp/art/licence would be skipped and its glyphs stay
+  # blank until the value changes, which is the flashing readout.  Reset
+  # the gates on those frames only; a RETAINED frame (hud_swap=0, e.g. an
+  # fps-only swap) still carries its digits, so draw_digits' own gates
+  # repaint just what changed and the static case stays free.
+  if [ "$hud_swap" -eq 1 ] || [ "$hud_static_was" -eq 1 ] || [ "$hud_layer" -eq 1 ]; then
+    prev_score=""
+    prev_hp=""
+    prev_art=""
+    prev_lic=""
   fi
+  draw_digits
+  digits_dirty=0
   if [ "$labels_dirty" -eq 1 ]; then
     draw_treasure_labels
     draw_mime_labels
     labels_dirty=0
+  fi
+  # close the layer BEFORE the present, so fb_present's composite has the
+  # finished HUD to draw over the world it is about to collect
+  if [ "$hud_layer" -eq 1 ]; then
+    fb_hud_layer 0
   fi
 }
 
@@ -6752,6 +6985,17 @@ settings_menu() {
   fi
   sm_done=0
   while [ "$sm_done" -eq 0 ]; do
+    # THE WINDOW'S CLOSE. This is a separate loop from the game loop, so
+    # the in-game `if fb_window_closed` check never ran while the
+    # settings card was up: a WM close set X_quit and nothing consumed
+    # it, and the run sat in the menu forever (measured: a
+    # WM_DELETE_WINDOW at 32s left the process alive past 40s). Same
+    # polarity as the game loop — zero when there is no window at all,
+    # so a headless or file-path run never quits through this.
+    if fb_window_closed; then
+      quit=1
+      sm_done=1
+    fi
     sm_keys=$(key_name)
     if [ "$sm_keys" != "" ]; then
       sm_changed=0
@@ -7598,6 +7842,14 @@ main() {
       swk=$((g_now / 50000))
     fi
     view_key="$dpcx_ms $dpcz_ms $dpyw_ms $crouched $map_ver $mimes_ver $swk"
+    # MIMECROFT_FORCE_ANIM=1 makes the view key change every frame, so the
+    # loop renders and presents EVERY frame instead of only when the camera
+    # or the world moved. --demo idles between scripted walks, and a
+    # presented-frames/s figure taken over idle frames measures the cache,
+    # not the renderer. This is the measurement hook for the frame-rate
+    # work (nothing about the picture changes: it only defeats the
+    # view cache).
+    if [ "${MIMECROFT_FORCE_ANIM:-}" != "" ]; then view_key="$view_key $frame"; fi
     hud_swap=0
     if [ "$view_key" != "$prev_view_key" ]; then
       render_frame
@@ -7637,12 +7889,12 @@ main() {
       draw_hud_canvas
       gspan "hud"
       rb_show
+      presents=$((presents + 1))
+      gspan "swap"
       # counted HERE, at the loop's top level: an increment inside rb_show
       # updated a function-local copy (measured: 76 counted against 332
       # fb_present calls on the same run), so the counter has to live where
       # the global is visible. One rb_show = one presented frame.
-      presents=$((presents + 1))
-      gspan "swap"
       fps_rendered=$((fps_rendered + 1))
       if [ "$anim" -eq 1 ]; then afr[0]=$((afr[0] + 1)); fi
     else

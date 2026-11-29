@@ -73,6 +73,7 @@ const STYPE_IMAGE_BARRIER: u32 = 45;
 use crate::vkffi::QUEUE_GRAPHICS_BIT;
 const FORMAT_RGBA8: u32 = 37; // VK_FORMAT_R8G8B8A8_UNORM
 const FORMAT_D32: u32 = 126; // VK_FORMAT_D32_SFLOAT
+const FORMAT_BGRA8: u32 = 44; // VK_FORMAT_B8G8R8A8_UNORM (memory B,G,R,X)
 const IMAGE_TYPE_2D: u32 = 1;
 const VIEW_TYPE_2D: u32 = 1;
 const VIEW_TYPE_2D_ARRAY: u32 = 5;
@@ -100,6 +101,7 @@ const BUFFER_USAGE_STORAGE: u32 = 0x20;
 // header values below (verified by /tmp/vk_sizes ENUM dump).
 const MEM_HOST_VISIBLE_BIT: u32 = 2;
 const MEM_HOST_COHERENT_BIT: u32 = 4;
+const MEM_HOST_CACHED_BIT: u32 = 8;
 const DESC_STORAGE_BUFFER: u32 = 7;
 const DESC_COMBINED_SAMPLER: u32 = 1;
 const STAGE_VERTEX: u32 = 0x1;
@@ -821,6 +823,39 @@ pub struct RasterRunner {
     /// view), freed in Drop. v1: the runner owns every atlas it
     /// uploads — no cross-runner sharing.
     atlases: Vec<(VkImage, VkDeviceMemory, VkImageView)>,
+    /// A batched frame is recording into `cmd`: every draw appends to it,
+    /// no draw ends/submits it, and `end_frame_readback` closes the whole
+    /// frame with one submit. False keeps the per-draw path (each draw
+    /// records + submits on its own via `submit_cmd`).
+    frame_open: bool,
+    /// Record buffers (records SSBO / stage VBO) recorded into the open
+    /// frame. A command buffer still references them, so the batched path
+    /// holds them here and frees them after the frame's submit instead of
+    /// at draw time.
+    frame_bufs: Vec<(VkBuffer, VkDeviceMemory)>,
+    /// Fence for a submitted-but-not-yet-collected frame. Nonzero means the
+    /// GPU is still running; wait_pending_frame must complete it before the
+    /// readback lands or frame resources are reused.
+    pending_fence: VkFence,
+    /// Cached readback staging buffer (w*h*4) for the batched path: one
+    /// allocation per runner, not one per frame.
+    frame_stage: Option<(VkBuffer, VkDeviceMemory)>,
+    /// ONE record SSBO (buffer, memory, capacity), grown on demand and
+    /// persistently mapped, replacing a vkCreateBuffer + vkAllocateMemory +
+    /// vkBindBufferMemory + vkMapMemory + vkUnmapMemory + vkDestroyBuffer +
+    /// vkFreeMemory round trip on EVERY frame. That round trip measured ~5ms
+    /// of the 10.5ms 720p device path -- more than the rasterizing it fed --
+    /// and it is pure allocator work: the payload is 10KB that lands in the
+    /// same place every frame.
+    blocks_buf: Option<(VkBuffer, VkDeviceMemory, u64)>,
+    /// Persistent mapping of `blocks_buf`'s memory (HOST_VISIBLE|
+    /// HOST_COHERENT, so no flush is needed after the write).
+    blocks_map: *mut c_void,
+    /// Real per-frame telemetry: submissions and readbacks performed since
+    /// the last `begin_frame`. One batched frame reads submits=1,
+    /// readbacks=1 whatever the number of passes inside it.
+    pub frame_submits: u64,
+    pub frame_readbacks: u64,
 }
 
 /// Everything the driver COMPILES per pipeline (modules + layouts +
@@ -838,6 +873,273 @@ struct CompiledPipe {
 }
 
 impl RasterRunner {
+    // ---- frame batch (one recording, one submit, one readback) -------
+
+    /// Open a batched frame: begin ONE command buffer that every later draw
+    /// appends into, and reset the per-frame counters. `end_frame_readback`
+    /// closes it with a single submit + fence wait.
+    ///
+    /// Before this, a two-pass frame was three round trips (blocks submit,
+    /// overlay submit, readback submit), each with its own transient command
+    /// buffer and fence — at 720p that per-frame sync dominated.
+    pub fn begin_frame(&mut self) -> Result<(), String> {
+        if self.frame_open {
+            self.cancel_frame();
+        }
+        if self.pending_fence != 0 {
+            let _ = self.wait_pending_fence();
+            self.free_frame_bufs();
+        }
+        let f = self.gf;
+        vk_ok("frame-reset", unsafe {
+            (f.reset_command_buffer)(self.cmd, 0)
+        })?;
+        let bi = vkffi::VkCmdBeginInfo {
+            s_type: 42,
+            p_next: ptr::null(),
+            flags: CMD_ONE_TIME,
+            p_inheritance_info: ptr::null(),
+        };
+        vk_ok("frame-begin", unsafe {
+            (f.begin_command_buffer)(self.cmd, &bi)
+        })?;
+        self.frame_submits = 0;
+        self.frame_readbacks = 0;
+        self.frame_live = false;
+        self.frame_open = true;
+        Ok(())
+    }
+
+    /// Record the frame's readback, end its command buffer and submit it.
+    /// Returns the staging buffer (mem, nbytes). If `wait` is true, the fence
+    /// is waited here (blocking, backward-compatible); if false, the fence is
+    /// left pending so the caller can overlap CPU work before collecting.
+    fn end_frame_submit(&mut self, wait: bool) -> Result<(VkDeviceMemory, u64), String> {
+        let f = self.gf;
+        let nbytes = (self.width as u64) * (self.height as u64) * 4;
+        let (buf, mem) = match self.frame_stage {
+            Some(p) => p,
+            None => {
+                let p = self.make_readback_buffer(nbytes)?;
+                self.frame_stage = Some(p);
+                p
+            }
+        };
+        self.record_readback_copy(self.cmd, buf);
+        vk_ok("frame-end", unsafe {
+            (f.end_command_buffer)(self.cmd)
+        })?;
+        self.frame_open = false;
+        if wait {
+            self.submit_cmd()?;
+            self.free_frame_bufs();
+        } else {
+            self.submit_cmd_async()?;
+        }
+        self.frame_readbacks += 1;
+        Ok((mem, nbytes))
+    }
+
+    /// Wait for a previously submitted async frame and release its record
+    /// buffers. Safe to call when no fence is pending.
+    fn collect_pending_frame(&mut self) -> Result<(), String> {
+        self.wait_pending_fence()?;
+        self.free_frame_bufs();
+        Ok(())
+    }
+
+    /// Close the open frame with exactly one submit, one fence wait and one
+    /// readback. Returns RGBA8 (same orientation as `readback`); the caller
+    /// owns the pixels. With no frame open this is a plain `readback`.
+    pub fn end_frame_readback(&mut self) -> Result<Vec<u8>, String> {
+        if !self.frame_open {
+            return self.readback();
+        }
+        let (mem, nbytes) = self.end_frame_submit(true)?;
+        let f = self.gf;
+        let dev = self.dev();
+        let mut p: *mut c_void = ptr::null_mut();
+        vk_ok("map-readback", unsafe {
+            (f.map_memory)(dev, mem, 0, nbytes, 0, &mut p)
+        })?;
+        let mut out = vec![0u8; nbytes as usize];
+        unsafe { std::ptr::copy_nonoverlapping(p as *const u8, out.as_mut_ptr(), nbytes as usize) };
+        unsafe { (f.unmap_memory)(dev, mem) };
+        Ok(out)
+    }
+
+    /// Submit the open frame but do not wait for the GPU. The caller must
+    /// later call `end_frame_collect_bgrx` before reading pixels or starting
+    /// a new frame. This is the overlap point: CPU work between submit and
+    /// collect runs while the GPU executes.
+    pub fn end_frame_submit_only(&mut self) -> Result<(), String> {
+        if !self.frame_open {
+            return Ok(());
+        }
+        self.end_frame_submit(false)?;
+        Ok(())
+    }
+
+    /// Collect a previously submitted frame into `out` as BGRX in fb0's
+    /// orientation. Waits for the pending fence, then maps/copies/converts.
+    pub fn end_frame_collect_bgrx(&mut self, out: &mut [u8]) -> Result<(), String> {
+        let need = (self.width as usize) * (self.height as usize) * 4;
+        if out.len() < need {
+            return Err(format!(
+                "end_frame_collect_bgrx: out {} < {need}",
+                out.len()
+            ));
+        }
+        let prof = std::env::var("FB_PROF").is_ok();
+        let tp = std::time::Instant::now();
+        self.collect_pending_frame()?;
+        let t_wait = tp.elapsed();
+        // frame_stage is (buffer, memory): the staging buffer's size is the
+        // frame size, computed the same way end_frame_submit created it.
+        let (_, mem) = match self.frame_stage {
+            Some(p) => p,
+            None => return Err("end_frame_collect_bgrx: no staging buffer".to_string()),
+        };
+        let nbytes = (self.width as u64) * (self.height as u64) * 4;
+        let f = self.gf;
+        let dev = self.dev();
+        let mut p: *mut c_void = ptr::null_mut();
+        vk_ok("map-readback", unsafe {
+            (f.map_memory)(dev, mem, 0, nbytes, 0, &mut p)
+        })?;
+        let t_map = tp.elapsed();
+        let n = nbytes as usize;
+        // ONE pass, straight out of the mapped staging memory: RGBA8
+        // (top-down, as Vulkan gives it) → BGRX in fb0's orientation. `out`
+        // is the C side's S_px (the zero-copy landing), so copying the frame
+        // into frame_rgba first would be a second full-frame pass for nothing
+        // — 3.7 MB at 720p, ~1.5 ms/frame, on every presented frame.
+        unsafe {
+            let src = std::slice::from_raw_parts(p as *const u8, n);
+            Self::rgba_to_bgrx_mirrored(src, out, self.width as usize, self.height as usize);
+            (f.unmap_memory)(dev, mem);
+        }
+        if prof {
+            let t_cv = tp.elapsed();
+            eprintln!(
+                "prof wait={:.2}ms map={:.2}ms convert={:.2}ms total={:.2}ms (one pass)",
+                t_wait.as_secs_f64() * 1e3,
+                (t_map - t_wait).as_secs_f64() * 1e3,
+                (t_cv - t_map).as_secs_f64() * 1e3,
+                t_cv.as_secs_f64() * 1e3
+            );
+        }
+        Ok(())
+    }
+
+    /// Close the open frame and write its pixels straight out as BGRX in
+    /// fb0's orientation (both axes mirrored): one submit, one readback, and
+    /// ONE conversion pass from the mapped staging buffer into `out` — no
+    /// intermediate RGBA buffer, no second full-frame copy.
+    pub fn end_frame_bgrx(&mut self, out: &mut [u8]) -> Result<(), String> {
+        let need = (self.width as usize) * (self.height as usize) * 4;
+        if out.len() < need {
+            return Err(format!(
+                "end_frame_bgrx: out {} < {need}",
+                out.len()
+            ));
+        }
+        if !self.frame_open && self.pending_fence == 0 {
+            let rgba = self.readback()?;
+            Self::rgba_to_bgrx_mirrored(&rgba, out, self.width as usize, self.height as usize);
+            return Ok(());
+        }
+        let prof = std::env::var("FB_PROF").is_ok();
+        let tp = std::time::Instant::now();
+        let mut t_sub = 0.0f64;
+        if self.frame_open {
+            self.end_frame_submit_only()?;
+            t_sub = tp.elapsed().as_secs_f64() * 1e3;
+        }
+        self.end_frame_collect_bgrx(out)?;
+        if prof {
+            let t_total = tp.elapsed().as_secs_f64() * 1e3;
+            eprintln!(
+                "prof submit={:.2}ms collect={:.2}ms total={:.2}ms",
+                t_sub,
+                (t_total - t_sub),
+                t_total
+            );
+        }
+        Ok(())
+    }
+
+    /// Mirror both axes and swap channels: RGBA8 (top-down, as Vulkan gives
+    /// it) → BGRX in fb0's orientation. One pass, 4 bytes at a time.
+    /// Colour attachment format: `SH2_FB_GPU_BGRX` renders into a
+    /// B8G8R8A8 image, whose memory order is already B,G,R,X, so the
+    /// read-back needs no per-pixel channel swap (2.07 M pixels/frame).
+    fn color_format(&self) -> u32 {
+        /* B8G8R8A8 IS THE DEFAULT: the surface word fbdev hands the window
+         * is already B,G,R,X, so rendering into that order makes the
+         * read-back a row copy instead of 2.07 M channel swaps. Measured at
+         * 1920x1080 (median of 3, interleaved): 539/518 presented with it
+         * against 517/516 without. `SH2_FB_GPU_BGRX=0` restores RGBA8. */
+        if std::env::var("SH2_FB_GPU_BGRX").map(|v| v == "0").unwrap_or(false) {
+            FORMAT_RGBA8
+        } else {
+            FORMAT_BGRA8
+        }
+    }
+
+    pub fn rgba_to_bgrx_mirrored(rgba: &[u8], out: &mut [u8], w: usize, h: usize) {
+        let need = w * h * 4;
+        assert!(rgba.len() >= need && out.len() >= need);
+        unsafe { copy_bgrx_mirrored(rgba.as_ptr(), out.as_mut_ptr(), w, h) }
+    }
+
+    /// Abandon the open frame: nothing is submitted, its record buffers are
+    /// freed and the counters go back to zero, so the caller can replay the
+    /// frame on the CPU.
+    pub fn cancel_frame(&mut self) {
+        if self.pending_fence != 0 {
+            let _ = self.wait_pending_fence();
+        }
+        if self.frame_open {
+            let f = self.gf;
+            // Recording was begun but never ended; resetting discards it
+            // without submitting anything.
+            unsafe { (f.reset_command_buffer)(self.cmd, 0) };
+            self.frame_open = false;
+        }
+        self.free_frame_bufs();
+        self.frame_submits = 0;
+        self.frame_readbacks = 0;
+        self.frame_live = false;
+    }
+
+    /// Recorded operations for the last frame: submits + readbacks. A batched
+    /// frame reports 2 (one submit, one readback) for any number of passes.
+    pub fn frame_op_count(&self) -> u32 {
+        (self.frame_submits + self.frame_readbacks) as u32
+    }
+
+    /// Free a record buffer now, or hold it until the open frame's submit.
+    fn release_record_buffer(&mut self, buf: VkBuffer, mem: VkDeviceMemory) {
+        if self.frame_open {
+            self.frame_bufs.push((buf, mem));
+        } else {
+            let f = self.gf;
+            let dev = self.dev();
+            unsafe { (f.destroy_buffer)(dev, buf, ptr::null()) };
+            unsafe { (f.free_memory)(dev, mem, ptr::null()) };
+        }
+    }
+
+    fn free_frame_bufs(&mut self) {
+        let f = self.gf;
+        let dev = self.dev();
+        for (buf, mem) in self.frame_bufs.drain(..) {
+            unsafe { (f.destroy_buffer)(dev, buf, ptr::null()) };
+            unsafe { (f.free_memory)(dev, mem, ptr::null()) };
+        }
+    }
+
     /// Open a graphics device (lavapipe honors VK_ICD_FILENAMES via
     /// the loader) and build a `width`×`height` offscreen target.
     pub fn new(width: u32, height: u32) -> Result<Self, String> {
@@ -930,6 +1232,14 @@ impl RasterRunner {
             load_fb: None,
             frame_live: false,
             atlases: Vec::new(),
+            frame_open: false,
+            frame_bufs: Vec::new(),
+            pending_fence: 0,
+            frame_stage: None,
+            blocks_buf: None,
+            blocks_map: ptr::null_mut(),
+            frame_submits: 0,
+            frame_readbacks: 0,
         };
         r.build_target()?;
         Ok(r)
@@ -937,6 +1247,45 @@ impl RasterRunner {
 
     fn dev(&self) -> VkDevice {
         self.od.dev
+    }
+
+    /// HOST_VISIBLE + COHERENT + CACHED where the device offers it, falling
+    /// back to the plain host-visible one. The CPU reads every read-back
+    /// frame with a per-pixel pass (the mirror in copy_bgrx_mirrored), and
+    /// from an UNCACHED mapping that pass measured ~5ms at 1920x1080 — a
+    /// write-combined read per pixel, which is the slowest way to read
+    /// 8.3MB there is. A cached mapping is the same bytes served by the
+    /// normal cache hierarchy. Uploads keep the same preference: a cached
+    /// write-back store is the good case for CPU-written instance data too.
+    fn mem_type_cached(&self, bits: u32) -> Result<u32, String> {
+        {
+            static mut GATE: i8 = -1;
+            let g = unsafe { GATE };
+            let g = if g < 0 {
+                let v = match std::env::var("SH2_FB_GPU_NOCACHE") {
+                    Ok(v) => v != "0" && !v.is_empty(),
+                    Err(_) => false,
+                };
+                unsafe { GATE = if v { 1 } else { 0 } };
+                unsafe { GATE }
+            } else {
+                g
+            };
+            if g == 1 {
+                return self.mem_type(bits);
+            }
+        }
+        for i in 0..self.od.mem_props.type_count {
+            let t = &self.od.mem_props.types[i as usize];
+            if bits & (1 << i) != 0
+                && t.property_flags
+                    & (MEM_HOST_VISIBLE_BIT | MEM_HOST_COHERENT_BIT | MEM_HOST_CACHED_BIT)
+                    == (MEM_HOST_VISIBLE_BIT | MEM_HOST_COHERENT_BIT | MEM_HOST_CACHED_BIT)
+            {
+                return Ok(i);
+            }
+        }
+        self.mem_type(bits)
     }
 
     fn mem_type(&self, bits: u32) -> Result<u32, String> {
@@ -959,7 +1308,7 @@ impl RasterRunner {
         let dev = self.dev();
         // Color image: RGBA8, color-attach + sampled + transfer-src.
         let (color_img, color_mem) = self.make_image(
-            FORMAT_RGBA8,
+            self.color_format(),
             USAGE_COLOR_ATTACH | USAGE_SAMPLED | USAGE_TRANSFER_SRC,
             ASPECT_COLOR,
         )?;
@@ -970,7 +1319,7 @@ impl RasterRunner {
         self.color_mem = color_mem;
         self.depth_img = depth_img;
         self.depth_mem = depth_mem;
-        self.color_view = self.make_view(color_img, FORMAT_RGBA8, VIEW_TYPE_2D, ASPECT_COLOR, 1)?;
+        self.color_view = self.make_view(color_img, self.color_format(), VIEW_TYPE_2D, ASPECT_COLOR, 1)?;
         self.depth_view = self.make_view(depth_img, FORMAT_D32, VIEW_TYPE_2D, ASPECT_DEPTH, 1)?;
         // NEAREST sampler (fb_frag: "texels are byte-exact under
         // NEAREST filtering"), clamp-to-edge.
@@ -1001,22 +1350,34 @@ impl RasterRunner {
         self.sampler = sampler;
         // Render pass: color (clear→present-src layout handled by
         // explicit barriers at readback) + depth (clear→dontcare).
+        // `SH2_FB_GPU_NOCLEAR`: skip the 8.3 MB colour memset at 1920x1080.
+        // Only sound when the payload covers every pixel; the parity gate is
+        // the arbiter (uncovered pixels show stale data and are refused).
+        let noclear = std::env::var("SH2_FB_GPU_NOCLEAR").map(|v| v != "0").unwrap_or(false);
         let color_att = VkAttachmentDesc {
             flags: 0,
-            format: FORMAT_RGBA8,
+            format: self.color_format(),
             samples: 1,
-            load_op: LOAD_CLEAR,
+            load_op: if noclear { LOAD_DONT_CARE } else { LOAD_CLEAR },
             store_op: STORE_STORE,
             stencil_load_op: LOAD_DONT_CARE,
             stencil_store_op: STORE_DONT_CARE,
             initial_layout: LAYOUT_UNDEFINED,
             final_layout: LAYOUT_COLOR_OPTIMAL,
         };
+        // `SH2_FB_GPU_NODEPTH`: the payload is painter-sorted far-to-near, so
+        // with depth test AND write enabled every fragment passes and the
+        // buffer only costs an 8.3 MB clear at 1920x1080 plus a depth
+        // read/write per fragment. With the test off the buffer is dead
+        // weight, so its clear is dropped too (DONT_CARE load = no memset).
+        // The parity gate is the arbiter: the CPU reference draws in payload
+        // order, so a depth change that alters the picture is refused.
+        let nodepth = std::env::var("SH2_FB_GPU_NODEPTH").map(|v| v != "0").unwrap_or(false);
         let depth_att = VkAttachmentDesc {
             flags: 0,
             format: FORMAT_D32,
             samples: 1,
-            load_op: LOAD_CLEAR,
+            load_op: if nodepth { LOAD_DONT_CARE } else { LOAD_CLEAR },
             store_op: STORE_DONT_CARE,
             stencil_load_op: LOAD_DONT_CARE,
             stencil_store_op: STORE_DONT_CARE,
@@ -1150,7 +1511,7 @@ impl RasterRunner {
         let mut req = vkffi::VkMemoryReq::zero();
         // VkMemoryReq fields are pub(crate) — construct via helper.
         unsafe { (f.get_image_memory_requirements)(dev, img, &mut req) };
-        let ai = vkffi::VkMemoryAllocInfo::for_type(5, req.size, self.mem_type(req.type_bits)?);
+        let ai = vkffi::VkMemoryAllocInfo::for_type(5, req.size, self.mem_type_cached(req.type_bits)?);
         let mut mem: VkDeviceMemory = 0;
         let r = unsafe { (f.allocate_memory)(dev, &ai, ptr::null(), &mut mem) };
         if r != vkffi::VK_SUCCESS {
@@ -1296,7 +1657,7 @@ impl RasterRunner {
         nlayers: u32,
         size: u32,
     ) -> Result<(VkImage, VkDeviceMemory, VkImageView), String> {
-        let f = &self.gf;
+        let f = self.gf;
         let dev = self.dev();
         let want = (nlayers as usize) * (size as usize) * (size as usize) * 4;
         if layers_rgba.len() != want {
@@ -1527,10 +1888,11 @@ impl RasterRunner {
         Ok((pool, cmd))
     }
 
-    fn submit_transient(&self, pool: VkCommandPool, cmd: VkCommandBuffer) -> Result<(), String> {
+    fn submit_transient(&mut self, pool: VkCommandPool, cmd: VkCommandBuffer) -> Result<(), String> {
         let f = &self.gf;
         let dev = self.dev();
         vk_ok("transient-end", unsafe { (f.end_command_buffer)(cmd) })?;
+        self.frame_submits += 1;
         let fci = vkffi::VkFenceCreateInfo {
             s_type: 8,
             p_next: ptr::null(),
@@ -1785,6 +2147,27 @@ impl RasterRunner {
             depth_clamp_enable: 0,
             rasterizer_discard_enable: 0,
             polygon_mode: POLYGON_FILL,
+            /* NO RASTERIZER CULLING, and this is measured, not assumed.
+             *
+             * Physically the device should cull the faces fbdev.c culls:
+             * a cube is convex and closed, so a face whose outward normal
+             * points away from the eye cannot be visible from outside it.
+             * fbdev.c does exactly that per face (FACE_N, drawn only when
+             * the eye is on the outward side). The equivalent rasterizer
+             * state was tried both ways and BOTH are wrong here, because
+             * the pinned cube index list (36 uint16 indices, /dev/webgl/
+             * buffer/cube) does not wind all twelve triangles consistently,
+             * so a winding test culls visible faces: with CULL_BACK the
+             * parity gate's known-good payload went from 0 to 40% structural
+             * and a SINGLE cube from byte-identical to 49%; with CULL_FRONT,
+             * 46% and 49%. Winding is therefore not usable to express
+             * fbdev's face normal test on this mesh, and the pipeline goes
+             * back to CULL_NONE.
+             *
+             * The one case where that difference is visible is an eye INSIDE
+             * a cube -- see the eye-inside skip in fb_gpu_ffi.rs, which is
+             * where the CPU's rule is reproduced.
+             */
             cull_mode: CULL_NONE,
             front_face: FRONT_CCW,
             depth_bias_enable: 0,
@@ -1804,6 +2187,7 @@ impl RasterRunner {
             alpha_to_coverage_enable: 0,
             alpha_to_one_enable: 0,
         };
+        let nodepth = std::env::var("SH2_FB_GPU_NODEPTH").map(|v| v != "0").unwrap_or(false);
         let no_stencil = VkStencilOpState {
             fail_op: 0,
             pass_op: 0,
@@ -1817,8 +2201,8 @@ impl RasterRunner {
             s_type: STYPE_DEPTH_STENCIL_CREATE_INFO,
             p_next: ptr::null(),
             flags: 0,
-            depth_test_enable: if kind == 0 { 1 } else { 0 },
-            depth_write_enable: if kind == 0 { 1 } else { 0 },
+            depth_test_enable: if kind == 0 && !nodepth { 1 } else { 0 },
+            depth_write_enable: if kind == 0 && !nodepth { 1 } else { 0 },
             depth_compare_op: COMPARE_LESS,
             depth_bounds_test_enable: 0,
             stencil_test_enable: 0,
@@ -2042,18 +2426,59 @@ impl RasterRunner {
             self.blocks_pipe = Some(pipe);
         }
         let bytes = records.len() * 4;
-        let (ssbo, mem) = self.make_ssbo(bytes as u64)?;
-        self.write_bytes(mem, unsafe {
-            std::slice::from_raw_parts(records.as_ptr() as *const u8, bytes)
-        })?;
-        let pipe = self.blocks_pipe.as_ref().ok_or("blocks pipe missing")?;
-        self.bind_pipe_descriptors(pipe.set, 0, ssbo, bytes as u64, atlas_view)?;
-        self.record_blocks_pass(pipe, push, n)?;
+        // REUSED RECORD BUFFER, not a new one: see `blocks_buf`. The old
+        // path did vkCreateBuffer + vkAllocateMemory + bind + map + unmap
+        // + destroy per frame (~5ms of the 720p device path).
+        let (ssbo, cap) = self.ensure_blocks_buf(bytes as u64)?;
+        if self.blocks_map.is_null() {
+            return Err("blocks: record buffer is not mapped".to_string());
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                records.as_ptr() as *const u8,
+                self.blocks_map as *mut u8,
+                bytes,
+            )
+        }
+        // Hoist the pipeline handles: `record_blocks_pass` takes &mut self
+        // (it bumps the per-frame submit counter on the per-draw path).
+        let (pipe_pipeline, pipe_layout, pipe_set) = {
+            let p = self.blocks_pipe.as_ref().ok_or("blocks pipe missing")?;
+            (p.pipeline, p.pipe_layout, p.set)
+        };
+        // The descriptor's range is the buffer's CAPACITY, not the frame's
+        // payload size, so a payload that changes size does not need the set
+        // rewritten -- only a grown buffer does.
+        self.bind_pipe_descriptors(pipe_set, 0, ssbo, cap, atlas_view)?;
+        self.record_blocks_pass(pipe_pipeline, pipe_layout, pipe_set, push, n)?;
         self.frame_live = true;
-        let f = &self.gf;
-        unsafe { (f.destroy_buffer)(self.dev(), ssbo, ptr::null()) };
-        unsafe { (f.free_memory)(self.dev(), mem, ptr::null()) };
         Ok(())
+    }
+
+    /// The record SSBO, grown geometrically and reused. Returns the buffer and
+    /// its capacity; `blocks_map` is left pointing at the mapped memory.
+    fn ensure_blocks_buf(&mut self, bytes: u64) -> Result<(VkBuffer, u64), String> {
+        if let Some((buf, _mem, cap)) = self.blocks_buf {
+            if cap >= bytes {
+                return Ok((buf, cap));
+            }
+        }
+        let cap = bytes.next_power_of_two().max(64 * 1024);
+        let (buf, mem) = self.make_ssbo(cap)?;
+        let f = self.gf;
+        let dev = self.dev();
+        let mut p: *mut c_void = ptr::null_mut();
+        vk_ok("map-ssbo", unsafe {
+            (f.map_memory)(dev, mem, 0, cap, 0, &mut p)
+        })?;
+        // Retire the old buffer behind the frame that still references it
+        // (freed by free_frame_bufs after this frame's submit); a growth only
+        // happens once per new payload size, so this costs nothing steady.
+        if let Some((old_buf, old_mem, _)) = self.blocks_buf.replace((buf, mem, cap)) {
+            self.release_record_buffer(old_buf, old_mem);
+        }
+        self.blocks_map = p;
+        Ok((buf, cap))
     }
 
     /// Compile (and cache) the generated-stage pipeline without drawing —
@@ -2155,9 +2580,7 @@ impl RasterRunner {
         self.bind_pipe_descriptors(set, 0, vbo, bytes as u64, atlas_view)?;
         self.record_stages_pass(pipeline, pipe_layout, set, push, vbo, n as u32, clear)?;
         self.frame_live = true;
-        let f = &self.gf;
-        unsafe { (f.destroy_buffer)(self.dev(), vbo, ptr::null()) };
-        unsafe { (f.free_memory)(self.dev(), mem, ptr::null()) };
+        self.release_record_buffer(vbo, mem);
         Ok(())
     }
 
@@ -2218,9 +2641,8 @@ impl RasterRunner {
             .pipeline;
         self.bind_pipe_descriptors(pipe_set, 2, ssbo, bytes as u64, atlas_view)?;
         self.record_overlay_pass(pipe_handle, pipe_layout, pipe_set, push, n)?;
-        let f = &self.gf;
-        unsafe { (f.destroy_buffer)(self.dev(), ssbo, ptr::null()) };
-        unsafe { (f.free_memory)(self.dev(), mem, ptr::null()) };
+        self.frame_live = true;
+        self.release_record_buffer(ssbo, mem);
         Ok(())
     }
 
@@ -2242,7 +2664,7 @@ impl RasterRunner {
         }
         let color_att = VkAttachmentDesc {
             flags: 0,
-            format: FORMAT_RGBA8,
+            format: self.color_format(),
             samples: 1,
             load_op: 0, // LOAD = 0
             store_op: STORE_STORE,
@@ -2330,18 +2752,20 @@ impl RasterRunner {
         } else {
             self.ensure_load_pass()?
         };
-        vk_ok("reset-cmd", unsafe {
-            (f.reset_command_buffer)(self.cmd, 0)
-        })?;
-        let bi = vkffi::VkCmdBeginInfo {
-            s_type: 42,
-            p_next: ptr::null(),
-            flags: CMD_ONE_TIME,
-            p_inheritance_info: ptr::null(),
-        };
-        vk_ok("begin-cmd", unsafe {
-            (f.begin_command_buffer)(self.cmd, &bi)
-        })?;
+        if !self.frame_open {
+            vk_ok("reset-cmd", unsafe {
+                (f.reset_command_buffer)(self.cmd, 0)
+            })?;
+            let bi = vkffi::VkCmdBeginInfo {
+                s_type: 42,
+                p_next: ptr::null(),
+                flags: CMD_ONE_TIME,
+                p_inheritance_info: ptr::null(),
+            };
+            vk_ok("begin-cmd", unsafe {
+                (f.begin_command_buffer)(self.cmd, &bi)
+            })?;
+        }
         let clears = [
             VkClearValue {
                 color: [0.0, 0.0, 0.0, 1.0],
@@ -2395,30 +2819,38 @@ impl RasterRunner {
         }
         unsafe { (f.cmd_draw)(self.cmd, n_verts, 1, 0, 0) };
         unsafe { (f.cmd_end_render_pass)(self.cmd) };
-        vk_ok("end-cmd", unsafe { (f.end_command_buffer)(self.cmd) })?;
-        self.submit_cmd()?;
+        if !self.frame_open {
+            vk_ok("end-cmd", unsafe { (f.end_command_buffer)(self.cmd) })?;
+            self.submit_cmd()?;
+        }
         Ok(())
     }
 
     fn record_blocks_pass(
-        &self,
-        pipe: &CompiledPipe,
+        &mut self,
+        pipe: VkPipeline,
+        pipe_layout: VkPipelineLayout,
+        pipe_set: VkDescriptorSet,
         push: &PushConstants,
         n_instances: u32,
     ) -> Result<(), String> {
         let f = &self.gf;
-        vk_ok("reset-cmd", unsafe {
-            (f.reset_command_buffer)(self.cmd, 0)
-        })?;
-        let bi = vkffi::VkCmdBeginInfo {
-            s_type: 42,
-            p_next: ptr::null(),
-            flags: CMD_ONE_TIME,
-            p_inheritance_info: ptr::null(),
-        };
-        vk_ok("begin-cmd", unsafe {
-            (f.begin_command_buffer)(self.cmd, &bi)
-        })?;
+        // A batched frame already has `cmd` recording: append this pass to
+        // it instead of owning a separate recording + submit.
+        if !self.frame_open {
+            vk_ok("reset-cmd", unsafe {
+                (f.reset_command_buffer)(self.cmd, 0)
+            })?;
+            let bi = vkffi::VkCmdBeginInfo {
+                s_type: 42,
+                p_next: ptr::null(),
+                flags: CMD_ONE_TIME,
+                p_inheritance_info: ptr::null(),
+            };
+            vk_ok("begin-cmd", unsafe {
+                (f.begin_command_buffer)(self.cmd, &bi)
+            })?;
+        }
         let clears = [
             VkClearValue {
                 color: [0.0, 0.0, 0.0, 1.0],
@@ -2443,15 +2875,15 @@ impl RasterRunner {
             p_clear_values: clears.as_ptr(),
         };
         unsafe { (f.cmd_begin_render_pass)(self.cmd, &rpbi, CONTENTS_INLINE) };
-        unsafe { (f.cmd_bind_pipeline)(self.cmd, BIND_GRAPHICS, pipe.pipeline) };
+        unsafe { (f.cmd_bind_pipeline)(self.cmd, BIND_GRAPHICS, pipe) };
         unsafe {
             (f.cmd_bind_descriptor_sets)(
                 self.cmd,
                 BIND_GRAPHICS,
-                pipe.pipe_layout,
+                pipe_layout,
                 0,
                 1,
-                &pipe.set,
+                &pipe_set,
                 0,
                 ptr::null(),
             );
@@ -2459,7 +2891,7 @@ impl RasterRunner {
         unsafe {
             (f.cmd_push_constants)(
                 self.cmd,
-                pipe.pipe_layout,
+                pipe_layout,
                 STAGE_VERTEX | STAGE_FRAGMENT,
                 0,
                 48,
@@ -2468,8 +2900,10 @@ impl RasterRunner {
         }
         unsafe { (f.cmd_draw)(self.cmd, 36, n_instances, 0, 0) };
         unsafe { (f.cmd_end_render_pass)(self.cmd) };
-        vk_ok("end-cmd", unsafe { (f.end_command_buffer)(self.cmd) })?;
-        self.submit_cmd()?;
+        if !self.frame_open {
+            vk_ok("end-cmd", unsafe { (f.end_command_buffer)(self.cmd) })?;
+            self.submit_cmd()?;
+        }
         Ok(())
     }
 
@@ -2532,14 +2966,16 @@ impl RasterRunner {
         let cmd = self.cmd;
         let (w, h) = (self.width, self.height);
         let queue = self.od.queue;
-        vk_ok("reset-cmd", unsafe { (gf.reset_command_buffer)(cmd, 0) })?;
-        let bi = vkffi::VkCmdBeginInfo {
-            s_type: 42,
-            p_next: ptr::null(),
-            flags: CMD_ONE_TIME,
-            p_inheritance_info: ptr::null(),
-        };
-        vk_ok("begin-cmd", unsafe { (gf.begin_command_buffer)(cmd, &bi) })?;
+        if !self.frame_open {
+            vk_ok("reset-cmd", unsafe { (gf.reset_command_buffer)(cmd, 0) })?;
+            let bi = vkffi::VkCmdBeginInfo {
+                s_type: 42,
+                p_next: ptr::null(),
+                flags: CMD_ONE_TIME,
+                p_inheritance_info: ptr::null(),
+            };
+            vk_ok("begin-cmd", unsafe { (gf.begin_command_buffer)(cmd, &bi) })?;
+        }
         let rpbi = VkRenderPassBeginInfo {
             s_type: STYPE_RENDER_PASS_BEGIN_INFO,
             p_next: ptr::null(),
@@ -2585,40 +3021,50 @@ impl RasterRunner {
         // on lavapipe).
         unsafe { (gf.cmd_draw)(cmd, 6, n_instances, 0, 0) };
         unsafe { (gf.cmd_end_render_pass)(cmd) };
-        vk_ok("end-cmd", unsafe { (gf.end_command_buffer)(cmd) })?;
-        // Submit inline (not via submit_cmd): that helper takes
-        // &self, whose shared borrow would span the cache stores.
-        let fci = vkffi::VkFenceCreateInfo {
-            s_type: 8,
-            p_next: ptr::null(),
-            flags: 0,
-        };
-        let mut fence: VkFence = 0;
-        vk_ok("fence", unsafe {
-            (gf.create_fence)(dev, &fci, ptr::null(), &mut fence)
-        })?;
-        let si = vkffi::VkSubmitInfo {
-            s_type: 4,
-            p_next: ptr::null(),
-            wait_count: 0,
-            p_wait_sems: ptr::null(),
-            p_wait_masks: ptr::null(),
-            cmd_count: 1,
-            p_cmds: &cmd,
-            signal_count: 0,
-            p_signal_sems: ptr::null(),
-        };
-        vk_ok("submit", unsafe { (gf.queue_submit)(queue, 1, &si, fence) })?;
-        vk_ok("wait-fence", unsafe {
-            (gf.wait_for_fences)(dev, 1, &fence, 1, 30_000_000_000)
-        })?;
-        unsafe { (gf.destroy_fence)(dev, fence, ptr::null()) };
+        if !self.frame_open {
+            vk_ok("end-cmd", unsafe { (gf.end_command_buffer)(cmd) })?;
+            // Submit inline (not via submit_cmd): that helper takes
+            // &self, whose shared borrow would span the cache stores.
+            let fci = vkffi::VkFenceCreateInfo {
+                s_type: 8,
+                p_next: ptr::null(),
+                flags: 0,
+            };
+            let mut fence: VkFence = 0;
+            vk_ok("fence", unsafe {
+                (gf.create_fence)(dev, &fci, ptr::null(), &mut fence)
+            })?;
+            let si = vkffi::VkSubmitInfo {
+                s_type: 4,
+                p_next: ptr::null(),
+                wait_count: 0,
+                p_wait_sems: ptr::null(),
+                p_wait_masks: ptr::null(),
+                cmd_count: 1,
+                p_cmds: &cmd,
+                signal_count: 0,
+                p_signal_sems: ptr::null(),
+            };
+            vk_ok("submit", unsafe { (gf.queue_submit)(queue, 1, &si, fence) })?;
+            vk_ok("wait-fence", unsafe {
+                (gf.wait_for_fences)(dev, 1, &fence, 1, 30_000_000_000)
+            })?;
+            unsafe { (gf.destroy_fence)(dev, fence, ptr::null()) };
+            self.frame_submits += 1;
+        }
         Ok(())
     }
 
-    fn submit_cmd(&self) -> Result<(), String> {
+    /// Submit the current command buffer and leave the fence pending so CPU
+    /// work can overlap with GPU execution. `wait_pending_fence` must be
+    /// called before reading back or reusing frame resources.
+    fn submit_cmd_async(&mut self) -> Result<(), String> {
+        if self.pending_fence != 0 {
+            self.wait_pending_fence()?;
+        }
         let f = &self.gf;
         let dev = self.dev();
+        self.frame_submits += 1;
         let fci = vkffi::VkFenceCreateInfo {
             s_type: 8,
             p_next: ptr::null(),
@@ -2639,23 +3085,133 @@ impl RasterRunner {
             signal_count: 0,
             p_signal_sems: ptr::null(),
         };
-        vk_ok("submit", unsafe {
+        let sr = vk_ok("submit", unsafe {
             (f.queue_submit)(self.od.queue, 1, &si, fence)
-        })?;
-        vk_ok("wait-fence", unsafe {
-            (f.wait_for_fences)(dev, 1, &fence, 1, 30_000_000_000)
-        })?;
-        unsafe { (f.destroy_fence)(dev, fence, ptr::null()) };
+        });
+        if let Err(e) = sr {
+            unsafe { (f.destroy_fence)(dev, fence, ptr::null()) };
+            return Err(e);
+        }
+        self.pending_fence = fence;
         Ok(())
+    }
+
+    /// Wait for the last async submit, if any. Frees the fence but does NOT
+    /// free frame buffers — the caller owns that ordering.
+    fn wait_pending_fence(&mut self) -> Result<(), String> {
+        let fence = self.pending_fence;
+        if fence == 0 {
+            return Ok(());
+        }
+        let f = &self.gf;
+        let dev = self.dev();
+        let r = vk_ok("wait-fence", unsafe {
+            (f.wait_for_fences)(dev, 1, &fence, 1, 30_000_000_000)
+        });
+        unsafe { (f.destroy_fence)(dev, fence, ptr::null()) };
+        self.pending_fence = 0;
+        r
+    }
+
+    fn submit_cmd(&mut self) -> Result<(), String> {
+        self.submit_cmd_async()?;
+        self.wait_pending_fence()
     }
 
     // ---- readback ---------------------------------------------------
 
+    /// Record "color image → `buf`" into `cmd`: COLOR_OPTIMAL → TRANSFER_SRC,
+    /// copy, back to COLOR_OPTIMAL (so a later pass can LOAD the pixels).
+    /// The per-draw readback and the batched frame share this, so a batched
+    /// frame's pixels come from exactly the same recording.
+    fn record_readback_copy(&self, cmd: VkCommandBuffer, buf: VkBuffer) {
+        let f = &self.gf;
+        let range = VkImageSubRange {
+            aspect_mask: ASPECT_COLOR,
+            base_mip_level: 0,
+            level_count: 1,
+            base_array_layer: 0,
+            layer_count: 1,
+        };
+        let to_src = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER,
+            p_next: ptr::null(),
+            src_access_mask: ACCESS_COLOR_WRITE,
+            dst_access_mask: ACCESS_TRANSFER_READ,
+            old_layout: LAYOUT_COLOR_OPTIMAL,
+            new_layout: LAYOUT_TRANSFER_SRC,
+            src_queue_family_index: u32::MAX,
+            dst_queue_family_index: u32::MAX,
+            image: self.color_img,
+            subresource_range: range,
+        };
+        unsafe {
+            (f.cmd_pipeline_barrier)(
+                cmd,
+                STAGE_COLOR_OUTPUT,
+                STAGE_TRANSFER,
+                0,
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                1,
+                &to_src,
+            );
+        }
+        let copy = VkBufferImageCopy {
+            buffer_offset: 0,
+            buffer_row_length: 0,
+            buffer_image_height: 0,
+            image_subresource: VkImageSubLayers {
+                aspect_mask: ASPECT_COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
+            image_extent: VkExtent3D {
+                width: self.width,
+                height: self.height,
+                depth: 1,
+            },
+        };
+        unsafe {
+            (f.cmd_copy_image_to_buffer)(cmd, self.color_img, LAYOUT_TRANSFER_SRC, buf, 1, &copy);
+        }
+        let back = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER,
+            p_next: ptr::null(),
+            src_access_mask: ACCESS_TRANSFER_READ,
+            dst_access_mask: ACCESS_COLOR_WRITE,
+            old_layout: LAYOUT_TRANSFER_SRC,
+            new_layout: LAYOUT_COLOR_OPTIMAL,
+            src_queue_family_index: u32::MAX,
+            dst_queue_family_index: u32::MAX,
+            image: self.color_img,
+            subresource_range: range,
+        };
+        unsafe {
+            (f.cmd_pipeline_barrier)(
+                cmd,
+                STAGE_TRANSFER,
+                STAGE_COLOR_OUTPUT,
+                0,
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                1,
+                &back,
+            );
+        }
+    }
+
     /// Copy the color image to host memory as RGBA8 (row-major,
     /// top row first — Vulkan images are top-down here since the
     /// viewport is not flipped and no present transform applies).
-    pub fn readback(&self) -> Result<Vec<u8>, String> {
-        let f = &self.gf;
+    pub fn readback(&mut self) -> Result<Vec<u8>, String> {
+        let f = self.gf;
         let dev = self.dev();
         let nbytes = (self.width as u64) * (self.height as u64) * 4;
         let (buf, mem) = self.make_readback_buffer(nbytes)?;
@@ -2761,6 +3317,7 @@ impl RasterRunner {
     /// framebuffer files. Alpha is discarded (X=255). Verify byte-order
     /// parity against `sh2perl/runtime/fbdev.c` and `tools/fbview.py`
     /// before wiring GPU readback into the live file-backed path.
+    #[allow(dead_code)]
     pub fn rgba8_to_bgrx(rgba: &[u8]) -> Vec<u8> {
         let mut out = vec![0u8; rgba.len()];
         for (src, dst) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
@@ -2792,6 +3349,45 @@ impl RasterRunner {
     }
 }
 
+/// Mirror both axes + swap to BGRX while copying, 4 bytes at a time.
+///
+/// `src` is RGBA8 top-down (Vulkan readback order), `dst` BGRX in fb0's
+/// orientation. Raw 4-byte loads/stores with no per-pixel slice indexing:
+/// the bounds-checked per-byte form cost ~45 ns/pixel at 720p in a debug
+/// build, which is more than a whole 59 fps frame budget.
+unsafe fn copy_bgrx_mirrored(src: *const u8, dst: *mut u8, w: usize, h: usize) {
+    let stride = w * 4;
+    // B8G8R8A8 by default (see color_format): `SH2_FB_GPU_BGRX=0` asks for
+    // the RGBA8 path, which has to swap channels per pixel.
+    let noswap = !std::env::var("SH2_FB_GPU_BGRX").map(|v| v == "0").unwrap_or(false);
+    for y in 0..h {
+        // Read the source row ASCENDING: `src` may be a mapped write-combined
+        // Vulkan buffer, where a backwards walk per row measured ~10x slower
+        // than a sequential one. Only the RAM-side writes go backwards (the
+        // horizontal mirror), which costs nothing.
+        let srow = src.add((h - 1 - y) * stride);
+        let mut d = dst.add(y * stride + stride);
+        // Both buffers are 4-byte aligned (malloc'd Vec / page-aligned Vulkan
+        // mapping) and every offset here is a multiple of 4, so a plain u32
+        // deref is valid. `read_unaligned` is NOT used: a debug build does not
+        // inline it, so it becomes a function call + 4-byte memcpy PER PIXEL.
+        debug_assert_eq!((srow as usize) % 4, 0);
+        for x in 0..w {
+            let v = *(srow as *const u32).add(x);
+            // RGBA bytes [R,G,B,A] -> BGRX bytes [B,G,R,255]. With a
+            // B8G8R8A8 colour attachment the memory order is already
+            // B,G,R,X, so only the row mirror is left.
+            let bgra = if noswap {
+                v
+            } else {
+                ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF) | 0xFF00_0000
+            };
+            d = d.sub(4);
+            *(d as *mut u32) = bgra;
+        }
+    }
+}
+
 impl Drop for RasterRunner {
     fn drop(&mut self) {
         // Tear down in dependency order. Handles are zero until their
@@ -2801,7 +3397,8 @@ impl Drop for RasterRunner {
         // halfway through `new` drops zeros for everything not yet
         // created; the device/instance are destroyed only when the
         // device was actually created.
-        let f = &self.gf;
+        // GfxFns is Copy: a copy keeps `self` free for the &mut helpers below.
+        let f = self.gf;
         let dev = self.od.dev;
         if dev.is_null() {
             return;
@@ -2814,6 +3411,19 @@ impl Drop for RasterRunner {
         }
         if let Some(p) = self.stage_pipe.take() {
             self.destroy_pipe(p);
+        }
+        if self.pending_fence != 0 {
+            let _ = self.wait_pending_fence();
+        }
+        self.free_frame_bufs();
+        if let Some((buf, mem)) = self.frame_stage.take() {
+            unsafe { (f.destroy_buffer)(dev, buf, ptr::null()) };
+            unsafe { (f.free_memory)(dev, mem, ptr::null()) };
+        }
+        if let Some((buf, mem, _)) = self.blocks_buf.take() {
+            unsafe { (f.destroy_buffer)(dev, buf, ptr::null()) };
+            unsafe { (f.free_memory)(dev, mem, ptr::null()) };
+            self.blocks_map = ptr::null_mut();
         }
         if self.cmd_pool != 0 {
             unsafe { (f.destroy_command_pool)(dev, self.cmd_pool, ptr::null()) };

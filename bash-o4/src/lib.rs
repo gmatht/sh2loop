@@ -35,6 +35,7 @@ pub mod cudaffi;
 pub mod cu_candidacy;
 pub mod devices;
 pub mod fb_draw;
+pub mod fb_draw_proof;
 pub mod fbnode;
 pub mod fetch;
 pub mod fb_frag;
