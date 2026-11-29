@@ -11,7 +11,46 @@ breakage. This file is only about defects in the product.
 
 ## Confirmed product bugs (open)
 
-None open.
+One open item, and it is latent: it is a *review finding about the
+proof model*, not a defect reachable in any shipped program today
+(no shell lowering or transform constructs the shape that would
+expose it).
+
+The mission-critical product bug the proofs were asked to find — the
+0-trip hoist (entry 7, the `n >= 1` proviso class) — was found, and
+it is **fixed and proved**. Not open.
+
+**Checked 2026-11-23, the `test_lowering` statement-level proof: no defect
+found in the pass.** The mission's "proviso the code does not guarantee"
+class (entry 7's `n >= 1`) was the thing to look for, and the defect was in
+the PROOF, not the pass: `test_lowering_stmt.rs` had stated the guard as the
+strictly stronger "no `$?` read anywhere in the arms", so its theorem covered
+only a subset of the pass's real firings. The pass was left alone; the model
+now states the shipped `lastexit_scan_top_read` (arm-head rule) and the new
+arm is witnessed in-module (`read_after_writer_in_the_arm_still_lowers`, MAPPED
+and executed by the coverage sync). Measured before rewriting: 0 of 555
+example files sit in the old/new gap, and the corpus lowers unchanged.
+
+**Review finding (latent — cannot enter a program today):
+`ir_stmt_reads_status(DoWhile)` inspects only `cond`, never `body`.**
+A do-while runs its body BEFORE the test, so `do { echo "$?"; } while …`
+observes the enclosing condition's status — but the liveness scan reports
+"no read", so `test_lowering` would lower the ENCLOSING condition and change
+what the body prints. Failing case, IR level:
+
+```
+If { cond: Test(true),
+     then_b: [ DoWhile { body: [ Run(ReadQ) ], cond: … } ] }   // els_b empty
+```
+
+source arm prints `0` (the `test` call's status), lowered arm prints the
+entry status. **Why it is not a shipped-path bug:** no shell lowering and no
+transform in `src/` CONSTRUCTS `IrStmt::DoWhile` — every reference in
+`src/parser/` and `src/transforms/` (and the backends) is a match arm — so
+the shape is unreachable until a producer lands. Recorded rather than patched
+so this pass stays behaviour-neutral; the fix when one is wanted is
+`reads_stmt(DoWhile) => reads(cond) || reads(body)` plus the model arm, and
+the `until` path (test first) must NOT be mapped onto this node.
 
 Two residuals are recorded here rather than closed:
 

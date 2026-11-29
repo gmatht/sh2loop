@@ -29,7 +29,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/copy_propagation.rs` | `transforms/copy_propagation.rs` (substitution core) | 27 verified, 0 errors | in-tree 2026-11-09, gated — see P3 |
 | `proofs/verus/function_purity.rs` | `transforms/function_purity.rs` (verdict) | 41 verified, 0 errors | in-tree 2026-11-09, gated — see P4 |
 | `proofs/verus/test_lowering.rs` | `transforms/test_lowering.rs` (Tier-1 leaves) | 25 verified, 0 errors | in-tree 2026-11-09, gated — see P5 |
-| `proofs/verus/test_lowering_stmt.rs` | `transforms/test_lowering.rs` **statement level**: EVERY rewrite site (If/elsif, While, DoWhile, ForInit, statement-position `&&`/`||` chains) preserves the run — status + trace — under the stated `$?`/branch hypotheses | 58 verified, 0 errors | committed in the `sh2perl` submodule 2026-11-21, gated — see P5 |
+| `proofs/verus/test_lowering_stmt.rs` | `transforms/test_lowering.rs` **statement level**: EVERY rewrite site (If/elsif, While, DoWhile, ForInit, statement-position `&&`/`||` chains) preserves the run — status + trace — under the SHIPPED scan's hypotheses (the arm-head rule of `lastexit_scan_top_read`) | 63 verified, 0 errors | committed 2026-11-21; hypothesis strengthened to the shipped scan 2026-11-23, gated — see P5 |
 | `proofs/verus/string_folds.rs` | `interp_fold` + `default_empty_fold` (string folds) | 11 verified, 0 errors | in-tree 2026-11-09, gated — see P6 |
 | `proofs/verus/arith_folds.rs` | `arith_normalize` + `bc_float_clean` (arith identities) | 11 verified, 0 errors | in-tree 2026-11-09, gated — see P6 |
 | `proofs/verus/test_folds.rs` | `test_simplification` (self-comparison table) | 7 verified, 0 errors | in-tree 2026-11-09, gated — see P6 |
@@ -164,6 +164,21 @@ branch-only column 40 / 773 → **39 / 738**; the gate total is **82 / 1932**
 −2 because the hand one-node `fold_arith_ast` model it replaces was
 deleted from `optimize_pass05.rs`, 25 → 23). Two mutants measured red on
 copies of the statement model (34v/1e each, the convention of §(b).3).
+
+**Update 2026-11-23: the statement model's hypothesis is now the SHIPPED guard.**
+`test_lowering_stmt.rs` 58 → 63 verified (committed column 45 / **1201**, gate
+total **1937**). The earlier premise was the strictly stronger "no `$?` read
+anywhere in the arms", which made the theorem cover only a subset of the pass's
+firings — exactly the "proviso the code does not guarantee" pattern §(b).5
+forbids. It now states `lastexit_scan_top_read` itself: the backward scan
+clears at each status writer, so in this calculus the verdict reduces to "the
+arm's HEAD is not a `$?` read" (`head_ok` / `guarded_*` / `clean_*`), and a
+read AFTER a writer is admitted exactly as the pass admits it
+(`pin_read_after_writer_is_covered`), with the transform-side witness
+`read_after_writer_in_the_arm_still_lowers` MAPPED and executed by the coverage
+sync. Measured before rewriting: 0 of 555 example files sit in the old/new gap
+(the shape is real — the witness fires — but the corpus does not exercise it),
+and the source was reverted after measuring, so the corpus lowers unchanged.
 
 The retired i32 pair (`interval.rs` 5, `i32_bounds_exec.rs` 7 — target never
 landed, §(d) P0(iv)) is 12 obligations that count toward no Tier-1 total — the gate still verifies
@@ -387,7 +402,7 @@ dropped-`Not` mutant goes red (24/1) — the perl-numeric-`==` bug the
 `Not(Ne)` encoding exists to avoid. Status liveness, cond position,
 nocasematch, compounds, self-recursion: all out of scope there.
 
-**11b. `test_lowering` STATEMENT level (`test_lowering_stmt.rs`, 58) —
+**11b. `test_lowering` STATEMENT level (`test_lowering_stmt.rs`, 63) —
 the middle rung.** The leaf model above says each lowered test evaluates
 to the same boolean; it cannot see that the exchange also changes the
 RUN, because a runtime `test` call is silent but WRITES status while a
@@ -398,22 +413,37 @@ from any start status at every fuel — status and print trace together.
 Bash's rules are the execution semantics: a taken branch reports its
 body's last status, no branch taken reports 0 (not the condition's
 status), a loop that never ran reports 0, and a `$?` read observes the
-incoming status. The pass's `cond_status_observable` guard is the
-premise, modelled as the strictly stronger "no `$?` read anywhere in the
-arms" (the real scan also admits a read after an arm writer), plus the
-grammar fact that no arm/loop body is empty; `clean_list_blind` is what
-the guard buys (every command but the excluded read writes status).
-Twelve fidelity pins mirror the transform's table and its
+incoming status.
+
+The pass's `cond_status_observable` guard is the premise, and it is
+modelled as the SHIPPED scan, not a simplification of it:
+`lastexit_scan_top_read` walks an arm backwards with each status writer
+clearing the pending read, and since every command in this calculus
+writes a status, the verdict reduces to "the arm's HEAD is not a `$?`
+read" — stated as `head_ok` + `guarded_list` for arms and `guarded_stmt`
+for whole statements, with `clean_*` the rewrite-site form. A read AFTER
+a writer is therefore admitted exactly as the pass admits it
+(`pin_read_after_writer_is_covered`), and the transform-side witness
+`read_after_writer_in_the_arm_still_lowers` is MAPPED and executed by the
+coverage sync — the pass really fires on that shape. Statement-position
+`[[ … ]] && cmd` chains use the STRICT expression scan instead
+(`ir_expr_reads_status`), so a chain's right-hand list must be read-free.
+The one premise outside the scan is the grammar fact that no arm/loop
+body is empty; `clean_list_blind` is what the guard buys (every command
+but the excluded read writes status).
+
+Twenty fidelity pins mirror the transform's table and its
 `live_status_*_keeps_the_test` tests, including
 `pin_guard_is_load_bearing`: a body that prints `$?` sees status 0 on
 the source face and the entry status on the lowered face, so the
 unguarded rewrite is refuted, not merely refused. Two mutants measured
 on copies: drop the guard from the If arm (34v/1e) and make the runtime
-test call stop writing status (34v/1e). NOT modelled: statement-position
-`[[ … ]] && cmd` chains (a second rewrite site, whose chain value is its
-status), `DoWhile`/`ForInit` (the same exchange with a tail test /
-init-and-step wrapper), and the `nocasematch`/self-recursion guards,
-which only shrink the firing set.
+test call stop writing status (34v/1e). Model boundary (not a code
+gap): an assignment is not a command in this calculus, so assignment
+status inheritance is outside the model — the corpus-grade claim for
+that shape rests on the scan hypothesis over the real IR. The
+`nocasematch`/self-recursion guards only shrink the firing set and are
+left out.
 
 **12. P9 ELIM trio (`elim_trio.rs`, 22).** Three per-pass soundness
 obligations over store + observable-trace semantics, proved 2026-10-26 and
@@ -733,7 +763,7 @@ the baseline everything below also has.
 | `inline_pure_fns` | inlining | T2 | needs purity + call preservation (Tier-3-flavored) |
 | `const_status_cond` | const fold | **V** (7-row table, 35) | landed in-tree, gated; all shape pins mirrored in-module |
 | `array_len_fold` | const fold | **V** (`fold`, 10) | landed in-tree, gated; all pins mirrored in-module |
-| `test_lowering` | lowering | **V** (Tier-1 leaves, 25) + T2 (rest) | **fires most (42/563, re-measured 2026-10-30)**; full obligation needs statement semantics — leaves proved, rest Tier-2 |
+| `test_lowering` | lowering | **V** (Tier-1 leaves 25 + statement level 63, `test_lowering_stmt.rs`) | **fires most (42/563, re-measured 2026-10-30)**; statement level proved 2026-11-21 against the shipped guard (2026-11-23) |
 | `const_condition_elim` | const fold | **V** (`elim_trio`, cce) + T2 (rest) | per-node pruning proved P9; `eval_cond` string parsing out of scope; 0/563 isolated, **3/563 in-pipeline** (measured 2026-10-26 — upstream passes mint the consts) |
 | `counted_arith_forinit`, `counted_while_forinit` | loop recovery | T2 | `counted_arith` 0/563 (correct: shell conds are `test` calls); `counted_while` **9/563** since the 2026-10-26 `Arith`-wrap fix — no longer dead, still T2 (see the P12 row) |
 | `slice_identity`, `affix_strip_fold` | folds | T2 (`affix` in **V** `list_folds`; `slice` below) | zeros verified as correct refusals, not bugs — see P10 |
@@ -919,8 +949,11 @@ glob-affix + negations) over `Seq<char>` strings, from any closed store.
 Eight fidelity pins; dropped-`Not` mutant red at 24/1 (the
 perl-numeric-`==` bug). Coverage sync registered
 (`verus-sync-coverage.sh:test_lowering`, baseline `test_lowering_sync.txt`,
-sabotage-tested). Status liveness, cond position, nocasematch,
-compounds stay out (Tier-3).
+sabotage-tested). Status liveness and cond position were **closed 2026-11-21**
+by the statement model `test_lowering_stmt.rs` (63 verified, §11b): it proves
+the run — status and trace — is preserved at every rewrite site under the
+shipped `cond_status_observable` scan. `nocasematch`/self-recursion stay out
+(they only shrink the firing set).
 
 **P6 — VALUE-FOLD sweep.** DONE — six files proved 2026-10-25, all green
 with checked mutants and gate-registered with exact counts:

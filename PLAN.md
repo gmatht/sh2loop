@@ -12,6 +12,40 @@ Covers three related work items:
    per-language IRs (Perl IR, ESTree/JS IR).
 
 > **Revision history**
+> - v155: **The `test_lowering` statement proof takes the SHIPPED guard as its hypothesis — 63 verified, same gate.**
+>   `sh2perl/proofs/verus/test_lowering_stmt.rs` (the statement-level "same run?" companion to the leaf model)
+>   had stated `cond_status_observable` as the strictly stronger "no `$?` read anywhere in the arms", so its
+>   theorem covered only a subset of the pass's firings — the `n >= 1` proviso class BUGS_FOUND 7 records,
+>   showing up in the proof rather than the code. It now states `lastexit_scan_top_read` itself: the backward
+>   scan clears at every status writer, so in this calculus the verdict is "the arm's HEAD is not a `$?` read"
+>   (`head_ok`/`guarded_*`/`clean_*`); statement-position `&&`/`||` chains keep the strict expression scan, and a
+>   read AFTER a writer is admitted exactly as the pass admits it. New pin `pin_read_after_writer_is_covered` is
+>   MAPPED to the new transform test `read_after_writer_in_the_arm_still_lowers` (executed by the coverage sync),
+>   so the newly covered arm has a live witness rather than only a model. Measured before rewriting: 0 of 555
+>   example files sit in the old/new gap; the pass source is UNCHANGED except that test (git diff: 17 insertions
+>   inside `mod tests`), so corpus lowering is as before. Verus: `test_lowering_stmt.rs` **63 verified, 0 errors**;
+>   `harness/verus-gate.sh` **135 passed, 0 failed, 0 skipped**. Docs updated to the statement-level claim with the
+>   theorem name and file (VERUS.md row/§11b/P5/coverage table, `docs/transform-verification.md`, the Verus
+>   README); `BUGS_FOUND.md` records that the proof surfaced no defect in the pass plus one latent review finding
+>   (`ir_stmt_reads_status(DoWhile)` ignores the body — unreachable, since no producer constructs
+>   `IrStmt::DoWhile`).
+> - v154: **A logical frame pays one submit, one fence wait and one readback, and the counts print.**
+>   `RasterRunner` records every pass into one frame command buffer (`begin_frame`/`end_frame_readback`:
+>   an explicit colour-attachment barrier where separate submits used to give ordering, buffers an open
+>   recording still references freed after the fence, and an abandoned frame that submits nothing and
+>   replays its payloads on the CPU). The C runtime opens the frame at the first accepted site and closes
+>   it in `_sh_gpu_flush`; the four new host symbols are resolved all-or-none, so a pre-batching host falls
+>   into the per-draw arm with the same pixels. Measured with one executable and only `SH2_FB_GPU_LIB`
+>   swapped, under `SH2_FB_GPU_PROFILE=1`: batched `ops=2 submits=1 readbacks=1`, per-draw
+>   `ops=2 submits=3 readbacks=1` (the readback's own transient submit is now counted; it read 2 before this
+>   entry). Byte parity: `two-quads`/`hud-bar` `0 differing px` and 9229/9229-byte PPMs, `refuse-fragx` still
+>   refuses (`4 px, max_abs=77`) with the CPU frame kept, and a 50-frame 64×48 run dispatches 50/50 with
+>   `submits=1 readbacks=1`; 640×480 (921615 b) and 1920×1080 (6220817 b) PPMs are identical too. Wall time
+>   (release host, lavapipe, best of 11 interleaved runs, 13 at 1080p, same harness built from the committed
+>   witness with the driver loop repeated): 64×48 220 vs 226 ms, 640×480 890 vs 927 ms, 1920×1080 603 vs
+>   603 ms; device-only (`SH2_FB_GPU_PROVE=raw`) 271/274, 985/1078, 547/564. Real but modest — 0.1–1.9 ms per
+>   frame — and **not** a speedup over the CPU firewall, which the parity gate still renders every frame.
+>   Gates: `stage_vulkan` 8/8 and `fb_dispatch` 2/2 under lavapipe, emitted-C builds for all three sizes.
 > - v153: **BUGS_FOUND 14 is FIXED, and the GPU lift is committed green.** The producer now names its
 >   own value tails: `echo_return` records the functions whose body it rewrote (that `Return(Some(v))`
 >   IS the original `echo V`, so a `$(f)` capture must read it on stdout) and `shir_to_c` consumes

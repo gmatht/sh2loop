@@ -166,6 +166,7 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     test_lowering_stmt:pin_guard_is_load_bearing) echo test_lowering:live_status_keeps_the_test ;;
     test_lowering_stmt:pin_clean_run_list_is_blind) echo UNMIRRORED ;;
     test_lowering_stmt:pin_else_arm_is_unconditional) echo UNMIRRORED ;;
+    test_lowering_stmt:pin_read_after_writer_is_covered) echo test_lowering:read_after_writer_in_the_arm_still_lowers ;;
     test_lowering_stmt:pin_elif_chain_agrees) echo UNMIRRORED ;;
     # The three remaining rewrite sites (DoWhile / ForInit / statement
     # chains). The bash status rules and the chain's value-status write

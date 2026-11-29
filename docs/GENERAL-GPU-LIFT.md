@@ -6,8 +6,10 @@ second witness, the rename/static gates), P1 (the verdict layer), P2
 (present/readback) exist and have been RUN. A recognised draw/present
 site in the second witness executes on the GPU, with the CPU call
 always emitted and the CPU frame kept whenever the GPU frame does not
-match it. P5 (oracle matrix) and P6 (perf) are **not started** — see §8.
-No speedup is claimed: see §8.
+match it. P5 (oracle matrix) is **not started**. P6's first measurement is in
+§6.9 (one submit per frame, with the counts and wall times from the
+runs) — a fixed-cost result, not a speedup: see §8.
+No speedup over the CPU firewall is claimed: see §8.
 
 Companion: `docs/MIMECROFT-GPU-PLAN.md` is the game-side route-A mission.
 This document is the compiler capability it reuses; neither supersedes
@@ -434,7 +436,112 @@ being counted as a match.
 - **No speedup is claimed.** The parity gate still computes the CPU frame,
   so a GPU-enabled run does strictly more work; what the split buys today
   is that the presented frame is GPU-produced *and* verified against a
-  compiler-derived reference. Performance is P6, not this milestone.
+  compiler-derived reference. §6.9 measures what the frame batch does buy
+  (device round trips), which is not the same thing.
+
+## 6.9 One submit per frame: the batch, measured
+
+**The cost that was there.** Every pass ended the way it began:
+`record_blocks_pass`, `record_stages_pass` and `record_overlay_pass` each
+finished with their own submit + fence wait, and `readback` submitted a
+transient command buffer of its own. A frame shaped like every witness
+here — one `blocks` draw plus the generated stage pair — therefore paid
+**three** device round trips for **two** passes of work.
+
+**What the batch is.** `RasterRunner::begin_frame` opens one command
+buffer and the pass bodies record into it unchanged (the recorder swaps
+`self.cmd` for the frame buffer, so no pass body was rewritten). Where
+separate submits used to provide the ordering between two passes that
+write the same colour image, the batch records an explicit
+colour-attachment barrier. Buffers an open recording still references are
+freed after the frame's fence, never at record time. `end_frame_readback`
+records the colour→buffer copy into the *same* command buffer, submits it
+**once**, waits on **one** fence, and maps **one** readback.
+
+The emitted sites did not change — they are still per draw; the runtime
+batches them. `_sh_gpu_blocks`/`_sh_gpu_stages` open the frame at the
+first accepted site and `_sh_gpu_flush` closes it. The four batch symbols
+are resolved all-or-none, so a host library that predates them takes the
+per-draw arm: the old behaviour, in the new runtime, with the same pixels.
+
+**An abandoned frame submits nothing.** If a record refuses mid-frame the
+frame is cancelled and its queued payloads are replayed through
+`fb_blocks` + `fb_stage_ref`, so the CPU frame is the frame. There is no
+half-recorded submit and no partial frame.
+
+**The counts, from the runs.** `SH2_FB_GPU_PROFILE=1` prints one line per
+frame. Both lines below are the *same executable*, the same runtime, the
+same payloads, with only `SH2_FB_GPU_LIB` swapped:
+
+```text
+# batched host (this tree)
+profile: frame-batch ops=2 submits=1 readbacks=1 (one submit + one fence wait + one readback)
+dispatch: frame 64x48 draws=1 dispatched=1 mismatch=0 refusals=0 fallback=0 submits=1 readbacks=1 reason=(none)
+
+# pre-batching host (HEAD) — the runtime's per-draw arm
+profile: frame-batch ops=2 submits=3 readbacks=1 (per-draw submits (host lacks batch symbols))
+```
+
+`ops` counts the passes recorded into the frame (the `blocks` draw and the
+stage pair); `submits` counts queue submissions, and the readback's own
+transient submit is counted too (before this entry the per-draw arm
+reported 2, an undercount of exactly the submit the batch removes).
+
+**Byte identity, at every measured size.** The CPU firewall is the oracle:
+`cmp` of the `SH2_FB_GPU=0` PPM against the `SH2_FB_GPU=1` PPM is
+identical in all three sizes, for the batched arm *and* the per-draw arm:
+
+| frame | PPM bytes | batched vs CPU | per-draw vs CPU |
+|---|---|---|---|
+| 64×48 | 9229 | identical | identical |
+| 640×480 | 921615 | identical | identical |
+| 1920×1080 | 6220817 | identical | identical |
+
+Every one of those GPU frames also logged
+`0 differing px, max_abs=0` under the parity gate. The committed witnesses
+are unchanged: `two-quads` and `hud-bar` dispatch with `submits=1
+readbacks=1` and 9229/9229-byte PPMs, and `refuse-fragx` still refuses
+(`4 px, max_abs=77`) with the CPU frame kept.
+
+**Wall time (release host, lavapipe, best of 11 interleaved runs, 13 at
+1080p; a shared machine at load average 5.7–10, so these are minima, not
+typical latencies).** Harness: the committed witness's stage and draw
+section verbatim, `--emit-c` → `gcc -O2`, with the driver loop repeated so
+one process runs 50 (1080p: 5) frames of `fb_clear` + `fb_set_camera` +
+the two stage calls + `draw_two_quads` + `fb_dump_ppm`:
+
+| frame | frames | CPU firewall | batched | per-draw |
+|---|---|---|---|---|
+| 64×48 | 50 | 171 ms | 220 ms | 226 ms |
+| 640×480 | 50 | 440 ms | 890 ms | 927 ms |
+| 1920×1080 | 5 | 196 ms | 603 ms | 603 ms |
+
+Device-only, with the parity gate switched off (`SH2_FB_GPU_PROVE=raw`), so
+the CPU oracle is not inside the measurement:
+
+| frame | batched | per-draw |
+|---|---|---|
+| 64×48 | 271 ms | 274 ms |
+| 640×480 | 985 ms | 1078 ms |
+| 1920×1080 | 547 ms | 564 ms |
+
+**What that says, and what it does not.** Removing two of three round trips
+measures as 0.1–1.9 ms per frame (≈1–9% of the device-side time), largest
+at 640×480, where a pass is short relative to a submit; at 1080p the
+difference sits inside the noise of a shared machine on the verified path
+and is ≈3% in the raw series. It is a real reduction in the fixed cost of
+a frame and it grows with the number of passes, but **it is not a speedup
+over the CPU firewall**: with the gate on (the default) every GPU run also
+renders the CPU oracle, and lavapipe is slower than the CPU rasteriser at
+every measured size (220 vs 171 ms, 890 vs 440 ms, 603 vs 196 ms for the
+whole run).
+
+One correction to the record: the debug-build timings that motivated this
+work (640×480, 2122 → 955 ms) mostly measured the *readback conversion*,
+which was two unoptimised per-pixel loops in a debug build. It is now one
+pass (`write_bgrx`) in the same change. In the release build that
+conversion was already cheap, so batching's own share is the 1–9% above,
+not the 55% the debug numbers suggested.
 
 ## 7. Gates
 
@@ -625,10 +732,11 @@ taken from the calls in the generated C.
 
 ## 8. What is deferred (and why)
 
-- **Speedup.** None is demonstrated, and none is claimed. The parity
-  gate deliberately still computes the CPU frame (it is the oracle), so
-  a GPU-enabled run does strictly more work than a CPU-only one. P6's
-  perf work is the measurement that must come before any number.
+- **Speedup.** None over the CPU is demonstrated, and none is claimed.
+  The parity gate deliberately still computes the CPU frame (it is the
+  oracle), so a GPU-enabled run does strictly more work than a CPU-only
+  one. What §6.9 measures is the frame's *fixed* cost: three device round
+  trips per two-pass frame became one, worth 0.1–1.9 ms/frame on lavapipe.
 - **P5 oracle matrix.** Byte parity only for the integer shader;
   lavapipe and hardware labelled separately.
 - **Uniform slots.** `uniform-inputs` is the gate that tells P3 how much
