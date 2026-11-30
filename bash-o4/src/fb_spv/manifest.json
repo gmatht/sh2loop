@@ -6,8 +6,8 @@
   "mode": "raw-glslang (no spirv-opt), deterministic embed; blocks varyings noperspective (screen-space, fbdev tri_shaded)",
   "shaders": {
     "blocks.vert.spv": {
-      "bytes": 7312,
-      "sha256": "e4a426e4dc569dbb65c90af9da1f004182639ef2ef4404d459a1080976f49acb"
+      "bytes": 7828,
+      "sha256": "93b73241e463c05856566b9aced51d95447af6edd64634463126eb3d2c7dbee2"
     },
     "blocks.frag.spv": {
       "bytes": 8380,

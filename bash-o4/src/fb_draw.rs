@@ -129,6 +129,7 @@ const COLOR_A_BIT: u32 = 8;
 const FILTER_NEAREST: u32 = 0;
 const MIPMAP_NEAREST: u32 = 0;
 const ADDRESS_CLAMP: u32 = 2;
+const ADDRESS_REPEAT: u32 = 0;
 const ACCESS_COLOR_WRITE: u32 = 256;
 const ACCESS_DEPTH_WRITE: u32 = 1024;
 const ACCESS_TRANSFER_READ: u32 = 2048;
@@ -1383,7 +1384,14 @@ impl RasterRunner {
         self.color_view = self.make_view(color_img, self.color_format(), VIEW_TYPE_2D, ASPECT_COLOR, 1)?;
         self.depth_view = self.make_view(depth_img, FORMAT_D32, VIEW_TYPE_2D, ASPECT_DEPTH, 1)?;
         // NEAREST sampler (fb_frag: "texels are byte-exact under
-        // NEAREST filtering"), clamp-to-edge.
+        // NEAREST filtering"). u/v REPEAT, not clamp: the device's
+        // frag_sample() fract()s (and wraps negatives) before picking a
+        // texel, and wide floor/ceiling boxes carry world-unit UVs (one
+        // repeat per world unit, `blocks_vertex`'s sc.x > 1100 branch),
+        // so clamping would smear the last texel across the whole slab.
+        // REPEAT is that fract() in the sampler; at u == 1.0 it wraps to
+        // texel 0, which is what fract(1.0) gives the device. The array
+        // layer (w) is not wrapped.
         let sci = VkSamplerCreateInfo {
             s_type: STYPE_SAMPLER_CREATE_INFO,
             p_next: ptr::null(),
@@ -1391,8 +1399,8 @@ impl RasterRunner {
             mag_filter: FILTER_NEAREST,
             min_filter: FILTER_NEAREST,
             mipmap_mode: MIPMAP_NEAREST,
-            address_u: ADDRESS_CLAMP,
-            address_v: ADDRESS_CLAMP,
+            address_u: ADDRESS_REPEAT,
+            address_v: ADDRESS_REPEAT,
             address_w: ADDRESS_CLAMP,
             mip_lod_bias: 0.0,
             anisotropy_enable: 0,

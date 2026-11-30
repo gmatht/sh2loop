@@ -203,7 +203,17 @@ void main() {
   gl_Position = vec4(ndx, ndy, A * w + B, w);
   vTint = vec3(R.b.z, R.b.w, R.c.x);
   vShade = float(CUBE_SHADE[vi]) / 1000.0;
-  vUv = CUBE_UV[vi];
+  // Wide boxes (floor/ceiling: sx > 1.1 world units, milli scale) tile
+  // once per world unit in x/z instead of stretching 0..1 cube UV across
+  // the whole face — the same world-xz rule as fbdev.c / the bash painter
+  // (rbc_wide / rb_wuv). frag_sample/atlas fract() then gives 1 repeat
+  // per unit; without this a 20-unit floor quad is one smooth 20x texel.
+  if (sc.x > 1100.0) {
+    vUv = vec2(corner.x * sc.x / 1000000.0 + centre.x,
+               corner.z * sc.z / 1000000.0 + centre.z);
+  } else {
+    vUv = CUBE_UV[vi];
+  }
   vTex = int(R.c.y);
   vDmg = int(R.c.z);
 }
@@ -688,10 +698,23 @@ mod tests {
         // to_view divides each by 1e6 — a missing divisor on y/z
         // explodes verts to ±50000 and fills the screen; caught by
         // the fb_dispatch proof, pinned here).
+        // milli divisor on x, y, z in to_view, PLUS the two on the
+        // wide-box world-xz uv (below) — five total. All are load-bearing:
+        // the vertex x/y/z divisors came from a y/z divisor caught by the
+        // fb_dispatch proof; the uv pair is the wide-box tiling rule.
         assert_eq!(
             v.matches("/ 1000000.0").count(),
-            3,
-            "milli divisor on x, y, z:\n{v}"
+            5,
+            "milli divisor on x, y, z + wide-uv x/z:\n{v}"
+        );
+        // Wide floor/ceiling boxes tile once per world unit (the bash
+        // painter's rbc_wide/rb_wuv rule, mirrored in fbdev.c draw_cube);
+        // narrow cubes keep the 0..1 CUBE_UV stretch.
+        assert!(v.contains("sc.x > 1100.0"), "wide-box uv rule");
+        assert!(
+            v.contains("corner.x * sc.x / 1000000.0 + centre.x,")
+                && v.contains("corner.z * sc.z / 1000000.0 + centre.z"),
+            "wide uv is world xz, not 0..1:\n{v}"
         );
         assert!(v.contains("WNEAR"), "near clamp");
         assert!(v.contains("DEPTH_FAR"), "depth range");
