@@ -231,7 +231,10 @@ fn emitted_c_carries_the_stage_split() {
     let a1 = bash_o4::pipeline::parse_to_shir(src);
     let c = bash_o4::pipeline::render_c(&a1).expect("render");
     assert_eq!(c.matches("_sh_gpu_stages(").count(), 1, "one stage split");
-    assert_eq!(c.matches("_sh_gpu_blocks(").count(), 1, "one draw split");
+    // One split PER draw call: the fixture calls `fb_blocks` twice (the
+    // device-call spelling the fbdev-frame contract left in place of the
+    // retired `/dev/fb0/blocks` write).
+    assert_eq!(c.matches("_sh_gpu_blocks(").count(), 2, "one split per draw");
     assert!(c.contains("_sh_stage_vspv"), "embedded vertex SPIR-V");
     assert!(c.contains("_sh_stage_fspv"), "embedded fragment SPIR-V");
     assert!(c.contains("fb_blocks("), "CPU firewall still emitted");
@@ -415,7 +418,8 @@ fn parity_for(
         // asserting on it is what distinguishes "the GPU frame matched" from
         // "the CPU frame was kept (and the PPMs agree because both are CPU)".
         assert!(
-            logtext.contains("GPU frame matches the CPU firewall (0 differing px, max_abs=0)"),
+            logtext.contains("GPU frame matches the CPU firewall (0 px within")
+                && logtext.contains("0 structural, max_abs=0"),
             "{tag}: stage frame did not pass the parity gate:\n{logtext}"
         );
         assert!(

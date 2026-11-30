@@ -3,7 +3,7 @@
 //! ## Need
 //!
 //! `fb_frag` emits static GLSL450 vertex+fragment pairs for the
-//! `/dev/fb0/blocks` and `/dev/fb0/overlay` verbs, but nothing
+//! `fb_blocks` and `fb_overlay` device draws, but nothing
 //! dispatched them: `vkffi` binds only the compute subset, and the
 //! `_sh_gpu_*` host split in `docs/BASH-O4.md` §4.4 is specified but
 //! unbuilt. This module is the host half for the fragment leg: an

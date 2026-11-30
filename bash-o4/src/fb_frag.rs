@@ -2,15 +2,16 @@
 //!
 //! ## Need
 //!
-//! MIMEcroft draws by writing structured text to `/dev/fb0` (the Plan 9
-//! model): `echo "$blk_p" > /dev/fb0/blocks` per frame. The `fbdev-gpu`
-//! transform family lifts those writes into `GpuOp` nodes, and every
-//! backend today renders the node as the original file write — while the
+//! MIMEcroft draws by submitting a blocks payload to the framebuffer
+//! device: `fb_blocks "$blk_p"` per frame, the device call the C backend
+//! emits as `_sh_gpu_blocks(P) ? 0 : fb_blocks(P)`. Without the GPU leg the
 //! real work happens per-pixel in C inside `runtime/fbdev.c`
 //! (`frag_pixel`, ~115 ms/frame). This module is the other half of that
-//! pipeline: the autoshaderiser step that lowers `GpuOp` verbs onto
-//! fragment shaders, so a backend with a GPU leg can dispatch instead of
-//! rasterizing on the CPU.
+//! pipeline: the autoshaderiser step that maps a draw call onto a fragment
+//! shader pair, so a backend with a GPU leg can dispatch instead of
+//! rasterizing on the CPU. (A write of frame BYTES to `/dev/fb0` is pixels,
+//! not a draw: `fbdev-frame` lowers it to `fb_frame`/`fb_frame_b`, which
+//! paints the node and presents — there is no payload schema to shade.)
 //!
 //! ## What it emits (static programs — no per-frame specialization)
 //!
@@ -23,16 +24,16 @@
 //! overlay  vertex + fragment   one instance per HUD rect record
 //! ```
 //!
-//! Verb → artifact map (`call`/`swap` is present — a host op;
-//! `depthmask`/`uniform/*` are push-constant slots, not programs;
+//! Call → artifact map (`fb_present` is present — a host op;
+//! `fb_depthmask`/`fb_uniform` slots are push-constant state, not programs;
 //! anything else is refused):
 //!
 //! ```text
-//! /dev/fb0/blocks          blocks GLSL pair
-//! /dev/fb0/overlay[/flash] overlay GLSL pair
-//! /dev/fb0/call            refused (present is host work)
-//! /dev/fb0/depthmask       refused (push-constant bit)
-//! /dev/fb0/uniform/...     refused (push-constant slot)
+//! fb_blocks             blocks GLSL pair
+//! fb_overlay[/_flash]   overlay GLSL pair
+//! fb_present            refused (present is host work)
+//! fb_depthmask          refused (push-constant bit)
+//! fb_uniform/...        refused (push-constant slot)
 //! ```
 //!
 //! ## Descriptor + push-constant contract (shared with the future host)
@@ -382,10 +383,8 @@ void main() { o = vCol; }
     s
 }
 
-/// Find the first device write for `verb` — a `GpuOp` lifted from
-/// `echo … > /dev/fb0/<verb>` (any depth), or the equivalent in-process
-/// `fb_blocks`/`fb_overlay`/`fb_overlay_flash` call (what the writes
-/// become under the C target's `fbdev-gpu-calls` transform) — and emit
+/// Find the first device draw for `verb` — an in-process
+/// `fb_blocks`/`fb_overlay`/`fb_overlay_flash` call (any depth) — and emit
 /// its GLSL pair. Returns `(vertex_src, fragment_src)`.
 ///
 /// Refusals (REFUSE > GUESS): unknown verbs, `call` (present is host
@@ -424,9 +423,8 @@ pub fn emit_fb_shader(prog: &IrProgram, verb: &str) -> Result<(String, String), 
     Ok((vertex, fragment))
 }
 
-/// First matching device-write id: `GpuOp{device, verb}` or the
-/// equivalent `fb_*` call. Recursive over composite bodies (same
-/// layering as the fbdev-gpu transforms).
+/// First matching device draw: the `fb_*` call's id. Recursive over
+/// composite bodies.
 fn find_device_write(stmts: &[IrStmt], verb: &str) -> Option<String> {
     for st in stmts {
         if let Some(id) = find_device_write_stmt(st, verb) {
@@ -446,13 +444,6 @@ fn fb_call_verb(cmd: &str) -> Option<&'static str> {
 
 fn find_device_write_stmt(st: &IrStmt, verb: &str) -> Option<String> {
     match st {
-        IrStmt::Ext(n) if n.tag() == "GpuOp" => {
-            let op = n.as_any().downcast_ref::<debashl::shir_nodes::GpuOp>()?;
-            if (op.device == "/dev/fb0" || op.device == "/dev/webgl") && op.verb == verb {
-                return Some(op.id.clone());
-            }
-            None
-        }
         IrStmt::Expr(IrExpr::Call { func, args }) if func == "exec" || func == "builtin" => {
             let [IrExpr::Str(cmd, _), IrExpr::Array(_)] = args.as_slice() else {
                 return None;
@@ -754,17 +745,23 @@ mod tests {
         assert!(f.contains("o = vCol"), "flat color");
     }
 
-    fn gpu_op_prog(device: &str, verb: &str) -> IrProgram {
+    /// The only draw spelling there is: `fb_*(payload)` in statement
+    /// position, as the C target renders it (`_sh_gpu_blocks(P) ? 0 :
+    /// fb_blocks(P)` keeps the call in the IR).
+    fn fb_call_prog(cmd: &str) -> IrProgram {
         IrProgram {
             imports: vec![],
             requires: vec![],
-            stmts: vec![IrStmt::Ext(Box::new(debashl::shir_nodes::GpuOp {
-                device: device.to_string(),
-                verb: verb.to_string(),
-                slot: String::new(),
-                payload: IrExpr::Str("p".to_string(), debashl::ir::StrStyle::DoubleQuoted),
-                id: "sh_gpu_dev_0".to_string(),
-            }))],
+            stmts: vec![IrStmt::Expr(IrExpr::Call {
+                func: "exec".to_string(),
+                args: vec![
+                    IrExpr::Str(cmd.to_string(), debashl::ir::StrStyle::DoubleQuoted),
+                    IrExpr::Array(vec![IrExpr::Str(
+                        "p".to_string(),
+                        debashl::ir::StrStyle::DoubleQuoted,
+                    )]),
+                ],
+            })],
             subs: vec![],
             var_types: vec![],
             stmt_lines: vec![],
@@ -778,45 +775,28 @@ mod tests {
     }
 
     #[test]
-    fn emit_finds_gpu_op_and_call_spellings() {
-        // GpuOp spelling (echo … > /dev/fb0/blocks, pre-calls-transform)
-        let (v, f) =
-            emit_fb_shader(&gpu_op_prog("/dev/fb0", "blocks"), "blocks").expect("blocks must emit");
+    fn emit_finds_the_device_call_spelling() {
+        let (v, f) = emit_fb_shader(&fb_call_prog("fb_blocks"), "blocks").expect("blocks must emit");
         assert!(v.contains("gl_InstanceIndex") && f.contains("sampler2DArray"));
-        // fb_* call spelling (post-calls-transform IR)
-        let mut prog = gpu_op_prog("/dev/fb0", "overlay");
-        prog.stmts = vec![IrStmt::Expr(IrExpr::Call {
-            func: "exec".to_string(),
-            args: vec![
-                IrExpr::Str(
-                    "fb_overlay".to_string(),
-                    debashl::ir::StrStyle::DoubleQuoted,
-                ),
-                IrExpr::Array(vec![IrExpr::Str(
-                    "x".to_string(),
-                    debashl::ir::StrStyle::DoubleQuoted,
-                )]),
-            ],
-        })];
-        let (v, _) = emit_fb_shader(&prog, "overlay").expect("overlay must emit");
+        let (v, _) = emit_fb_shader(&fb_call_prog("fb_overlay"), "overlay").expect("overlay must emit");
         assert!(v.contains("OvRec"));
     }
 
     #[test]
     fn emit_refuses() {
         // unknown verb
-        assert!(emit_fb_shader(&gpu_op_prog("/dev/fb0", "blocks"), "frobnicate").is_err());
+        assert!(emit_fb_shader(&fb_call_prog("fb_blocks"), "frobnicate").is_err());
         // host-side verbs are not shaders
         for v in ["call", "depthmask"] {
             assert!(
-                emit_fb_shader(&gpu_op_prog("/dev/fb0", v), v).is_err(),
+                emit_fb_shader(&fb_call_prog("fb_blocks"), v).is_err(),
                 "{v} must refuse"
             );
         }
-        // no matching write anywhere
-        assert!(emit_fb_shader(&gpu_op_prog("/dev/fb0", "blocks"), "overlay").is_err());
-        // non-device paths never match
-        assert!(emit_fb_shader(&gpu_op_prog("/dev/null", "blocks"), "blocks").is_err());
+        // no matching draw anywhere: a present is not a draw
+        assert!(emit_fb_shader(&fb_call_prog("fb_present"), "blocks").is_err());
+        // a draw of one kind is not a draw of another
+        assert!(emit_fb_shader(&fb_call_prog("fb_blocks"), "overlay").is_err());
     }
 
     #[test]

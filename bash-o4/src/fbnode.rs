@@ -19,11 +19,11 @@
 //! pixels", and the only thing that differs between the device and the RAM
 //! fallback is whether the bytes go to a display or to a file.
 //!
-//! (`/dev/fb0/blocks`, `/dev/fb0/overlay` in `MIMEcroft_fb.sh` are the
-//! pre-port SPELLING: the `fbdev-gpu` transforms in
-//! `sh2perl/src/transforms/fbdev_gpu.rs` lift those writes into `GpuOp`
-//! nodes and rewrite them back to one in-process `fb_blocks(payload)` call.
-//! They are not a filesystem contract and are deliberately not served here.)
+//! A DRAW is not a write to this node: it is the `fb_blocks(payload)` /
+//! `fb_overlay(payload)` device call, which the C backend splits into a GPU
+//! dispatch with a CPU firewall. The old `/dev/fb0/blocks` subpath spelling
+//! was a compiler-private encoding (real hardware answers `ENOTDIR`) and has
+//! been retired, so nothing here serves a subpath.
 //!
 //! ## Why this box has no node, and what this module is instead
 //!

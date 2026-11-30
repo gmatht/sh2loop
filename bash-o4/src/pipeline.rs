@@ -43,7 +43,8 @@ pub fn parse_to_shir(source: &str) -> String {
     // The C target must be selected BEFORE parsing, not at render time:
     // `transforms::apply` runs inside `shell_to_shir`, so a target set
     // only in `render_c_with` arrives after every target-gated transform
-    // (fbdev-gpu-calls, text-ops-planner) has already been skipped.
+    // (fbdev-frame, fbdev-gpu-hexrun, text-ops-planner) has already been
+    // skipped.
     debashl::transforms::set_target(Some("c"));
     otranspilerl::shell_to_shir(source)
 }

@@ -22,12 +22,22 @@ in the tree**, not the program under compilation. Four:
 
 | | Contract | Recognised by | Owner of the names |
 |---|---|---|---|
-| C1 | draw submission | `/dev/fb0/{blocks,overlay,overlay_flash}` writes | `sh2perl/runtime/fbdev.h`; lifted by `transforms/fbdev_gpu.rs` |
+| C1 | draw submission | `fb_blocks` / `fb_overlay` / `fb_overlay_flash` calls | `sh2perl/runtime/fbdev.h` (device ABI) |
 | C2 | vertex stage | reads `ap_*/ash_*/auv_*/ucp_*/ucy_*/uop_*/usc_*/ublk_*/uov`, writes `vp_*/vc_*/vu_*` | `glsl_backend.rs` (`sh2glsl --vertex`) |
 | C3 | fragment stage | reads `frag_x/frag_y/vcolor_*/uv_*/tex_*/damage/cr_*`, writes `putb` | `glsl_backend.rs` (`sh2glsl`) |
-| C4 | present | `/dev/fb0/call` with a `swap` payload | `fbdev.h`; refused by `fbdev_gpu_calls.rs` (non-void) |
+| C4 | present | `fb_present` call | `fbdev.h` (device ABI) |
 
-Every name in that table is an **interface** name — a device verb or a
+A write to the device node itself is **not** one of these: `/dev/fb0` is a
+device, not a directory, so `printf '%s' "$bytes" > /dev/fb0` (or `%b`)
+carries a whole **frame** — row-major, 4 bytes per pixel little-endian
+`0xAARRGGBB`, short payload paints the top-left and leaves the rest — and
+the `fbdev-frame` transform lowers it to `fb_frame` / `fb_frame_b`. That is
+pixels, not a draw command: it never becomes a dispatch. The retired
+`/dev/fb0/<verb>` subpath spelling (a compiler-private encoding that a real
+device answers with `ENOTDIR`) is gone; a draw is spelled as the `fb_*`
+call, which the C backend splits into `_sh_gpu_blocks(P) ? 0 : fb_blocks(P)`.
+
+Every name in that table is an **interface** name — a device call or a
 shader-language bridge. None is an identifier of the program being
 compiled. That is the whole naming rule (`MIMECROFT-GPU-PLAN.md` §2):
 the compiler may name interfaces, never programs.

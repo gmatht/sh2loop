@@ -33,7 +33,7 @@ and adds the gates that prove it.
 
 | Name set | Source of truth | Why it is not program coupling |
 |---|---|---|
-| `/dev/fb0/{blocks,overlay,overlay_flash,uniform,call,depthmask}` | `sh2perl/runtime/fbdev.h`, `sh2perl/runtime/fbdev.c`; lifted by `fbdev_gpu.rs` (`DEVICE_ROOTS`, `:76`), `fbdev_gpu_batch.rs` (`BATCHABLE_VERBS`) | Plan 9 device ABI; closed lists are REFUSE > GUESS |
+| `/dev/fb0` written with frame bytes (`printf '%s'`/`'%b' … > /dev/fb0`) | `sh2perl/runtime/fbdev.h` (`fb_frame`, `fb_frame_b`); lowered by `transforms/fbdev_frame.rs` | device ABI: the node IS the pixel array. Subpath verbs (`/dev/fb0/blocks`, `/dev/fb0/call`, …) are **not** allowed names — that spelling was a compiler-private encoding, refused by real hardware (`ENOTDIR`) |
 | `fb_*` primitives (`fb_blocks`, `fb_overlay`, `fb_present`, …) | `sh2perl/runtime/fbdev.h` | device ABI |
 | `frag_x/frag_y/vcolor_{r,g,b}/uv_x/uv_y/tex_*/cr_*`, `putb`; `ap_*/ash_*/auv_*/ucp_*/ucy_*/uop_*/usc_*/ublk_*/uov` → `vp_*/vc_*/vu_*` | `sh2perl/src/glsl_backend.rs` bridge contract (`sh2glsl` header) | shader-language interface; compiles *any* bash program written against it |
 | `CubeRec` / `OvRec` field layouts, atlas slot = layer, crack = layer 9 | `bash-o4/src/fb_frag.rs` (transcribed from `fbdev.c:278`, `:830–846`) | device payload schema (see §7, optional generalisation) |
@@ -103,9 +103,9 @@ in bash, and only rasterisation + shading + compositing move to the GPU.
 | vertex (cube, world-xz UV, `x·0.7/y·0.45`) | vertex bridge set `ap_*/ash_*/auv_*/ucp_*/ucy_*/uop_*/usc_*/ublk_*/uov` → `vp_*/vc_*/vu_*` | `glsl_backend.rs` bridge tables; `sh2glsl --vertex` |
 | raster | **not recognised** — records carry `sx sy sz` and the GPU rasterises | `fb_frag` blocks vertex stage |
 | fragment | reads fragment bridges, writes `putb` | `glsl_backend.rs:362–382` |
-| HUD / 2D | `overlay` verb records (`OvRec`: centre, size, angle, colour, alpha, texture) | `fbdev_gpu_calls.rs` verb map |
+| HUD / 2D | `fb_overlay` records (`OvRec`: centre, size, angle, colour, alpha, texture) | `fb_*` device ABI (`fb_overlay`/`fb_overlay_flash`) |
 | textures | `texture` device writes / host atlas upload; slot = layer | `fbdev.h` `fb_texture`, `fb_frag` atlas contract |
-| present | `call` verb with `swap`; host op, refused by the shader map | `fb_frag.rs` §"Verb → artifact map" |
+| present | `fb_present`; host op, not a shader artifact | `fb_frag.rs` §"Call → artifact map" |
 
 If a rasterizer lift is ever required (route B, §6 phase 3), it matches
 **shape**, not names: a bounding-box loop nest over two pixel counters

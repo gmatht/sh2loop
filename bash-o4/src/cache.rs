@@ -148,8 +148,9 @@ pub(crate) fn render_env_key() -> String {
 /// -43% snprintf, -21% atoll); 8 = Case/Select clause vars reach the
 /// fn-local hoist (case-assigned globals were undeclared) + bigint
 /// const-name sign sanitization + store-read decl guard; 9 = shared
-/// numstr vars×params seeding (with the GpuOp payload exemption —
-/// render-loop counters like MIMEcroft's `dt_i` home to long long)
+/// numstr vars×params seeding (the GpuOp payload exemption it shipped
+/// with retired with the verb channel — render-loop counters like
+/// MIMEcroft's `dt_i` home to long long)
 /// + null-guard stable-substr source-copy elision (drops a per-slice
 /// strlen+strcpy of the whole source string); 10 = the `_sh_sset`
 /// in-place string store (reuses the old buffer when the new value
