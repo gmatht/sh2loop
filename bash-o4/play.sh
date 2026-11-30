@@ -15,7 +15,12 @@
 # --mem 0 to disable the cap.
 #
 # Usage: ./play.sh [--scale N] [--mem MB] [--size WxH] [--native|--no-viewer]
-#                  [--build] [--no-build] [-- <game args...>]
+#                  [--fps[=N]] [--build] [--no-build] [-- <game args...>]
+#   (no args)   launch the game interactively — the window is the default,
+#               because "run play.sh" means "play". The synthetic GPU fps
+#               measurement is a separate, explicit --fps request.
+#   --fps[=N]   run the synthetic GPU fps measurement instead of the game
+#               (N frames, default 20), offscreen: no window, then exit
 #   --native    the game draws straight into its own fbwin X11 window:
 #               no temp frame file, no python viewer, no key bridge. The
 #               frame leaves the process as one XPutImage instead of
@@ -48,6 +53,7 @@ GEOM=""
 CPU_ONLY=0
 NATIVE=0
 NO_VIEW=0
+FPS_N=""
 
 FORWARD_ARGS=""
 while [ $# -gt 0 ]; do
@@ -74,12 +80,14 @@ while [ $# -gt 0 ]; do
     --build) BUILD_MODE=force; shift ;;
     --no-build) BUILD_MODE=skip; shift ;;
     --cpu-only) CPU_ONLY=1; shift ;;
+    --fps) FPS_N=20; shift ;;
+    --fps=*) FPS_N=${1#--fps=}; FPS_N=${FPS_N:-20}; shift ;;
     --native) NATIVE=1; shift ;;
     --native=*) NATIVE=1; shift ;;
     --no-viewer) NO_VIEW=1; shift ;;
     --) shift; break ;;
     -h|--help)
-      echo "usage: $0 [--scale N] [--mem MB] [--size|--view WxH] [--native|--no-viewer] [--cpu-only] [--build|--no-build] [-- <game args...>]"
+      echo "usage: $0 [--scale N] [--mem MB] [--size|--view WxH] [--native|--no-viewer] [--fps[=N]] [--cpu-only] [--build|--no-build] [-- <game args...>]"
       exit 0 ;;
     *) break ;;
   esac
@@ -130,8 +138,11 @@ fi
 if [ "$NATIVE" -eq 0 ] && [ "$NO_VIEW" -eq 0 ] && \
    [ "${MIMECROFT_DRAW:-blocks}" != "pixels" ] && [ "${DISPLAY:-}" != "" ]; then
   NATIVE=1
-  echo "play.sh: blocks mode never writes the frame file; using the native window" 1>&2
-  echo "play.sh: (pass --no-viewer for a headless run, or MIMECROFT_DRAW=pixels for the viewer)" 1>&2
+  # the notice is about the window the GAME gets; --fps opens no window at all
+  if [ "$FPS_N" = "" ]; then
+    echo "play.sh: blocks mode never writes the frame file; using the native window" 1>&2
+    echo "play.sh: (pass --no-viewer for a headless run, or MIMECROFT_DRAW=pixels for the viewer)" 1>&2
+  fi
 fi
 
 # python viewer deps (fail fast with a useful message, not a traceback).
@@ -181,17 +192,17 @@ if [ "$BUILD_MODE" = "force" ] || { [ "$BUILD_MODE" = "auto" ] && [ ! -x "$GAME_
     fi
 fi
 
-# If no game args and no -- was given, run the default single-command GPU
-# fps measurement instead of the interactive game. This is the synthetic
-# reusable path: one process, many frames, setup amortized, per-phase
-# timings on stderr and a mean fps summary on stdout. No PPM on stdout.
-if [ "$GAME_SRC" = "" ] || [ ! -f "$GAME_SRC" ]; then
-  : # no game source — will fall through to the fps path below
-fi
-if [ $# -eq 0 ] && [ "$GEOM" = "" ]; then
-  echo "play.sh: default GPU fps measurement (synthetic reusable path)" 1>&2
-  # 64x64, 20 measured frames, 2 warmup frames discarded from the mean.
-  "$DRIVER" --fb-proof=fps:20 2>play_fps_stderr.log
+# The synthetic GPU fps measurement is an explicit --fps request. It used to
+# be the no-argument default, which meant `./play.sh` and `./play.sh --native`
+# both measured fps offscreen and exited without ever opening a window — the
+# "no window appears" report. Running the script with no game args now means
+# the thing the name says: the interactive game. The frame count is the
+# driver's to judge (`--fb-proof=fps:N` rejects a bad N with exit 2), so it is
+# passed through rather than validated a second time here.
+if [ "$FPS_N" != "" ]; then
+  echo "play.sh: synthetic GPU fps measurement (${FPS_N} frames, offscreen)" 1>&2
+  # N measured frames, 2 warmup frames discarded from the mean.
+  "$DRIVER" --fb-proof=fps:$FPS_N 2>play_fps_stderr.log
   FP_EXIT=$?
   echo "play.sh: fps summary above; per-phase timings in play_fps_stderr.log" 1>&2
   cat play_fps_stderr.log 1>&2
