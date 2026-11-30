@@ -99,6 +99,7 @@ const BUFFER_USAGE_STORAGE: u32 = 0x20;
 // lavapipe's types... yet compute works because lavapipe's type 0
 // carries flags 15 (all bits). Do NOT copy vkffi's constants: use the
 // header values below (verified by /tmp/vk_sizes ENUM dump).
+const MEM_DEVICE_LOCAL_BIT: u32 = 1;
 const MEM_HOST_VISIBLE_BIT: u32 = 2;
 const MEM_HOST_COHERENT_BIT: u32 = 4;
 const MEM_HOST_CACHED_BIT: u32 = 8;
@@ -1288,6 +1289,64 @@ impl RasterRunner {
         self.mem_type(bits)
     }
 
+    /// Where a colour/depth IMAGE lives. Nothing on the CPU maps these: the
+    /// frame leaves through `vkCmdCopyImageToBuffer` into a host-visible
+    /// buffer (`readback_bgrx`), the depth image is never read at all.
+    ///
+    /// v1 asked for host-visible coherent memory here anyway, which only a
+    /// unified-memory device can offer for an optimal-tiling image: on the
+    /// Intel iGPU and on lavapipe every memory type carries the host bits,
+    /// so it never showed — but on a discrete GPU (the RTX 2070 here) the
+    /// image's `memoryTypeBits` are device-local only, and the whole device
+    /// open failed with "no host-visible coherent memory type" before a
+    /// single triangle was drawn. Preference order:
+    ///   1. device-local + host-visible (UMA, or a resizable BAR): one
+    ///      allocation, no staging, still copyable to the readback buffer;
+    ///   2. device-local only: the correct home for a GPU-only image, and
+    ///      what a discrete card reports;
+    ///   3. host-visible coherent, as before, for a device whose image
+    ///      types only offer that.
+    fn mem_type_image(&self, bits: u32) -> Result<u32, String> {
+        let has = |want: u32| -> Option<u32> {
+            for i in 0..self.od.mem_props.type_count {
+                let t = &self.od.mem_props.types[i as usize];
+                if bits & (1 << i) != 0 && t.property_flags & want == want {
+                    return Some(i);
+                }
+            }
+            None
+        };
+        if let Some(i) = has(MEM_DEVICE_LOCAL_BIT | MEM_HOST_VISIBLE_BIT) {
+            return Ok(i);
+        }
+        if let Some(i) = has(MEM_DEVICE_LOCAL_BIT) {
+            return Ok(i);
+        }
+        if let Ok(i) = self.mem_type_cached(bits) {
+            return Ok(i);
+        }
+        // LAST RESORT, and correct here: `bits` is the set the driver says
+        // the image may use, and nothing on the CPU ever touches this image,
+        // so ANY of those types is a valid home for it. Refusing because the
+        // set happens to carry no host flag is what made a discrete GPU
+        // unusable (`no host-visible coherent memory type` at open). The
+        // mask and the table go into the failure text so a real "no type at
+        // all" reports itself instead of being guessed at.
+        for i in 0..self.od.mem_props.type_count {
+            if bits & (1 << i) != 0 {
+                return Ok(i);
+            }
+        }
+        let mut table = String::new();
+        for i in 0..self.od.mem_props.type_count {
+            let t = &self.od.mem_props.types[i as usize];
+            table.push_str(&format!(" [{i}]=0x{:x}", t.property_flags));
+        }
+        Err(format!(
+            "image memory: no memory type in mask 0x{bits:x}; types:{table}"
+        ))
+    }
+
     fn mem_type(&self, bits: u32) -> Result<u32, String> {
         for i in 0..self.od.mem_props.type_count {
             let t = &self.od.mem_props.types[i as usize];
@@ -1302,7 +1361,9 @@ impl RasterRunner {
     }
 
     /// Color + depth images, views, sampler, render pass, framebuffer,
-    /// command pool/buffer. All host-visible (v1 — no staging).
+    /// command pool/buffer. The IMAGES are device-local where the device
+    /// offers it (see `mem_type_image`); their pixels reach the CPU through
+    /// a copy into a host-visible readback buffer, not through a mapping.
     fn build_target(&mut self) -> Result<(), String> {
         let f = &self.gf;
         let dev = self.dev();
@@ -1511,7 +1572,7 @@ impl RasterRunner {
         let mut req = vkffi::VkMemoryReq::zero();
         // VkMemoryReq fields are pub(crate) — construct via helper.
         unsafe { (f.get_image_memory_requirements)(dev, img, &mut req) };
-        let ai = vkffi::VkMemoryAllocInfo::for_type(5, req.size, self.mem_type_cached(req.type_bits)?);
+        let ai = vkffi::VkMemoryAllocInfo::for_type(5, req.size, self.mem_type_image(req.type_bits)?);
         let mut mem: VkDeviceMemory = 0;
         let r = unsafe { (f.allocate_memory)(dev, &ai, ptr::null(), &mut mem) };
         if r != vkffi::VK_SUCCESS {
@@ -1631,7 +1692,11 @@ impl RasterRunner {
         })?;
         let mut req = vkffi::VkMemoryReq::zero();
         unsafe { (f.get_buffer_memory_requirements)(dev, buf, &mut req) };
-        let ai = vkffi::VkMemoryAllocInfo::for_type(5, req.size, self.mem_type(req.type_bits)?);
+        // CACHED where offered: this is the one buffer the CPU reads back
+        // per pixel every frame, and the mapping is the hot side of the
+        // transfer (see mem_type_cached). Unlocked where a device has no
+        // cached host type — the plain host-visible one is the fallback.
+        let ai = vkffi::VkMemoryAllocInfo::for_type(5, req.size, self.mem_type_cached(req.type_bits)?);
         let mut mem: VkDeviceMemory = 0;
         let r = unsafe { (f.allocate_memory)(dev, &ai, ptr::null(), &mut mem) };
         if r != vkffi::VK_SUCCESS {
@@ -1694,10 +1759,14 @@ impl RasterRunner {
         })?;
         let mut req = vkffi::VkMemoryReq::zero();
         unsafe { (f.get_image_memory_requirements)(dev, img, &mut req) };
-        // Atlas needs DEVICE-local ideally, but v1 is host-visible
-        // throughout (same as compute) — lavapipe has no discrete
-        // memory anyway.
-        let ai = vkffi::VkMemoryAllocInfo::for_type(5, req.size, self.mem_type(req.type_bits)?);
+        // The atlas image is filled by a buffer→image copy from a staging
+        // buffer and is never mapped, so it takes an IMAGE memory type, not
+        // the host-visible one: on a discrete GPU this image's allowed types
+        // are device-local only, and demanding host-visible memory here is
+        // the second reason the RTX 2070 could not open (the first was the
+        // colour image). v1's "host-visible throughout" held only because
+        // every device it ran on — Intel iGPU, lavapipe — is unified memory.
+        let ai = vkffi::VkMemoryAllocInfo::for_type(5, req.size, self.mem_type_image(req.type_bits)?);
         let mut mem: VkDeviceMemory = 0;
         let r = unsafe { (f.allocate_memory)(dev, &ai, ptr::null(), &mut mem) };
         if r != vkffi::VK_SUCCESS {

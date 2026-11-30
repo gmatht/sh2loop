@@ -83,6 +83,26 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_last_error(buf: *mut c_char, len: usize)
     n as c_int
 }
 
+/// Copy the name of the device the last successful open picked into `buf`
+/// (NUL-terminated, truncated): `"NVIDIA GeForce ..." type=discrete ...` or
+/// `"llvmpipe (LLVM ...)" type=CPU/software ...`, plus vendor/device ids and
+/// the driver version. The C firewall prints it on every refusal, because a
+/// refused frame means different things on a GPU and on the software ICD.
+/// Returns bytes written excluding NUL, or 0 when nothing has opened yet —
+/// an absence the caller must report as unknown, never guess.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_device_name(buf: *mut c_char, len: usize) -> c_int {
+    if buf.is_null() || len == 0 {
+        return 0;
+    }
+    let msg = vkffi::device_summary();
+    let bytes = msg.as_bytes();
+    let n = bytes.len().min(len.saturating_sub(1));
+    ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, n);
+    *buf.add(n) = 0;
+    n as c_int
+}
+
 fn embedded_shaders() -> (&'static [u8], &'static [u8], &'static [u8], &'static [u8]) {
     (fb_spv::BLOCKS_VERT, fb_spv::BLOCKS_FRAG, fb_spv::OVERLAY_VERT, fb_spv::OVERLAY_FRAG)
 }

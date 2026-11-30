@@ -19,7 +19,10 @@
 #   --native    the game draws straight into its own fbwin X11 window:
 #               no temp frame file, no python viewer, no key bridge. The
 #               frame leaves the process as one XPutImage instead of
-#               going through a file the viewer re-reads every 4 ms.
+#               going through a file the viewer re-reads every 4 ms. This
+#               is the DEFAULT when the draw mode is blocks (the viewer
+#               cannot show a blocks-mode frame: the world never reaches
+#               the frame file, so the window would stay blank).
 #   --no-viewer run the normal temp-file path but do NOT start the python
 #               viewer (isolates the game's file write from the viewer)
 #   --scale N   window scale (default 2 => 640x480 at 320x240); viewer only
@@ -113,6 +116,22 @@ esac
 
 if [ "$CPU_ONLY" = "1" ]; then
   export SH2_FB_CPU_ONLY=1
+fi
+
+# THE VIEWER CANNOT SHOW A BLOCKS-MODE FRAME, so do not open one. In blocks
+# mode the 3D world is rasterized into the C surface and never written to the
+# frame file (see the long note where the viewer used to start), so
+# `./play.sh --size 1280x720` used to open a scale-2 2560x1440 window that was
+# black for the whole run — a blank window larger than the screen, reported as
+# "huge and blank". The native fbwin window is the display that works, so make
+# it the default for blocks mode; --no-viewer (headless) and
+# MIMECROFT_DRAW=pixels (the row-string path that DOES write the file) keep
+# their behaviour, and --native says it explicitly.
+if [ "$NATIVE" -eq 0 ] && [ "$NO_VIEW" -eq 0 ] && \
+   [ "${MIMECROFT_DRAW:-blocks}" != "pixels" ] && [ "${DISPLAY:-}" != "" ]; then
+  NATIVE=1
+  echo "play.sh: blocks mode never writes the frame file; using the native window" 1>&2
+  echo "play.sh: (pass --no-viewer for a headless run, or MIMECROFT_DRAW=pixels for the viewer)" 1>&2
 fi
 
 # python viewer deps (fail fast with a useful message, not a traceback).
@@ -275,6 +294,7 @@ if [ "$NATIVE" -eq 0 ] && [ "$NO_VIEW" -eq 0 ]; then
   if [ "${MIMECROFT_DRAW:-blocks}" != "pixels" ]; then
     echo "play.sh: note: blocks mode never writes the frame file, so this viewer" 1>&2
     echo "play.sh:       window stays blank — use --native to play in a real window." 1>&2
+    echo "play.sh:       (native is now the blocks-mode default; this is the no-DISPLAY fallback)" 1>&2
   fi
   FB0_DEV="$FB" MIMECROFT_KEYS="$KEYS" \
     python3 -u "$VIEWER" --fb "$FB" --keys "$KEYS" --scale "$SCALE" \

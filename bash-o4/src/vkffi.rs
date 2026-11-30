@@ -11,6 +11,7 @@
 
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::ptr;
+use std::sync::Mutex;
 
 // ---- loader -----------------------------------------------------------
 
@@ -628,6 +629,95 @@ pub(crate) fn open_queue_device(
     })
 }
 
+/// Who we actually opened. The C side refuses frames with a reason line, and
+/// "which device refused?" is the first question a refusal raises: the same
+/// message on a discrete GPU means "the shader draws wrong", on the software
+/// ICD it means "you are on the software ICD". Filled by [`pick_queue_device`]
+/// on every successful open and read back through
+/// `bash_o4_fb_gpu_device_name`.
+static DEVICE_SUMMARY: Mutex<Option<String>> = Mutex::new(None);
+
+/// The device the last successful open picked, or "" when nothing has
+/// opened yet. Cheap to call from FFI: a lock, a clone.
+pub(crate) fn device_summary() -> String {
+    match DEVICE_SUMMARY.lock() {
+        Ok(g) => g.clone().unwrap_or_default(),
+        Err(_) => String::new(),
+    }
+}
+
+/// Name the device we are about to draw on: `vkGetPhysicalDeviceProperties`
+/// into an oversized buffer, then the ABI-stable prefix only — apiVersion at
+/// 0, driverVersion at 4, vendorID at 8, deviceID at 12, deviceType at 16,
+/// deviceName[256] at 20. The full struct is ~800 bytes and mirroring all of
+/// `VkPhysicalDeviceLimits` would be a second source of truth for no gain;
+/// the buffer is oversized because the call writes ALL of it.
+///
+/// Failure here must never break a run: the properties entry point is core
+/// Vulkan 1.0, but the symbol is probed, not assumed, and a missing one
+/// leaves the summary empty rather than asserting inside a diagnostic.
+fn record_device_summary(vk: &Vk, inst: VkInstance, dev: VkPhysicalDevice) {
+    if let Some((_, s)) = device_description(vk, inst, dev) {
+        if let Ok(mut g) = DEVICE_SUMMARY.lock() {
+            *g = Some(s);
+        }
+    }
+}
+
+/// Selection rank for a `VkPhysicalDeviceType`. A 3D game wants the discrete
+/// card when the box has one: enumeration order is the loader's business and
+/// put the Intel iGPU first on this machine, so "first device with a graphics
+/// queue" silently meant "never the RTX 2070" — even though the diagnostics
+/// claimed a discrete-Nvidia preference. Software rasterizers rank last: they
+/// are for correctness runs, and the parity gate refuses their frames.
+fn device_rank(kind: u32) -> u8 {
+    match kind {
+        2 => 4, // DISCRETE_GPU
+        3 => 3, // VIRTUAL_GPU
+        1 => 2, // INTEGRATED_GPU
+        0 => 1, // OTHER
+        _ => 0, // CPU_GPU (llvmpipe/lavapipe) and anything unknown
+    }
+}
+
+/// `(deviceType, one-line description)`; `None` when the properties symbol is
+/// missing (never on a real loader — core Vulkan 1.0).
+fn device_description(vk: &Vk, inst: VkInstance, dev: VkPhysicalDevice) -> Option<(u32, String)> {
+    let p = vk.iproc(inst, "vkGetPhysicalDeviceProperties");
+    if p.is_null() {
+        return None;
+    }
+    let get_props: unsafe extern "C" fn(VkPhysicalDevice, *mut c_void) =
+        unsafe { std::mem::transmute_copy::<*mut c_void, _>(&p) };
+    let mut raw = [0u8; 2048];
+    unsafe { get_props(dev, raw.as_mut_ptr() as *mut c_void) };
+    let at = |o: usize| u32::from_ne_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+    let end = raw[20..276].iter().position(|b| *b == 0).unwrap_or(256);
+    let name = String::from_utf8_lossy(&raw[20..20 + end]).to_string();
+    let (api, driver, vendor, device, kind) = (at(0), at(4), at(8), at(12), at(16));
+    let kind_name = match kind {
+        1 => "integrated",
+        2 => "discrete",
+        3 => "virtual",
+        4 => "CPU/software",
+        _ => "other",
+    };
+    Some((
+        kind,
+        format!(
+            "\"{}\" type={} vendor=0x{:04x} device=0x{:04x} api={}.{}.{} driver=0x{:08x}",
+            name,
+            kind_name,
+            vendor & 0xFFFF,
+            device,
+            api >> 22,
+            (api >> 12) & 0x3FF,
+            api & 0xFFF,
+            driver
+        ),
+    ))
+}
+
 fn pick_queue_device(
     vk: &Vk,
     want_bits: u32,
@@ -678,6 +768,9 @@ fn pick_queue_device(
         vk_ok("enum-devices", unsafe {
             enum_devs(inst, &mut n, devs.as_mut_ptr())
         })?;
+        // Rank every candidate and take the best instead of the first: see
+        // device_rank. Ties keep enumeration order (strictly greater wins).
+        let mut best: Option<(u8, VkPhysicalDevice, u32)> = None;
         for d in devs {
             let mut m: u32 = 0;
             unsafe { qfam_props(d, &mut m, ptr::null_mut()) };
@@ -691,11 +784,20 @@ fn pick_queue_device(
                 m as usize
             ];
             unsafe { qfam_props(d, &mut m, fams.as_mut_ptr()) };
-            for (i, f) in fams.iter().enumerate() {
-                if f.flags & want_bits == want_bits && f.count > 0 {
-                    return Ok((inst, d, i as u32));
-                }
+            let fam = fams
+                .iter()
+                .position(|f| f.flags & want_bits == want_bits && f.count > 0);
+            let Some(fam) = fam else { continue };
+            let r = device_description(vk, inst, d)
+                .map(|(kind, _)| device_rank(kind))
+                .unwrap_or(0);
+            if best.map_or(true, |(br, _, _)| r > br) {
+                best = Some((r, d, fam as u32));
             }
+        }
+        if let Some((_, d, fam)) = best {
+            record_device_summary(vk, inst, d);
+            return Ok((inst, d, fam));
         }
         Err(format!("no {want_name} queue"))
     })();

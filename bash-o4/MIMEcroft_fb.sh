@@ -6418,6 +6418,36 @@ set_display_size() {
   rb_frag_view $disp_w $disp_h
 }
 
+# win_resize W H — THE USER RESIZED THE WINDOW, so the display follows it.
+#
+# fbwin queues "resize WxH" when the window manager changes the window's
+# client area (a dragged edge or corner, maximise, a tiling pass) and the game
+# reads it with fb_window_msg once per frame. Adopting the size means the
+# frame is drawn AT the window's size and shown 1:1 — a bigger window is a
+# higher resolution, not a stretched small one. The other direction, the
+# DISPLAY row above, resizes the WINDOW instead, so the two always converge on
+# one size.
+#
+# rb_resize is the very call the menu's DISPLAY row makes: RFBW/RFBH (the
+# rasterizer's row bounds, the presented frame, the PPM header) move with it
+# and the surface is re-opened at the new size, so the next frame is drawn
+# into it. The HUD's static layer was laid out for the old canvas, hence the
+# dirty flag. disp_w/disp_h are the numbers the WINDOW reported; rb_resize
+# clamps at 8..4096 and $fb_maxh, and a window manager does not make a window
+# bigger than the screen, so that clamp cannot bite in practice.
+win_resize() {
+  wrw=$1
+  wrh=$2
+  if [ "$wrw" -lt 8 ] || [ "$wrh" -lt 8 ]; then return 0; fi
+  rb_resize $wrw $wrh
+  # rb_resize clamps; keep disp_w/disp_h consistent with the actual surface.
+  disp_w=$RFBW
+  disp_h=$RFBH
+  hud_static_dirty=1
+  dirty=1
+  echo "  fb0: window resized — display ${disp_w}x${disp_h}"
+}
+
 settings_inc() {
   if [ "$sm_sel" -eq 0 ]; then
     # no limit — the camera may shift arbitrarily far, even negative
@@ -7661,6 +7691,23 @@ main() {
     fi
     fp_prev_top=$g_now
     fp_t0=$g_now
+    # THE WINDOW'S MESSAGES (runtime/fbdev.h): a resize is not a keystroke.
+    # fbwin queues "resize WxH" once the user has dragged the window to a new
+    # size — coalesced to the size the hand stopped on, so one gesture is one
+    # message — and the display adopts it here, so the frame is drawn at the
+    # size it is shown at. Headless (or on a plain framebuffer) the answer is
+    # "" and this costs one call per frame.
+    wmsg=$(fb_window_msg)
+    if [ "$wmsg" != "" ]; then
+      wr_sz=${wmsg#resize }
+      wr_ok=0
+      case $wr_sz in *x*) wr_ok=1 ;; esac
+      wr_w=${wr_sz%x*}
+      wr_h=${wr_sz#*x}
+      case $wr_w in ''|*[!0-9]*) wr_ok=0 ;; esac
+      case $wr_h in ''|*[!0-9]*) wr_ok=0 ;; esac
+      if [ "$wr_ok" -eq 1 ]; then win_resize $wr_w $wr_h; fi
+    fi
     # one action at a time: input is queued until the current glide ends
     if [ "$anim" -eq 0 ]; then
       # demo auto-play: scripted patrol so the demo exercises MOVEMENT + the
