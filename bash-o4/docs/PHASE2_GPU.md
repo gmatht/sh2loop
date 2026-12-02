@@ -15,7 +15,7 @@
 > **RETIRED (2026-12-02): the present/readback API and the swapchain story.**
 > `fb_gpu`'s present-frame, on-demand-readback, compare and texture-upload entry
 > points are deleted. They were stubs that returned 0 while their comments
-> promised a live swapchain/no-readback path, and that promise is what sent the
+> promised a swapchain/no-readback path, and that promise is what sent the
 > last analysis off to "wire up a swapchain". What the runtime
 > does is narrower: the host renders the payload **offscreen**, the frame is read
 > back **into the device surface** (`bash_o4_fb_gpu_readback_bgrx`), and
@@ -23,7 +23,7 @@
 > presents and there is no WSI anywhere. A program's frame may also arrive as a
 > lifted `/dev/fb0` write (`fb_frame`/`fb_frame_b`), which is a different
 > channel and goes to the device target, not through any host present/readback.
-> Every "live swapchain / no-readback" sentence below is the historical design,
+> Every "swapchain / no-readback" sentence below is the historical design,
 > not shipped behaviour.
 
 ## Status (this workspace snapshot)

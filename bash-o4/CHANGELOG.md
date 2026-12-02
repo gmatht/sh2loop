@@ -15,15 +15,20 @@ direct `fb_frame`/`fb_frame_b` call forms plus a two-write sequence, a
 span, blend, blocks cube, camera, geometry read, derived size, the read side
 through `dd if=/dev/fb0`, and the two ownership cases below) against
 **golden pixels** under `FBWIN=off`, then **10 refusal fixtures** and, for **all
-ten of them**, the **non-C diagnostic**: perl, js, go, python and rust must each
-print the pinned `sh2: UNLIFTED WRITE` sentence (its producer and reason clause,
-so the `printf -v` and argument-form wording is pinned too) and no
-`fopen("/dev/fb0")`. **179/179
-pass**, the count now including both layers of the differential below. The whole
+ten of them**, the **non-C refusal**: perl, js, go, python and rust must each
+FAIL the compile with the pinned `UNLIFTED WRITE` sentence (construct,
+destination and reason clause, so the `printf -v` and argument-form wording is
+pinned too) and write NO output — no `open("/dev/fb0")`, no shell-out
+redirect — plus **the CLI verb vocabulary** (one case per real draw call, the
+retired spellings refused, and `--check` naming the `fb_*` draw sites).
+**197/197
+pass**, the count now including both layers of the differential and the
+tiling matrix below. The whole
 corpus is one command — `bash bash-o4/tools/fb0_conformance/run.sh` — documented
 in `tools/fb0_conformance/README.md`, with `run.sh escapes` for the
 `%b` differential alone and `run.sh core` for everything that needs only the
-binary (**129 checks**). `cargo test --offline --test fb0_conformance` runs
+binary (**197 checks**, the non-C refusal and CLI-vocabulary sections
+included). `cargo test --offline --test fb0_conformance` runs
 that `core` section from the project's own test command, handing it
 `$CARGO_BIN_EXE_bash-O4`, so a regression fails `cargo test` instead of
 waiting for someone to run the script. The `%b` grammar is
@@ -69,10 +74,11 @@ flush/collect and `11` fails with `px 0 0 ...: is rgb cccccc` and `12` with
 write the pass cannot prove (a folded `echo`, `printf '%d'`, `cat`,
 `xxd -r`, and now `printf -v` indirection, whose decoded bytes — including a
 NUL — a C string cannot carry) stays in the IR; the C backend emits
-`#error` naming the producer and `transforms::apply` prints
-`sh2: UNLIFTED WRITE (target …)` for every other backend. The `printf -v`
-case is refused specifically (`${frame}`, "decoded at run time"), not as a
-generic fold.
+`#error` naming the producer, and every other code target returns
+`UNLIFTED WRITE (target …)` as its COMPILE ERROR before emitting a line
+(`otranspilerl::render_kind`, so `--target perl/js/go/python/rust` all
+refuse). The `printf -v` case is refused specifically (`${frame}`, "decoded
+at run time"), not as a generic fold.
 
 **The refusal sees the shapes a statement walk cannot.** `a && b`, `a || b`
 and a `( … )` body keep their commands as `redirect` CALL EXPRESSIONS, not
@@ -153,8 +159,23 @@ analysis, not a split count). `tests/check.rs` pins all of it in cases that
 fail under the old vocabulary: the overlay_flash emit case,
 `unknown_verb_names_the_accepted_draws`,
 `unknown_loop_id_also_names_the_draws`, and the `_sh_gpu_`-free assertion in
-`check_reports_fb_draw_sites` (**13 tests pass**; the fb0 corpus total is
-**128**).
+`check_reports_fb_draw_sites` (**14 tests pass**; the fb0 corpus total is
+**197**).
+
+**One vocabulary: the compiler's draw roster.** `--emit-shader`'s accepted
+verbs are no longer a hand-maintained map: `gpu_lift::DRAW_CALLS` (the
+roster the lift matches on, now also the roster its own effect scan and
+site finder read) is the single source, and `fb_frag::draw_calls()`
+re-exports it. The aliases are REMOVED, not aliased — `fb-blocks`,
+`fb-overlay_flash`, `blocks` and `overlay_flash` name no call a program can
+contain, so they are unknown ids now. An unknown verb gets ONE message that
+names it and the roster; a real call the program does not draw still gets
+its own "this program never draws `fb_overlay`" diagnostic. `--check`
+derives its `DRAW <name> line=N` lines from the same roster. The corpus
+section runs `--emit-shader` for each of the three calls, refuses the three
+retired spellings with the one-line diagnostic (no output at all), and
+asserts `--check` names all three draws with no `_sh_gpu_` anywhere in its
+output (7 checks).
 
 **One definition for the world-xz tiling rule — and a matrix that proves the
 three consumers agree.** The rule: a box is WIDE iff its x extent in MILLI
@@ -177,15 +198,16 @@ comparison), checks the generated block is current, and then EVALUATES an
 **11-size matrix** instead of comparing text: it compiles and calls the
 device's `fb_wide_box`, reads the rule out of `--emit-shader blocks` and
 evaluates it over the same `sc.x`, and sources the painter and calls
-`rbc_is_wide`. The sizes bracket the boundary — 0, 1, 500, 1000, 1099,
-**1100 (narrow, the exact boundary)**, 1101, 1200, 2000, 20000 — and include
-non-square records (1100x100, 1101x100, 2000x100) that pin the decision as
-x-only. All three agree on all 11. Non-vacuity: flipping only the painter's
+`rbc_is_wide`. The boundary sizes are DERIVED from `FB_WIDE_X` (just below,
+exactly at — NARROW — and just above, non-square at each, plus square and
+far-field cases), so moving the rule moves the test with it instead of
+freezing today's number into the matrix. All three agree on all 11. Non-vacuity: flipping only the painter's
 generated `-gt` to `-ge` makes the pin fail with
 `FAIL sx=1100 sy=1100 … device=0 glsl=0 bash=1` (and the stale-generated and
-MIMEcroft-desync checks); restoring the generated block is green. The corpus
-total is **128** — the tiling fixture belongs to the pin that already
-covered these three tools.
+MIMEcroft-desync checks); restoring the generated block is green. The
+conformance corpus now runs the same matrix through
+`tools/fb0_conformance/wide-size-matrix.sh` and counts each size as a check
+(core and the default run are the same set: **197**).
 
 **Read side.** `geom=$(cat /dev/fb0)` is the geometry question (`W H BPP`),
 `cat /dev/fb0 > F` is `fb_capture(F)`, and a bare `cat /dev/fb0` captures to
@@ -206,7 +228,7 @@ appears in no verb list and no `--emit-shader` surface — those take
 witness is accepted under `fbdev-hexrun` with the
 `fbdev-hexrun: unit repeated` fill IN the emitted C, and under
 `fbdev-gpu-hexrun` the diagnostic above is printed and that fill is absent
-(**13 check tests pass**; the fb0 corpus is **128**, 78 of them run from
+(**check tests pass**; the fb0 corpus is **197**, all of them run from
 `cargo test` by `tests/fb0_conformance.rs`). The stale
 vocabulary sweep removed the last `GpuOp`/verb-channel wording from live code
 (`src/cache.rs`'s cache-key history, `shir_passes/gpu_lift/mod.rs`'s `Ext`-arm
@@ -220,7 +242,7 @@ negative, not a leftover claim.
 
 **No phantom present/readback API.** `fb_gpu.c`'s present-frame and
 on-demand-readback entry points were stubs that returned 0 while their comments
-promised a live swapchain/no-readback path; the compare and texture-upload
+promised a swapchain/no-readback path; the compare and texture-upload
 scaffolding beside them belonged to the same family. So the runtime advertised a
 present path it did not have, and the next analysis started at "wire up a
 swapchain". All four are deleted,
