@@ -98,6 +98,7 @@ trap 'rm -rf "$TMP"' EXIT
 fail=0
 ok=0
 skip=0
+esc_cases=0
 
 [ -x "$BIN" ] || {
     echo "fb0-conformance: no bash-O4 at $BIN (build it: cargo build --release)" >&2
@@ -438,6 +439,7 @@ run_escape_diff() {
         echo "  FAIL escapes(raw): $div of $raw_n cases diverge from bash printf"
         sed 's/^/       /' "$dir/raw.txt"
     fi
+    esc_cases=$n
 }
 
 # Section selection. `core` is everything that needs only the binary (what
@@ -606,14 +608,14 @@ escapes)
     run_escape_section
     echo
     if [ $fail -ne 0 ]; then
-        echo "== escape differential: $ok pass, $fail FAIL, $skip SKIP =="
+        echo "== escape differential: $esc_cases cases, $fail FAIL, $skip SKIP =="
         exit 1
     fi
     if [ $skip -ne 0 ]; then
-        echo "== escape differential: $ok cases compared, $skip SKIP (oracle unavailable) =="
+        echo "== escape differential: $esc_cases cases compared, $skip SKIP (oracle unavailable) =="
         exit 0
     fi
-    echo "== escape differential: $ok cases match bash =="
+    echo "== escape differential: $esc_cases cases compared, 0 SKIP =="
     exit 0
     ;;
 core)
