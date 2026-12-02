@@ -26,6 +26,14 @@ const MIN_ESCAPE_CASES: usize = 51;
 
 #[test]
 fn fb0_device_contract_corpus() {
+    // The differential's reference is real bash. Skipping is for a box that
+    // does not have it at all; a bash that runs but disagrees is a failure.
+    if Command::new("bash").arg("--version").output().is_err() {
+        eprintln!(
+            "SKIP fb0_device_contract_corpus: bash is not installed (the %b oracle needs it)"
+        );
+        return;
+    }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let runner = root.join("tools").join("fb0_conformance").join("run.sh");
     assert!(
@@ -60,6 +68,7 @@ fn fb0_device_contract_corpus() {
         escape_cases >= MIN_ESCAPE_CASES,
         "the %b matrix must keep at least {MIN_ESCAPE_CASES} cases, found {escape_cases}"
     );
+    check_goldens(&cases);
 
     let out = Command::new("bash")
         .arg(&runner)
@@ -96,10 +105,172 @@ fn fb0_device_contract_corpus() {
         lifted, escape_cases,
         "the lifted %b layer ran {lifted} of {escape_cases} matrix cases:\n{stdout}"
     );
+    let raw_checked = stdout.contains(&format!(
+        "escapes(raw): {escape_cases} cases match bash printf"
+    ));
+    // xxd is the raw layer's hex encoder. When it is genuinely absent the
+    // harness says so rather than skipping silently as if it had compared;
+    // the lifted layer above still proved the device bytes.
+    let raw_skipped = stdout.contains("SKIP escapes(raw): xxd not installed");
     assert!(
-        stdout.contains(&format!(
-            "escapes(raw): {escape_cases} cases match bash printf"
-        )),
-        "the raw-byte layer did not report {escape_cases} cases:\n{stdout}"
+        raw_checked || raw_skipped,
+        "the raw-byte layer neither reported {escape_cases} cases nor said why it could not:\n{stdout}"
     );
+}
+
+/// The goldens are pins, not notes: `cases/golden.sha256` hashes every one, so
+/// re-blessing a frame means editing the manifest in the same deliberate
+/// change. The manifest is checked against the files on disk (a manifest that
+/// lost a line must not agree with a golden that lost a case), and the goldens
+/// are checked for the vacuous shapes a copy-paste produces: no surface size,
+/// every asserted pixel the black background, or one frame reused by two
+/// unrelated cases.
+fn check_goldens(cases: &std::path::Path) {
+    let manifest_path = cases.join("golden.sha256");
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", manifest_path.display()));
+    let mut listed = std::collections::BTreeMap::new();
+    for (n, line) in manifest.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (hash, name) = line.split_once("  ").unwrap_or_else(|| {
+            panic!(
+                "{}:{}: want `<sha256>  <name>.golden`",
+                manifest_path.display(),
+                n + 1
+            )
+        });
+        assert!(
+            hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()),
+            "{}:{}: {hash:?} is not a SHA-256",
+            manifest_path.display(),
+            n + 1
+        );
+        assert!(
+            name.ends_with(".golden"),
+            "{}:{}: {name:?} is not a golden",
+            manifest_path.display(),
+            n + 1
+        );
+        assert!(
+            listed
+                .insert(name.to_string(), hash.to_ascii_lowercase())
+                .is_none(),
+            "{}:{}: {name} is listed twice",
+            manifest_path.display(),
+            n + 1
+        );
+    }
+
+    let mut on_disk = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(cases).expect("cases directory") {
+        let path = entry.expect("case entry").path();
+        if path.extension().and_then(|e| e.to_str()) == Some("golden") {
+            let name = path
+                .file_name()
+                .expect("golden filename")
+                .to_string_lossy()
+                .into_owned();
+            on_disk.insert(name, path);
+        }
+    }
+    assert_eq!(
+        listed.keys().cloned().collect::<Vec<_>>(),
+        on_disk.keys().cloned().collect::<Vec<_>>(),
+        "golden.sha256 must list exactly the goldens on disk"
+    );
+
+    let check = Command::new("sha256sum")
+        .arg("-c")
+        .arg("golden.sha256")
+        .current_dir(cases)
+        .output()
+        .expect("run sha256sum (coreutils)");
+    assert!(
+        check.status.success(),
+        "golden.sha256 does not match the goldens — if a frame changed on purpose, update the manifest:\n{}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&check.stdout)
+            .matches(": OK")
+            .count(),
+        listed.len(),
+        "sha256sum did not verify every listed golden"
+    );
+
+    // 11 and 12 deliberately share a frame: two different pending-world states
+    // must converge on the same surface. Any other duplicate is a copy-paste
+    // that makes one case vacuous, so a new one must be added here on purpose.
+    const SHARED_FRAME: [&str; 2] = [
+        "11-frame-beats-world.golden",
+        "12-frame-beats-recorded.golden",
+    ];
+    let mut by_contents: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (name, path) in &on_disk {
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        let mut size = None;
+        let mut asserts_pixels = false;
+        let mut asserts_non_background = false;
+        let mut asserts_stdout = false;
+        for (n, raw) in text.lines().enumerate() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (what, rest) = line.split_once(' ').unwrap_or((line, ""));
+            match what {
+                "size" => {
+                    let mut dims = rest.split_whitespace();
+                    let w: usize = dims
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or_else(|| panic!("{name}:{}: size needs W H", n + 1));
+                    let h: usize = dims
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or_else(|| panic!("{name}:{}: size needs W H", n + 1));
+                    assert!(w > 0 && h > 0, "{name}:{}: zero-sized surface", n + 1);
+                    size = Some((w, h));
+                }
+                "all" | "row" | "px" => {
+                    asserts_pixels = true;
+                    let color = rest.split_whitespace().last().unwrap_or("");
+                    assert!(
+                        color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()),
+                        "{name}:{}: {color:?} is not RRGGBB",
+                        n + 1
+                    );
+                    asserts_non_background |= color != "000000";
+                }
+                "stdout" => asserts_stdout = true,
+                other => panic!("{name}:{}: unknown golden clause {other:?}", n + 1),
+            }
+        }
+        assert!(
+            asserts_pixels || asserts_stdout,
+            "{name}: the golden asserts nothing"
+        );
+        if asserts_pixels {
+            assert!(
+                size.is_some(),
+                "{name}: pixel clauses need a `size W H` clause"
+            );
+            assert!(
+                asserts_non_background,
+                "{name}: every asserted pixel is the black background — a vacuous frame"
+            );
+        }
+        by_contents.entry(text).or_default().push(name.clone());
+    }
+    for names in by_contents.values().filter(|names| names.len() > 1) {
+        let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, SHARED_FRAME, "two cases share a golden frame");
+    }
 }

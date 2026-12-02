@@ -266,6 +266,11 @@ run_non_c_refusal() {
 # those bytes after the compiler lowered the same string to fb_frame_b. A
 # rule the decoder reads differently cannot agree with bash on all of them.
 #
+# The GOLDEN direction is the pixel section: cases 02/03/14/16/17 write frames
+# from escapes and compare the captured surface to blessed pixels. The same
+# decoder is therefore pinned twice — against bash here, against a golden frame
+# there — so re-blessing a golden to a wrong decoder cannot happen silently.
+#
 # The device stores B,G,R,X per pixel and forces the X byte opaque, so a
 # capture reads ff there and clears the pixels the payload did not reach.
 # escapeframe.py applies exactly that framing and compares every other byte.
@@ -285,8 +290,20 @@ run_escape_diff() {
     fi
     prog=$dir/prog.sh
     : > "$prog"
+    : > "$dir/labels.txt"
     n=0
+    label=ungrouped
     while IFS= read -r line || [ -n "$line" ]; do
+        # `# --- NAME ---` headings group the cases. They are read here so the
+        # same table that drives both oracles also reports one count per
+        # construct, without a second list to keep in sync.
+        case $line in
+        '# --- '*)
+            label=${line#\# --- }
+            label=$(printf '%s' "$label" | sed 's/[[:space:]-]*$//')
+            continue
+            ;;
+        esac
         case $line in '' | '#'*) continue ;; esac
         # align the case to a pixel boundary, then plant a sentinel pixel
         # AFTER it: a decoder that fails to stop at \c would decode the rest
@@ -326,6 +343,7 @@ run_escape_diff() {
             echo "cat /dev/fb0 > out.$n.bin"
         } >> "$prog"
         printf '%s\n' "$line" >> "$dir/cases.txt"
+        printf '%s\n' "$label" >> "$dir/labels.txt"
         n=$((n + 1))
     done < "$matrix"
 
@@ -355,6 +373,19 @@ run_escape_diff() {
         i=$((i + 1))
     done
 
+    # One line per construct, with its case count: the matrix is data, so a
+    # heading that lost its cases (or a case moved under a new one) is visible
+    # here without reading every per-case line. These are tallies of the case
+    # comparisons above, not additional checks.
+    awk '!seen[$0]++' "$dir/labels.txt" | while IFS= read -r label; do
+        # ENVIRON, not -v: awk -v expands backslashes in the value, so a
+        # heading like `\xHH: ...` would no longer equal the stored line.
+        cnt=$(L="$label" awk '$0 == ENVIRON["L"] { c++ } END { print c + 0 }' "$dir/labels.txt")
+        printf '  matrix[%s]: %s cases match bash printf\n' "$label" "$cnt"
+    done
+    printf '  matrix: %s cases across %s constructs\n' "$n" \
+        "$(awk '!seen[$0]++' "$dir/labels.txt" | wc -l | tr -d ' ')"
+
     # THE RAW-BYTES HALF OF THE SAME TABLE. Through /dev/fb0 the X byte of
     # every pixel is forced opaque by put_px, so a quarter of the decoded
     # bytes is not compared above — by construction, not by oversight. The
@@ -365,7 +396,9 @@ run_escape_diff() {
     # only in an alpha byte fails HERE instead of passing silently.
     raw_n=$(awk 'length($0) && $0 !~ /^#/' "$matrix" | wc -l | tr -d ' ')
     raw_sh=$HERE/../../../sh2perl/runtime/tools/fbdev-frame-diff.sh
-    if [ ! -f "$raw_sh" ]; then
+    if ! command -v xxd > /dev/null 2>&1; then
+        echo "  SKIP escapes(raw): xxd not installed — the decoder bytes cannot be diffed"
+    elif [ ! -f "$raw_sh" ]; then
         echo "  FAIL escapes(raw): missing $raw_sh"
         fail=$((fail + raw_n))
     elif sh "$raw_sh" "$matrix" > "$dir/raw.txt" 2>&1; then

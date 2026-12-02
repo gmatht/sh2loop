@@ -49,11 +49,11 @@ abc\
 a\\\
 # --- unknown escapes: bash keeps the backslash and the character -------
 \q
-\q\z\9
+\q\z\9\%
 a\qb
 \8
 \
-# --- \xHH: one and two digits, bare \x, and a non-hex second digit ----
+# --- \xHH: one and two digits (a third digit is literal), bare \x, and a non-hex second digit
 \x41\x4a\x4f\x5a
 \x4
 \xf
@@ -63,7 +63,7 @@ a\qb
 \xGG
 \x
 AB\x
-\x41 \x42
+\x41 \x42\x1ff
 # --- octal: leading-zero arities, no-zero arity, truncation past 0xFF --
 \0
 \00
