@@ -1,0 +1,35 @@
+# harness/py-idiom-pins.txt — the py idiom census' recorded trend line.
+#
+# Emitted by `./harness/py-idiom-census.sh --json`; regenerate after a
+# deliberate change and review the diff. A number that moves without a
+# census class being REMOVED is a regression, not progress
+# (docs/PY-IDIOM-MISSION.md §2).
+#
+# baseline: sh2perl 8a35c8a4 + the numeric-homing/global-order commit,
+# 2026-12-02, 549 rendered programs.
+programs 549
+lines 29511
+bytes 973638
+rcZero 476
+rcOther 429
+rcStores 897
+ranFlags 22
+helperDefs 1067
+helperSites 2539
+unusedHelpers 3
+scalar 126
+atoi 192
+atoiInt 0
+predecl 804
+strNumInit 10
+whileLoops 195
+rangeLoops 63
+sysExit 578
+fstrings 706
+concatStr 200
+lineComments 0
+todo 67
+todoFiles 43
+fnValue 0
+bashReentry 116
+idiomDebt 2345

@@ -14296,3 +14296,60 @@ Probes vs bash, byte-identical: 15 echo shapes (`\c`, `-e -E`, `-E -e`,
 `\x4`, `\x41`, `\u00e9`, `-n`, `-en`, no-arg), `pwd | wc -l`,
 `builtin echo hi | wc -l`, glob/captureWords heads, `grep -q` in a pipeline,
 `printf … | head -1 | tail -1`.
+
+## python: idiom mission — M0 instrumentation + W1 numeric homing
+
+Mission spec: `docs/PY-IDIOM-MISSION.md` (classes, workstreams, milestones).
+Baseline pins: `harness/py-idiom-pins.txt`.
+
+### M0 — the census now measures idiom, and determinism is a gate
+
+- `harness/py-idiom-census.sh` gained `predecl`, `strNumInit`, `rcStores`,
+  `whileLoops`, `rangeLoops`, `sysExit`, `unusedHelpers`, `concatStr`, the
+  summed `idiomDebt`, and `--json`; `--quiet` stays one line.
+- `harness/py-determinism.sh` is new: it renders the corpus twice and once
+  with `RAYON_NUM_THREADS=1` and `cmp`s every emission. It found **7
+  examples** whose `global …` lines came out in hash-set order — the same
+  source rendered different bytes between two runs of the same binary,
+  which would have made every future census delta meaningless. Fixed by
+  emitting one sorted `global a, b, c` line (`python_backend.rs` Function
+  arm). A!=B 0, A!=C 0.
+
+### W1 — numeric homing from the shared numstr analysis
+
+`shir_to_python` now runs `shir_passes::numstr::seed` and homes the names it
+proves int-valued into the RENDER-LOCAL type map (`Render::homed`), the way
+`c_backend` consumes the same verdict at ingest. A homed name renders as a
+python int (`i = 0`, `while (i < 10)`, `i = (i + 1)`), its `local i=0`
+declaration is an int (`local i="0"` was the bug that turned the bare read
+into a TypeError), and the shared IR's `var_types` is untouched — other
+backends are unaffected.
+
+Soundness is the conjunction of two facts, and both are load-bearing:
+- `numeric_observed::scalar(name)` — every READ reaches output through a
+  numeric coercion. Without it a text read (`${#x}`, `"$x"`) gets an int.
+- every ASSIGNMENT is int-shaped (literal decimal / `Int` / `Arith`). With
+  `numstr` alone the set included a `$1` copy whose runtime text is not
+  parseable, and `063_09` + `063_hard_to_parse` regressed (the first attempt
+  shipped 4 new failures; the shape filter restored the base gate).
+
+Measured: `__sh_atoi(` 215 → 192; `idiomDebt` 2368 → 2345; the census is
+byte-identical across two runs (pins), determinism clean.
+
+### Gates (this exact code)
+
+- `harness/fail-py`: **546 pass / 3 fail / 7 skip of 556**, the recorded
+  base (`057_case`, `063_04_complex_parameter_expansion`,
+  `063_hard_to_parse`; the last two predate this work and are
+  parameter-expansion torture cases).
+- `harness/py-determinism.sh`: A!=B 0, A!=C 0 over 549 programs.
+- `harness/py-idiom-census.sh --json` matches `harness/py-idiom-pins.txt`.
+- `cargo test --lib python_backend`: 21 passed / 1 failed
+  (`factor_fl0_no_stub`, pre-existing).
+
+### Still open (M1 tail → M6)
+
+Subscript/slice operands still emit `__sh_atoi(i)`; `__sh_scalar` 126 is the
+interpolation class; `rcStores` 897, `predecl` 804, `concatStr` 200 and
+`bashReentry` 116 are the next four classes, each with its shared technique
+named in the mission doc.
