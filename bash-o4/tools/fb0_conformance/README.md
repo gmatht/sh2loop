@@ -123,3 +123,6 @@ stated in the matrix header rather than silently skipped.
 - `sh2perl/runtime/tools/fbdev-frame-diff.sh` — the decoder-level `%b`
   differential against real bash; `run.sh` invokes it over the corpus matrix
   as well as over its own table.
+- `cargo test --offline --lib` in `bash-o4` (`src/fb_escape_pin.rs`) — the
+  same matrix as a committed test, against live `printf '%b'` or, with no
+  bash, the bash-captured `cases/escapes/bash-hex.golden`.

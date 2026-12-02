@@ -36,6 +36,8 @@ pub mod cu_candidacy;
 pub mod devices;
 pub mod fb_draw;
 pub mod fb_draw_proof;
+#[cfg(test)]
+mod fb_escape_pin;
 pub mod fbnode;
 pub mod fetch;
 pub mod fb_frag;

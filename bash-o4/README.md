@@ -209,6 +209,28 @@ payload to a synthetic N-cube lattice, and `SH2_FPS_DEBUG=1` /
 `FB_PROF=1` print the record/raster/readback split. Measured baselines:
 [`bench/results-fb-proof-cubes-2026-12-03.md`](bench/results-fb-proof-cubes-2026-12-03.md).
 
+`fb_frame_b` decodes `printf '%b'` escapes itself, so that grammar is
+pinned against bash rather than against bytes the device produced:
+`cargo test --offline --lib` runs
+`fb_escape_pin::fb_frame_b_escape_grammar_matches_bash_printf` over
+`tools/fb0_conformance/cases/escapes/matrix.txt` (one row per construct),
+compiling `sh2perl/runtime/tools/fbdev-frame-diff.c` to hexdump the
+device's own `fb_frame_decode` and comparing it byte-for-byte with
+`bash -c 'printf "%b" …'`. With no usable bash on `PATH` the reference
+is the checked-in `cases/escapes/bash-hex.golden` (captured from bash) and
+a missing fixture fails rather than skipping; with bash present the fixture
+must still equal live bash, so it cannot rot. Refresh it after editing the
+matrix:
+
+```sh
+cd bash-o4
+awk 'length($0) && $0 !~ /^#/' tools/fb0_conformance/cases/escapes/matrix.txt |
+while IFS= read -r line || [ -n "$line" ]; do
+    printf '%b' "$line" | xxd -p -c 100000 | tr -d '\n'
+    printf '\n'
+done > tools/fb0_conformance/cases/escapes/bash-hex.golden
+```
+
 ## Status vs docs/BASH-O4.md §4.9
 
 M1 (driver+tcc+cache) and M2 (candidacy+`--check`) done; M4
