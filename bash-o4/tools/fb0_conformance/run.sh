@@ -182,6 +182,15 @@ run_refusal() {
         fail=$((fail + 1))
         return
     fi
+    # The refusal must not smuggle the doomed write into the generated file
+    # behind its #error. Every remaining reference to the device node outside
+    # the diagnostics is evidence that a code path kept the write.
+    if command grep -v '^#error' "$cfile" | command grep -q '/dev/fb0'; then
+        echo "  FAIL $name: the refused compile still emitted a /dev/fb0 write"
+        command grep -v '^#error' "$cfile" | command grep -n '/dev/fb0' | head -2 | sed 's/^/       /'
+        fail=$((fail + 1))
+        return
+    fi
     # and the JIT must fail to BUILD, so nothing runs and no doomed fopen ships
     ( cd "$TMP" && SH2_UU_FFI=0 FBWIN=off "$BIN" "$sh" > "$TMP/$name.run.out" 2> "$TMP/$name.run.err" )
     rc=$?
