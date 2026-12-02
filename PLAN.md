@@ -14026,3 +14026,273 @@ post-loop read can observe, and the `__sh_cap` helper's success store (read by
 |---|---|
 | `harness/fail-py` | **547 pass / 1 fail / 7 skip** of 555 — the one fail is the pre-existing `057_case` `$0`-name artifact |
 | `cargo test --lib` (sh2perl) | 1,963 passed / 66 failed — same red set as HEAD (`factor_fl0_no_stub` and the other 65 are in the recorded baseline logs) |
+
+## python: the fnValue printed-bytes/returned-value channel (census `fnValue` 44 → 0)
+
+The echo-return lift rewrites a pure "echo a value and return" function so its
+`echo <v>` becomes `return <v>` (`CROSS_BACKEND_RUNTIME.md` §8.3). That made
+every `fnValue` call site ambiguous — the caller could not tell the bytes the
+callee RETURNED (the lowered echo, which bash printed *here*) from bytes the
+callee PRINTED itself — so the python renderer drove every call through
+`sh2_fnValue`, a `StringIO` + `redirect_stdout` sink that sniffed the return
+type to guess which channel it had, and kept a `TODO(unsupported)` marker.
+
+The channel is now explicit:
+
+| piece | where |
+|---|---|
+| recognizer | `transforms/echo_return.rs::is_value_returning(body, eligible)` — the post-lift shape (`post_lift_silent`: a value `Return` is the lowered echo, a `return 3` is a STATUS and a bare `return` has nothing), the SAME purity predicate pass 1 used, plus `all_paths_return` (if/case-with-`*`/block must close every path) |
+| registry | `python_backend::value_returning_fns` — the pass-1 fixpoint again, over the rendered tree, so a body that captures another value-returning function joins once its callee does (`wcLines`' `r=$(strCount …)`) |
+| call site | the `fnValue` arm renders a DIRECT call (`print(f(x))`, `y = f(x)`, positional words, `*(list([…]))` only when a word splices) for a registry callee; any other callee (print-style polyfill, another frontend's native value call) keeps `sh2_fnValue`'s stdout sink |
+
+`__sh_fn_stmt` (a statement-level shim that was never wired up) is gone with
+the design it served.
+
+### Census (`harness/py-idiom-census.sh`, rendered corpus)
+
+| metric | before | now |
+|---|---|---|
+| lines | 28,737 | **28,080** (−657) |
+| `fnValue` | 44 | **0** |
+| TODO markers | 98 / 60 files | **71 / 45** |
+| `__sh_rc = 0` | 475 | 475 |
+| `__sh_rc = <other>` | 428 | 428 |
+
+### Gates (this exact code)
+
+| gate | result |
+|---|---|
+| `harness/fail-py` | **547 pass / 1 fail / 7 skip** of 555 — the one fail is the pre-existing `057_case` `$0`-name artifact |
+| `cargo test --lib echo_return` | 8 passed / 0 failed |
+| `cargo test --lib python_backend` | 19 passed / 1 failed — the pre-existing `factor_fl0_no_stub` |
+
+## python: dynamic element reads + top-level `return` (census TODO 71 → 65)
+
+Two lowers that were silently WRONG rather than merely unimplemented:
+
+| gap | was | now |
+|---|---|---|
+| dynamic name in an element read — `${array[${index}]}`, `${args[i+1]}` arrive as `getVar("array[${index}]")` / `getVar("args[i+1]")` (the whole subscript lives in the name TEXT) | `sh2_getVar(<literal text>)` — `__sh_store` has no entry under that text, so EVERY such read was `""` (063_09 read `true` instead of the option's value) | `__sh_elem(base, key)`: a real element read. An unset base folds to `""` (bash reads no elements), a `$`/`${…}` subscript keys by the variable's scope value, digits stay literal, and arithmetic text (`i+1`) goes through `arith_index` |
+| `return` at the top level | `# TODO(unsupported)` + `pass`: execution continued and `sys.exit(0)` reported SUCCESS | `__sh_rc = 2` via `rc_set` (live-gated). Measured bash truth: in an EXECUTED script a top-level `return` is the "can only `return` from a function or sourced script" ERROR — diagnostic on stderr, `$?` = 2 whatever the argument, and the next statement RUNS (only a SOURCED file returns) |
+
+The element-KEY logic is now ONE helper (`Render::element_key`) shared by the
+`${a[…]}` param arm and the dynamic-name `getVar` arm. They used to disagree,
+and the param arm was wrong in its own way: `${a[${i}]}` keyed by the literal
+text `{i}` (always 0) and `${a[i+1]}` by the literal string `"i+1"` — both
+silent empty reads. `all_paths_return`-style guards do not apply here: these
+are READS, so the corpus gate is the check.
+
+### Census (`harness/py-idiom-census.sh`, rendered corpus)
+
+| metric | before | now |
+|---|---|---|
+| TODO markers | 71 / 45 files | **65 / 42** |
+| getVar markers | 6 | **0** |
+| lines | 28,080 | 28,048 |
+| `__sh_rc = <other>` | 428 | 430 (the two top-level returns) |
+| `__sh_atoi(` | 202 | 204 (arithmetic subscripts) |
+
+### Gates (this exact code)
+
+| gate | result |
+|---|---|
+| `harness/fail-py` | **547 pass / 1 fail / 7 skip** of 555 — the one fail is the pre-existing `057_case` `$0`-name artifact |
+| `cargo test --lib python_backend` | 19 passed / 1 failed — the pre-existing `factor_fl0_no_stub` |
+| probes | `${a[${i}]}` 20, `${a[i+1]}` 30, `${m[$k]}` one, unset `${x[2]:-fallback}`, `$?`=2 after top-level `return` (bare, `5`, non-numeric), exit status 2 — all byte-identical to bash |
+
+## python: bash re-entry cut for three shapes (census bashReentry 421 → 192)
+
+The `__sh_bash` seam spawns a shell per call. Three high-frequency shapes now
+lower without one:
+
+| shape | was | now |
+|---|---|---|
+| parameter-expansion operands inside `[ ]` / `[[ ]]` | `test_tokens` split on EVERY space, so `${MAXWAIT% *}` became `${MAXWAIT%` + `*}` and `$(uname -r)` two words — `test_render` failed and the whole test re-entered bash (34 sites) | the tokenizer tracks `${…}`/`$(…)` nesting and quotes, so those are ONE operand; plus `-r`/`-w`/`-x` (`os.access`), `-L`/`-h` (`islink`) and `-t` (`isatty`) unary tests. **34 → 20** sites |
+| `< file` input redirects in captures | `$(wc -l < f)` was shell text `( 'wc' '-l' ) <'f'` | `__sh_cap_file(argv, path)` runs the argv with the file as fd 0 (both dialects: the `redirect(Call,…)` capture and the `IrStmt::Redirect` body inside `[[ $(…) == n ]]`). **15 → 8** sites |
+| static grep pipelines | the whole line was one `bash -c` (`'echo' '-e' … | 'grep' '-v' … | 'wc' '-l'`) | `__sh_pipe_in(text, stages)` chains REAL pipes (`Popen` per stage, SIGPIPE propagates) with a native `echo`/`printf` head. **148 → 12** sites |
+
+`__sh_pipe_in` deliberately chains processes rather than buffering each
+stage's stdout: the first version fed stage N's whole output to stage N+1 and
+deadlocked `yes Hello | head -3` (the gate timed out on `000__0[45]`). A shell
+Builtin head is never exec'd as a program (bash's `echo -e` interprets
+escapes, `printf` formats) — `pipeline_head_is_builtin` sends those to the
+native head path, and the native echo head now honours `-e` (`__sh_echo_e`,
+which the first attempt dropped, turning `a\nb` into one literal line) and
+`-n`.
+
+Trend line: the census summary now ends with `bashReentry N` (it was only in
+the `gaps:` line), so the number is comparable run to run.
+
+### Census (`harness/py-idiom-census.sh`, rendered corpus)
+
+| metric | before | now |
+|---|---|---|
+| `__sh_bash(` (incl. per-program defs) | 421 | **192** |
+| — test-operand sites | 34 | 20 |
+| — stdin-redirect sites | 15 | 8 |
+| — pipeline sites | 148 | 12 |
+| lines | 28,048 | 29,951 (+1,903: the helper block now rides programs that previously had none) |
+| `__sh_rc = 0` | 475 | 476 |
+| helper defs | 1,113 | 1,144 |
+| TODO | 65 / 42 files | 65 / 42 |
+
+### Gates (this exact code)
+
+| gate | result |
+|---|---|
+| `harness/fail-py` | **547 pass / 1 fail / 7 skip** of 555 — the one fail is the pre-existing `057_case` `$0`-name artifact |
+| probes vs bash | `${MAXWAIT% *} -gt 10`, `-r`/`-w`/`-x`/`-L`, `wc -l < f` (direct and inside `[[ $(…) == 3 ]]`), `echo -e … | grep -c`, `grep -v … | wc -l`, `echo -e … | sort | head -2`, `seq 1 5 | tail -2` — byte-identical, zero `__sh_bash` in that program |
+
+### Follow-up: `__sh_pipe_in` / `__sh_cap_file` do not need `__sh_env`
+
+Both helpers passed `env=__sh_env()`, which pulled the ~16-line snapshot into
+every program that gained a pipeline or a stdin capture — most of the census
+line growth, and in programs whose only shell contact was that one helper.
+
+The override was also the WRONG env. bash gives an exec'd child only the
+EXPORTED environment; here `export FOO=bar` writes both the python global and
+`os.environ["FOO"]` (the `export` arm does `os.environ[name] = str(name)`), so
+`os.environ` already holds exactly bash's exported set — and `__sh_exec`, the
+general external-command runner, has always inherited it with no `env=` at all.
+`__sh_env()` additionally leaks every UNEXPORTED shell scalar into the child (a
+divergence from bash), and it exists for `bash -c` seams, whose text still
+refers to `$name` after expansion — not for helpers whose argv words are
+already-expanded python values.
+
+Dropped from both helpers and from the `SUBPROC_HELPERS` dependency table
+(`__sh_cap_file` / `__sh_pipe_in` → `[]`). `__sh_env` now rides only programs
+that still contain a `__sh_bash` call.
+
+| metric | with `env=__sh_env()` | now |
+|---|---|---|
+| lines | 29,951 | **29,183** (−768) |
+| helper defs | 1,144 | 1,096 (−48 programs) |
+| `bashReentry` | 192 | 192 |
+| `harness/fail-py` | 547/1/7 | **547/1/7** |
+
+`export PAT=b; … | grep "$PAT"` and the unexported-variable equivalent still
+match bash byte for byte, and a program using only `__sh_pipe_in` +
+`__sh_cap_file` now emits no `__sh_env` at all (verified on `018_grep_params`,
+which keeps `__sh_env` only for its 7 remaining `__sh_bash` seams, and on the
+probe scripts, which need none).
+
+## python: second bash-reentry round (census bashReentry 192 → 116)
+
+Four more shapes, the biggest first. Residual `__sh_bash` call sites carrying
+literal shell text: **108 → 61** (the rest of the census count is one helper
+definition per program plus dynamic-text seams).
+
+| shape | sites | what landed |
+|---|---|---|
+| **tests** (`[ ]` / `[[ ]]`) | 20 → 6 | `!` negation (binds to ONE primary, so `! A -a B` is `(! A) && B` — negating the whole remainder inverted parse-complex-test-parens); `\( … \)` / `( … )` grouping strips a balanced outer pair before the `-a`/`-o` split; an ESCAPED `\<`/`\>` is the comparison operator (`[ "5" \> "10" ]`) and `<`/`>` are lexicographic strcoll compares inside a test; the file-type/mode operators `-b -c -p -S -u -g -k` (st_mode, false when the path does not exist) |
+| **captured `&&`/`||` chains** | 17 → 0 | `$(cp a b && echo done)` has no shell text in it: the operands' own lowerings carry the chaining, and `__sh_fork_capture` gives the run its own fd 1 (the `redirect_stdout` buffer is blind to a child's fd). `chain_is_exec` gates it to leaves that are external commands — `000__03`, `000__04e` |
+| **heredocs** | 25 → 5 | a QUOTED delimiter (`<<'EOF'`) makes the body literal, so the text IS the command's stdin: `cat` with no options becomes a plain write (no process at all — a captured one is just the body with its trailing newlines stripped), every other static argv goes through the new `__sh_here(argv, text[, __out])`. An UNQUOTED delimiter is also final when the frontend already expanded it and no `$`/backtick/backslash is left (`079`), else the seam stays |
+| pipeline stages with redirects / `echo $(cmd)` | 12 + 16 left | unchanged — the stage-redirect and dynamic-word seams are the next class |
+
+The `-e`-aware echo head, `__sh_pipe_in` and `__sh_cap_file` from the previous
+round are untouched.
+
+### Census
+
+| metric | before this round | now |
+|---|---|---|
+| `bashReentry` | 192 | **116** |
+| literal-text call sites | 108 | 61 |
+| lines | 29,183 | 28,783 |
+| helper defs | 1,096 | 1,067 |
+| `__sh_rc = 0` / other | 476 / 430 | 477 / 431 |
+| TODO / fnValue | 65 / 42 / 0 | 65 / 42 / 0 |
+
+Residual literal classes: pipeline 12, stdout-redirect 12, other (dynamic
+words such as `echo $(pwd)` inside a construct) 16, test 6 (`-O -G -N -nt -ot
+-ef`), herestring 5, heredoc 5, multi-stmt 3, stdin-redirect 2.
+
+### Gates
+
+| gate | result |
+|---|---|
+| `harness/fail-py` | **547 pass / 1 fail / 7 skip** of 555 (`057_case` only) |
+| `cargo test --lib python_backend` | 19 pass / 1 fail (`factor_fl0_no_stub`, pre-existing) |
+| byte probes vs bash | 070_gnuisms (all ten `[[ ]]` forms), backslash-gt-test, exitScript-after-test, parse-complex-test-parens, test-expression-backslash-continuation, test-operator-S, test-operator-missing, 000__03/000__04e, the 12 heredoc examples, 045_shell_calling_perl, parse-brace-in-heredoc — stdout identical |
+
+`capture_heredoc_reads_body` was updated to the new behaviour (a literal body
+under a bare `cat` is the VALUE, no seam) and gained a negative control: an
+expanding body (`Hello $name`) must still go through `__sh_bash`.
+
+### Regression pin: `test_tokens` keeps expansion operands whole
+
+`test_tokens_keep_expansion_operands_whole` asserts the exact token vectors —
+`${MAXWAIT% *} -gt ${MAXWAIT#* }` → 3 tokens, `$(uname -r) == 5.4.*` → 3,
+`${a:-$(echo b c)} = "x y"` → 3, `$((1 + 2)) -eq 3` → 3, plus
+`  a   b  ` → 2 for whitespace-only separation. A return to splitting on
+every space fails the first assertion with a 5-token vector, which is exactly
+the regression that produced 34 re-entries. The test then renders each shape
+through `test_render` and asserts `__sh_bash` does not appear, so a *later*
+lowering change that re-introduces the seam is caught too.
+
+## Review pass over the bash-re-entry work (simplify + close the gaps)
+
+No new re-entry class; this is the review the previous two rounds owed.
+
+### Cut (redundancy)
+
+- **Two pipeline-head renderers → one.** `pipeline_native_head` and
+  `pipeline_native_head_run` were the same 45 lines in two copies, differing
+  only in the binding name and in writing the result out. The LOUD form is now
+  three lines on top of `_run`.
+- **Two echo flag parsers → one.** The statement renderer accepted exactly
+  `-n -e -E -en -ne`; the pipeline head accepted any `-[neE]+` and got `-E`
+  ordering wrong. `echo_flags` is now the single left-to-right parser
+  (pinned by `echo_flags_read_left_to_right`, measured against bash:
+  `-e -E` off, `-E -e` on, `-ne x -n` → `-n` is a WORD).
+- **`pipeline_head_is_builtin`'s local 40-name list → the shared measured
+  table.** `type_query::BASH_BUILTINS` is the `compgen -A builtin` list with a
+  drift test against the running shell; the local copy had already drifted
+  (`pwd`, `readonly`, `shopt`, `builtin`, `exec`, `bg`, … missing), so those
+  heads were exec'd as programs — `builtin` does not even exist as a binary.
+  `[[` is checked separately (a reserved word, not a builtin).
+- **`pipeline_rest_argvs`** drops its unreachable `out.is_empty()` branch for
+  an early `rest.is_empty()` guard (an empty stage list would otherwise spawn
+  nothing and report success).
+
+### Closed (gaps the corpus does not exercise)
+
+- **`__sh_pipe_in` deadlocked on a large feed.** Writing the head's bytes
+  inline blocks as soon as the consumer's own output fills its pipe — the
+  consumer stops reading, the writer waits forever. Measured: a bare
+  `Popen(["head","-1"]); stdin.write(288 KB)` hangs (not EPIPE — SIGPIPE is
+  what bash relies on). The feed now runs in a daemon thread, which is what
+  `communicate` does internally.
+- **`echo -e` fidelity.** `\c` stopped the output but still got the caller's
+  newline appended; `\x4` (one hex digit) was treated as literal text;
+  `\uHHHH`/`\UHHHHHHHH` were not interpreted at all. `__sh_echo_e` now owns
+  the trailing newline (`__nl`), so `-n`, `\c` and the echo path share one
+  rule.
+- **The native echo head used to accept words it could not represent**: a glob
+  word or a `captureWords` splice was rendered with `str(...)` (a python list
+  repr, or the literal pattern) and fed to the rest of the pipeline. It now
+  refuses those and bash keeps the line, so `echo *.txt | wc -w` and
+  `echo $(printf 'a b') | wc -w` are right.
+
+### Found, NOT fixed (separate bug, predates this work)
+
+`printf '%s\n' {1..N}` piped into anything hands the head ONE space-joined
+literal, so `printf '%s\n' {1..5} | head -1` prints `1 2 3 4 5` instead of
+`1`. The bare (unpiped) form is correct, and the joined value comes from the
+printf lift's `Output` node, not from the pipeline helpers — `pipeline_head_value`
+pipes what the lift produced. Worth its own fix in the lift.
+
+### Numbers
+
+| metric | before | after |
+|---|---|---|
+| `bashReentry` | 116 | 116 (no class removed) |
+| lines | 28,783 | 29,479 (+696: the feeder thread and the escape table ride every program that uses them) |
+| helper defs | 1,067 | 1,067 |
+| `harness/fail-py` | 547/1/7 | **547/1/7** |
+| `cargo test --lib python_backend` | 20/1 | **21/1** (`factor_fl0_no_stub` pre-existing) |
+
+Probes vs bash, byte-identical: 15 echo shapes (`\c`, `-e -E`, `-E -e`,
+`\x4`, `\x41`, `\u00e9`, `-n`, `-en`, no-arg), `pwd | wc -l`,
+`builtin echo hi | wc -l`, glob/captureWords heads, `grep -q` in a pipeline,
+`printf … | head -1 | tail -1`.
