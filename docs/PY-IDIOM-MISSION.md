@@ -1,7 +1,8 @@
 # PY-IDIOM-MISSION — idiomatic python output via shared shIR
 
-Status: **M0 landed, W1 landed (M1), W2 first slice landed** (2026-12-02).
-Milestones M2–M6 are open; see §6.
+Status: **M0, M1/M1b landed; M2 (W2 status) landed partially** (2026-12-02)
+— `rcStores` 897 → 813 against a ≤150 target; §3 W2 counts what stands.
+Milestones M3–M6 are open; see §6.
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -113,11 +114,41 @@ Each is a shared technique first, then a renderer consumer.
   whose numbers arrive as text. That is a coverage change (typed env/argv),
   not an idiom one, and the mission keeps the boundary rather than emit code
   that can raise `TypeError` or silently change shell arithmetic.
-- **W2 status** (first slice landed) — the epilogue no longer emits
-  `sys.exit(0)` when the exit status is the literal 0 (python's implicit
-exit IS 0): `sysExit` 578 → 146, 432 lines. Open: drop the `__sh_rc` stores
-  the liveness vector marks dead on every path. Entry points: `rc_set` /
-  `rc_reset` and the `rc_live_stmt` vector. Target ≤150 stores.
+- **W2 status** (M2 landed) — the epilogue no longer emits `sys.exit(0)`
+  when the exit status is the literal 0 (python's implicit exit IS 0).
+  M2 added the shared exit-code fact: `status_reads::stmts_status_provably_zero`
+  answers "does this statement list leave status 0 on every path?"
+  (`echo`/`printf`/`:`/`true` and `exec("echo", …)` tails, a native
+  assignment, a print, recursively through `if`/`case`/loops). The python
+  renderer's `last_stmt_is_quiet` is now a one-line call to it; its local
+  copy had missed the `exec` spelling and the compound tails, which kept
+  the per-statement register alive in 316 programs that can never read it.
+  Measured (M2): `rcStores` 897 → **813**, `rcZero` 476 → 392, `sysExit`
+  146 → 124, `predecl` 805 → 780 (a `__sh_rc = 0` line was also counted
+  there), `idiomDebt` 2209 → 2100, lines 28,791 → 28,678.
+  **What still stands, by class** (census `rcStores` 813):
+  1. **175 stores in the 316 programs with no observer** — helper-internal
+     only. The question is not `$?` but whether a helper READS the register
+     back for its return value: `sh2_redirect` returns
+     `__sh_rc == 0`, `__sh_ok`, `__sh_rm`, `__sh_touch`,
+     `__sh_arith_operand` likewise, while `__sh_cap` only writes it. Trying
+     to drop the writers when no `$?` exists regressed 6 examples
+     (`000__03_file_manipulation_commands` and its siblings lost
+     `or print("No test files found")`): `sh2_redirect(__sh_cap(…), …) or
+     print(…)` tests the register the capture just wrote. Dropping the
+     stores in *pure-writer* helpers only (`__sh_cap`) is what a follow-up
+     needs, and it needs the read-set to be computed over the emitted
+     preamble, not per block.
+  2. **293 stores in the 90 TAIL-mode programs** — no `$?` reader, but the
+     last statement is fallible (`grep -q …`, a pipeline), so its status IS
+     the process exit code and is carried by the register.
+  3. **345 stores in the 143 programs that read `$?`** — kept by
+     `status_liveness`: exactly the stores a later read can observe before
+     the next store. Collapsing these needs a different representation
+     (recompute the status at the read point instead of storing after every
+     command), which is W7's RunSpec direction, not a liveness tweak.
+  The ≤150 target is therefore not met; the honest floor with this register
+  shape is 813 minus class 1's pure-writer subset.
 - **W3 prologue** — `first_touch_writes` already skips a var written before
   any read; the 804 that remain are read-before-write or inside a
   compound. Extend it (Declare-with-init, functions read as a unit) and,
@@ -173,11 +204,27 @@ explicitly rejects the node.
 |---|---|---|
 | M0 | census v2, pins, determinism, goldens | **done** (determinism found + fixed 7) |
 | M1 | W1 → scalar 0, atoi ≤40 | **scalar 0 done**; atoi 192 → 182, floor 90 while 45 programs need a coercion (see §3 W1) |
-| M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: sysExit 578 → 146; rcStores 897 and range loops open |
+| M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: rcStores 897 → 813, sysExit 146 → 124 (see §3 W2 for the three standing classes); range loops open |
 | M3 | W3 + W8 → predecl 0 | open |
 | M4 | W5 + W6 → concatStr 0, sites ≤1600 | open |
 | M5 | W7 → reentry ≤90, test TODOs rendered | open |
 | M6 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
+
+**M2 log (2026-12-02).** W2 status. New shared analysis:
+`status_reads::stmts_status_provably_zero` (+4 unit tests: case/echo tails,
+fallible tail, `exit`, assignment/print/if) and the renderer's
+`last_stmt_is_quiet` reduced to a call. Census before → after: `rcStores`
+897 → 813, `rcZero` 476 → 392, `rcOther` 429 (unchanged), `sysExit` 146 →
+124, `predecl` 805 → 780, `idiomDebt` 2209 → 2100, lines 28,791 → 28,678,
+bytes 963,104 → 961,545; `scalar` stays 0 and `atoi` 182. Gates:
+`fail-py` 546/3/7 (the same three reds), determinism A≠B 0 / A≠C 0,
+`cargo test --lib status_reads` 41 pass, `python_backend` 21 pass / 1
+pre-existing red (`factor_fl0_no_stub`). Cross-backend: the new function is
+additive (one caller, python) and all 549 `--target c` renders compared
+against a build with this milestone's two files stashed are byte-identical.
+Two attempted shortcuts were reverted after measurement, and the reason is
+recorded in §3 W2: gating `__sh_cap`'s stores on "no `$?` reader" broke 6
+examples because helpers read the register back for their return value.
 
 **M1b log (2026-12-02).** Function-argument copies. New shared behaviour:
 `numstr::record_decl_local` (an opaque `local name=$1` payload is an

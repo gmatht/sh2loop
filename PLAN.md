@@ -14378,9 +14378,36 @@ removing the boundary from 25 programs whose numbers arrive as text — a
 coverage change (typed env/argv), not an idiom one.
 
 W2's first slice: the program epilogue no longer emits `sys.exit(0)` when
-the exit status is the literal 0 (python's implicit exit is 0), so
-`sysExit` 578 → 146 and the corpus emission 29,533 → 29,079 lines. The
+the exit status is the literal 0 (python's implicit exit is 0). The
 non-literal arm still exits with the real status.
+
+### M2 — W2 status: the "exit code is provably 0" fact is shared
+
+`shir_passes::status_reads::stmts_status_provably_zero` answers whether a
+statement list leaves status 0 on every path (`echo`/`printf`/`:`/`true`,
+the `exec("echo", …)` spelling, native assignments, prints, recursively
+through `if`/`case`/loops); the python renderer's `last_stmt_is_quiet` is
+now one call to it. Its local copy missed the `exec` spelling and every
+compound tail, so the per-statement register stayed alive in 316 programs
+that can never observe it.
+
+Measured: `rcStores` 897 → 813, `rcZero` 476 → 392, `sysExit` 146 → 124,
+`predecl` 805 → 780, `idiomDebt` 2209 → 2100, lines 28,791 → 28,678
+(`scalar` 0, `atoi` 182 unchanged).
+
+Still standing, by class (813 total): 175 helper-internal stores in the
+316 no-observer programs (the helper register is READ BACK by
+`sh2_redirect`/`__sh_ok`/`__sh_rm` for their return value, so only
+pure-writer helpers like `__sh_cap` may lose theirs, and that needs a
+read-set over the emitted preamble rather than per-block); 293 in the 90
+TAIL-mode programs, where the last statement is fallible and its status
+IS the exit code; 345 in the 143 programs that read `$?`, kept exactly
+where `status_liveness` says a read can observe them. Collapsing the last
+class needs recomputing the status at the read point (W7's RunSpec), not a
+liveness tweak. Both shortcuts that tried to drop helper stores on "no
+`$?` reader" were measured and reverted — they broke six examples
+(`000__03_file_manipulation_commands` lost its `or print("No test files
+found")` arm).
 
 `sysExit` 578 → 146; the census is byte-identical across two runs (pins),
 determinism clean.
@@ -14394,7 +14421,9 @@ determinism clean.
 - `harness/py-determinism.sh`: A!=B 0, A!=C 0 over 549 programs.
 - `harness/py-idiom-census.sh --json` matches `harness/py-idiom-pins.txt`.
 - `cargo test --lib python_backend`: 21 passed / 1 failed
-  (`factor_fl0_no_stub`, pre-existing); `shir_passes::numstr`: 14 passed
+  (`factor_fl0_no_stub`, pre-existing); `shir_passes::status_reads`: 41
+  passed including the four `stmts_status_provably_zero` tests;
+  `shir_passes::numstr`: 14 passed
   including the four `int_homed_scalars` tests (the new one is a
   `local n=$1` from a proven int slot); `shir_passes::numeric_observed`:
   12 passed including the two case-lifted-return tests. One pre-existing red in

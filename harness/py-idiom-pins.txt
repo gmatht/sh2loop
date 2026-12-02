@@ -19,14 +19,21 @@
 # program that needs ANY coercion: 45 such programs, so atoi >= 90 while
 # that set is unchanged (see docs/PY-IDIOM-MISSION.md §3 W1).
 #
+# M2 (W2 status, 2026-12-02): rcStores 897 -> 813, rcZero 476 -> 392,
+# sysExit 146 -> 124, predecl 805 -> 780, idiomDebt 2209 -> 2100, lines
+# 28791 -> 28678, bytes 963104 -> 961545. The three remaining classes are
+# counted in the M2 log (docs/PY-IDIOM-MISSION.md §6): 175 helper-internal
+# stores in the 316 no-observer programs, 293 in the 90 TAIL-mode programs,
+# 345 in the 143 programs that read `$?`.
+#
 # M1b (function-argument copies, 2026-12-02): atoi 185 -> 182, helperSites
 # 2416 -> 2413, bytes 963182 -> 963104, idiomDebt 2212 -> 2209.
 programs 549
-lines 28791
-bytes 963104
-rcZero 476
+lines 28678
+bytes 961545
+rcZero 392
 rcOther 429
-rcStores 897
+rcStores 813
 ranFlags 22
 helperDefs 1010
 helperSites 2413
@@ -34,11 +41,11 @@ unusedHelpers 3
 scalar 0
 atoi 182
 atoiInt 0
-predecl 805
+predecl 780
 strNumInit 9
 whileLoops 195
 rangeLoops 63
-sysExit 146
+sysExit 124
 fstrings 706
 concatStr 200
 lineComments 0
@@ -46,4 +53,4 @@ todo 67
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 2209
+idiomDebt 2100
