@@ -1,7 +1,7 @@
 # PY-IDIOM-MISSION — idiomatic python output via shared shIR
 
-Status: **M0 landed, W1 first increment landed, W2 first slice landed**
-(2026-12-02). Milestones M2–M6 are open; see §6.
+Status: **M0 landed, W1 landed (M1), W2 first slice landed** (2026-12-02).
+Milestones M2–M6 are open; see §6.
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -57,20 +57,41 @@ The rendered `010_substring_loop` was the exemplar: `i = "0"`,
 
 Each is a shared technique first, then a renderer consumer.
 
-- **W1 numeric homing** (landed, first increment) —
-  `shir_passes::numstr::seed` proves every assignment of a name is
-  int-valued; the renderer now adds those names to its local type map (an
-  Int verdict is render-local, the shared IR is untouched), renders
-  arithmetic reads bare and `local i=0` as `i = 0`. Guarded by
-  `numeric_observed::scalar` (every read numeric) **and** an int-shaped
-  assignment rule (literal decimal / `Int` / `Arith` only): the looser rule
-  regressed `063_09` and `063_hard_to_parse` by homing a `$1` copy, which is
-  why the shape filter is part of the contract.
-  Measured: `atoi` 215 → 192; `010_substring_loop` now emits `i = 0`,
-  `while (i < 10)`, `i = (i + 1)`.
-  Remaining: subscript/slice operands still emit `__sh_atoi(i)`
-  (`s[__sh_atoi(i):…]`, the `__sh_substr` path), and `__sh_scalar(` 126 is
-  a separate interpolation class.
+- **W1 numeric homing** (landed, M1) — the soundness rule now lives in
+  **one shared verdict**, `shir_passes::numstr::int_homed_scalars(prog)`
+  (unit-tested there), which the python renderer calls directly; the
+  renderer only filters names the frontend already typed Int. The verdict is
+  a conjunction: `seed(...).ints` (every write int-valued) **and**
+  `numeric_observed::analyze(...).scalar(n)` (every read numeric). A homed
+  name renders as a python `int`: `i = 0`, `i < 10`, `i = (i + 1)`, and
+  `__sh_atoi(i)` disappears from arithmetic reads and subscripts.
+  Measured (M1): `scalar` 126 → **0**, `atoi` 192 → 185, helperDefs
+  1067 → 1010, idiomDebt 2345 → 2212; `010_substring_loop` emits
+  `i = 0` / `while (i < 10)`.
+  Two shared-vocabulary gaps closed on the way:
+  1. `numeric_observed` classified a `param("slice", …)` call's *offsets*
+     as Text, so a counter read only as `${s:$i:1}` was text-observed and
+     every use became `__sh_atoi(i)`. bash evaluates slice offsets
+     arithmetically; the `slice`/`substr`/`substring` arm now marks the
+     subject Text and the offsets Numeric (shared, so c/rust inherit it).
+  2. The `__sh_scalar` family: no emitted-site references survived once
+     interpolation used bare values, but the three param helpers each
+     called the helper. They inline bash's array rule instead
+     (`(v[0] if v else "") if isinstance(v, (list, tuple)) else v`), so
+     `scalar` reaches 0 and the 31 dead defs go.
+  Int-shape rule, moved to the write boundary: `seed` proves a value is
+  int-*valued*, not that the bytes are parseable (`$1`, a capture). The
+  renderer therefore coerces a non-int-shaped write to a homed name once
+  (`x = __sh_atoi(...)`), which is exactly bash's numeric boundary
+  (garbage → 0) and keeps every read bare. Skipping that coercion is what
+  regressed `063_09` / `063_hard_to_parse` in the first attempt.
+  Remaining `atoi` 185 in two classes: 90 are the two helper lines for the
+  45 programs that still need any coercion (`def __sh_atoi(s)` + its
+  `return`), and 95 are genuine text→numeric boundaries — function-argument
+  copies (`local n=$1`) and names that are *also* read as text (`bc`
+  pipelines, string tests), where homing would change output. Hitting ≤40
+  needs ≤20 programs with any coercion, i.e. homing those params across the
+  boundary, which the current evidence does not support.
 - **W2 status** (first slice landed) — the epilogue no longer emits
   `sys.exit(0)` when the exit status is the literal 0 (python's implicit
 exit IS 0): `sysExit` 578 → 146, 432 lines. Open: drop the `__sh_rc` stores
@@ -113,27 +134,53 @@ explicitly rejects the node.
 - `harness/py-idiom-census.sh` — class counters, `idiomDebt`, `--json`.
 - `harness/py-idiom-pins.txt` — the recorded baseline above.
 - `harness/py-determinism.sh` — A/B/C render comparison (new).
-- `sh2perl/src/python_backend.rs` — render-local numeric homing
-  (`Render::homed`), the `local i=0` int declaration, the sorted `global`
-  line (the determinism fix), and the dropped literal-0 program exit.
+- `sh2perl/src/python_backend.rs` — `Render::homed` (fed by the shared
+  verdict), the `local i=0` int declaration, bare homed reads in
+  `expr_as_num` / `interp_part`, the write-side `__sh_atoi` boundary
+  (`int_shaped_expr`), the inlined array rule in the param helpers, the
+  sorted `global` line (the determinism fix), and the dropped literal-0
+  program exit.
+- `sh2perl/src/shir_passes/numstr.rs` — `int_homed_scalars(prog)`: the
+  shared homing verdict and its unit tests (homes an arith counter read as
+  a slice offset; refuses a text read; refuses an unproven `$1` copy).
+- `sh2perl/src/shir_passes/numeric_observed.rs` — the `slice`/`substr`
+  offset leg (offsets are arithmetic, the subject is text).
 
 ## 6. Milestones
 
 | | scope | state |
 |---|---|---|
 | M0 | census v2, pins, determinism, goldens | **done** (determinism found + fixed 7) |
-| M1 | W1 → scalar 0, atoi ≤40 | **partial**: atoi 192; scalar/slice pending |
+| M1 | W1 → scalar 0, atoi ≤40 | **scalar 0 done**; atoi 192 → 185 (see §3 W1 for the two residual classes) |
 | M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: sysExit 578 → 146; rcStores 897 and range loops open |
 | M3 | W3 + W8 → predecl 0 | open |
 | M4 | W5 + W6 → concatStr 0, sites ≤1600 | open |
 | M5 | W7 → reentry ≤90, test TODOs rendered | open |
 | M6 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
+**M1 log (2026-12-02).** Start: `scalar 126, atoi 192, strNumInit 10,
+idiomDebt 2345` (`pins` baseline; 549 programs, 29,079 lines). End
+(committed tree, `py-idiom-census.sh --json`): `scalar 0, atoi 185,
+strNumInit 9, idiomDebt 2212`, 549 programs, 28,791 lines, 963,182 bytes,
+helperDefs 1067 → 1010, helperSites 2539 → 2416. Gates on the same tree:
+`fail-py` 546 pass / 3 fail / 7 skip with the same three reds (057_case,
+063_04_complex_parameter_expansion, 063_hard_to_parse);
+`py-determinism.sh` A!=B 0, A!=C 0; `cargo test --lib` green for the new
+`shir_passes::numstr` tests (3) and the python renderer's 21. Cross-backend:
+`int_homed_scalars` returns names, not an IR edit, so c/rust/estree inherit
+it by calling it and no backend's output changed; the
+`numeric_observed` slice leg is shared behavior that `c_backend` already
+consumes. Pre-existing failure: `c_backend::tests::
+int_homed_element_read_stringifies_zero` fails at HEAD too (verified by
+stashing this milestone's three files).
+
 ## 7. Rules that came out of the work
 
 - A homing claim needs BOTH an every-read-numeric fact and an
-  every-write-int-shaped fact. `numstr` alone admits `$1` copies
-  (`063_09`), `numeric_observed` alone admits text reads.
+  every-write-int-valued fact. `numstr` alone admits `$1` copies
+  (`063_09`), `numeric_observed` alone admits text reads. When the write is
+  text (a copy or a capture), the *consumer* owes the coercion at that
+  write — one boundary, not one per read.
 - A new default must be visible: `local i=0` and `i=0` must agree, or the
   bare arithmetic read is a `TypeError` (the first attempt's bug).
 - Determinism is a gate, not a style point: a `HashSet` iteration in the

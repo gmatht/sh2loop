@@ -7,21 +7,25 @@
 #
 # baseline: sh2perl 8a35c8a4 + the numeric-homing/global-order commit,
 # 2026-12-02, 549 rendered programs.
+#
+# M1 (W1 numeric homing, 2026-12-02): scalar 126 -> 0, atoi 192 -> 185,
+# helperDefs 1067 -> 1010, bytes 968234 -> 963182, lines 29079 -> 28791,
+# idiomDebt 2345 -> 2212.
 programs 549
-lines 29079
-bytes 968234
+lines 28791
+bytes 963182
 rcZero 476
 rcOther 429
 rcStores 897
 ranFlags 22
-helperDefs 1067
-helperSites 2539
+helperDefs 1010
+helperSites 2416
 unusedHelpers 3
-scalar 126
-atoi 192
+scalar 0
+atoi 185
 atoiInt 0
-predecl 804
-strNumInit 10
+predecl 805
+strNumInit 9
 whileLoops 195
 rangeLoops 63
 sysExit 146
@@ -32,4 +36,4 @@ todo 67
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 2345
+idiomDebt 2212

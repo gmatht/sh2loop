@@ -14297,7 +14297,7 @@ Probes vs bash, byte-identical: 15 echo shapes (`\c`, `-e -E`, `-E -e`,
 `builtin echo hi | wc -l`, glob/captureWords heads, `grep -q` in a pipeline,
 `printf … | head -1 | tail -1`.
 
-## python: idiom mission — M0 instrumentation + W1 numeric homing
+## python: idiom mission — M0 instrumentation, W1 numeric homing (M1), W2 first slice
 
 Mission spec: `docs/PY-IDIOM-MISSION.md` (classes, workstreams, milestones).
 Baseline pins: `harness/py-idiom-pins.txt`.
@@ -14325,21 +14325,44 @@ declaration is an int (`local i="0"` was the bug that turned the bare read
 into a TypeError), and the shared IR's `var_types` is untouched — other
 backends are unaffected.
 
-Soundness is the conjunction of two facts, and both are load-bearing:
-- `numeric_observed::scalar(name)` — every READ reaches output through a
-  numeric coercion. Without it a text read (`${#x}`, `"$x"`) gets an int.
-- every ASSIGNMENT is int-shaped (literal decimal / `Int` / `Arith`). With
-  `numstr` alone the set included a `$1` copy whose runtime text is not
-  parseable, and `063_09` + `063_hard_to_parse` regressed (the first attempt
-  shipped 4 new failures; the shape filter restored the base gate).
+### M1 — the homing rule is now one shared, tested verdict
+
+The conjunction moved out of the renderer into
+`shir_passes::numstr::int_homed_scalars(prog)` (unit tests in that module:
+homes an arith counter read only as a slice offset, refuses a text read,
+refuses an unproven `$1` copy). `shir_to_python` calls it and filters names
+the frontend already typed Int; nothing else about the rule lives in the
+renderer.
+
+- `numeric_observed` classified a `param("slice", …)` call's *offsets* as
+  Text, so a counter used only in `${s:$i:1}` was text-observed and every
+  use printed `__sh_atoi(i)`. bash evaluates slice offsets arithmetically:
+  the new `slice`/`substr`/`substring` arm marks the subject Text and the
+  offsets numeric. Shared behavior — `c_backend` consumes the same analysis.
+- `__sh_scalar` had no emitted call sites left (interpolation uses bare
+  values + `str(...)`), but the three param helpers each called it. They
+  inline bash's array rule (`(v[0] if v else "") if isinstance(v, (list,
+  tuple)) else v`), so the class is 0 and 31 defs go.
+- Int-shape now holds at the WRITE, not the read: `seed` proves a value is
+  int-*valued*, not that its bytes are parseable. A non-int-shaped write to
+  a homed name is coerced once (`x = __sh_atoi(...)`), which is bash's
+  numeric boundary (garbage → 0), so every read stays bare. Dropping that
+  coercion is what regressed `063_09` / `063_hard_to_parse` earlier.
+
+Measured on the committed tree: `scalar` 126 → **0**, `atoi` 192 → **185**,
+`strNumInit` 10 → 9, `idiomDebt` 2345 → **2212**, helperDefs 1067 → 1010,
+lines 29,079 → 28,791. `atoi` misses the ≤40 target and §3 of the doc says
+why: 90 of the 185 are two helper lines in each of the 45 programs that
+still need one coercion, and the other 95 are genuine text→numeric
+boundaries (function-argument copies like `local n=$1`, names also read as
+text by a `bc` pipeline or a string test).
 
 W2's first slice: the program epilogue no longer emits `sys.exit(0)` when
 the exit status is the literal 0 (python's implicit exit is 0), so
 `sysExit` 578 → 146 and the corpus emission 29,533 → 29,079 lines. The
 non-literal arm still exits with the real status.
 
-Measured: `__sh_atoi(` 215 → 192; `idiomDebt` 2368 → 2345; `sysExit`
-578 → 146; the census is byte-identical across two runs (pins),
+`sysExit` 578 → 146; the census is byte-identical across two runs (pins),
 determinism clean.
 
 ### Gates (this exact code)
@@ -14351,7 +14374,10 @@ determinism clean.
 - `harness/py-determinism.sh`: A!=B 0, A!=C 0 over 549 programs.
 - `harness/py-idiom-census.sh --json` matches `harness/py-idiom-pins.txt`.
 - `cargo test --lib python_backend`: 21 passed / 1 failed
-  (`factor_fl0_no_stub`, pre-existing).
+  (`factor_fl0_no_stub`, pre-existing); `shir_passes::numstr`: 13 passed
+  including the three `int_homed_scalars` tests. One pre-existing red in
+  `c_backend::tests::int_homed_element_read_stringifies_zero`, confirmed at
+  HEAD without this milestone's files (stashed and re-run).
 
 ### Still open (M1 tail → M6)
 
