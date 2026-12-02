@@ -128,7 +128,13 @@ run_refusal() {
         return
     fi
     expect=$(cat "$expect_file")
-    "$BIN" --emit-c "$sh" > "$cfile" 2> "$TMP/$name.emit.err"
+    # `SH2_UU_FFI=0`: a refusal fixture is about the DEVICE WRITE, not about
+    # the utility-backend seam. With uu-ffi on, `cp`'s render references
+    # uu_run.h, so on a box without the (uncommitted) libcoreutils_ffi.so the
+    # JIT refuses for THAT reason first and the fbdev-frame diagnostic never
+    # prints — the case would pass or fail depending on an ignored build
+    # artifact. Off, the refused write is the first and only failure.
+    SH2_UU_FFI=0 "$BIN" --emit-c "$sh" > "$cfile" 2> "$TMP/$name.emit.err"
     if ! grep -q '^#error "fbdev-frame:' "$cfile"; then
         echo "  FAIL $name: --emit-c has no #error (the write compiled)"
         fail=$((fail + 1))
@@ -141,7 +147,7 @@ run_refusal() {
         return
     fi
     # and the JIT must fail to BUILD, so nothing runs and no doomed fopen ships
-    ( cd "$TMP" && FBWIN=off "$BIN" "$sh" > "$TMP/$name.run.out" 2> "$TMP/$name.run.err" )
+    ( cd "$TMP" && SH2_UU_FFI=0 FBWIN=off "$BIN" "$sh" > "$TMP/$name.run.out" 2> "$TMP/$name.run.err" )
     rc=$?
     if [ $rc -eq 0 ]; then
         echo "  FAIL $name: the program RAN (exit 0) around the refusal"
