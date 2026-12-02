@@ -69,10 +69,18 @@ renderer, not for the software-rasterizer form:
   against a Rust transcription of `frag_pixel`) and `--fb-proof`.
 - `bash-o4/src/fb_gpu_ffi.rs` + `sh2perl/runtime/fb_gpu.{c,h}` — the
   C-ABI seam (`bash_o4_fb_gpu_open/upload_atlas/draw_blocks_text/
-  readback_bgrx`, embedded SPIR-V, `SH2_FB_GPU` env contract,
-  present/readback/compare counters). **Gap:** `fb_gpu.c` is a Phase-2
-  scaffold — nothing in `fbdev.c` calls it, and its own header states the
-  `rb_face`/`rb_tri`/`rb_frag` parity pipeline is missing.
+  readback_bgrx`, embedded SPIR-V, `SH2_FB_GPU` env contract, the
+  `counters readback= fallback=` line and the `prove_compare=` mode). It is
+  **wired**, not a scaffold: `fbdev.c` routes an `fb_blocks` payload
+  through `fb_gpu_blocks_ready`, keeps a submitted world frame out of a
+  replay with `fb_gpu_frame_pending`/`fb_gpu_replaying`, and
+  `frame_bytes` flushes/collects before it paints a written frame. The
+  parity gate renders the same payload with `fb_blocks` as the CPU
+  reference, reads the frame back and keeps the CPU frame on a mismatch
+  (`SH2_FB_GPU_PROVE=raw` opts into the GPU-authoritative frame).
+  **Retired:** the present/readback stubs and the swapchain story — there
+  is no present path here, `fb_present` owns the window/CPU side, and the
+  header says so.
 - `sh2perl/src/transforms/fbdev_hexrun.rs` — the rasterizer's verified
   run-builder → `RepeatStr` (C target). The old `fbdev_gpu*` verb/`GpuOp`
   lift is deleted; MIMEcroft calls `fb_blocks`/`fb_overlay` directly.
