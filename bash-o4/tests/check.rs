@@ -158,28 +158,53 @@ const DRAWS: &str = "#!/bin/bash\nW=8; H=8\nfb_clear 0\nfb_blocks \"0 0 0 1000 1
 
 #[test]
 fn emit_shader_overlay_flash_emits_the_pair_it_used_to_refuse() {
-    // The regression this pins: `--emit-shader fb-overlay_flash` refused even
-    // though `fb_overlay_flash` is a real call, because the family was looked
-    // up by a name no program can contain.
-    for id in ["fb-overlay_flash", "fb_overlay_flash", "overlay_flash"] {
+    // The regression this pins: the flash call exists, and the family is
+    // looked up from the CALL, so the real call name emits the overlay pair.
+    let (out, err, rc) = emit_shader("fb_overlay_flash", DRAWS);
+    assert_eq!(rc, 0, "fb_overlay_flash must emit, refused with: {err}");
+    assert!(out.contains("===== vertex (fb_overlay_flash)"), "{out}");
+    assert!(out.contains("===== fragment (fb_overlay_flash)"), "{out}");
+    // ... and it is the OVERLAY family, resolved through the same map the
+    // draw finder uses, with the call as written at the dispatch site.
+    assert!(out.contains("dispatch site fb_overlay_flash"), "{out}");
+    assert!(!out.contains("no write to"), "{out}");
+}
+
+#[test]
+fn retired_verb_spellings_are_refused_by_name() {
+    // Retired means REMOVED, not aliased: neither the `fb-` spelling, the
+    // bare family name, nor the old `/dev/fb0/<verb>` shape reaches a draw.
+    for id in ["fb-overlay_flash", "fb-blocks", "blocks", "overlay_flash"] {
         let (out, err, rc) = emit_shader(id, DRAWS);
-        assert_eq!(rc, 0, "{id} must emit, refused with: {err}");
-        assert!(out.contains("===== vertex ("), "{id}: {out}");
-        assert!(out.contains("===== fragment ("), "{id}: {out}");
-        // ... and it is the OVERLAY family, resolved through the same map the
-        // draw finder uses, with the call as written at the dispatch site.
-        assert!(out.contains("dispatch site fb_overlay_flash"), "{id}: {out}");
-        assert!(!out.contains("no write to"), "{id}: {out}");
+        assert_eq!(rc, 1, "{id} is retired and must refuse: {err}");
+        assert!(out.is_empty(), "{id} must not emit a pair: {out}");
+        let messages: Vec<&str> = err
+            .lines()
+            .filter(|l| l.contains("bash-O4: shader:"))
+            .collect();
+        assert_eq!(messages.len(), 1, "{id}: exactly one message: {err}");
+        assert!(err.contains(&format!("{id:?}")), "{id} must be named: {err}");
+        for v in ["fb_blocks", "fb_overlay", "fb_overlay_flash"] {
+            assert!(err.contains(v), "the refusal must name {v}: {err}");
+        }
+        assert!(!err.contains("/dev/fb0/"), "{err}");
     }
 }
 
 #[test]
 fn unknown_verb_names_the_accepted_draws() {
-    let (_out, err, rc) = emit_shader("fb-frob", DRAWS);
+    let (_out, err, rc) = emit_shader("frobnicate", DRAWS);
     assert_eq!(rc, 1, "an unknown verb must refuse: {err}");
+    assert!(err.contains("\"frobnicate\""), "the offending verb must be named: {err}");
     for v in ["fb_blocks", "fb_overlay", "fb_overlay_flash"] {
         assert!(err.contains(v), "the refusal must name {v}: {err}");
     }
+    // One message, not a bare `unknown loop id` plus a second vocabulary line.
+    assert_eq!(
+        err.lines().filter(|l| l.contains("bash-O4: shader:")).count(),
+        1,
+        "{err}"
+    );
     // The retired channel must not come back as the advertised vocabulary.
     assert!(!err.contains("/dev/fb0/"), "{err}");
     assert!(!err.contains("no write to"), "{err}");
@@ -271,17 +296,7 @@ fn emit_shader_accepts_fb_draw_verbs() {
         "#!/bin/bash\nW=8; H=8\nfb_clear 0\nfb_blocks \"0 0 0 1000 1000 1000 255 0 0 0 1\"\nfb_overlay \"1 1 2 2 0 255 0 128\"\nfb_overlay_flash \"2 2 2 2 0 0 255 64\"\nfb_present\n",
     )
     .unwrap();
-    for v in [
-        "fb_blocks",
-        "fb-blocks",
-        "blocks",
-        "fb_overlay",
-        "fb-overlay",
-        "overlay",
-        "fb_overlay_flash",
-        "fb-overlay_flash",
-        "overlay_flash",
-    ] {
+    for v in ["fb_blocks", "fb_overlay", "fb_overlay_flash"] {
         let out = Command::new(bin())
             .arg("--emit-shader")
             .arg(v)

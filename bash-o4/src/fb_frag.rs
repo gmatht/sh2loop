@@ -405,18 +405,30 @@ void main() { o = vCol; }
     s
 }
 
-/// The three real device DRAW calls, by the name a program writes — and the
-/// ONLY vocabulary `--emit-shader` accepts. The `/dev/fb0/<verb>` spelling
-/// is gone: a device is not a directory, so `<verb>` named nothing a program
-/// could contain. Accepting `blocks` as a shorthand for `fb_blocks` is fine
-/// (an id is a shorthand); inventing a fourth draw is not.
+/// The device DRAW calls, by the name a program writes — imported from the
+/// compiler's own lift rather than maintained here, so a draw the lift knows
+/// and the CLI does not (or the reverse) is unrepresentable. This is the
+/// ONLY vocabulary `--emit-shader` accepts: the old `fb-blocks`/`blocks`
+/// aliases are REMOVED, not aliased (neither spelling names a call a program
+/// can contain), and `/dev/fb0/<verb>` is gone because a device is not a
+/// directory.
+pub fn draw_calls() -> &'static [&'static str] {
+    debashl::shir_passes::gpu_lift::DRAW_CALLS
+}
+
+/// Is `id` one of the real draw calls? The CLI routes on this, so only a
+/// verb the compiler can actually lift reaches `emit_fb_shader`.
+pub fn is_draw_call(id: &str) -> bool {
+    draw_calls().contains(&id)
+}
+
+/// The accepted vocabulary, for the one diagnostic an unknown verb gets.
+pub fn draw_call_names() -> String {
+    draw_calls().join(", ")
+}
+
 fn draw_call(id: &str) -> Option<&'static str> {
-    match id {
-        "blocks" | "fb_blocks" => Some("fb_blocks"),
-        "overlay" | "fb_overlay" => Some("fb_overlay"),
-        "overlay_flash" | "fb_overlay_flash" => Some("fb_overlay_flash"),
-        _ => None,
-    }
+    draw_calls().iter().copied().find(|c| *c == id)
 }
 
 /// Find the first device draw for `id` — an in-process
@@ -424,9 +436,10 @@ fn draw_call(id: &str) -> Option<&'static str> {
 /// its GLSL pair. Returns `(vertex_src, fragment_src)`.
 ///
 /// The SHADER FAMILY is resolved through `fb_call_verb`, the same map the
-/// finder matches on, so `fb-overlay_flash` emits the overlay pair instead
-/// of refusing: it used to demand a draw literally called `overlay_flash`,
-/// which no program can contain, so the flag refused a call that exists.
+/// finder matches on, so `fb_overlay_flash` emits the overlay pair instead
+/// of refusing: the flag used to demand a draw literally called
+/// `overlay_flash`, which no program can contain, so it refused a call that
+/// exists.
 ///
 /// Refusals (REFUSE > GUESS): anything that is not one of the three draws
 /// (present is host work, `fb_set_camera` is state, a push constant is not a
@@ -434,8 +447,9 @@ fn draw_call(id: &str) -> Option<&'static str> {
 pub fn emit_fb_shader(prog: &IrProgram, id: &str) -> Result<(String, String), String> {
     let call = draw_call(id).ok_or_else(|| {
         format!(
-            "fb0: {id:?} is not a device draw — the fb0 draws are fb_blocks, \
-             fb_overlay and fb_overlay_flash (present is device work, not a shader)"
+            "fb0: {id:?} is not a device draw — the fb0 draw calls are {} \
+             (present is device work, not a shader)",
+            draw_call_names()
         )
     })?;
     let family = fb_call_verb(call).expect("every draw call has a shader family");
@@ -878,8 +892,8 @@ mod tests {
         // a draw of one kind is not a draw of another
         assert!(emit_fb_shader(&fb_call_prog("fb_blocks"), "fb_overlay").is_err());
         // …and the FLASH draw emits the overlay pair instead of refusing a
-        // call no program could contain (`fb-overlay_flash` used to demand a
-        // draw literally named `overlay_flash`).
+        // call no program could contain (the old check demanded a draw
+        // literally named `overlay_flash`).
         assert!(emit_fb_shader(&fb_call_prog("fb_overlay_flash"), "fb_overlay_flash").is_ok());
     }
 

@@ -14,7 +14,7 @@ fn usage() -> String {
          {}\n\
          Driver-specific:\n\
          \x20 --emit-shader ID     print the GLSL450 compute shader for candidate ID\n\
-         \x20                     (`fb-blocks`/`fb-overlay`/`fb-overlay_flash`:\n\
+         \x20                     (`fb_blocks`/`fb_overlay`/`fb_overlay_flash`:\n\
          \x20                     the draw's fragment pair)\n\
          \x20 --fb-proof[=WxH]    dispatch the fb0 fragment pair (blocks + overlay)\n\
          \x20                     offscreen and print a P6 PPM of the frame to\n\
@@ -186,6 +186,13 @@ pub fn run(args: &[String]) -> i32 {
     if o.common.version {
         println!("bash-O4 {}", env!("CARGO_PKG_VERSION"));
         return 0;
+    }
+
+    // Configuration refusals are reported before the cache is consulted: a
+    // cached render runs no transform, so the retired-spelling diagnostic
+    // must not depend on whether this compile hits the cache.
+    for diag in debashl::transforms::retired_selection_diagnostics() {
+        eprintln!("{diag}");
     }
 
     let cache_root = crate::cache::cache_root(o.common.cache_dir.as_deref());
@@ -948,7 +955,7 @@ fn cmd_check(o: &Options, a1: &str) -> i32 {
             // keeps the report honest about what a program draws.
             let mut lines = Vec::new();
             for (i, l) in c.lines().enumerate() {
-                for name in ["fb_blocks", "fb_overlay", "fb_overlay_flash"] {
+                for name in crate::fb_frag::draw_calls() {
                     let needle = format!("{name}(");
                     for _ in 0..l.matches(&needle).count() {
                         lines.push(format!("DRAW {name} line={}", i + 1));
@@ -967,9 +974,8 @@ fn cmd_check(o: &Options, a1: &str) -> i32 {
                         v,
                         debashl::shir_passes::gpu_lift::GpuLiftVerdict::Site {
                             kind: debashl::shir_passes::gpu_lift::LiftKind::Draw,
-                            site,
                             ..
-                        } if site.ends_with("/fb:fb_blocks")
+                        }
                     )
                 })
                 .count();
@@ -995,13 +1001,13 @@ fn cmd_check(o: &Options, a1: &str) -> i32 {
 }
 
 /// `--emit-shader ID`: GLSL450 for one candidate loop, or the fragment pair
-/// for one of the three device draws, named by its REAL CALL first:
-/// `fb_blocks`, `fb_overlay`, `fb_overlay_flash` (the words a program can
-/// contain), plus the documented `fb-blocks` spelling and the bare family
-/// (`blocks`, `overlay`, `overlay_flash`). The routing below is the only
-/// place the spelling is decided; `fb_frag::draw_call` is the same map the
-/// draw finder uses, so an id that resolves there is never reported as an
-/// "unknown loop id". SPIR-V-checked per stage when a compiler exists.
+/// for one of the compiler's device draws, named by its REAL CALL:
+/// `fb_blocks`, `fb_overlay`, `fb_overlay_flash`. The vocabulary is
+/// `gpu_lift::DRAW_CALLS` — the roster the lift itself matches on — so there
+/// is no second spelling to drift: no `fb-` alias, no bare family name, and
+/// no `/dev/fb0/<verb>` path (a device is not a directory). An id outside
+/// both id spaces is refused with ONE message that names it and the roster.
+/// SPIR-V-checked per stage when a compiler exists.
 fn cmd_emit_shader(o: &Options, a1: &str, id: &str) -> i32 {
     let prog = match crate::pipeline::parse_program(a1) {
         Ok(p) => p,
@@ -1010,14 +1016,10 @@ fn cmd_emit_shader(o: &Options, a1: &str, id: &str) -> i32 {
             return 1;
         }
     };
-    // A DRAW id routes to the fragment leg, whichever spelling of the call
-    // it is (`fb_blocks`, `fb-blocks`, `blocks`, …). Supported verbs emit;
-    // the rest refuse with an explanation instead of "unknown loop id",
-    // which used to be the answer for the real call name `fb_blocks`.
-    if id.starts_with("fb-")
-        || id.starts_with("fb_")
-        || matches!(id, "blocks" | "overlay" | "overlay_flash")
-    {
+    // A real draw call routes to the fragment leg. Membership in the
+    // compiler's roster IS the decision; there is no prefix heuristic, so a
+    // retired spelling cannot slip through by looking device-shaped.
+    if crate::fb_frag::is_draw_call(id) {
         return cmd_emit_fb_shader(o, &prog, id);
     }
     match crate::shader::emit_shader(&prog, id) {
@@ -1040,25 +1042,29 @@ fn cmd_emit_shader(o: &Options, a1: &str, id: &str) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("bash-O4: shader: {e}");
-            // An unknown id is the one place a caller learns the vocabulary,
-            // so name it. These are CALLS a program can contain - the retired
-            // `/dev/fb0/<verb>` spelling named nothing (a device is not a
-            // directory), so it is not offered here either.
-            eprintln!(
-                "bash-O4: shader: the fb0 draws are fb_blocks, fb_overlay and \
-                 fb_overlay_flash (also spelled fb-blocks/... or blocks/...); \
-                 loop ids look like sh_loop_main_0"
-            );
+            if e.starts_with("unknown loop id") {
+                // An unknown id is the one place a caller learns the
+                // vocabulary, so ONE message gives the id and the roster
+                // (the retired `/dev/fb0/<verb>` spelling is not offered:
+                // a device is not a directory, and it names no call).
+                eprintln!(
+                    "bash-O4: shader: unknown id {id:?} — accepted fb0 draw \
+                     calls are {} (loop ids look like sh_loop_main_0)",
+                    crate::fb_frag::draw_call_names()
+                );
+            } else {
+                // A loop that exists but is vetoed: its own reason is the
+                // diagnostic, not the vocabulary.
+                eprintln!("bash-O4: shader: {e}");
+            }
             1
         }
     }
 }
 
-/// `--emit-shader fb-blocks|fb-overlay|fb-overlay_flash`: the draw's pair.
+/// `--emit-shader fb_blocks|fb_overlay|fb_overlay_flash`: the draw's pair.
 fn cmd_emit_fb_shader(o: &Options, prog: &debashl::ir::IrProgram, id: &str) -> i32 {
-    let verb = id.strip_prefix("fb-").unwrap_or(id);
-    match crate::fb_frag::emit_fb_shader(prog, verb) {
+    match crate::fb_frag::emit_fb_shader(prog, id) {
         Ok((vertex, fragment)) => {
             print!("// ===== vertex ({id}) =====\n{vertex}");
             print!("// ===== fragment ({id}) =====\n{fragment}");
