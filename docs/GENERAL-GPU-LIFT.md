@@ -37,6 +37,20 @@ pixels, not a draw command: it never becomes a dispatch. The retired
 device answers with `ENOTDIR`) is gone; a draw is spelled as the `fb_*`
 call, which the C backend splits into `_sh_gpu_blocks(P) ? 0 : fb_blocks(P)`.
 
+A frame write is **not** independent of a submitted world frame. Under
+`SH2_FB_GPU=1` a program may hand over an `fb_blocks` payload and then
+write a frame, and the write is the newest statement about the surface:
+`fbdev.c`'s `frame_bytes` first flushes and collects the outstanding world
+frame (submit + land), then paints the written bytes, then presents. **The
+written frame wins** — the rejected rule (let the present-time read-back
+land the world) paints the read-back over the frame, or the parity gate
+rejects the write and replays the world over it, and either way the world
+ends up owning a surface the program just overwrote. Pinned at the pixel
+level by the fb0 corpus: `11-frame-beats-world` (a submitted world frame)
+and `12-frame-beats-recorded` (draws recorded, not yet submitted), both
+under `# env: SH2_FB_GPU=1`; reversing the order fails exactly those two
+with `px 0 0 33ee11: is rgb cccccc`.
+
 Every name in that table is an **interface** name — a device call or a
 shader-language bridge. None is an identifier of the program being
 compiled. That is the whole naming rule (`MIMECROFT-GPU-PLAN.md` §2):
