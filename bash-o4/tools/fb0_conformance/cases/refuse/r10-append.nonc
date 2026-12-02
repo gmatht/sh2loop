@@ -1,0 +1,1 @@
+sh2: UNLIFTED WRITE (target @TARGET@): write to /dev/fb0 from `printf` (mode 'a'): only printf '%s'/'%b' > /dev/fb0 is lowered to a frame
