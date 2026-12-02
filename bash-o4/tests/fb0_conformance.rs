@@ -23,6 +23,7 @@ use std::process::Command;
 /// effect of removing a case.
 const MIN_PROGRAMS: usize = 17;
 const MIN_ESCAPE_CASES: usize = 51;
+const MIN_PIXEL_GOLDENS: usize = 10;
 
 #[test]
 fn fb0_device_contract_corpus() {
@@ -73,6 +74,7 @@ fn fb0_device_contract_corpus() {
         "the %b matrix must keep at least {MIN_ESCAPE_CASES} cases, found {escape_cases}"
     );
     check_goldens(&cases);
+    let pixel_cases = check_pixel_goldens(&cases);
 
     let out = Command::new("bash")
         .arg(&runner)
@@ -143,6 +145,74 @@ fn fb0_device_contract_corpus() {
         raw_checked || raw_skip_line.is_some(),
         "the raw-byte layer neither reported {escape_cases} cases nor said why it could not:\n{stdout}"
     );
+    // The raw-frame section is part of the same verdict: every listed case
+    // must have compared a whole capture against its committed golden. A
+    // section that did not run (or quietly dropped a case) fails here.
+    assert!(
+        stdout.contains(&format!("pixels: {pixel_cases} frames compared")),
+        "the pixel-golden section did not report all {pixel_cases} cases:\n{stdout}"
+    );
+    let pixels_ok = stdout
+        .lines()
+        .filter(|l| l.trim_start().starts_with("ok   pixels["))
+        .count();
+    assert_eq!(
+        pixels_ok, pixel_cases,
+        "the pixel-golden section compared {pixels_ok} of {pixel_cases} cases:\n{stdout}"
+    );
+}
+
+/// The raw-frame goldens are pins too, but unlike the clause goldens they
+/// cannot be diffed by eye: each is the exact BGRA capture of one case. The
+/// list is committed data, so a missing golden (or a case deleted from the
+/// list) is a failing test, not a shorter green run. Each golden must also be
+/// the size its own program's `fb_open W H` asks for, which keeps an ambient
+/// display size out of the fixtures.
+fn check_pixel_goldens(cases: &std::path::Path) -> usize {
+    let list_path = cases.join("pixels.list");
+    let list = std::fs::read_to_string(&list_path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", list_path.display()));
+    let names: Vec<&str> = list
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    assert!(
+        names.len() >= MIN_PIXEL_GOLDENS,
+        "the pixel corpus must keep at least {MIN_PIXEL_GOLDENS} cases, found {}",
+        names.len()
+    );
+
+    for name in &names {
+        let golden = cases.join(format!("{name}.pixels"));
+        let bytes = std::fs::read(&golden)
+            .unwrap_or_else(|e| panic!("missing pixel golden {}: {e}", golden.display()));
+        let source = std::fs::read_to_string(cases.join(format!("{name}.sh")))
+            .unwrap_or_else(|e| panic!("{name}: cannot read its program: {e}"));
+        let (w, h) = source
+            .lines()
+            .find_map(|line| {
+                let rest = line.trim().strip_prefix("fb_open ")?;
+                let mut dims = rest.split_whitespace();
+                Some((
+                    dims.next()?.parse::<usize>().ok()?,
+                    dims.next()?.parse::<usize>().ok()?,
+                ))
+            })
+            .unwrap_or_else(|| panic!("{name}: no `fb_open W H` to derive the golden size from"));
+        assert_eq!(
+            bytes.len(),
+            w * h * 4,
+            "{name}: pixel golden is {} bytes, want {w}x{h}x4 = {} (geometry comes from the program, not a display)",
+            bytes.len(),
+            w * h * 4
+        );
+        assert!(
+            bytes.iter().any(|&b| b != 0),
+            "{name}: pixel golden is an all-zero frame — a vacuous pin"
+        );
+    }
+    names.len()
 }
 
 /// The goldens are pins, not notes: `cases/golden.sha256` hashes every one, so

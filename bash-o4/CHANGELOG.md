@@ -14,20 +14,22 @@ direct `fb_frame`/`fb_frame_b` call forms plus a two-write sequence, a
 `\c`-terminated write, a packed palette frame through `%s`, a short frame,
 span, blend, blocks cube, camera, geometry read, derived size, the read side
 through `dd if=/dev/fb0`, and the two ownership cases below) against
-**golden pixels** under `FBWIN=off`, then **10 refusal fixtures** and, for **all
+**golden pixels** under `FBWIN=off` — ten of the programs additionally pin the
+WHOLE capture to a committed raw-frame golden (`cases/NN-*.pixels`, compared
+byte-for-byte, **10 frames**) — then **10 refusal fixtures** and, for **all
 ten of them**, the **non-C refusal**: perl, js, go, python and rust must each
 FAIL the compile with the pinned `UNLIFTED WRITE` sentence (construct,
 destination and reason clause, so the `printf -v` and argument-form wording is
 pinned too) and write NO output — no `open("/dev/fb0")`, no shell-out
 redirect — plus **the CLI verb vocabulary** (one case per real draw call, the
 retired spellings refused, and `--check` naming the `fb_*` draw sites).
-**197/197
-pass**, the count now including both layers of the differential and the
-tiling matrix below. The whole
+**207/207
+pass**, the count now including both layers of the differential, the
+tiling matrix below and the ten raw-frame goldens. The whole
 corpus is one command — `bash bash-o4/tools/fb0_conformance/run.sh` — documented
 in `tools/fb0_conformance/README.md`, with `run.sh escapes` for the
 `%b` differential alone and `run.sh core` for everything that needs only the
-binary (**197 checks**, the non-C refusal and CLI-vocabulary sections
+binary (**207 checks**, the non-C refusal and CLI-vocabulary sections
 included). `cargo test --offline --test fb0_conformance` runs
 that `core` section from the project's own test command, handing it
 `$CARGO_BIN_EXE_bash-O4`, so a regression fails `cargo test` instead of

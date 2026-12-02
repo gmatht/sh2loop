@@ -39,7 +39,7 @@ It hands `run.sh` the binary cargo just built (`$CARGO_BIN_EXE_bash-O4`) and
 asserts its exit status, so a regression in the lift, the decoder or the paint
 fails the normal test run. `core` is the WHOLE corpus — programs, refusals,
 the CLI verb vocabulary, both layers of the bash differential, the world-xz
-tiling matrix and the non-C refusals (**197 checks**). The non-C section
+tiling matrix and the non-C refusals (**207 checks**). The non-C section
 needs `otranspilerl-cli` as well as `bash-O4`, so `cargo test` requires it
 too (a missing CLI fails; it never skips).
 
@@ -55,6 +55,12 @@ too (a missing CLI fails; it never skips).
    (`cat /dev/fb0`), a derived size, the read-back through `dd`, and the
    frame-vs-world precedence programs (`11-frame-beats-world`,
    `12-frame-beats-recorded`, both `# env: SH2_FB_GPU=1`).
+   Ten of those programs also have a **raw-frame golden**
+   (`cases/NN-*.pixels`): the entire `cat /dev/fb0` capture is compared
+   byte-for-byte, so a change the readable clauses happen not to sample still
+   fails. Geometry is each program's own `fb_open W H`, never an ambient
+   display size (FBWIN=off opens no X display), and the section reports its
+   own line — `pixels: 10 frames compared` — inside the single verdict.
 2. **Refusals** (`cases/refuse/r*.sh`): writes the lift cannot prove (`cat`,
    `xxd -r`, `printf -v`, `printf '%d'`, `echo`, an append (`>>`), `&&`/`||`
    expressions, `tee`, `dd of=`, `cp` destination) must be a compile-time `#error` naming the

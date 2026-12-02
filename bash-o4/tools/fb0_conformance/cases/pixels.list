@@ -1,0 +1,23 @@
+# pixels.list — the committed raw-frame goldens.
+#
+# Each case writes the surface through the fb0 channel under FBWIN=off
+# (`printf '%b'/'%s' > /dev/fb0`, `fb_frame`/`fb_frame_b`, `fb_span`,
+# `fb_blend_px`, `fb_clear`), captures it with `cat /dev/fb0 > out.bin`, and
+# `run.sh` compares the whole capture byte-for-byte with
+# `cases/<name>.pixels` — the ACTUAL pixels, not a clause description.
+#
+# Geometry is the program's own `fb_open W H` (the device contract), never an
+# ambient display size: FBWIN=off opens no X display and takes no window size,
+# so the goldens cannot depend on the box the corpus runs on.
+#
+# Blank lines and lines starting with '#' are not cases.
+01-clear
+02-frame-b
+03-frame-escapes
+04-frame-short
+05-span
+06-blend
+10-derived-size
+14-frame-calls
+15-frame-s
+16-frame-c-stop

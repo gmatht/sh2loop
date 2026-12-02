@@ -453,6 +453,53 @@ run_pixels() {
     done
 }
 
+# The captured frame of each listed case, compared BYTE FOR BYTE with a
+# committed raw-frame golden (`cases/<name>.pixels`). The clause goldens above
+# say which pixels matter; these say the whole surface, so a change the
+# clauses happen not to sample still fails. The list is committed data, and a
+# missing golden or capture is an explicit FAIL naming the case — never a
+# silently shorter run.
+run_pixel_goldens() {
+    echo "== fb0 frame pixels: byte-identical to committed goldens"
+    list=$CASES/pixels.list
+    if [ ! -s "$list" ]; then
+        echo "  FAIL pixels: missing or empty $list"
+        fail=$((fail + 1))
+        return
+    fi
+    n=0
+    while IFS= read -r name || [ -n "$name" ]; do
+        case $name in '' | '#'*) continue ;; esac
+        n=$((n + 1))
+        golden=$CASES/$name.pixels
+        frame=$TMP/$name/out.bin
+        if [ ! -f "$golden" ]; then
+            echo "  FAIL pixels[$name]: missing golden $golden"
+            fail=$((fail + 1))
+            continue
+        fi
+        if [ ! -f "$frame" ]; then
+            echo "  FAIL pixels[$name]: no captured frame (the case did not run or wrote none)"
+            fail=$((fail + 1))
+            continue
+        fi
+        if cmp -s "$golden" "$frame"; then
+            echo "  ok   pixels[$name]: $(wc -c < "$golden" | tr -d ' ') bytes"
+            ok=$((ok + 1))
+        else
+            echo "  FAIL pixels[$name]: frame differs from $golden"
+            cmp -l "$golden" "$frame" 2> /dev/null |
+                awk 'NR == 1 { printf "       first difference: byte %d: golden %03o, frame %03o\n", $1, $2, $3 }'
+            fail=$((fail + 1))
+        fi
+    done < "$list"
+    if [ $n -eq 0 ]; then
+        echo "  FAIL pixels: the list names no cases"
+        fail=$((fail + 1))
+    fi
+    echo "  pixels: $n frames compared"
+}
+
 run_refusals() {
     echo "== unlifted /dev/fb0 writes are refused, not compiled"
     for sh in "$CASES"/refuse/*.sh; do
@@ -620,6 +667,7 @@ escapes)
     ;;
 core)
     run_pixels
+    run_pixel_goldens
     run_refusals
     run_cli_verbs
     run_escape_section
@@ -628,6 +676,7 @@ core)
     ;;
 '')
     run_pixels
+    run_pixel_goldens
     run_refusals
     run_cli_verbs
     run_escape_section
