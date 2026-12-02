@@ -24,6 +24,33 @@ use std::process::Command;
 const MIN_PROGRAMS: usize = 17;
 const MIN_ESCAPE_CASES: usize = 51;
 const MIN_PIXEL_GOLDENS: usize = 10;
+/// The exact core total: the original 197 checks plus the ten whole-frame
+/// pixel goldens. A section that stops running still exits 0, so pin the sum
+/// rather than only the individual cases it was meant to test.
+const EXPECTED_CORE_CHECKS: usize = 207;
+
+/// The total is the sum of the counts in the final verdict. The all-pass form
+/// has one count; the oracle-unavailable form separates passes and SKIPs, but
+/// their sum is still the full corpus, so a skipped layer cannot silently make
+/// the total look smaller.
+fn core_total(verdict: &str) -> usize {
+    verdict
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|word| word.parse::<usize>().ok())
+        .sum()
+}
+
+#[test]
+fn core_total_counts_pass_and_skip_forms() {
+    assert_eq!(
+        core_total("== fb0 conformance: 207 checks, all pass =="),
+        EXPECTED_CORE_CHECKS
+    );
+    assert_eq!(
+        core_total("== fb0 conformance: 156 checks pass, 51 SKIP (oracle unavailable) =="),
+        EXPECTED_CORE_CHECKS
+    );
+}
 
 #[test]
 fn fb0_device_contract_corpus() {
@@ -102,6 +129,14 @@ fn fb0_device_contract_corpus() {
     assert!(
         verdict.contains("all pass") || verdict.contains("SKIP"),
         "the corpus exited 0 without a verdict that accounts for every check:\n{stdout}"
+    );
+    // A successful status is not enough: a section that quietly stops running
+    // (CLI vocabulary, tiling, non-C refusal) lowers the check count but can
+    // still exit 0. Pin the total so that disappearance is a failure.
+    let reported_total = core_total(verdict);
+    assert_eq!(
+        reported_total, EXPECTED_CORE_CHECKS,
+        "the corpus reported {reported_total} checks, want {EXPECTED_CORE_CHECKS}; a section disappeared or the pinned total is stale:\n{stdout}"
     );
     // The harness must have run every case this test found on disk — not a
     // subset that happens to pass. Both escape layers read the same matrix.
