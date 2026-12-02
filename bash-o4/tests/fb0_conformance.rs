@@ -26,13 +26,17 @@ const MIN_ESCAPE_CASES: usize = 51;
 
 #[test]
 fn fb0_device_contract_corpus() {
-    // The differential's reference is real bash. Skipping is for a box that
-    // does not have it at all; a bash that runs but disagrees is a failure.
-    if Command::new("bash").arg("--version").output().is_err() {
-        eprintln!(
-            "SKIP fb0_device_contract_corpus: bash is not installed (the %b oracle needs it)"
-        );
-        return;
+    // The differential's reference is real bash. A missing bash, or a `bash`
+    // on PATH that cannot run `-c`, must be an explicit failure that names
+    // bash — never a green run with an oracle that never compared anything.
+    match Command::new("bash").args(["-c", "printf %s ok"]).output() {
+        Err(e) => panic!("fb0 corpus cannot run: bash is not installed (the %b oracle needs it): {e}"),
+        Ok(o) if o.stdout != b"ok" => panic!(
+            "fb0 corpus cannot run: `bash` on PATH is not a usable bash (`bash -c` printed {:?}, want \"ok\"): {}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+        Ok(_) => {}
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let runner = root.join("tools").join("fb0_conformance").join("run.sh");
@@ -85,11 +89,17 @@ fn fb0_device_contract_corpus() {
         "fb0 conformance failed ({})\n---- stdout ----\n{stdout}\n---- stderr ----\n{stderr}",
         out.status
     );
-    // A checker that could not compare must not read as a pass: the corpus
-    // prints this line only after every section has run to its end.
+    // A checker that could not compare must not read as a pass: the final
+    // verdict is either `all pass` or an explicit `SKIP` with a count. A run
+    // that skipped the raw oracle must not claim the cases matched.
+    let verdict = stdout
+        .lines()
+        .rev()
+        .find(|l| l.contains("== fb0 conformance:"))
+        .unwrap_or("");
     assert!(
-        stdout.contains("== fb0 conformance:") && stdout.contains("all pass"),
-        "the corpus exited 0 without its verdict line:\n{stdout}"
+        verdict.contains("all pass") || verdict.contains("SKIP"),
+        "the corpus exited 0 without a verdict that accounts for every check:\n{stdout}"
     );
     // The harness must have run every case this test found on disk — not a
     // subset that happens to pass. Both escape layers read the same matrix.
@@ -105,15 +115,32 @@ fn fb0_device_contract_corpus() {
         lifted, escape_cases,
         "the lifted %b layer ran {lifted} of {escape_cases} matrix cases:\n{stdout}"
     );
+    assert!(
+        stdout.contains(&format!("matrix: {escape_cases} cases across ")),
+        "the escape matrix did not report its case count per construct:\n{stdout}"
+    );
     let raw_checked = stdout.contains(&format!(
         "escapes(raw): {escape_cases} cases match bash printf"
     ));
-    // xxd is the raw layer's hex encoder. When it is genuinely absent the
-    // harness says so rather than skipping silently as if it had compared;
-    // the lifted layer above still proved the device bytes.
-    let raw_skipped = stdout.contains("SKIP escapes(raw): xxd not installed");
+    // xxd or bash absent (or a bash that cannot run `-c`) leaves the raw
+    // layer UNCOMPARED. The harness must say which tool is missing and how
+    // many cases it skipped; the lifted layer above still proved the device
+    // bytes, and the verdict above carries the SKIP.
+    let raw_skip_line = stdout
+        .lines()
+        .find(|l| l.trim_start().starts_with("SKIP escapes(raw):"));
+    if let Some(line) = raw_skip_line {
+        assert!(
+            line.contains("xxd") || line.contains("bash"),
+            "the raw skip must name the missing tool:\n{line}"
+        );
+        assert!(
+            line.contains(&format!("{escape_cases} decoder-byte cases")),
+            "the raw skip must name the case count it did not compare:\n{line}"
+        );
+    }
     assert!(
-        raw_checked || raw_skipped,
+        raw_checked || raw_skip_line.is_some(),
         "the raw-byte layer neither reported {escape_cases} cases nor said why it could not:\n{stdout}"
     );
 }

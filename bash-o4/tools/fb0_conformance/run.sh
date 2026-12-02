@@ -76,6 +76,14 @@
 
 set -u
 
+# The oracle is the `%b` builtin of the shell running this file. Under dash
+# (or any non-bash) the script would still parse some of this, then compare
+# against a different grammar; refuse before that can look like a result.
+if [ -z "${BASH_VERSION:-}" ]; then
+    echo "fb0-conformance: run this with bash, not sh — its printf '%b' is the oracle" >&2
+    exit 2
+fi
+
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 BIN=${BASH_O4_BIN:-$HERE/../../target/release/bash-O4}
@@ -89,6 +97,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 fail=0
 ok=0
+skip=0
 
 [ -x "$BIN" ] || {
     echo "fb0-conformance: no bash-O4 at $BIN (build it: cargo build --release)" >&2
@@ -396,8 +405,22 @@ run_escape_diff() {
     # only in an alpha byte fails HERE instead of passing silently.
     raw_n=$(awk 'length($0) && $0 !~ /^#/' "$matrix" | wc -l | tr -d ' ')
     raw_sh=$HERE/../../../sh2perl/runtime/tools/fbdev-frame-diff.sh
-    if ! command -v xxd > /dev/null 2>&1; then
-        echo "  SKIP escapes(raw): xxd not installed — the decoder bytes cannot be diffed"
+    # The raw layer's reference is `bash printf '%b' | xxd -p`. Either tool
+    # missing leaves those cases UNCOMPARED: say so, with the count, and do
+    # not add them to the pass total. A tool that is present but not a usable
+    # bash is the same case — a shim on PATH must not turn the oracle into a
+    # silent agreement.
+    raw_skip=
+    if ! command -v bash > /dev/null 2>&1; then
+        raw_skip="bash not installed"
+    elif ! bash -c 'printf %s ok' 2> /dev/null | command grep -qx ok; then
+        raw_skip="bash on PATH is not a usable bash (bash -c failed)"
+    elif ! command -v xxd > /dev/null 2>&1; then
+        raw_skip="xxd not installed"
+    fi
+    if [ -n "$raw_skip" ]; then
+        echo "  SKIP escapes(raw): $raw_skip — $raw_n decoder-byte cases not compared"
+        skip=$((skip + raw_n))
     elif [ ! -f "$raw_sh" ]; then
         echo "  FAIL escapes(raw): missing $raw_sh"
         fail=$((fail + raw_n))
@@ -447,6 +470,19 @@ run_escape_section() {
 # no size, so a failure there counts once and prints its reason.
 run_wide_matrix() {
     echo "== world-xz tiling: one definition, three consumers, boundary matrix"
+    # The painter half of this rule is a bash function, so the matrix cannot
+    # evaluate it without a usable bash. That is a failure of THIS section,
+    # not a pass: count every size it could not compare and say why.
+    if ! command -v bash > /dev/null 2>&1; then
+        echo "  FAIL world-xz tiling matrix: bash is not installed (the painter is bash); 11 size cases not compared"
+        fail=$((fail + 11))
+        return
+    fi
+    if ! bash -c 'printf %s ok' 2> /dev/null | command grep -qx ok; then
+        echo "  FAIL world-xz tiling matrix: bash on PATH is not a usable bash (bash -c failed); 11 size cases not compared"
+        fail=$((fail + 11))
+        return
+    fi
     out=$TMP/wide.txt
     sh "$HERE/wide-size-matrix.sh" "$BIN" > "$out" 2>&1
     rc=$?
@@ -569,12 +605,16 @@ verbs)
 escapes)
     run_escape_section
     echo
-    if [ $fail -eq 0 ]; then
-        echo "== escape differential: $ok cases match bash =="
+    if [ $fail -ne 0 ]; then
+        echo "== escape differential: $ok pass, $fail FAIL, $skip SKIP =="
+        exit 1
+    fi
+    if [ $skip -ne 0 ]; then
+        echo "== escape differential: $ok cases compared, $skip SKIP (oracle unavailable) =="
         exit 0
     fi
-    echo "== escape differential: $ok pass, $fail FAIL =="
-    exit 1
+    echo "== escape differential: $ok cases match bash =="
+    exit 0
     ;;
 core)
     run_pixels
@@ -599,9 +639,13 @@ core)
 esac
 
 echo
-if [ $fail -eq 0 ]; then
-    echo "== fb0 conformance: $ok checks, all pass =="
+if [ $fail -ne 0 ]; then
+    echo "== fb0 conformance: $ok pass, $fail FAIL, $skip SKIP =="
+    exit 1
+fi
+if [ $skip -ne 0 ]; then
+    echo "== fb0 conformance: $ok checks pass, $skip SKIP (oracle unavailable) =="
     exit 0
 fi
-echo "== fb0 conformance: $ok pass, $fail FAIL =="
-exit 1
+echo "== fb0 conformance: $ok checks, all pass =="
+exit 0
