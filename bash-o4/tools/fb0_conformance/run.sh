@@ -40,11 +40,17 @@
 # would ship a doomed file write silently. Needs otranspilerl-cli
 # (OTRANSPILERL_CLI=... to point at one); a missing CLI FAILS, it never skips.
 #
-# Frame-write vs pending-world-frame precedence is NOT a case here: it is
-# asserted once, at full strength, by tools/fb_damage_parity.sh (which can
-# observe fb_gpu_frame_pending after a world submit, then proves the written
-# frame wins). A corpus program cannot see the pending flag, so adding one
-# would only be a weaker duplicate of the same decision.
+# Frame-write vs pending-world-frame precedence is asserted HERE, at the
+# pixel level: 11-frame-beats-world (a submitted world frame) and
+# 12-frame-beats-recorded (draws recorded into the open frame) both run with
+# SH2_FB_GPU=1, write a frame over the world, and read the surface back — the
+# written frame must own its pixels and the world must have landed underneath.
+# tools/fb_damage_parity.sh compares the SAME decision over frames 1/2/4 for
+# the damage states; it does not replace these pixel assertions.
+#
+# The whole corpus is one command (see README.md):
+#
+#     bash bash-o4/tools/fb0_conformance/run.sh
 #
 # Usage:  tools/fb0_conformance/run.sh [-v]
 #         BASH_O4_BIN=/path/to/bash-O4 to test a specific build
