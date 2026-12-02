@@ -8,8 +8,8 @@
 # baseline: sh2perl 8a35c8a4 + the numeric-homing/global-order commit,
 # 2026-12-02, 549 rendered programs.
 programs 549
-lines 29511
-bytes 973638
+lines 29079
+bytes 968234
 rcZero 476
 rcOther 429
 rcStores 897
@@ -24,7 +24,7 @@ predecl 804
 strNumInit 10
 whileLoops 195
 rangeLoops 63
-sysExit 578
+sysExit 146
 fstrings 706
 concatStr 200
 lineComments 0

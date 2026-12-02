@@ -1,7 +1,7 @@
 # PY-IDIOM-MISSION — idiomatic python output via shared shIR
 
-Status: **M0 landed, W1 first increment landed** (2026-12-02). Milestones
-M2–M6 are open; see §6.
+Status: **M0 landed, W1 first increment landed, W2 first slice landed**
+(2026-12-02). Milestones M2–M6 are open; see §6.
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -71,11 +71,11 @@ Each is a shared technique first, then a renderer consumer.
   Remaining: subscript/slice operands still emit `__sh_atoi(i)`
   (`s[__sh_atoi(i):…]`, the `__sh_substr` path), and `__sh_scalar(` 126 is
   a separate interpolation class.
-- **W2 status** — `status_reads` already drives per-statement liveness
-  (`rc_live_stmt`, `rc_zero`, `rc_fold`). Open: no `sys.exit(0)` when the
-  exit code is unobservable, and drop a `__sh_rc` store the liveness vector
-  marks dead on every path. Entry points: the `IrStmt::Exit` arm and the
-  `rc_set`/`rc_reset` machinery. Target ≤150 stores.
+- **W2 status** (first slice landed) — the epilogue no longer emits
+  `sys.exit(0)` when the exit status is the literal 0 (python's implicit
+exit IS 0): `sysExit` 578 → 146, 432 lines. Open: drop the `__sh_rc` stores
+  the liveness vector marks dead on every path. Entry points: `rc_set` /
+  `rc_reset` and the `rc_live_stmt` vector. Target ≤150 stores.
 - **W3 prologue** — `first_touch_writes` already skips a var written before
   any read; the 804 that remain are read-before-write or inside a
   compound. Extend it (Declare-with-init, functions read as a unit) and,
@@ -114,8 +114,8 @@ explicitly rejects the node.
 - `harness/py-idiom-pins.txt` — the recorded baseline above.
 - `harness/py-determinism.sh` — A/B/C render comparison (new).
 - `sh2perl/src/python_backend.rs` — render-local numeric homing
-  (`Render::homed`), the `local i=0` int declaration, and the sorted
-  `global` line (the determinism fix).
+  (`Render::homed`), the `local i=0` int declaration, the sorted `global`
+  line (the determinism fix), and the dropped literal-0 program exit.
 
 ## 6. Milestones
 
@@ -123,7 +123,7 @@ explicitly rejects the node.
 |---|---|---|
 | M0 | census v2, pins, determinism, goldens | **done** (determinism found + fixed 7) |
 | M1 | W1 → scalar 0, atoi ≤40 | **partial**: atoi 192; scalar/slice pending |
-| M2 | W2 + W4 → rcStores ≤150, range loops | open |
+| M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: sysExit 578 → 146; rcStores 897 and range loops open |
 | M3 | W3 + W8 → predecl 0 | open |
 | M4 | W5 + W6 → concatStr 0, sites ≤1600 | open |
 | M5 | W7 → reentry ≤90, test TODOs rendered | open |

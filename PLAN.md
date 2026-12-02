@@ -14333,8 +14333,14 @@ Soundness is the conjunction of two facts, and both are load-bearing:
   parseable, and `063_09` + `063_hard_to_parse` regressed (the first attempt
   shipped 4 new failures; the shape filter restored the base gate).
 
-Measured: `__sh_atoi(` 215 → 192; `idiomDebt` 2368 → 2345; the census is
-byte-identical across two runs (pins), determinism clean.
+W2's first slice: the program epilogue no longer emits `sys.exit(0)` when
+the exit status is the literal 0 (python's implicit exit is 0), so
+`sysExit` 578 → 146 and the corpus emission 29,533 → 29,079 lines. The
+non-literal arm still exits with the real status.
+
+Measured: `__sh_atoi(` 215 → 192; `idiomDebt` 2368 → 2345; `sysExit`
+578 → 146; the census is byte-identical across two runs (pins),
+determinism clean.
 
 ### Gates (this exact code)
 
