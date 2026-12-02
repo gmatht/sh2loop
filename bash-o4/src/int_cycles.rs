@@ -1874,11 +1874,41 @@ mod tests {
         assert_eq!(p.var_types.len(), before);
     }
 
+    /// Child half of `kill_switch_disables`. The variable is process-global,
+    /// so setting it in a parallel test raced every other test's
+    /// `seed_int_cycles` (pipeline calls it too) — `swap_cycle_homes_int`
+    /// flaked when the window was open. The parent spawns this ignored test
+    /// in a CHILD process with the variable in that process's own
+    /// environment, so the production read is still exercised end to end
+    /// without touching the suite's environment.
+    #[test]
+    #[ignore = "spawned by kill_switch_disables under SH2_NO_INT_CYCLES=1"]
+    fn kill_switch_child() {
+        let mut p = prog_of("#!/bin/bash\nfx() {\n  a=$((1))\n  b=$a\n}\nfx\n");
+        assert!(
+            !seed_int_cycles(&mut p),
+            "SH2_NO_INT_CYCLES=1 must disable int-cycle seeding"
+        );
+    }
+
     #[test]
     fn kill_switch_disables() {
-        std::env::set_var("SH2_NO_INT_CYCLES", "1");
-        let mut p = prog_of("#!/bin/bash\nfx() {\n  a=$((1))\n  b=$a\n}\nfx\n");
-        assert!(!seed_int_cycles(&mut p));
-        std::env::remove_var("SH2_NO_INT_CYCLES");
+        let exe = std::env::current_exe().expect("test binary path");
+        let out = std::process::Command::new(exe)
+            .args([
+                "--ignored",
+                "--exact",
+                "int_cycles::tests::kill_switch_child",
+                "--nocapture",
+            ])
+            .env("SH2_NO_INT_CYCLES", "1")
+            .output()
+            .expect("spawn the kill-switch child test");
+        assert!(
+            out.status.success(),
+            "kill-switch child failed under SH2_NO_INT_CYCLES=1:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
