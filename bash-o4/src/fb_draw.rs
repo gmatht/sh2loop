@@ -1387,7 +1387,7 @@ impl RasterRunner {
         // NEAREST filtering"). u/v REPEAT, not clamp: the device's
         // frag_sample() fract()s (and wraps negatives) before picking a
         // texel, and wide floor/ceiling boxes carry world-unit UVs (one
-        // repeat per world unit, `blocks_vertex`'s sc.x > 1100 branch),
+        // repeat per world unit, `blocks_vertex`'s sc.x > FB_WIDE_X branch),
         // so clamping would smear the last texel across the whole slab.
         // REPEAT is that fract() in the sampler; at u == 1.0 it wraps to
         // texel 0, which is what fract(1.0) gives the device. The array

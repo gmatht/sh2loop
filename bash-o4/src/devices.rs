@@ -49,7 +49,7 @@ pub(crate) fn fb_wide_x_milli() -> Option<i32> {
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '.')
         .collect();
-    // `FB_WIDE_X` is ALREADY in milli world units (1100 = 1.1 units), the
+    // `FB_WIDE_X` is ALREADY in milli world units (1/1000 of a unit), the
     // same units the record's `sx` and the shader's `sc.x` carry.
     let v: f64 = num.parse().ok()?;
     Some(v.round() as i32)

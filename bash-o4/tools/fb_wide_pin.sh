@@ -106,19 +106,25 @@ cc -O0 -I"$RT" "$tmp/matrix.c" "$RT/fbdev.c" "$RT/fbwin.c" "$RT/fb_gpu.c" \
     || { die "the device matrix program did not build"; sed -n '1,5p' "$tmp/cc.err" >&2; exit 1; }
 
 # The emitted vertex stage is the GLSL consumer: take its rule verbatim.
-"$BIN" --emit-shader blocks tools/fb0_conformance/cases/07-blocks-cube.sh \
+"$BIN" --emit-shader fb_blocks tools/fb0_conformance/cases/07-blocks-cube.sh \
     > "$tmp/blocks.glsl" 2> "$tmp/emit.err" \
-    || { die "--emit-shader blocks failed"; sed -n '1,5p' "$tmp/emit.err" >&2; exit 1; }
+    || { die "--emit-shader fb_blocks failed"; sed -n '1,5p' "$tmp/emit.err" >&2; exit 1; }
 
-python3 - "$tmp/matrix" "$tmp/blocks.glsl" "src/sh/rb-raster.sh" "$verbose" <<'PY'
+python3 - "$tmp/matrix" "$tmp/blocks.glsl" "src/sh/rb-raster.sh" "$verbose" "$c_val" <<'PY'
 import re, subprocess, sys
 
 cbin, glsl_path, painter, verbose = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+# The definition itself, so the boundary cases below MOVE with the rule
+# instead of freezing today's number into the test.
+wx_def = int(sys.argv[5])
 # (x extent in MILLI world units, y extent — y is in the record to prove the
 #  rule is x-only: a tall narrow box is not wide, a flat wide one is)
-sizes = [(0, 0), (1, 1), (500, 500), (1000, 1000), (1099, 1099),
-         (1100, 100), (1100, 1100),          # exactly at: NARROW (non-square + square)
-         (1101, 100), (1200, 1200), (2000, 100), (20000, 20000)]
+sizes = [(0, 0), (1, 1), (500, 500), (1000, 1000),
+         (wx_def - 1, wx_def - 1),          # just below: narrow
+         (wx_def, 100), (wx_def, wx_def),   # exactly at: NARROW (non-square + square)
+         (wx_def + 1, 100),                 # just above: wide
+         (wx_def + 1, wx_def + 1),
+         (wx_def * 2, 100), (wx_def * 20, wx_def * 20)]
 
 dev = [int(v) for v in
        subprocess.check_output([cbin] + [str(x) for x, _ in sizes]).split()]
@@ -129,6 +135,10 @@ if not m:
     print("fb_wide_pin: the emitted vertex stage has no `const float WIDE_X`", file=sys.stderr)
     sys.exit(1)
 wx = float(m.group(1))
+if int(wx) != wx_def:
+    print(f"fb_wide_pin: the emitted vertex stage has WIDE_X={int(wx)}, "
+          f"but fbdev.h defines {wx_def}", file=sys.stderr)
+    sys.exit(1)
 if "if (sc.x > WIDE_X)" not in g:
     print("fb_wide_pin: the emitted vertex stage does not test `sc.x > WIDE_X`", file=sys.stderr)
     sys.exit(1)

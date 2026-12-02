@@ -34,14 +34,22 @@
 # quarter of every case would otherwise be invisible. Run it alone with
 # `run.sh escapes`.
 #
+# Also: the world-xz tiling rule (`#define FB_WIDE_X` in fbdev.h). It has one
+# definition and three consumers — the device's `fb_wide_box`, the emitted
+# `blocks` vertex stage, and the painter's generated `rbc_is_wide` — and
+# wide-size-matrix.sh runs the boundary sizes through all three. Each size is
+# a check.
+#
 # Third section: the same fixtures through the NON-C backends (perl js go
-# python rust). Only C hard-refuses; every other backend compiles and prints
-# one diagnostic instead, so the guard there is that exact sentence — pinned
-# per fixture in `cases/refuse/*.nonc` (@TARGET@ = backend name), every
-# `.nonc` a case and no fixture unlisted — plus the absence of a
-# fopen("/dev/fb0") in the render. Without it a reworded or dropped diagnostic
-# would ship a doomed file write silently. Needs otranspilerl-cli
-# (OTRANSPILERL_CLI=... to point at one); a missing CLI FAILS, it never skips.
+# python rust). Every backend REFUSES the write at compile time — the C
+# target inside the generated program (`#error`), every other target before
+# it emits a line — so the guard is: a nonzero exit, the pinned sentence
+# (`cases/refuse/*.nonc`, @TARGET@ = backend name, every `.nonc` a case and
+# no fixture unlisted), and NO output at all (no source, no binary, no
+# open("/dev/fb0") or redirect to it). Without it a reworded or dropped
+# refusal would ship a doomed file write silently. Needs otranspilerl-cli
+# (OTRANSPILERL_CLI=... to point at one); a missing CLI FAILS, it never skips
+# — which is why `core` needs it too.
 #
 # Frame-write vs pending-world-frame precedence is asserted HERE, at the
 # pixel level: 11-frame-beats-world (a submitted world frame) and
@@ -55,15 +63,16 @@
 #
 #     bash bash-o4/tools/fb0_conformance/run.sh
 #
-# Usage:  tools/fb0_conformance/run.sh [-v] [core|escapes]
+# Usage:  tools/fb0_conformance/run.sh [-v] [core|escapes|verbs]
 #         BASH_O4_BIN=/path/to/bash-O4 to test a specific build
 #         SH2_FB_GPU=1 to run the world cases with the GPU route as well
 # Exits 0 only when every case matches.
 #
-#   core     programs, refusals and the %b differential — everything that
-#            needs only the binary. This is the section `cargo test` runs
-#            (tests/fb0_conformance.rs passes $CARGO_BIN_EXE_bash-O4).
+#   core     the whole corpus, including the non-C section (it needs
+#            otranspilerl-cli as well as bash-O4). This is what `cargo test`
+#            runs (tests/fb0_conformance.rs passes $CARGO_BIN_EXE_bash-O4).
 #   escapes  only the %b differential.
+#   verbs    only the --emit-shader/--check vocabulary section.
 
 set -u
 
@@ -181,10 +190,11 @@ run_refusal() {
     ok=$((ok + 1))
 }
 
-# The non-C section: same fixture, every non-C backend. There is no #error
-# there, so the diagnostic is the guard. Each render still carries the
-# unlifted write (the lift declines to REWRITE it, not to emit it) but must
-# not turn it into a fopen("/dev/fb0") that fails on a box without fbdev.
+# The non-C section: same fixture, every non-C backend. The compiler refuses
+# the device write before emitting anything, so the guards are the nonzero
+# exit, the pinned sentence (construct + destination + target), and an EMPTY
+# stdout — a refused compile must produce no source and therefore no
+# open("/dev/fb0") or shell-out redirect to it.
 run_non_c_refusal() {
     fmt_file=$1
     name=$(basename "$fmt_file" .nonc)
@@ -206,34 +216,42 @@ run_non_c_refusal() {
         expect=${fmt//@TARGET@/$target}
         "$CLI" --target "$target" "$sh" > "$out" 2> "$err"
         rc=$?
-        if [ $rc -ne 0 ]; then
-            echo "  FAIL $name ($target): exit $rc"
-            sed -n '1,4p' "$err" | sed 's/^/       /'
+        if [ $rc -eq 0 ]; then
+            echo "  FAIL $name ($target): compiled (exit 0) around an unlifted device write"
+            head -3 "$out" | sed 's/^/       /'
             fail=$((fail + 1))
             continue
         fi
-        # exact: the diagnostic is one line and nothing else came with it
-        if [ "$(cat "$err")" != "$expect" ]; then
+        # a refused compile must not produce source or a binary at all
+        if [ -s "$out" ]; then
+            echo "  FAIL $name ($target): the refused compile still wrote output"
+            head -3 "$out" | sed 's/^/       /'
+            fail=$((fail + 1))
+            continue
+        fi
+        # every pinned sentence must appear (a fixture may carry several
+        # writes); written to a file so `$`, backticks and quotes in the
+        # sentence are not expanded
+        printf '%s\n' "$expect" > "$TMP/$name.$target.want"
+        missing=
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            command grep -qF "$line" "$err" || missing=$line
+        done < "$TMP/$name.$target.want"
+        if [ -n "$missing" ]; then
             echo "  FAIL $name ($target): diagnostic is not the pinned sentence"
-            sed 's/^/       got: /' "$err" | sed -n '1,3p'
-            echo "       want: $expect"
+            sed 's/^/       got: /' "$err" | sed -n '1,4p'
+            echo "       want: $missing"
             fail=$((fail + 1))
             continue
         fi
-        # the write still reaches the render (the guard is the diagnostic), so
-        # the fopen check below cannot pass just because the emit disappeared
-        if ! grep -qF '/dev/fb0' "$out"; then
-            echo "  FAIL $name ($target): render no longer names /dev/fb0 at all"
+        if ! command grep -qF 'UNLIFTED WRITE' "$err" || ! command grep -qF '/dev/fb0' "$err"; then
+            echo "  FAIL $name ($target): the diagnostic does not name the device write"
+            sed -n '1,3p' "$err" | sed 's/^/       /'
             fail=$((fail + 1))
             continue
         fi
-        if grep -F 'fopen' "$out" | grep -qF '/dev/fb0'; then
-            echo "  FAIL $name ($target): still emits a fopen on /dev/fb0"
-            grep -F 'fopen' "$out" | grep -F '/dev/fb0' | head -2 | sed 's/^/       /'
-            fail=$((fail + 1))
-            continue
-        fi
-        echo "  ok   $name ($target): UNLIFTED WRITE diagnosed, no fopen(\"/dev/fb0\")"
+        echo "  ok   $name ($target): refused at compile time, no output"
         ok=$((ok + 1))
     done
 }
@@ -389,6 +407,106 @@ run_escape_section() {
     run_escape_diff
 }
 
+# The world-xz tiling rule, end to end. The matrix itself lives in
+# tools/fb_wide_pin.sh (which also refuses a reintroduced copy of the number);
+# wide-size-matrix.sh is the corpus entry that hands it the binary under test.
+# One check per size, plus the static drift gate: a reintroduced literal names
+# no size, so a failure there counts once and prints its reason.
+run_wide_matrix() {
+    echo "== world-xz tiling: one definition, three consumers, boundary matrix"
+    out=$TMP/wide.txt
+    sh "$HERE/wide-size-matrix.sh" "$BIN" > "$out" 2>&1
+    rc=$?
+    ok_n=$(command grep -c '^  ok   sx=' "$out")
+    bad_n=$(command grep -c '^  FAIL sx=' "$out")
+    ok=$((ok + ok_n))
+    if [ $rc -eq 0 ] && [ "$ok_n" -ge 3 ]; then
+        command grep '^  ok   sx=' "$out"
+        tail -1 "$out"
+    else
+        [ "$bad_n" -eq 0 ] && bad_n=1
+        fail=$((fail + bad_n))
+        echo "  FAIL world-xz tiling matrix"
+        sed 's/^/       /' "$out"
+    fi
+}
+
+# The CLI's verb vocabulary is the compiler's roster (`gpu_lift::DRAW_CALLS`),
+# so one case per real draw call, the retired spellings refused by name, and
+# a `--check` case whose output NAMES the fb_* draw sites. A verb that is
+# missing here fails the loop; a retired spelling that still compiles fails
+# the refusal loop. Nothing may mention `/dev/fb0/<verb>` — that channel is
+# gone, and device writes are the compile-time refusals asserted above.
+run_cli_verbs() {
+    echo "== --emit-shader/--check: the vocabulary is the compiler's call names"
+    prog=$CASES/cli/verb-draws.sh
+    for v in fb_blocks fb_overlay fb_overlay_flash; do
+        out=$TMP/verb.$v.out err=$TMP/verb.$v.err
+        "$BIN" --emit-shader "$v" "$prog" > "$out" 2> "$err"
+        rc=$?
+        if [ $rc -ne 0 ]; then
+            echo "  FAIL --emit-shader $v (exit $rc)"
+            sed -n '1,3p' "$err" | sed 's/^/       /'
+            fail=$((fail + 1))
+        elif ! command grep -qF "===== vertex ($v) =====" "$out" ||
+             ! command grep -qF "===== fragment ($v) =====" "$out" ||
+             ! command grep -qF "dispatch site $v" "$out"; then
+            echo "  FAIL --emit-shader $v: not the pair for the call it names"
+            sed -n '1,4p' "$out" | sed 's/^/       /'
+            fail=$((fail + 1))
+        else
+            echo "  ok   --emit-shader $v: the real call's pair"
+            ok=$((ok + 1))
+        fi
+    done
+    # Retired spellings are REMOVED, not aliased: one message that names the
+    # verb and the whole roster, and no output at all.
+    for v in fb-overlay_flash fb-blocks blocks; do
+        out=$TMP/retired.$v.out err=$TMP/retired.$v.err
+        "$BIN" --emit-shader "$v" "$prog" > "$out" 2> "$err"
+        rc=$?
+        why=
+        [ $rc -eq 0 ] && why="it compiled"
+        [ -s "$out" ] && why="${why:+$why; }it wrote output"
+        [ "$(command grep -c 'bash-O4: shader:' "$err")" -ne 1 ] &&
+            why="${why:+$why; }not exactly one diagnostic"
+        command grep -qF "unknown id \"$v\"" "$err" ||
+            why="${why:+$why; }it is not named"
+        for real in fb_blocks fb_overlay fb_overlay_flash; do
+            command grep -qF "$real" "$err" ||
+                why="${why:+$why; }$real is not listed"
+        done
+        if [ -n "$why" ]; then
+            echo "  FAIL --emit-shader $v (retired): $why"
+            sed -n '1,3p' "$err" | sed 's/^/       /'
+            fail=$((fail + 1))
+        else
+            echo "  ok   --emit-shader $v: refused by name, roster listed"
+            ok=$((ok + 1))
+        fi
+    done
+    out=$TMP/check.out err=$TMP/check.err
+    "$BIN" --check "$prog" > "$out" 2> "$err"
+    rc=$?
+    why=
+    [ $rc -ne 0 ] && why="--check exited $rc"
+    for v in fb_blocks fb_overlay fb_overlay_flash; do
+        command grep -qF "DRAW $v line=" "$out" ||
+            why="${why:+$why; }$v is not named"
+    done
+    command grep -qF 'FB_DRAWS=3' "$out" || why="${why:+$why; }FB_DRAWS is not 3"
+    command grep -qF '_sh_gpu_' "$out" &&
+        why="${why:+$why; }output counts _sh_gpu_ sites"
+    if [ -n "$why" ]; then
+        echo "  FAIL --check: $why"
+        sed -n '1,6p' "$out" | sed 's/^/       /'
+        fail=$((fail + 1))
+    else
+        echo "  ok   --check: DRAW fb_blocks/fb_overlay/fb_overlay_flash named"
+        ok=$((ok + 1))
+    fi
+}
+
 run_non_c() {
     echo "== ...and the non-C backends say so instead of writing the file"
     # Every refusal fixture must have a pin, or a new fixture would quietly get
@@ -405,6 +523,16 @@ run_non_c() {
 }
 
 case $ONLY in
+verbs)
+    run_cli_verbs
+    echo
+    if [ $fail -eq 0 ]; then
+        echo "== CLI vocabulary: $ok cases pass =="
+        exit 0
+    fi
+    echo "== CLI vocabulary: $ok pass, $fail FAIL =="
+    exit 1
+    ;;
 escapes)
     run_escape_section
     echo
@@ -418,16 +546,21 @@ escapes)
 core)
     run_pixels
     run_refusals
+    run_cli_verbs
     run_escape_section
+    run_wide_matrix
+    run_non_c
     ;;
 '')
     run_pixels
     run_refusals
+    run_cli_verbs
     run_escape_section
+    run_wide_matrix
     run_non_c
     ;;
 *)
-    echo "fb0-conformance: unknown section '$ONLY' (want: core, escapes)" >&2
+    echo "fb0-conformance: unknown section '$ONLY' (want: core, escapes, verbs)" >&2
     exit 2
     ;;
 esac

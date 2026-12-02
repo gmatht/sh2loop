@@ -4979,7 +4979,7 @@ render_frame() {
   # (the per-cell y=0 cubes are skipped in try_draw). It sits at the
   # wall-base level (top 0.5 = the old y=0 cube tops) with the DIRT
   # texture repeating once per world unit — the vertex shader's
-  # world-xz UV branch (usc_x > 1100) tiles it, so 256 cubes/frame
+  # world-xz UV branch (sc.x > FB_WIDE_X) tiles it, so 256 cubes/frame
   # become one textured draw.
   # The FLOOR/CEILING are FOUR quadrant boxes each (20 wide, centred
   # ±10 on the camera) instead of ONE 40x40 box around it: a single

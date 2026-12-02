@@ -37,9 +37,11 @@ cargo test --offline --test fb0_conformance
 
 It hands `run.sh` the binary cargo just built (`$CARGO_BIN_EXE_bash-O4`) and
 asserts its exit status, so a regression in the lift, the decoder or the paint
-fails the normal test run. `core` is programs, refusals and both layers of
-the bash differential (**129 checks**); the non-C section stays in the default `run.sh`
-because it needs `otranspilerl-cli`, which `cargo test` does not build.
+fails the normal test run. `core` is the WHOLE corpus — programs, refusals,
+the CLI verb vocabulary, both layers of the bash differential, the world-xz
+tiling matrix and the non-C refusals (**197 checks**). The non-C section
+needs `otranspilerl-cli` as well as `bash-O4`, so `cargo test` requires it
+too (a missing CLI fails; it never skips).
 
 ## What it runs
 
@@ -69,9 +71,26 @@ because it needs `otranspilerl-cli`, which `cargo test` does not build.
    raw bytes, **51 more checks**), because `/dev/fb0` does not carry a
    pixel's X byte and that quarter of every case is invisible end-to-end.
    The script also walks its older 40-case table when run on its own.
-4. **Non-C refusals**: the same fixtures through perl, js, go, python and
-   rust — each must print the pinned `sh2: UNLIFTED WRITE` diagnostic and
-   must not contain `fopen("/dev/fb0")`.
+4. **World-xz tiling** (`wide-size-matrix.sh`): one definition
+   (`#define FB_WIDE_X` in `sh2perl/runtime/fbdev.h`) and three consumers —
+   the device predicate, the emitted `blocks` vertex stage, and the painter's
+   generated `rbc_is_wide` — must agree for every size in the matrix: just
+   below, exactly at (narrow), and just above the threshold, including
+   non-square records. The sizes are derived from the definition, and each
+   one is a check.
+5. **The CLI's verb vocabulary**: `--emit-shader` accepts exactly the
+   compiler's draw roster (`fb_blocks`, `fb_overlay`, `fb_overlay_flash`,
+   read from `gpu_lift::DRAW_CALLS`) — one case per call, asserting the
+   pair it names. Retired spellings (`fb-overlay_flash`, `fb-blocks`,
+   `blocks`) must fail with ONE diagnostic that names the verb and the
+   roster, and must print nothing. `--check` must name the `fb_*` draw sites
+   (`DRAW fb_blocks line=…`) and must not count `_sh_gpu_*` splits.
+6. **Non-C refusals**: the same fixtures through perl, js, go, python and
+   rust — each compile must FAIL with the pinned `UNLIFTED WRITE` sentence
+   (construct, destination and target) and must write no output at all, so
+   no target can carry an `open("/dev/fb0")` or a shell-out redirect. The
+   lifted forms are the control: the golden-pixel cases (e.g.
+   `02-frame-b`, `14-frame-calls`) keep rendering the same frames.
 
 Case files may pin their own environment on one `# env: A=1 B=2` line.
 
@@ -88,6 +107,8 @@ stated in the matrix header rather than silently skipped.
 
 - `bash-o4/tools/fb_wide_pin.sh` — one definition of the world-xz tiling rule
   across the device predicate, the emitted GLSL and the bash painter.
+  `run.sh` runs it over the boundary matrix through `wide-size-matrix.sh`
+  and counts each size.
 - `bash-o4/tools/fb_damage_parity.sh` — the damage states compared frame by
   frame.
 - `sh2perl/runtime/tools/fbdev-frame-diff.sh` — the decoder-level `%b`
