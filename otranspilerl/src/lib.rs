@@ -337,6 +337,12 @@ pub fn compile(src: &str, _opts: &str) -> Result<String, String> {
     // ast_to_ir — the --shir export and the perl/c channels stay
     // byte-identical.
     debashl::shir_passes::loop_opt::hoist_loop_invariants(&mut prog);
+    // The browser/ESTree channel is a JS target too: a `/dev/fb0` write the
+    // lift did not lower has no primitive there, and this entry is reached
+    // from the wasm build as well as the CLI.
+    if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, "js") {
+        return Err(e);
+    }
     let estree = debashl::shir::shir_to_estree_compiled(&prog);
     // the estree JSON embeds directly into the envelope (estree_to_json
     // is a complete JSON object)
@@ -787,6 +793,20 @@ fn render_ingested(a1: &str, lang: &str) -> Result<String, String> {
 
 /// The backend dispatch: lowered A1 + canonical kind -> target source.
 fn render_kind(prog: &debashl::ir::IrProgram, kind: &str, a1: &str) -> Result<String, String> {
+    // REFUSE > GUESS. `/dev/fb0` is a DEVICE, not a directory: a write the
+    // fbdev-frame lift did not lower has no device primitive in a compiled
+    // target, and emitting it would be an `open("/dev/fb0")` (or a shell-out
+    // redirect) that fails only where the program runs. The C target keeps
+    // its own `#error` inside the generated program; every other code target
+    // refuses HERE, before any source is produced. `sh`/`fish`/`zsh` keep
+    // shell semantics — writing the node at run time is what a shell does —
+    // and `shir` is the intermediate contract, not a runnable target.
+    if !matches!(kind, "c" | "sh" | "fish" | "zsh" | "shir") {
+        let label = if kind == "estree" { "js" } else { kind };
+        if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, label) {
+            return Err(e);
+        }
+    }
     let target = match kind {
         "estree" => {
             debashl::shir::shir_to_estree_json(&prog).map_err(|e| format!("estree: {e}"))?
@@ -928,6 +948,29 @@ pub fn shir_from(root: &Path, src: &str, src_lang: &str) -> Result<String, Strin
     }
     // shell (and unknown source langs): the core, in-process.
     let content = read_source(src)?;
+    // REFUSE > GUESS, decided at the SOURCE. The A1 round-trip folds some
+    // unlifted producers (`printf '%d'` becomes one computed-text
+    // WriteFile, `a && b` leaves the redirect on a statement), so a check on
+    // the ingested IR can only say "a statement". Here the construct is
+    // still visible. Only a program that names the device node pays for the
+    // second lowering; `c` refuses inside its generated program, and the
+    // shell-family targets keep the node (writing it is what a shell does).
+    if content.contains("/dev/fb0") {
+        if let Some(t) = debashl::transforms::target() {
+            let kind = canonical_kind(&t).unwrap_or(t.clone());
+            if !matches!(kind.as_str(), "c" | "sh" | "fish" | "zsh" | "shir") {
+                let shown = if kind == "estree" { "js" } else { kind.as_str() };
+                if let Ok((commands, lines)) = debashl::Parser::new(&content).parse_with_lines() {
+                    let prog = debashl::shir::ast_to_ir_with_lines(&commands, &lines);
+                    if let Some(e) =
+                        debashl::transforms::unlifted_write_refusal(&prog.stmts, shown)
+                    {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+    }
     Ok(shell_to_shir(&content))
 }
 
@@ -1010,6 +1053,12 @@ pub fn cli_at(
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
 ) -> i32 {
+    // Configuration refusals are reported before any cache lookup: a cached
+    // render runs no transform, so the retired-spelling diagnostic must not
+    // depend on whether this compile hits the cache.
+    for diag in debashl::transforms::retired_selection_diagnostics() {
+        let _ = writeln!(stderr, "{diag}");
+    }
     let mut force_src = String::new();
     let mut force_tgt = String::new();
     let mut do_run = false;
@@ -1360,6 +1409,16 @@ pub fn cli_at(
                 };
             }
         };
+        // This path emits from the AST and never runs the fbdev-frame lift,
+        // so ANY device write is unlifted by construction. The marker gate
+        // keeps the detection parse off ordinary programs.
+        if content.contains("/dev/fb0") {
+            let prog = debashl::shir::ast_to_ir(&commands);
+            if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, "js") {
+                let _ = writeln!(stderr, "otranspiler: {e}");
+                return 1;
+            }
+        }
         // the corpus baseline (`file --estree`) is the estree module's
         // AST-level emitter — debashl::estree::ast_to_estree_json — NOT the
         // shIR path (shir_to_estree_json); they differ on process
