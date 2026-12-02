@@ -27,14 +27,29 @@ OTRANSPILERL_CLI=/path/to/otranspilerl-cli bash bash-o4/tools/fb0_conformance/ru
 The non-C section needs `otranspilerl-cli` (built from `otranspilerl/`, or
 pointed at with `OTRANSPILERL_CLI=`); a missing CLI FAILS, it never skips.
 
+## From `cargo test`
+
+`run.sh core` is wired into the project's normal test command in `bash-o4`:
+
+```sh
+cargo test --offline --test fb0_conformance
+```
+
+It hands `run.sh` the binary cargo just built (`$CARGO_BIN_EXE_bash-O4`) and
+asserts its exit status, so a regression in the lift, the decoder or the paint
+fails the normal test run. `core` is programs, refusals and the bash
+differential (**76 checks**); the non-C section stays in the default `run.sh`
+because it needs `otranspilerl-cli`, which `cargo test` does not build.
+
 ## What it runs
 
 1. **Golden pixels** (`cases/NN-*.sh` + `.golden`, under `FBWIN=off`):
-   15 programs whose frame output is compared against a committed, readable
+   17 programs whose frame output is compared against a committed, readable
    golden — `size W H`, `all RRGGBB`, `row Y RRGGBB`, `px X Y RRGGBB`,
    `stdout TEXT`. They cover `fb_clear`, `printf '%b'` and `'%s'` writes,
    the direct `fb_frame`/`fb_frame_b` calls, a two-write sequence, a short
-   frame, `fb_span`, blend, a blocks cube, the camera, the geometry read
+   `\c`-terminated write, a packed palette frame through `%s`, a short row,
+   `fb_span`, blend, a blocks cube, the camera, the geometry read
    (`cat /dev/fb0`), a derived size, the read-back through `dd`, and the
    frame-vs-world precedence programs (`11-frame-beats-world`,
    `12-frame-beats-recorded`, both `# env: SH2_FB_GPU=1`).

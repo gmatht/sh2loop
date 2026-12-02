@@ -8,20 +8,25 @@ sharing one flag surface (`bash-o4/src/flags.rs`) and one dispatch vehicle
 ## Unreleased — the fb0 channel has a contract, and the compiler refuses what it cannot prove
 
 `/dev/fb0` is now the whole device surface, so it gets a corpus instead of
-ad-hoc probes: `tools/fb0_conformance/` runs **15 tiny programs** (clear,
+ad-hoc probes: `tools/fb0_conformance/` runs **17 tiny programs** (clear,
 `printf '%b'` and `%s` frames, every escape spelling through the lift, the
-direct `fb_frame`/`fb_frame_b` call forms plus a two-write sequence, a short
-frame, span, blend, blocks cube, camera, geometry read, derived size, the read
-side through `dd if=/dev/fb0`, and the two ownership cases below) against
+direct `fb_frame`/`fb_frame_b` call forms plus a two-write sequence, a
+`\c`-terminated write, a packed palette frame through `%s`, a short frame,
+span, blend, blocks cube, camera, geometry read, derived size, the read side
+through `dd if=/dev/fb0`, and the two ownership cases below) against
 **golden pixels** under `FBWIN=off`, then **8 refusal fixtures** and, for **all
 eight of them**, the **non-C diagnostic**: perl, js, go, python and rust must each
 print the pinned `sh2: UNLIFTED WRITE` sentence (its producer and reason clause,
 so the `printf -v` and argument-form wording is pinned too) and no
-`fopen("/dev/fb0")`. **114/114
+`fopen("/dev/fb0")`. **116/116
 pass**, the count now including the differential below. The whole
 corpus is one command — `bash bash-o4/tools/fb0_conformance/run.sh` — documented
 in `tools/fb0_conformance/README.md`, with `run.sh escapes` for the
-`%b` differential alone. The `%b` grammar is
+`%b` differential alone and `run.sh core` for everything that needs only the
+binary (**76 checks**). `cargo test --offline --test fb0_conformance` runs
+that `core` section from the project's own test command, handing it
+`$CARGO_BIN_EXE_bash-O4`, so a regression fails `cargo test` instead of
+waiting for someone to run the script. The `%b` grammar is
 pinned to **real bash** at BOTH layers: `runtime/tools/fbdev-frame-diff.sh`
 diffs `fb_frame_decode`'s bytes against `printf '%b'` over **40 cases**, and
 the corpus's `cases/escapes/matrix.txt` pushes **51** of them through the
@@ -146,7 +151,7 @@ fail under the old vocabulary: the overlay_flash emit case,
 `unknown_verb_names_the_accepted_draws`,
 `unknown_loop_id_also_names_the_draws`, and the `_sh_gpu_`-free assertion in
 `check_reports_fb_draw_sites` (**13 tests pass**; the fb0 corpus total is
-**114**).
+**116**).
 
 **One definition for the world-xz tiling rule — and a matrix that proves the
 three consumers agree.** The rule: a box is WIDE iff its x extent in MILLI
@@ -176,7 +181,7 @@ x-only. All three agree on all 11. Non-vacuity: flipping only the painter's
 generated `-gt` to `-ge` makes the pin fail with
 `FAIL sx=1100 sy=1100 … device=0 glsl=0 bash=1` (and the stale-generated and
 MIMEcroft-desync checks); restoring the generated block is green. The corpus
-total is **114** — the tiling fixture belongs to the pin that already
+total is **116** — the tiling fixture belongs to the pin that already
 covered these three tools.
 
 **Read side.** `geom=$(cat /dev/fb0)` is the geometry question (`W H BPP`),
@@ -198,7 +203,8 @@ appears in no verb list and no `--emit-shader` surface — those take
 witness is accepted under `fbdev-hexrun` with the
 `fbdev-hexrun: unit repeated` fill IN the emitted C, and under
 `fbdev-gpu-hexrun` the diagnostic above is printed and that fill is absent
-(**13 check tests pass**; the fb0 corpus is **114**). The stale
+(**13 check tests pass**; the fb0 corpus is **116**, 76 of them run from
+`cargo test` by `tests/fb0_conformance.rs`). The stale
 vocabulary sweep removed the last `GpuOp`/verb-channel wording from live code
 (`src/cache.rs`'s cache-key history, `shir_passes/gpu_lift/mod.rs`'s `Ext`-arm
 note, `transforms/fbdev_frame.rs`'s refusal rationale); what remains is dated

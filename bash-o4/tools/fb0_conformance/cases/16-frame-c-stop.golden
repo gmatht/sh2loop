@@ -1,0 +1,8 @@
+# 'ABCD' is B=41 G=42 R=43 X=44 -> 434241, and \c discards everything after
+# it: the rest of the surface is the clear, not a partially written row.
+size 4 2
+px 0 0 434241
+px 1 0 000000
+px 3 0 000000
+px 0 1 000000
+px 3 1 000000

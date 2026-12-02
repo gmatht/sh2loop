@@ -52,23 +52,24 @@
 #
 #     bash bash-o4/tools/fb0_conformance/run.sh
 #
-# Usage:  tools/fb0_conformance/run.sh [-v]
+# Usage:  tools/fb0_conformance/run.sh [-v] [core|escapes]
 #         BASH_O4_BIN=/path/to/bash-O4 to test a specific build
 #         SH2_FB_GPU=1 to run the world cases with the GPU route as well
 # Exits 0 only when every case matches.
+#
+#   core     programs, refusals and the %b differential — everything that
+#            needs only the binary. This is the section `cargo test` runs
+#            (tests/fb0_conformance.rs passes $CARGO_BIN_EXE_bash-O4).
+#   escapes  only the %b differential.
 
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 
-# The JIT links the driver library out of the same build tree as the binary,
-# and the GPU host is dlopen'd from it, so the corpus runs without the caller
-# having to export this.
-export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$HERE/../../target/release"
 BIN=${BASH_O4_BIN:-$HERE/../../target/release/bash-O4}
 ONLY=${1:-}
 VERBOSE=
-[ "$ONLY" = -v ] && VERBOSE=-v
+[ "$ONLY" = -v ] && { VERBOSE=-v; ONLY=; }
 CASES=$HERE/cases
 CHECK=$HERE/check.py
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/fb0-conformance.XXXXXX") || exit 1
@@ -81,6 +82,13 @@ ok=0
     echo "fb0-conformance: no bash-O4 at $BIN (build it: cargo build --release)" >&2
     exit 2
 }
+
+# The JIT links the driver library out of the SAME build tree as the binary
+# (release for the documented command; debug when `cargo test` hands us
+# $CARGO_BIN_EXE_bash-O4), and the GPU host is dlopen'd from it, so derive the
+# directory from the binary instead of hard-coding target/release.
+BIN_DIR=$(cd "$(dirname "$BIN")" && pwd)
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$BIN_DIR"
 
 # Non-C diagnostic section: the CLI that renders the other backends.
 NON_C_TARGETS="perl js go python rust"
@@ -327,11 +335,47 @@ run_escape_diff() {
     done
 }
 
-# `run.sh escapes` runs only the bash differential (the loop used while
-# developing the grammar); the default is every section.
-if [ "$ONLY" = escapes ]; then
+# Section selection. `core` is everything that needs only the binary (what
+# `cargo test` runs); the default adds the non-C section, which needs
+# otranspilerl-cli. Both go through the same case functions, so a section can
+# never be skipped by accident in the default run.
+run_pixels() {
+    echo "== fb0 device-contract corpus ($(ls "$CASES"/*.sh | wc -l) programs, $BIN)"
+    for sh in "$CASES"/*.sh; do
+        run_case "$sh"
+    done
+}
+
+run_refusals() {
+    echo "== unlifted /dev/fb0 writes are refused, not compiled"
+    for sh in "$CASES"/refuse/*.sh; do
+        run_refusal "$sh"
+    done
+}
+
+run_escape_section() {
     echo "== printf '%b' escape grammar, lifted, against real bash (byte for byte)"
     run_escape_diff
+}
+
+run_non_c() {
+    echo "== ...and the non-C backends say so instead of writing the file"
+    # Every refusal fixture must have a pin, or a new fixture would quietly get
+    # no non-C coverage at all (the loop below is driven by the .nonc files).
+    for sh in "$CASES"/refuse/*.sh; do
+        if [ ! -s "${sh%.sh}.nonc" ]; then
+            echo "  FAIL $(basename "$sh" .sh) (non-C): no $(basename "$sh" .sh).nonc pin"
+            fail=$((fail + 1))
+        fi
+    done
+    for f in "$CASES"/refuse/*.nonc; do
+        run_non_c_refusal "$f"
+    done
+}
+
+case $ONLY in
+escapes)
+    run_escape_section
     echo
     if [ $fail -eq 0 ]; then
         echo "== escape differential: $ok cases match bash =="
@@ -339,33 +383,23 @@ if [ "$ONLY" = escapes ]; then
     fi
     echo "== escape differential: $ok pass, $fail FAIL =="
     exit 1
-fi
-
-echo "== fb0 device-contract corpus ($(ls "$CASES"/*.sh | wc -l) programs, $BIN)"
-for sh in "$CASES"/*.sh; do
-    run_case "$sh"
-done
-
-echo "== unlifted /dev/fb0 writes are refused, not compiled"
-for sh in "$CASES"/refuse/*.sh; do
-    run_refusal "$sh"
-done
-
-echo "== printf '%b' escape grammar, lifted, against real bash (byte for byte)"
-run_escape_diff
-
-echo "== ...and the non-C backends say so instead of writing the file"
-# Every refusal fixture must have a pin, or a new fixture would quietly get no
-# non-C coverage at all (the loop below is driven by the .nonc files).
-for sh in "$CASES"/refuse/*.sh; do
-    if [ ! -s "${sh%.sh}.nonc" ]; then
-        echo "  FAIL $(basename "$sh" .sh) (non-C): no $(basename "$sh" .sh).nonc pin"
-        fail=$((fail + 1))
-    fi
-done
-for f in "$CASES"/refuse/*.nonc; do
-    run_non_c_refusal "$f"
-done
+    ;;
+core)
+    run_pixels
+    run_refusals
+    run_escape_section
+    ;;
+'')
+    run_pixels
+    run_refusals
+    run_escape_section
+    run_non_c
+    ;;
+*)
+    echo "fb0-conformance: unknown section '$ONLY' (want: core, escapes)" >&2
+    exit 2
+    ;;
+esac
 
 echo
 if [ $fail -eq 0 ]; then
