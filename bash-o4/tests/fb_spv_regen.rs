@@ -50,7 +50,22 @@ fn compiler_version(compiler: &Path) -> String {
         .unwrap_or_else(|| "glslangValidator".to_string())
 }
 
+/// Canonical mode note, used when the manifest being rewritten has none.
+const MODE_NOTE: &str = "raw-glslang (no spirv-opt), deterministic embed; \
+blocks varyings noperspective (screen-space, fbdev tri_shaded)";
+
 fn write_manifest(dir: &Path, compiler: &Path) {
+    // Provenance must survive regeneration. The mode note is documentation,
+    // not a build input, and the `noperspective` clause used to live only
+    // here — a hardcoded short string silently dropped it on every update.
+    // Keep whatever text the manifest already carries; fall back to the
+    // canonical note only when there is none.
+    let mode = std::fs::read_to_string(dir.join("manifest.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|v| v.get("mode")?.as_str().map(str::to_owned))
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| MODE_NOTE.to_string());
     // Keep the existing key order/shape; only the values are regenerated.
     let mut body = String::new();
     body.push_str("{\n");
@@ -59,7 +74,10 @@ fn write_manifest(dir: &Path, compiler: &Path) {
         serde_json::to_string(&compiler_version(compiler)).unwrap()
     ));
     body.push_str("  \"flags\": [\n    \"-V\"\n  ],\n");
-    body.push_str("  \"mode\": \"raw-glslang (no spirv-opt), deterministic embed\",\n");
+    body.push_str(&format!(
+        "  \"mode\": {},\n",
+        serde_json::to_string(&mode).unwrap()
+    ));
     body.push_str("  \"shaders\": {\n");
     let entries = shaders();
     for (i, (file, _, _)) in entries.iter().enumerate() {

@@ -3,7 +3,7 @@
   "flags": [
     "-V"
   ],
-  "mode": "raw-glslang (no spirv-opt), deterministic embed",
+  "mode": "raw-glslang (no spirv-opt), deterministic embed; blocks varyings noperspective (screen-space, fbdev tri_shaded)",
   "shaders": {
     "blocks.vert.spv": {
       "bytes": 7828,
