@@ -11,18 +11,28 @@
 # M1 (W1 numeric homing, 2026-12-02): scalar 126 -> 0, atoi 192 -> 185,
 # helperDefs 1067 -> 1010, bytes 968234 -> 963182, lines 29079 -> 28791,
 # idiomDebt 2345 -> 2212.
+#
+# M1b (function-argument copies, 2026-12-02): `local n=$1` is now a visible
+# write in the shared fixpoint and the python renderer coerces it once, so
+# reads are bare. atoi 185 -> 182, helperSites 2416 -> 2413, bytes
+# 963182 -> 963104, idiomDebt 2212 -> 2209. The floor is 2 def lines per
+# program that needs ANY coercion: 45 such programs, so atoi >= 90 while
+# that set is unchanged (see docs/PY-IDIOM-MISSION.md §3 W1).
+#
+# M1b (function-argument copies, 2026-12-02): atoi 185 -> 182, helperSites
+# 2416 -> 2413, bytes 963182 -> 963104, idiomDebt 2212 -> 2209.
 programs 549
 lines 28791
-bytes 963182
+bytes 963104
 rcZero 476
 rcOther 429
 rcStores 897
 ranFlags 22
 helperDefs 1010
-helperSites 2416
+helperSites 2413
 unusedHelpers 3
 scalar 0
-atoi 185
+atoi 182
 atoiInt 0
 predecl 805
 strNumInit 9
@@ -36,4 +46,4 @@ todo 67
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 2212
+idiomDebt 2209

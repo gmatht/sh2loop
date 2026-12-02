@@ -85,13 +85,34 @@ Each is a shared technique first, then a renderer consumer.
   (`x = __sh_atoi(...)`), which is exactly bash's numeric boundary
   (garbage → 0) and keeps every read bare. Skipping that coercion is what
   regressed `063_09` / `063_hard_to_parse` in the first attempt.
-  Remaining `atoi` 185 in two classes: 90 are the two helper lines for the
-  45 programs that still need any coercion (`def __sh_atoi(s)` + its
-  `return`), and 95 are genuine text→numeric boundaries — function-argument
-  copies (`local n=$1`) and names that are *also* read as text (`bc`
-  pipelines, string tests), where homing would change output. Hitting ≤40
-  needs ≤20 programs with any coercion, i.e. homing those params across the
-  boundary, which the current evidence does not support.
+  **M1b — function-argument copies.** Two gaps made `local first_number=$1`
+  unhomed even when every read is arithmetic:
+  1. The A1 keeps a declaration as an opaque payload,
+     `builtin("local", [Array["first_number=$1"]])`, not a `Declare` node,
+     so `numstr` saw a read of `$1` but never a WRITE of the name — no
+     assignment, no seed. `numstr::record_decl_local` now reads the
+     `name=$N` / `name=<int>` payload out of the call (an unmodelled value
+     blocks the name, like any other unmodelled write).
+  2. `numeric_observed::walk_stmts` dropped `Return`/`Exit`/`Die`/`Warn`
+     values, so the reads inside a `case`-lifted `echo $(( … ))` were
+     invisible (a missing TEXT read is as unsound as a missing numeric one).
+     They are walked as text now — an `Arith` value marks its operands
+     numeric, which is what makes the copy homed; `local n=$1` then emits
+     one `__sh_atoi` at the binding and bare reads after
+     (`first_number + second_number`). Two shared tests pin the class
+     (arith inside a case-lifted return is numeric; an interpolation there
+     is text).
+  **The `atoi` floor, measured.** 45 of the 549 programs need at least one
+  text→number coercion, and the counter counts the helper's two lines
+  (`def __sh_atoi(s)` + its `return`) in each: 90 of the 182. The other 92
+  sites are 30 programs with exactly one coercion and 15 with several. The
+  single sites are genuinely un-homable — an environment read
+  (`__sh_atoi(os.environ.get("MAXWAIT"))`), a `$1` copy that is also
+  compared as text, or an array element — so ≤40 would need ≤20 programs
+  with any coercion at all, i.e. removing the boundary from 25 programs
+  whose numbers arrive as text. That is a coverage change (typed env/argv),
+  not an idiom one, and the mission keeps the boundary rather than emit code
+  that can raise `TypeError` or silently change shell arithmetic.
 - **W2 status** (first slice landed) — the epilogue no longer emits
   `sys.exit(0)` when the exit status is the literal 0 (python's implicit
 exit IS 0): `sysExit` 578 → 146, 432 lines. Open: drop the `__sh_rc` stores
@@ -151,12 +172,26 @@ explicitly rejects the node.
 | | scope | state |
 |---|---|---|
 | M0 | census v2, pins, determinism, goldens | **done** (determinism found + fixed 7) |
-| M1 | W1 → scalar 0, atoi ≤40 | **scalar 0 done**; atoi 192 → 185 (see §3 W1 for the two residual classes) |
+| M1 | W1 → scalar 0, atoi ≤40 | **scalar 0 done**; atoi 192 → 182, floor 90 while 45 programs need a coercion (see §3 W1) |
 | M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: sysExit 578 → 146; rcStores 897 and range loops open |
 | M3 | W3 + W8 → predecl 0 | open |
 | M4 | W5 + W6 → concatStr 0, sites ≤1600 | open |
 | M5 | W7 → reentry ≤90, test TODOs rendered | open |
 | M6 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
+
+**M1b log (2026-12-02).** Function-argument copies. New shared behaviour:
+`numstr::record_decl_local` (an opaque `local name=$1` payload is an
+assignment) and the `Return`/`Exit`/`Die`/`Warn` walk in
+`numeric_observed` (their values are the caller's text, and an `Arith`
+value inside one marks the operands numeric). `shir_to_python`'s
+`render_local_call` coerces a homed local once. Census: `atoi` 185 → 182,
+`helperSites` 2416 → 2413, `idiomDebt` 2212 → 2209, lines 28,791
+(unchanged), bytes 963,182 → 963,104. Gates: `fail-py` 546/3/7 (same three
+reds), determinism A≠B 0 / A≠C 0, `numstr` 14 tests and `numeric_observed`
+12 tests green (2 new shared tests for the case-lifted return, 1 for the
+local copy). `c_backend` consumes `numeric_observed`, so it inherits the `Return` walk;
+verified byte-identical: all 549 `--target c` renders compared against a
+build with this file stashed are equal (0 differing files).
 
 **M1 log (2026-12-02).** Start: `scalar 126, atoi 192, strNumInit 10,
 idiomDebt 2345` (`pins` baseline; 549 programs, 29,079 lines). End

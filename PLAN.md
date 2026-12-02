@@ -14349,13 +14349,33 @@ renderer.
   numeric boundary (garbage → 0), so every read stays bare. Dropping that
   coercion is what regressed `063_09` / `063_hard_to_parse` earlier.
 
-Measured on the committed tree: `scalar` 126 → **0**, `atoi` 192 → **185**,
-`strNumInit` 10 → 9, `idiomDebt` 2345 → **2212**, helperDefs 1067 → 1010,
-lines 29,079 → 28,791. `atoi` misses the ≤40 target and §3 of the doc says
-why: 90 of the 185 are two helper lines in each of the 45 programs that
-still need one coercion, and the other 95 are genuine text→numeric
-boundaries (function-argument copies like `local n=$1`, names also read as
-text by a `bc` pipeline or a string test).
+Measured on the committed tree: `scalar` 126 → **0**, `atoi` 192 → **182**,
+`strNumInit` 10 → 9, `idiomDebt` 2345 → **2209**, helperDefs 1067 → 1010,
+helperSites 2539 → 2413, lines 29,079 → 28,791.
+
+**Function-argument copies (M1b).** `local first_number=$1` had two
+blockers, both in the shared layer:
+- the A1 keeps a declaration as an opaque `builtin("local",
+  [Array["first_number=$1"]])` payload, so `numstr` saw the read of `$1`
+  but no WRITE of the name and could never seed it —
+  `record_decl_local` now reads the `name=$N` / `name=<int>` payload;
+- `numeric_observed` dropped `Return`/`Exit`/`Die`/`Warn` values, so the
+  reads inside a `case`-lifted `echo $(( … ))` were invisible (a missing
+  TEXT read is as unsound as a missing numeric one). They are walked as
+  text; an `Arith` value still marks its operands numeric, which is what
+  makes the copy homed.
+The renderer then coerces the binding once (`first_number = __sh_atoi(…)`)
+and every read is bare. c inherits the `numeric_observed` change; verified
+byte-identical across all 549 `--target c` renders.
+
+`atoi` still misses ≤40, and it is now a measured floor rather than a
+to-do list: 45 of 549 programs need at least one text→number coercion and
+the counter counts the helper's two lines in each, so 90 of the 182 are
+definitions; the other 92 are 30 programs with exactly one coercion (an
+`os.environ` read, a `$1` copy also compared as text, an array element)
+and 15 with several. ≤40 would need ≤20 programs with any coercion, i.e.
+removing the boundary from 25 programs whose numbers arrive as text — a
+coverage change (typed env/argv), not an idiom one.
 
 W2's first slice: the program epilogue no longer emits `sys.exit(0)` when
 the exit status is the literal 0 (python's implicit exit is 0), so
@@ -14374,8 +14394,10 @@ determinism clean.
 - `harness/py-determinism.sh`: A!=B 0, A!=C 0 over 549 programs.
 - `harness/py-idiom-census.sh --json` matches `harness/py-idiom-pins.txt`.
 - `cargo test --lib python_backend`: 21 passed / 1 failed
-  (`factor_fl0_no_stub`, pre-existing); `shir_passes::numstr`: 13 passed
-  including the three `int_homed_scalars` tests. One pre-existing red in
+  (`factor_fl0_no_stub`, pre-existing); `shir_passes::numstr`: 14 passed
+  including the four `int_homed_scalars` tests (the new one is a
+  `local n=$1` from a proven int slot); `shir_passes::numeric_observed`:
+  12 passed including the two case-lifted-return tests. One pre-existing red in
   `c_backend::tests::int_homed_element_read_stringifies_zero`, confirmed at
   HEAD without this milestone's files (stashed and re-run).
 
