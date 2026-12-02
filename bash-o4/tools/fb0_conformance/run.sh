@@ -463,11 +463,15 @@ run_pixel_goldens() {
     echo "== fb0 frame pixels: byte-identical to committed goldens"
     list=$CASES/pixels.list
     if [ ! -s "$list" ]; then
-        echo "  FAIL pixels: missing or empty $list"
+        echo "  FAIL pixels: missing or empty $list (0 cases listed)"
         fail=$((fail + 1))
+        echo "  pixels: 0 frames compared, 0 goldens missing, 0 captures missing (0 cases listed; list missing)"
         return
     fi
     n=0
+    compared=0
+    missing_goldens=0
+    missing_frames=0
     while IFS= read -r name || [ -n "$name" ]; do
         case $name in '' | '#'*) continue ;; esac
         n=$((n + 1))
@@ -475,14 +479,17 @@ run_pixel_goldens() {
         frame=$TMP/$name/out.bin
         if [ ! -f "$golden" ]; then
             echo "  FAIL pixels[$name]: missing golden $golden"
+            missing_goldens=$((missing_goldens + 1))
             fail=$((fail + 1))
             continue
         fi
         if [ ! -f "$frame" ]; then
             echo "  FAIL pixels[$name]: no captured frame (the case did not run or wrote none)"
+            missing_frames=$((missing_frames + 1))
             fail=$((fail + 1))
             continue
         fi
+        compared=$((compared + 1))
         if cmp -s "$golden" "$frame"; then
             echo "  ok   pixels[$name]: $(wc -c < "$golden" | tr -d ' ') bytes"
             ok=$((ok + 1))
@@ -497,7 +504,7 @@ run_pixel_goldens() {
         echo "  FAIL pixels: the list names no cases"
         fail=$((fail + 1))
     fi
-    echo "  pixels: $n frames compared"
+    echo "  pixels: $compared frames compared, $missing_goldens goldens missing, $missing_frames captures missing ($n cases listed)"
 }
 
 run_refusals() {

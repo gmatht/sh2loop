@@ -60,7 +60,10 @@ too (a missing CLI fails; it never skips).
    byte-for-byte, so a change the readable clauses happen not to sample still
    fails. Geometry is each program's own `fb_open W H`, never an ambient
    display size (FBWIN=off opens no X display), and the section reports its
-   own line — `pixels: 10 frames compared` — inside the single verdict.
+   own counts inside the single verdict — `pixels: 10 frames compared, 0
+   goldens missing, 0 captures missing (10 cases listed)` — so a missing
+   golden or capture is an explicit FAIL with the affected count, not a
+   shorter green run.
 2. **Refusals** (`cases/refuse/r*.sh`): writes the lift cannot prove (`cat`,
    `xxd -r`, `printf -v`, `printf '%d'`, `echo`, an append (`>>`), `&&`/`||`
    expressions, `tee`, `dd of=`, `cp` destination) must be a compile-time `#error` naming the

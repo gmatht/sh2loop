@@ -16,7 +16,8 @@ span, blend, blocks cube, camera, geometry read, derived size, the read side
 through `dd if=/dev/fb0`, and the two ownership cases below) against
 **golden pixels** under `FBWIN=off` — ten of the programs additionally pin the
 WHOLE capture to a committed raw-frame golden (`cases/NN-*.pixels`, compared
-byte-for-byte, **10 frames**) — then **10 refusal fixtures** and, for **all
+byte-for-byte, **10 frames**, with missing goldens/captures reported by
+count) — then **10 refusal fixtures** and, for **all
 ten of them**, the **non-C refusal**: perl, js, go, python and rust must each
 FAIL the compile with the pinned `UNLIFTED WRITE` sentence (construct,
 destination and reason clause, so the `printf -v` and argument-form wording is

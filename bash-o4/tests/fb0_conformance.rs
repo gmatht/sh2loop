@@ -149,8 +149,10 @@ fn fb0_device_contract_corpus() {
     // must have compared a whole capture against its committed golden. A
     // section that did not run (or quietly dropped a case) fails here.
     assert!(
-        stdout.contains(&format!("pixels: {pixel_cases} frames compared")),
-        "the pixel-golden section did not report all {pixel_cases} cases:\n{stdout}"
+        stdout.contains(&format!(
+            "pixels: {pixel_cases} frames compared, 0 goldens missing, 0 captures missing ({pixel_cases} cases listed)"
+        )),
+        "the pixel-golden section did not report all {pixel_cases} cases with no missing inputs:\n{stdout}"
     );
     let pixels_ok = stdout
         .lines()
@@ -183,6 +185,8 @@ fn check_pixel_goldens(cases: &std::path::Path) -> usize {
         names.len()
     );
 
+    let mut seen = std::collections::BTreeSet::new();
+    let mut constant = Vec::new();
     for name in &names {
         let golden = cases.join(format!("{name}.pixels"));
         let bytes = std::fs::read(&golden)
@@ -211,7 +215,23 @@ fn check_pixel_goldens(cases: &std::path::Path) -> usize {
             bytes.iter().any(|&b| b != 0),
             "{name}: pixel golden is an all-zero frame — a vacuous pin"
         );
+        assert!(
+            seen.insert(bytes.clone()),
+            "{name}: pixel golden duplicates another case — a copy-paste, not a pin"
+        );
+        let first = &bytes[..4];
+        if bytes.chunks_exact(4).all(|px| px == first) {
+            constant.push(*name);
+        }
     }
+    // 01-clear is the one case whose frame is meant to be a single colour.
+    // A constant frame anywhere else would pin only "something was drawn",
+    // so it is a deliberate list edit, not a side effect of adding a case.
+    assert_eq!(
+        constant,
+        ["01-clear"],
+        "only the clear case may have a constant pixel golden"
+    );
     names.len()
 }
 
