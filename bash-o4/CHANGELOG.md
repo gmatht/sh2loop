@@ -18,21 +18,24 @@ through `dd if=/dev/fb0`, and the two ownership cases below) against
 ten of them**, the **non-C diagnostic**: perl, js, go, python and rust must each
 print the pinned `sh2: UNLIFTED WRITE` sentence (its producer and reason clause,
 so the `printf -v` and argument-form wording is pinned too) and no
-`fopen("/dev/fb0")`. **128/128
-pass**, the count now including the differential below. The whole
+`fopen("/dev/fb0")`. **179/179
+pass**, the count now including both layers of the differential below. The whole
 corpus is one command — `bash bash-o4/tools/fb0_conformance/run.sh` — documented
 in `tools/fb0_conformance/README.md`, with `run.sh escapes` for the
 `%b` differential alone and `run.sh core` for everything that needs only the
-binary (**78 checks**). `cargo test --offline --test fb0_conformance` runs
+binary (**129 checks**). `cargo test --offline --test fb0_conformance` runs
 that `core` section from the project's own test command, handing it
 `$CARGO_BIN_EXE_bash-O4`, so a regression fails `cargo test` instead of
 waiting for someone to run the script. The `%b` grammar is
-pinned to **real bash** at BOTH layers: `runtime/tools/fbdev-frame-diff.sh`
-diffs `fb_frame_decode`'s bytes against `printf '%b'` over **40 cases**, and
-the corpus's `cases/escapes/matrix.txt` pushes **51** of them through the
-emitted `printf '%b' '…' > /dev/fb0` lift and compares what the device holds
-with what bash wrote (`escapeframe.py` applies only the pixel framing: B,G,R,X
-per pixel, alpha forced opaque). Each case is padded to a whole pixel and
+pinned to **real bash** at BOTH layers, from the one command: the corpus's
+`cases/escapes/matrix.txt` pushes **51** cases through the emitted
+`printf '%b' '…' > /dev/fb0` lift and compares what the device holds with
+what bash wrote (`escapeframe.py` applies only the pixel framing: B,G,R,X per
+pixel, alpha forced opaque), and the SAME table is then diffed at the decoder
+level by `runtime/tools/fbdev-frame-diff.sh` (**51 more checks**) — the device
+does not carry a pixel's X byte, so that quarter of the decoded bytes is
+invisible end-to-end and the raw bytes are where it is compared. The script
+still walks its own **40-case** table when run on its own. Each case is padded to a whole pixel and
 followed by a sentinel pixel, so neither "stopped at `\c` too early" nor
 "kept decoding past `\c`" can hide in the sub-pixel tail the device drops.
 The oracle is bash itself — no case is derived from reading the manual, and

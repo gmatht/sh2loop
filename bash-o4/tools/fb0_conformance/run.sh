@@ -29,7 +29,10 @@
 # tell "the shell would have written these bytes" from "the device thought
 # so". So each matrix line is decoded by real bash and, through the emitted
 # `printf '%b' '...' > /dev/fb0` lift, by the device — and the bytes must
-# agree. Run it alone with `run.sh escapes`.
+# agree. The SAME table is then decoded at the decoder level (raw bytes,
+# alpha included), because /dev/fb0 does not carry a pixel's X byte and that
+# quarter of every case would otherwise be invisible. Run it alone with
+# `run.sh escapes`.
 #
 # Third section: the same fixtures through the NON-C backends (perl js go
 # python rust). Only C hard-refuses; every other backend compiles and prints
@@ -333,6 +336,34 @@ run_escape_diff() {
         fi
         i=$((i + 1))
     done
+
+    # THE RAW-BYTES HALF OF THE SAME TABLE. Through /dev/fb0 the X byte of
+    # every pixel is forced opaque by put_px, so a quarter of the decoded
+    # bytes is not compared above — by construction, not by oversight. The
+    # decoder is the grammar kernel the lift calls (`fb_frame_b` decodes, then
+    # writes 4-byte pixels), so the same 51 cases are diffed here against real
+    # bash at the byte level, where nothing is masked. This is the
+    # `printf '%b' | xxd` oracle the pixel pass cannot be; a case that differs
+    # only in an alpha byte fails HERE instead of passing silently.
+    raw_n=$(awk 'length($0) && $0 !~ /^#/' "$matrix" | wc -l | tr -d ' ')
+    raw_sh=$HERE/../../../sh2perl/runtime/tools/fbdev-frame-diff.sh
+    if [ ! -f "$raw_sh" ]; then
+        echo "  FAIL escapes(raw): missing $raw_sh"
+        fail=$((fail + raw_n))
+    elif sh "$raw_sh" "$matrix" > "$dir/raw.txt" 2>&1; then
+        echo "  ok   escapes(raw): $raw_n cases match bash printf (decoder bytes)"
+        ok=$((ok + raw_n))
+    else
+        # count the cases the script named, so a single divergence does not
+        # read as "every case failed"; a driver/build failure names none and
+        # therefore fails all of them (nothing was confirmed).
+        div=$(awk '/^  case /{n++} END{print n+0}' "$dir/raw.txt")
+        [ "$div" -eq 0 ] && div=$raw_n
+        ok=$((ok + raw_n - div))
+        fail=$((fail + div))
+        echo "  FAIL escapes(raw): $div of $raw_n cases diverge from bash printf"
+        sed 's/^/       /' "$dir/raw.txt"
+    fi
 }
 
 # Section selection. `core` is everything that needs only the binary (what

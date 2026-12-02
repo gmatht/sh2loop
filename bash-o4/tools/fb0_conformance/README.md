@@ -37,8 +37,8 @@ cargo test --offline --test fb0_conformance
 
 It hands `run.sh` the binary cargo just built (`$CARGO_BIN_EXE_bash-O4`) and
 asserts its exit status, so a regression in the lift, the decoder or the paint
-fails the normal test run. `core` is programs, refusals and the bash
-differential (**78 checks**); the non-C section stays in the default `run.sh`
+fails the normal test run. `core` is programs, refusals and both layers of
+the bash differential (**129 checks**); the non-C section stays in the default `run.sh`
 because it needs `otranspilerl-cli`, which `cargo test` does not build.
 
 ## What it runs
@@ -65,8 +65,10 @@ because it needs `otranspilerl-cli`, which `cargo test` does not build.
    `printf '%b' … > /dev/fb0` lift — and the bytes must agree. Covers `\xHH`
    (0/1/2 digits, non-hex), `\0NNN` octal (arity 0–4, `\0377`/`\0401`
    boundary, truncation), `\c` truncation, `\\`, unknown escapes, and NULs.
-   The same matrix is also diffed against `printf '%b'` at the decoder level
-   by `sh2perl/runtime/tools/fbdev-frame-diff.sh` (40 cases).
+   The same matrix is then diffed at the decoder level (`fb_frame_decode`'s
+   raw bytes, **51 more checks**), because `/dev/fb0` does not carry a
+   pixel's X byte and that quarter of every case is invisible end-to-end.
+   The script also walks its older 40-case table when run on its own.
 4. **Non-C refusals**: the same fixtures through perl, js, go, python and
    rust — each must print the pinned `sh2: UNLIFTED WRITE` diagnostic and
    must not contain `fopen("/dev/fb0")`.
@@ -89,4 +91,5 @@ stated in the matrix header rather than silently skipped.
 - `bash-o4/tools/fb_damage_parity.sh` — the damage states compared frame by
   frame.
 - `sh2perl/runtime/tools/fbdev-frame-diff.sh` — the decoder-level `%b`
-  differential against real bash.
+  differential against real bash; `run.sh` invokes it over the corpus matrix
+  as well as over its own table.
