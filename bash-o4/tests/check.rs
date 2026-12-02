@@ -109,3 +109,196 @@ fn unknown_shader_id_errors() {
     assert_eq!(out.status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn check_reports_fb_draw_sites() {
+    let body = "#!/bin/bash\nW=8; H=8\nfb_clear 0\nfb_blocks \"0 0 0 1000 1000 1000 255 0 0 0 1\"\nfb_overlay \"1 1 2 2 0 255 0 128\"\nfb_overlay_flash \"2 2 2 2 0 0 255 64\"\nfb_present\n";
+    let (o, rc) = check(body);
+    assert_eq!(rc, 0, "{o}");
+    assert!(o.contains("DRAW fb_blocks line="), "{o}");
+    assert!(o.contains("DRAW fb_overlay line="), "{o}");
+    assert!(o.contains("DRAW fb_overlay_flash line="), "{o}");
+    assert!(o.contains("FB_DRAWS=3"), "{o}");
+    assert!(o.contains("FB_DRAW_SITES=3"), "{o}");
+    // The draws are named by CALL. `--check` used to answer with a count of
+    // `_sh_gpu_*` split sites, which is what a program's C contains, not what
+    // it draws — and it sent the last analysis looking for a swapchain.
+    assert!(
+        !o.contains("_sh_gpu_"),
+        "--check must name fb_* draws, not count _sh_gpu_* sites:\n{o}"
+    );
+}
+
+/// `--emit-shader <id>` on `body`: (stdout, stderr, exit code).
+fn emit_shader(id: &str, body: &str) -> (String, String, i32) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    let d = std::env::temp_dir().join(format!("bo4es{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let s = d.join("t.sh");
+    std::fs::write(&s, body).unwrap();
+    let out = Command::new(bin())
+        .arg("--emit-shader")
+        .arg(id)
+        .arg(&s)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        out.status.code().unwrap_or(1),
+    )
+}
+
+/// A program that names all three draws.
+const DRAWS: &str = "#!/bin/bash\nW=8; H=8\nfb_clear 0\nfb_blocks \"0 0 0 1000 1000 1000 255 0 0 0 1\"\nfb_overlay \"1 1 2 2 0 255 0 128\"\nfb_overlay_flash \"2 2 2 2 0 0 255 64\"\nfb_present\n";
+
+#[test]
+fn emit_shader_overlay_flash_emits_the_pair_it_used_to_refuse() {
+    // The regression this pins: `--emit-shader fb-overlay_flash` refused even
+    // though `fb_overlay_flash` is a real call, because the family was looked
+    // up by a name no program can contain.
+    for id in ["fb-overlay_flash", "fb_overlay_flash", "overlay_flash"] {
+        let (out, err, rc) = emit_shader(id, DRAWS);
+        assert_eq!(rc, 0, "{id} must emit, refused with: {err}");
+        assert!(out.contains("===== vertex ("), "{id}: {out}");
+        assert!(out.contains("===== fragment ("), "{id}: {out}");
+        // ... and it is the OVERLAY family, resolved through the same map the
+        // draw finder uses, with the call as written at the dispatch site.
+        assert!(out.contains("dispatch site fb_overlay_flash"), "{id}: {out}");
+        assert!(!out.contains("no write to"), "{id}: {out}");
+    }
+}
+
+#[test]
+fn unknown_verb_names_the_accepted_draws() {
+    let (_out, err, rc) = emit_shader("fb-frob", DRAWS);
+    assert_eq!(rc, 1, "an unknown verb must refuse: {err}");
+    for v in ["fb_blocks", "fb_overlay", "fb_overlay_flash"] {
+        assert!(err.contains(v), "the refusal must name {v}: {err}");
+    }
+    // The retired channel must not come back as the advertised vocabulary.
+    assert!(!err.contains("/dev/fb0/"), "{err}");
+    assert!(!err.contains("no write to"), "{err}");
+}
+
+#[test]
+fn unknown_loop_id_also_names_the_draws() {
+    // A caller who mistypes a non-fb id was told only `unknown loop id`; the
+    // vocabulary is the one piece of information that answer needs.
+    let (_out, err, rc) = emit_shader("sh_loop_main_9", DRAWS);
+    assert_eq!(rc, 1, "{err}");
+    for v in ["fb_blocks", "fb_overlay", "fb_overlay_flash"] {
+        assert!(err.contains(v), "the refusal must name {v}: {err}");
+    }
+    assert!(!err.contains("/dev/fb0/"), "{err}");
+}
+
+/// `--emit-c` on `path` with `SH2_TRANSFORMS` set: (C source, stderr, rc).
+fn emit_c_with_transforms(path: &std::path::Path, transforms: &str) -> (String, String, i32) {
+    let out = Command::new(bin())
+        .arg("--emit-c")
+        .arg(path)
+        .env("SH2_TRANSFORMS", transforms)
+        .output()
+        .unwrap();
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        out.status.code().unwrap_or(1),
+    )
+}
+
+#[test]
+fn retired_hexrun_spelling_is_refused_and_the_live_one_runs_the_pass() {
+    // `fbdev-gpu-hexrun` claimed a GPU/verb channel the device does not have
+    // (fb_gpu.c has no swapchain and no present). The pass itself is real but
+    // device-independent — it recognizes a verified run-builder and emits the
+    // shared RepeatStr node — so it was RENAMED, not aliased: the old spelling
+    // is refused with a diagnostic naming the replacement and selects NOTHING.
+    //
+    // End to end, on the crate's real CLI: the witness is the run-builder the
+    // pass was written for (a gallery program), so "accepted" means the
+    // RepeatStr fill is IN the emitted C, not merely "no complaint".
+    let witness = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../sh2perl/gallery/fb_gallery/hexstring-row-gpu-lift.sh");
+    assert!(
+        witness.exists(),
+        "the run-builder witness is missing: {}",
+        witness.display()
+    );
+    const FILL: &str = "fbdev-hexrun: unit repeated";
+
+    // 1. The supported path: accepted, and the pass runs on the witness.
+    let (c, err, rc) = emit_c_with_transforms(&witness, "fbdev-hexrun");
+    assert_eq!(rc, 0, "{err}");
+    assert!(
+        !err.contains("is retired"),
+        "the live name must not be refused: {err}"
+    );
+    assert!(
+        c.contains(FILL),
+        "fbdev-hexrun must still emit the RepeatStr fill:\n{err}"
+    );
+
+    // 2. The retired spelling: refused BY NAME, naming the replacement...
+    let (c, err, _rc) = emit_c_with_transforms(&witness, "fbdev-gpu-hexrun");
+    assert!(
+        err.contains(
+            "sh2: `fbdev-gpu-hexrun` is retired; use `fbdev-hexrun` (the pass does not run under the old name)"
+        ),
+        "the retired spelling must be refused with the replacement named: {err}"
+    );
+    // ... and it selects nothing: the pass's fill is absent from the C, so a
+    // stale invocation cannot keep the retired name looking alive.
+    assert!(
+        !c.contains(FILL),
+        "the retired spelling must not silently select fbdev-hexrun:\n{c}"
+    );
+}
+
+#[test]
+fn emit_shader_accepts_fb_draw_verbs() {
+    let d = std::env::temp_dir().join(format!("bo4em{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let s = d.join("t.sh");
+    std::fs::write(
+        &s,
+        "#!/bin/bash\nW=8; H=8\nfb_clear 0\nfb_blocks \"0 0 0 1000 1000 1000 255 0 0 0 1\"\nfb_overlay \"1 1 2 2 0 255 0 128\"\nfb_overlay_flash \"2 2 2 2 0 0 255 64\"\nfb_present\n",
+    )
+    .unwrap();
+    for v in [
+        "fb_blocks",
+        "fb-blocks",
+        "blocks",
+        "fb_overlay",
+        "fb-overlay",
+        "overlay",
+        "fb_overlay_flash",
+        "fb-overlay_flash",
+        "overlay_flash",
+    ] {
+        let out = Command::new(bin())
+            .arg("--emit-shader")
+            .arg(v)
+            .arg(&s)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "verb {v} should emit: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !err.contains("/dev/fb0/"),
+            "verb {v} error references /dev/fb0/: {err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

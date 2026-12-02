@@ -1,5 +1,16 @@
 # Phase 4 plan — Broaden scope carefully (OPTIONAL, after Phases 2–3 correctness)
 
+> **PARTLY SUPERSEDED (2026-12-01): the transform channel this plan assumes no
+> longer exists.** `fbdev-gpu`, `fbdev-gpu-batch`, `fbdev-gpu-elim` and
+> `fbdev-gpu-calls` (and the `GpuOp` shIR node they produced) are deleted, so
+> nothing proposes a `GpuOp` and nothing lifts `/dev/fb0/<verb>` writes into
+> draw verbs. The compiler's fb0 input is now: `fbdev-frame` (a whole-frame
+> `printf '%s'|'%b'|literal > /dev/fb0` → `fb_frame`/`fb_frame_b`) and
+> `fbdev-hexrun`, both C target only, plus **direct `fb_blocks`/
+> `fb_overlay`/`fb_overlay_flash` calls written in the program**, which
+> `bash-o4/src/fb_frag.rs` matches by call site. The scope decisions below
+> remain valid *as target scope*; the wiring they name is not.
+
 **Status: not started / blocked.** Extend GPU scope **only** when a verb/state has
 a proven, oracle-tested shader/host mapping and passes render-time verdict with
 CPU fallback. Do **not** guess mappings. Phase 2 parity and guardrails come
@@ -16,9 +27,12 @@ first; Phase 3 is performance/presentation after correctness.
   state, not fragment codegen.
 - **`depthmask` / blend / ordering:** **pipeline state** and draw ordering that
   preserves CPU-painter semantics. `fb_frag` refuses `depthmask` as a shader
-  program; `fbdev-gpu-calls` leaves it unmapped (c_backend `GpuOp` fallback).
+  program. There is no longer any transform to "leave it unmapped": the
+  `fbdev-gpu*` family (and its `GpuOp` fallback) is deleted, so `depthmask` is
+  never lifted out of the source by the compiler.
 - **`call`/`swap`/present:** **host ops only** (sync/present) — never shaders.
-  `fbdev-gpu-calls` refuses `call`/`swap` (status/polarity boundary).
+  No transform lifts or refuses them any more (`fbdev-gpu-calls` is deleted);
+  `fb_frag` still refuses `call` as a shader program (present status polarity).
 - **`texture` uploads / atlas:** host texture manager with **stable layer mapping
   matching `fbdev.c` slot semantics exactly** (crack = layer 9). Parity-check
   NEAREST/int-exact sampling.
@@ -32,12 +46,16 @@ first; Phase 3 is performance/presentation after correctness.
 
 ## Architectural boundary (required)
 
-- **Transforms propose `GpuOp`; renderers give the render-time verdict** (per
-  PLAN §11 marketplace / toolkit-purity). Vulkan specifics, SPIR-V embedding,
+- **Transforms ~~propose `GpuOp`~~; renderers give the render-time verdict** (per
+  PLAN §11 marketplace / toolkit-purity). Nothing emits a `GpuOp` any more: the
+  verdict's input is the program's direct `fb_blocks`/`fb_overlay` call sites
+  (`fb_frag::fb_call_verb`). Vulkan specifics, SPIR-V embedding,
   descriptor/upload/dispatch, and presenter code live in `bash-o4`/fb backend
   driver modules (`fb_frag`, `fb_draw`, `vkffi`/runtime), **not in the shared IR
-  core**. Shared `sh2perl` core is single-owner/dirty here — do not modify it
-  casually; cross-cutting verdict wiring needs explicit coordination.
+  core**. Transforms under `src/shir_passes/` are not single-owner, but the
+  shared `sh2perl` core (`src/shir.rs`, `src/ir.rs`, `src/estree.rs`,
+  `src/parser/`) is still single-owner — cross-cutting verdict wiring needs
+  explicit coordination.
 - Verdict = accept only proven, capability-checked shapes; otherwise **refuse →
   CPU fallback**. Never guess; never silent i64/precision narrowing; runtime
   capability checks.
@@ -50,7 +68,7 @@ first; Phase 3 is performance/presentation after correctness.
 | fbview/file-backed readback overhead erases gains | Correctness first with readback; direct-present/SHM path later (Phase 3), measured. |
 | No real GPU / llvmpipe slower than CPU | Capability check + profitability/`--cpu-only` + measure before defaulting to GPU. |
 | i64/precision & device limits | Explicit capability veto, never silent narrowing. |
-| Architectural bleed (Vulkan in shared core) | Vulkan/host-dispatch in `bash-o4` backend/driver; transforms propose, renderers verdict. |
+| Architectural bleed (Vulkan in shared core) | Vulkan/host-dispatch in `bash-o4` backend/driver; the program's direct `fb_*` calls are the verdict input (no `GpuOp`), renderers verdict. |
 
 ## Prerequisites / exit expectations
 - Phase 2 gate green (GPU oracle-equivalent at 320×240/800×600, `--cpu-only`

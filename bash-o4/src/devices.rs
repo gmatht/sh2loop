@@ -33,7 +33,27 @@ use std::path::{Path, PathBuf};
 /// `bash-o4/src/`, so `../sh2perl` resolves to the workspace's sh2perl
 /// tree — the same tree the `debashl` path dependency builds against.
 const FBDEV_C: &str = include_str!("../../sh2perl/runtime/fbdev.c");
-const FBDEV_H: &str = include_str!("../../sh2perl/runtime/fbdev.h");
+pub(crate) const FBDEV_H: &str = include_str!("../../sh2perl/runtime/fbdev.h");
+
+/// `FB_WIDE_X` (milli world units) read out of the embedded device header.
+///
+/// The header is the ONE definition of the world-xz tiling threshold; the
+/// shader text derives its constant from this accessor rather than keeping a
+/// second copy in Rust (the drift the pin exists to prevent).
+pub(crate) fn fb_wide_x_milli() -> Option<i32> {
+    let line = FBDEV_H
+        .lines()
+        .find(|l| l.trim_start().starts_with("#define FB_WIDE_X"))?;
+    let rest = line.trim_start()["#define FB_WIDE_X".len()..].trim();
+    let num: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    // `FB_WIDE_X` is ALREADY in milli world units (1100 = 1.1 units), the
+    // same units the record's `sx` and the shader's `sc.x` carry.
+    let v: f64 = num.parse().ok()?;
+    Some(v.round() as i32)
+}
 const FBWIN_C: &str = include_str!("../../sh2perl/runtime/fbwin.c");
 const FBWIN_H: &str = include_str!("../../sh2perl/runtime/fbwin.h");
 const FBINPUT_C: &str = include_str!("../../sh2perl/runtime/fbinput.c");

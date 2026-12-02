@@ -1,4 +1,18 @@
-# Phase 2 audit: MIMEcroft fb0 emissions vs GpuOp/fb_frag coverage
+# Phase 2 audit: MIMEcroft fb0 emissions vs fb_frag coverage
+
+> **SUPERSEDED (2026-12-01): the `GpuOp` channel described below no longer
+> exists.** The `fbdev-gpu`, `fbdev-gpu-batch`, `fbdev-gpu-elim` and
+> `fbdev-gpu-calls` transforms, the `GpuOp` shIR node, and its render arms /
+> handlers (C, Go, Zig, zsh, ESTree backends, `bash-o4`) were all deleted. The
+> compiler has **no `/dev/fb0/<verb>` shader map**. The only fb0 transforms left
+> are `fbdev-frame` (one whole-frame `printf '%s'|'%b'|literal > /dev/fb0` →
+> `fb_frame`/`fb_frame_b`, C target only) and `fbdev-hexrun` (C target
+> only). Draw lifting survives **only as direct `fb_blocks`/`fb_overlay` /
+> `fb_overlay_flash` calls in the program**: `bash-o4/src/fb_frag.rs` picks a
+> shader by matching those call sites (`fb_call_verb` /
+> `find_device_write_stmt`) and refuses anything else. Everything below that
+> reads as current is a historical record of the audit pass that wrote it; the
+> sections are corrected inline.
 
 Status: **audit/integration map** (Phase 2 groundwork). Does **not** enable GPU
 dispatch. CPU path remains the semantic reference; `--cpu-only` must stay
@@ -8,8 +22,9 @@ byte-identical to baseline.
 
 For `play.sh` (`FB0_DEV`/`$RFB_PATH` = raw BGRX file, `fbview.py` polls it):
 **host owns data & presentation**. Intended path:
-1. Parse/consume frame GpuOp stream (blocks/overlay records, uniforms/cam/cfg,
-   depthmask, `call`/`swap`/present).
+1. Consume the frame's draws and state — today the program's own
+   `fb_blocks`/`fb_overlay`/`fb_overlay_flash` calls plus `rb_frag_flags`/
+   view/camera state. There is no `GpuOp` stream to parse any more.
 2. Upload SSBOs/atlas/push constants; render offscreen via `fb_frag` pipelines
    (`fb_draw::RasterRunner` / Vulkan), with capability/runtime-failure fallback
    to CPU.
@@ -17,31 +32,36 @@ For `play.sh` (`FB0_DEV`/`$RFB_PATH` = raw BGRX file, `fbview.py` polls it):
    `fbview` expects** (W*H*4). `call`/`swap` remains a host op (present/sync),
    not a shader.
 
-## Current pipeline (C target, MIMEcroft compiled by bash-O4)
+## Pipeline as audited — **superseded** (no `GpuOp` channel exists any more)
 
-- `sh2perl` transforms: `fbdev-gpu` lifts static `/dev/fb0` (and `/dev/webgl`)
-  writes → `IrStmt::Ext(GpuOp{device,verb,slot,payload,id})`; `fbdev-gpu-batch`
-  merges consecutive same-verb ops; `fbdev-gpu-elim` removes exact duplicates;
-  **`fbdev-gpu-calls` (C target only, gated in `transform_applies`)** rewrites a
-  mapped `GpuOp` into `IrStmt::Expr(Call{exec, fb_<verb>, [payload]})` when
-  payload is "direct-ok".
-- Mapped by `fbdev-gpu-calls` (slot must be empty, payload direct-ok): `blocks`
-  → `fb_blocks`, `overlay` → `fb_overlay`, `overlay_flash` → `fb_overlay_flash`.
-  Refused/kept as `GpuOp`: `call`/`swap` (`fb_present` has status polarity),
-  `depthmask`, `uniform/*` (slot/register), `texture`, unknown verbs, non-direct
-  payloads.
+- `sh2perl` transforms *as of this audit*: ~~`fbdev-gpu` lifts static `/dev/fb0`
+  (and `/dev/webgl`) writes → `IrStmt::Ext(GpuOp{device,verb,slot,payload,id})`;
+  `fbdev-gpu-batch` merges consecutive same-verb ops; `fbdev-gpu-elim` removes
+  exact duplicates; `fbdev-gpu-calls` (C target only) rewrites a mapped `GpuOp`
+  into `IrStmt::Expr(Call{exec, fb_<verb>, [payload]})`~~. **All four are
+  deleted**, and so is the `GpuOp` node: the remaining fb0 transforms are
+  `fbdev-frame` (whole-frame `> /dev/fb0` → `fb_frame`/`fb_frame_b`) and
+  `fbdev-hexrun`, both C target only. Nothing rewrites a device-path write
+  into a draw verb any more.
+- The verb→call map survives only in the **program**: `MIMEcroft_fb.sh` calls
+  `fb_blocks`/`fb_overlay`/`fb_overlay_flash` directly, and `fb_frag.rs`
+  recognises exactly those calls (`fb_call_verb`) and refuses the rest.
+  `call`/`swap` stay host ops (`fb_present` has status polarity); `depthmask`,
+  `uniform/*` and `texture` are runtime state, never lifted.
 - C backend: `fb_call_opt` renders `fb_*` as in-process calls (links `fbdev.c`/
-  `fbwin.c` via bash-O4/tcc). Unmapped `GpuOp` falls back to `fopen/fputs` of
-  the original device-path write (correctness firewall).
+  `fbwin.c` via bash-O4/tcc); `fb_frame`/`fb_frame_b` paint a written frame
+  buffer. There is no `GpuOp` fallback left — a construct that is not understood
+  is simply not lowered.
 - CPU raster/runtime: `sh2perl/runtime/fbdev.c` (`fb_blocks`, `fb_overlay`,
   `fb_overlay_flash`, `fb_present`, `fb_open` honors `FB0_DEV`/geometry).
 
 ## MIMEcroft_fb.sh emission audit (fb0-raster)
 
 - `rb_frag_flags $CRT_ON $CORRUPT_ON` (e.g. ~3778, ~3807) and `rb_frag_view` feed
-  fragment/uniform state; actual device writes go through the rb raster path /
-  `fb_*`-reachable shapes. Direct `/dev/fb0/` echo forms are the lifting target;
-  compiled path commonly reaches `fb_blocks`/overlay calls.
+  fragment/uniform state. Draws are `fb_blocks`/`fb_overlay` calls written in the
+  script; the only `/dev/fb0` write left in the language is a whole-frame
+  `printf '%s'|'%b'|literal > /dev/fb0` (`fbdev-frame` → `fb_frame`/
+  `fb_frame_b`), which this program does not use.
 - World: "ONE batched payload per frame" via `fb_blocks` (~4441/4882).
 - 2D overlay/HUD: batched `fb_overlay` payload (~4963).
 - `call`/`swap`/present, `depthmask`, `uniform/*`, texture uploads, camera state:
@@ -51,22 +71,21 @@ For `play.sh` (`FB0_DEV`/`$RFB_PATH` = raw BGRX file, `fbview.py` polls it):
 
 ## fb_frag support (verdict boundary)
 
-Supported shader pairs: `/dev/fb0/blocks` → blocks vert+frag; `/dev/fb0/overlay`
-(and `overlay`/flash record shapes as applicable to overlay pipeline) → overlay
-vert+frag. **Refused (render-time verdict = CPU/fallback, never guess):**
+Supported shader pairs, selected by **call site** (not by a `/dev/fb0/<verb>`
+path, which the compiler no longer produces): `fb_blocks` → blocks vert+frag;
+`fb_overlay`/`fb_overlay_flash` → overlay vert+frag. **Refused (render-time verdict = CPU/fallback, never guess):**
 `call`/`swap` (present, host), `depthmask` (pipeline/push state), `uniform/*`
 (push-constant/slot), and any unsupported verb/shape/precision/capability.
 
 ## Phase 2 remaining implementation work (high level)
 
-1. **Render-time verdict for `GpuOp` / fb ops (marketplace rule).** In the C
-   backend/acceptor: when Vulkan/fb0-GPU renderer **accepts** a supported verb
-   (blocks/overlay path, with required capabilities), emit host dispatch
-   call/sites; otherwise **refuse and keep CPU/file-write or `fb_*` rendering**.
-   Toolkit-purity: Vulkan specifics in `bash-o4`/fb backend modules; avoid
-   baking Vulkan into shared IR core. `fbdev-gpu-calls` rewrites hot verbs
-   before c_backend sees `GpuOp` — verdict may need to apply at that layer or
-   via runtime dispatch under `fb_*` (see FFI constraint).
+1. **Render-time verdict for fb ops (marketplace rule).** When the
+   Vulkan/fb0-GPU renderer **accepts** a supported call (`fb_blocks`, with
+   required capabilities), emit host dispatch call/sites; otherwise **refuse and
+   keep the CPU `fb_*` rendering**. Toolkit-purity: Vulkan specifics in
+   `bash-o4`/fb backend modules; avoid baking Vulkan into shared IR core. The
+   verdict reads the program's own `fb_*` call sites (`fb_frag::fb_call_verb`);
+   there is no longer a `GpuOp` intermediate for a transform to rewrite first.
 2. **Host dispatch + readback.** `bash-o4/src/fb_draw.rs` + `vkffi.rs` provide
    offscreen Vulkan raster (`RasterRunner`) and RGBA readback; add RGBA→BGRX
    readback/write path matching `FB0_DEV` file layout (`W*H*4`) for fbview.
@@ -112,8 +131,9 @@ verdict is conservative and refuses unproven state; see below).
   explicitly enabled and verdict-accepted; otherwise runs the unchanged
   `fb_blocks_cpu` path. `SH2_FB_CPU_ONLY=1` (and `play.sh --cpu-only`) forces
   the exact CPU path. On any load/capability/init/verdict/dispatch/readback
-  failure it reports a one-time `fbdev-gpu: CPU fallback (reason: ...)` to
-  stderr and falls back to CPU. GPU readback is written into `S_px`
+  failure it records a one-time reason (`[step:...]` tagged, `fb_gpu_reason()`)
+  in the GPU log (`SH2_FB_GPU_LOG`, default `/tmp/sh2-fb-gpu.log` — file, not
+  stderr) and falls back to CPU. GPU readback is written into `S_px`
   (0xAARRGGBB) so `fb_dump_ppm`/overlay composite/present see consistent pixels.
 - **Conservative render-time/runtime verdict (correctness-first):** refuses
   (=> CPU fallback) unless `SH2_FB_GPU=1` **and** `SH2_FB_GPU_ACCEPT=blocks_proof`
@@ -141,8 +161,10 @@ verdict is conservative and refuses unproven state; see below).
 - `fb_overlay`/`overlay_flash` GPU or proven CPU-composite path with parity;
   extend verdict/acceptance per verb (`call`/`swap` host, `depthmask`/`uniform/*`
   refused as shaders).
-- Render-time verdict integration honoring `fbdev-gpu-calls`→`fb_*` (c_backend)
-  and toolkit-purity/marketplace rules; `--cpu-only`/default byte-identical.
+- Render-time verdict integration over the program's direct `fb_*` calls
+  (`fb_frag`, runtime dispatch) and toolkit-purity/marketplace rules;
+  `--cpu-only`/default byte-identical. (The `fbdev-gpu-calls` transform this
+  originally named is deleted.)
 - SPIR-V deterministic embedding/caching for the runtime path; capability veto.
 - Per-frame/payload CPU-vs-GPU parity validator (Phase 0 tolerance) + fixtures
   (HUD/minimap/flash/CRT/corrupt/crack), then enable acceptance; gate
@@ -266,7 +288,7 @@ GPU-oracle-equivalent textured rendering for real MIMEcroft still needs the
 proven path validated against Phase 0/production fixtures (compare/proof) and
 any residual UV/tint parity gaps resolved; Lavapipe capability veto remains.
 
-## Per-verb render-time/runtime verdict & acceptance (honors fbdev-gpu-calls→fb_*/c_backend, marketplace)
+## Per-verb render-time/runtime verdict & acceptance (over direct `fb_*` calls; marketplace) — **superseded: no `fbdev-gpu-calls` transform**
 
 Extended verdict/acceptance is **per-verb/state** (runtime in `fbdev.c`, uncommitted in sh2perl; autoshaderiser `fb_frag.rs`/transforms aligned; toolkit-purity, refuse > guess):
 
@@ -277,7 +299,7 @@ Extended verdict/acceptance is **per-verb/state** (runtime in `fbdev.c`, uncommi
 | `call` / `swap` | **HOST ops** (present/swap) — never a fragment shader, never GPU-dispatched as a program. | host/runtime. |
 | `depthmask` / `uniform/*` | **REFUSED as shaders** — push-constant/state slots, not fragment programs. | refused (state bits/push-constants). |
 
-**Consistency:** `fb_frag::emit_fb_shader` refuses `call` (host), `depthmask`/`uniform/*` (push-constants) and emits shaders only for `blocks`/`overlay`/`overlay_flash` (and maps `fb_*` call verbs). `fbdev-gpu-calls` (shared sh2perl core, **C-target marketplace-gated**) rewrites `blocks`/`overlay`/`overlay_flash` GpuOps (slot empty, void, payload-direct) → `fb_*` calls for `c_backend` `fb_call_opt`; **refuses** `call` (fb_present non-void/status divergence), `depthmask`/`uniform`/`texture`/`hud`/slot/unsafe-payload — file-write fallback kept (refuse > guess). Transforms/c_backend in the dirty shared core were not modified (coordinated; marketplace rules honored). `fbdev.c` adds `fb_gpu_verb_{is_host_or_refused_shader,blocks,overlay_cpu_composite}` helpers (classification).
+**Consistency:** `fb_frag::emit_fb_shader` refuses `call` (host), `depthmask`/`uniform/*` (push-constants) and emits shaders only for the `fb_blocks`/`fb_overlay`/`fb_overlay_flash` call sites (`fb_call_verb`). Because the program calls those runtime functions directly, no transform is involved: the `fbdev-gpu*` family and its `GpuOp` node are deleted, so there is nothing left that rewrites verbs into `fb_*` for `c_backend` `fb_call_opt` (refuse > guess applies to unrecognised source constructs, which are simply not lowered). `fbdev.c` keeps the `fb_gpu_verb_{is_host_or_refused_shader,blocks,overlay_cpu_composite}` helpers (classification).
 
 Rebuilt bash-O4 + relinked `mimecroft-fb-play`; **Phase 0 oracle gate still byte-identical** (320×240 `965f7b3d...`, 800×600 `9e247bc7...`). `fbdev.c` uncommitted in sh2perl (no auth).
 

@@ -1,0 +1,95 @@
+# matrix.txt — the `printf '%b'` escape matrix, as DATA.
+#
+# One case per line, RAW: no shell quoting, no escaping for the reader,
+# because the line IS the string handed to bash's `printf '%b'` and the same
+# line is what fb_frame_b decodes. tools/fb0_conformance/run.sh pads each
+# case to a whole pixel and appends a sentinel pixel (see below), feeds it
+# through the emitted
+# `printf '%b' '...' > /dev/fb0` lift, and compares the device's bytes with
+# the bytes REAL BASH writes for that same line. The oracle is bash itself;
+# nothing here is derived from reading the manual.
+#
+# Blank lines and lines starting with '#' are not cases. A trailing lone
+# backslash is a case, not a continuation.
+#
+# WHY THE PADDING: /dev/fb0 stores whole 4-byte pixels and drops a trailing
+# partial one, so a 2-byte case would verify nothing end-to-end. run.sh
+# prefixes (4 - len%4)%4 NUL escapes, which makes the payload a whole number
+# of pixels and therefore puts every decoded byte of the case into the
+# compared image. The prefix ends in `\x00`, so it cannot merge with a
+# leading digit of the case.
+#
+# WHY THE SENTINEL: the same drop rule hides the opposite mistake. A decoder
+# that does NOT stop at `\c` emits the rest of the case (1-3 bytes, dropped)
+# and looks correct — measured against a deliberately broken \c, 4 of its 5
+# cases passed. So every case that does not end in an odd run of backslashes
+# gets a 4-byte sentinel escape appended: a stop escape swallows it too, and
+# a decoder that keeps decoding emits a whole extra pixel whose bytes are
+# compared. A case ending in an odd run of backslashes gets no sentinel,
+# because the sentinel's first backslash would extend that escape.
+#
+# `\u`/`\U` are deliberately absent: bash's %b expands them (locale
+# dependent — `\u00e9` is c3 a9 under UTF-8 and literal under LC_ALL=C) and
+# fb_frame_b's documented grammar does not claim them. That is a known,
+# out-of-grammar difference, not a case that is skipped here.
+#
+# --- literal text ------------------------------------------------------
+plain text
+a b c
+# --- the C escapes bash's %b knows -------------------------------------
+\a\b\e\f\n\r\t\v
+\e[31mred\e[0m
+100%\b\b\b
+# --- escaped backslash, trailing lone backslash ------------------------
+\\
+\\\\
+a\\b
+abc\
+\\n
+a\\\
+# --- unknown escapes: bash keeps the backslash and the character -------
+\q
+\q\z\9
+a\qb
+\8
+\
+# --- \xHH: one and two digits, bare \x, and a non-hex second digit ----
+\x41\x4a\x4f\x5a
+\x4
+\xf
+\xF
+\xff
+\x4G
+\xGG
+\x
+AB\x
+\x41 \x42
+# --- octal: leading-zero arities, no-zero arity, truncation past 0xFF --
+\0
+\00
+\000
+\0000
+\0101
+\0401
+\0377
+\777
+\7777
+\1
+\12
+\123
+\1234
+\08
+# --- \c stops the output, including mid-string ------------------------
+\c
+\cAB
+AB\cCD
+abc\cdef\nghi
+\x41\c\x42
+# --- NULs and other bytes a shell string cannot hold -------------------
+\x00\x01\x02\x03
+\xff\x00\xff
+\0AB\0CD
+\x00\x99
+# --- the payload framing: byte 4 of a pixel is not carried -------------
+\x11\x22\x33\x80
+\x11\x22\x33\x00

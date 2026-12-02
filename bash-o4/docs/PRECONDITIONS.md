@@ -1,4 +1,4 @@
-# Preconditions — GPU lift / parity → oracle → swapchain → perf
+# Preconditions — GPU lift / parity → oracle → render+readback → perf
 
 ## Scope of this document
 
@@ -12,12 +12,12 @@ The pipeline is gated and ordered:
    witness is not silently accepted as GPU-authoritative.
 2. **P2 oracle acceptance** — j.cmd/JS/bash (Phase 0) matrix + deterministic state
    hooks recaptured.
-3. **P3 live swapchain / no-readback path** — proven and exercised on a real target.
+3. **P3 GPU render+read-back path** — offscreen draw with the read-back landing in the device surface (there is no swapchain or WSI) proven and exercised on a real target.
 4. **P4 perf** — measured on the real target, gated on P1–P3.
 
 This snapshot implements **P1 here (pinned refusal/restore baseline)**, and states
 **P2, P3 blocked**, and **P4 gated**. It does **not** fabricate an oracle matrix, and
-does **not** fake a live swapchain validation.
+does **not** fake a GPU-path validation.
 
 ---
 
@@ -123,36 +123,43 @@ matrix.
 
 ---
 
-## P3 — Live swapchain / no-readback path (BLOCKED here)
+## P3 — GPU render+read-back path (no swapchain; BLOCKED here)
 
-**Status: BLOCKED — this environment does not validate the live path on Nvidia or
+**Status: BLOCKED — this environment does not validate the GPU path on Nvidia or
 Lavapipe; CPU fallback remains authoritative.**
+
+**What this is now:** the host renders offscreen and the frame is read back into
+the device surface (`bash_o4_fb_gpu_readback_bgrx`); presenting is `fb_present`
+on the CPU/window side. There is no swapchain, no WSI and no present call inside
+the runtime — the `fb_gpu` present-frame/readback stubs that promised one were
+deleted 2026-12-02 (see `CHANGELOG.md`).
 
 ### What exists
 
 - **Scaffold/wiring exists**, per `sh2perl/runtime/fb_gpu.c/.h` and
   `bash-o4/src/fb_gpu_ffi.rs`:
   mode/env handling, fallback reasons, logging to `SH2_FB_GPU_LOG`, counters via
-  `fb_gpu_log_counters()`, the compare-on-demand + restore-CPU path, and the emitted
+  `fb_gpu_log_counters()`, the verify-against-the-CPU-firewall path
+  (`SH2_FB_GPU_PROVE=compare`) + restore-CPU on mismatch, and the emitted
   host-split draw site + flush.
 
 ### What does not
 
-- The **WSI/swapchain + `rb_frag`-parity pipeline is not proven here.**
-- **Live GPU is not runnable/validated on Nvidia or Lavapipe in this environment.**
+- The **offscreen render + read-back `rb_frag`-parity pipeline is not proven here.**
+- **The GPU path is not runnable/validated on Nvidia or Lavapipe in this environment.**
 - Concretely, the built `libbash_o4.so` in this snapshot exists as a file but is a
   compute/Rust-FFI cdylib that does **not** export the `bash_o4_fb_gpu_*` graphics
   symbols (`available`/`open`/`draw_blocks_text`/`readback_bgrx` and the batch symbols)
   the emitted C dlopen's from it, so the emitted `_sh_gpu_blocks` path refuses with a
-  host-symbol reason on this box. That is the honest, observable reason the live path
+  host-symbol reason on this box. That is the honest, observable reason the GPU path
   is blocked here, and it is what the refusal baseline witnesses (refusal reason:
   "GPU not enabled ..." under the default gate here).
 
 ### Consequence
 
 CPU fallback remains the authoritative path until a proven pipeline passes oracle gating
-**on a WSI-capable environment**. This snapshot does not assert the live path works; it
-asserts the refusal/restore contract when it does not.
+**on a host that exports the graphics symbols**. This snapshot does not assert the GPU
+path works; it asserts the refusal/restore contract when it does not.
 
 ---
 
@@ -164,12 +171,12 @@ Per `bash-o4/docs/PHASE2_GPU.md` Phase 5, perf applies **only after oracle
 parity/acceptance** on a proven, oracle-equivalent GPU pipeline.
 
 - Profiling hook (`SH2_FB_GPU_PROFILE=1`) and counters exist and are usable when the
-  live path is active.
+  GPU path is active.
 - This snapshot does **not** report perf numbers.
 - When P1–P3 are met, perf is measured on the real target and reported **Nvidia vs
   Lavapipe separately** (Lavapipe correctness-only), with the stated target: collapse
-  ~1.07 s render (~815k `rb_frag`) into GPU frame time, **zero steady-state readback**,
-  direct swapchain present.
+  ~1.07 s render (~815k `rb_frag`) into GPU frame time with **one submit + one
+  read-back per frame** (the read-back is the delivery, not a probe).
 
 ---
 
@@ -186,10 +193,10 @@ parity/acceptance** on a proven, oracle-equivalent GPU pipeline.
       absent; not fabricated here.
 - [ ] **P2 deterministic state hooks present** — blocked; full mode set (CRT/CORRUPT/
       flash/crack/HUD) not recaptured here.
-- [ ] **P3 live swapchain/no-readback path proven** — blocked; no WSI-capable validation
-      here; the built `libbash_o4.so` here exists but does not export the
-      `bash_o4_fb_gpu_*` graphics dispatch symbols the emitted C dlopen's, so the live
-      path refuses here; CPU fallback remains authoritative.
+- [ ] **P3 GPU render+read-back path proven** — blocked; no validated GPU host here;
+      the built `libbash_o4.so` exists but does not export the `bash_o4_fb_gpu_*`
+      graphics dispatch symbols the emitted C dlopen's, so the GPU path refuses here;
+      CPU fallback remains authoritative.
 - [ ] **P4 perf measured on real target** — gated on P1–P3; not run; no perf numbers
       reported.
 

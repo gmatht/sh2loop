@@ -1,0 +1,9 @@
+# pixel 0: \x11 \x22 \x33 \xff
+size 4 1
+px 0 0 332211
+# pixel 1: \0401=01 \0102=42 \0203=83 \0377=ff
+px 1 0 834201
+# pixel 2: \q = 5c 71 (literal backslash + q), then \x41 \x42
+px 2 0 41715c
+# pixel 3: the bytes after \c never reach the node
+px 3 0 000000

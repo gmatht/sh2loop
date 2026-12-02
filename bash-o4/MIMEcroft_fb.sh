@@ -1784,6 +1784,16 @@ FACE_N=(
 
 #!/usr/bin/env sh2perl
 # rb-raster.sh — a software rasterizer for /dev/fb0, in plain bash.
+
+# GENERATED from sh2perl/runtime/fbdev.h (FB_WIDE_X) — DO NOT EDIT BY HAND.
+#
+# The world-xz tiling rule, in ONE place: a box is WIDE iff its x extent in
+# MILLI world units is STRICTLY greater than FB_WIDE_X (at the threshold it
+# is narrow). The device's fb_wide_box(), the emitted GLSL (fb_frag.rs reads
+# the same header) and this predicate all derive from that one number;
+# tools/fb_wide_pin.sh proves the three agree over a size matrix.
+FB_WIDE_SX=${FB_WIDE_SX:-1100}
+rbc_is_wide() { [ "$1" -gt "$FB_WIDE_SX" ]; }
 #
 # WHAT IT IS
 #   The game's draw backend as shell functions. The scene code calls
@@ -2602,7 +2612,9 @@ rb_cube() {
   if [ "$rbc_tex" = "" ]; then rbc_tex=-1; fi
   if [ "$rbc_dam" = "" ]; then rbc_dam=0; fi
   rbc_wide=0
-  if [ "$rbc_sx" -gt 1100 ]; then rbc_wide=1; fi
+  # The world-xz tiling rule: rbc_sx is MILLI world units, and rbc_is_wide
+  # is the predicate generated from fbdev.h — no threshold here.
+  if rbc_is_wide "$rbc_sx"; then rbc_wide=1; fi
   rbc_thin=0
   if [ "$rbc_sy" -lt 100 ] && [ "$rbc_wide" -eq 0 ]; then rbc_thin=1; fi
   rbc_i=0
@@ -5249,11 +5261,11 @@ render_frame() {
   done
   # painter's algorithm, no depth buffer: the background planes first
   # (they fill the void), then the cubes paint over them. The device
-  # draws payload order as draw order, exactly as the WebGL path drew
+  # draws payload order as draw order, exactly as the painter drew
   # bg_p before blk_p.
-  # direct fb0 writes: the fbdev-gpu* transforms lift these into GpuOps,
-  # batch the pair into one dispatch, and rewrite it back to a single
-  # in-process fb_blocks call — one device round-trip per frame.
+  # direct fb0 writes: the fbdev-frame and fbdev-hexrun transforms lift
+  # these into fb_frame/fb_frame_b calls (frame/frame_b escape payloads,
+  # and a row run as one RepeatStr) — no GPU, no present, one surface.
   # (no payload dispatch: every cube above drew itself into the rows
   # the moment its rb_cube ran — painter's algorithm = call order)
   gtick

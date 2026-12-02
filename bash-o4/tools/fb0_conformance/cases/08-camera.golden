@@ -1,0 +1,7 @@
+# at yaw 180 the camera looks along +z and screen-right is -x, so moving the
+# camera +2 in x moves the cube from x=14..17 (07) to x=20..23; the old
+# centre is background again.
+size 32 24
+px 21 11 cccccc
+px 16 12 000000
+px 0 0 000000

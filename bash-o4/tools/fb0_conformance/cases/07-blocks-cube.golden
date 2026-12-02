@@ -1,0 +1,7 @@
+# recorded from the device and pinned: a face-on white cube at 4 blocks
+# fills the centre with the front face's shade (255 -> 204 for shade 800)
+size 32 24
+px 16 12 cccccc
+# the frame's corners are the clear colour
+px 0 0 000000
+px 31 23 000000

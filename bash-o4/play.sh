@@ -126,6 +126,34 @@ if [ "$CPU_ONLY" = "1" ]; then
   export SH2_FB_CPU_ONLY=1
 fi
 
+# The synthetic GPU fps measurement is an explicit --fps request, and it is
+# resolved HERE — before the native-window switch, the game build and the
+# DISPLAY check — because it is entirely offscreen: no window, no $DISPLAY and
+# no game binary, just the driver's own proof scene. It used to be the
+# no-argument default, resolved after all three, so `./play.sh` and
+# `./play.sh --native` measured fps and exited without ever opening a window,
+# and a benchmark demanded a display plus a game build it never used. The
+# frame count is the driver's to judge (`--fb-proof=fps:N` rejects a bad N with
+# exit 2), so it is passed through rather than validated here.
+if [ "$FPS_N" != "" ]; then
+  # the measurement needs the DRIVER only: never build the game binary here
+  if [ ! -x "$DRIVER" ] && [ "$BUILD_MODE" != "skip" ]; then
+    echo "play.sh: building the driver…" 1>&2
+    (cd "$HERE" && cargo build --offline --bin bash-O4) || {
+      echo "play.sh: driver build failed" 1>&2
+      exit 1
+    }
+  fi
+  echo "play.sh: synthetic GPU fps measurement (${FPS_N} frames, offscreen)" 1>&2
+  # N measured frames, 2 warmup frames discarded from the mean.
+  "$DRIVER" --fb-proof=fps:$FPS_N 2>play_fps_stderr.log
+  FP_EXIT=$?
+  echo "play.sh: fps summary above; per-phase timings in play_fps_stderr.log" 1>&2
+  cat play_fps_stderr.log 1>&2
+  rm -f play_fps_stderr.log
+  exit $FP_EXIT
+fi
+
 # THE VIEWER CANNOT SHOW A BLOCKS-MODE FRAME, so do not open one. In blocks
 # mode the 3D world is rasterized into the C surface and never written to the
 # frame file (see the long note where the viewer used to start), so
@@ -138,11 +166,8 @@ fi
 if [ "$NATIVE" -eq 0 ] && [ "$NO_VIEW" -eq 0 ] && \
    [ "${MIMECROFT_DRAW:-blocks}" != "pixels" ] && [ "${DISPLAY:-}" != "" ]; then
   NATIVE=1
-  # the notice is about the window the GAME gets; --fps opens no window at all
-  if [ "$FPS_N" = "" ]; then
-    echo "play.sh: blocks mode never writes the frame file; using the native window" 1>&2
-    echo "play.sh: (pass --no-viewer for a headless run, or MIMECROFT_DRAW=pixels for the viewer)" 1>&2
-  fi
+  echo "play.sh: blocks mode never writes the frame file; using the native window" 1>&2
+  echo "play.sh: (pass --no-viewer for a headless run, or MIMECROFT_DRAW=pixels for the viewer)" 1>&2
 fi
 
 # python viewer deps (fail fast with a useful message, not a traceback).
@@ -189,26 +214,9 @@ if [ "$BUILD_MODE" = "force" ] || { [ "$BUILD_MODE" = "auto" ] && [ ! -x "$GAME_
       echo "play.sh: game build failed" 1>&2
       exit 1
           }
-    fi
+        fi
 fi
 
-# The synthetic GPU fps measurement is an explicit --fps request. It used to
-# be the no-argument default, which meant `./play.sh` and `./play.sh --native`
-# both measured fps offscreen and exited without ever opening a window — the
-# "no window appears" report. Running the script with no game args now means
-# the thing the name says: the interactive game. The frame count is the
-# driver's to judge (`--fb-proof=fps:N` rejects a bad N with exit 2), so it is
-# passed through rather than validated a second time here.
-if [ "$FPS_N" != "" ]; then
-  echo "play.sh: synthetic GPU fps measurement (${FPS_N} frames, offscreen)" 1>&2
-  # N measured frames, 2 warmup frames discarded from the mean.
-  "$DRIVER" --fb-proof=fps:$FPS_N 2>play_fps_stderr.log
-  FP_EXIT=$?
-  echo "play.sh: fps summary above; per-phase timings in play_fps_stderr.log" 1>&2
-  cat play_fps_stderr.log 1>&2
-  rm -f play_fps_stderr.log
-  exit $FP_EXIT
-fi
 if [ ! -x "$GAME_BIN" ]; then
   echo "play.sh: no game binary — run with --build" 1>&2
   exit 1

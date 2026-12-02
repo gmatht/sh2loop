@@ -20,12 +20,13 @@ The hard constraint, from review of the first draft of this plan:
 No transform, pass, backend or runtime hook in `sh2perl/` may match on
 `rb_tri`, `rb_frag`, `MIMEcroft`, `rb_*` or any game global. The
 existing core already follows this where it matters:
-`sh2perl/src/transforms/fbdev_gpu_hexrun.rs:85–105` walks every
+`sh2perl/src/transforms/fbdev_hexrun.rs:85–105` walks every
 `IrStmt::Function { name, body, .. }` and tests the **body's shape**;
 the literals `"rb_mkrun"` / `"rb_putrun"` occur only in its test
 fixtures (`:817`, `:847`) and in `str_splice_fold.rs:362`.
-`fbdev_gpu*.rs` match **device verbs**. This plan keeps that property
-and adds the gates that prove it.
+The retired `fbdev_gpu*.rs` device-verb lift is deleted; `fbdev_hexrun.rs`
+matches the run-builder's **body shape**, and that is the property this
+plan keeps and adds gates for.
 
 ## 2. The naming rule
 
@@ -72,9 +73,9 @@ renderer, not for the software-rasterizer form:
   present/readback/compare counters). **Gap:** `fb_gpu.c` is a Phase-2
   scaffold — nothing in `fbdev.c` calls it, and its own header states the
   `rb_face`/`rb_tri`/`rb_frag` parity pipeline is missing.
-- `sh2perl/src/transforms/fbdev_gpu*.rs` — lift device writes to
-  `GpuOp`, batch, rewrite to `fb_blocks`/`fb_overlay` (dormant for
-  `MIMEcroft_fb.sh`, which no longer writes the protocol).
+- `sh2perl/src/transforms/fbdev_hexrun.rs` — the rasterizer's verified
+  run-builder → `RepeatStr` (C target). The old `fbdev_gpu*` verb/`GpuOp`
+  lift is deleted; MIMEcroft calls `fb_blocks`/`fb_overlay` directly.
 - `sh2perl/src/bin/sh2glsl.rs` + `glsl_backend.rs` — bash → GLSL ES 1.00
   fragment/vertex compilers keyed on the bridge contract.
 
@@ -212,8 +213,9 @@ note that `fb_gpu.c`'s parity pipeline is live.
 ## 7. Honest limitations
 
 1. **No display/WSI here.** "Native GPU" means an offscreen render pass
-   plus readback; live swapchain present remains host work (`fb_present`
-   owns it). Numbers must say "offscreen readback".
+   plus readback into the device surface; on-screen present remains host
+   work (`fb_present` owns it) and there is no swapchain. Numbers must say
+   "offscreen readback".
 2. **Float vs fixed point.** The device CPU renderer and the shaders
    agree by transcription + `fb_dispatch.rs`; the bash rasterizer's
    integer truncation differs at tie cases. The oracle must be named

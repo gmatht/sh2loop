@@ -10107,13 +10107,14 @@ a JIT run publishing best-effort when the path is absent.
 
 **`/dev/fb0` has NO sub-files.** The `/dev/fb0/blocks` and
 `/dev/fb0/overlay` lines in `MIMEcroft_fb.sh` are the pre-port SPELLING:
-the `fbdev-gpu` transforms (`sh2perl/src/transforms/fbdev_gpu.rs`) lift
-those writes into `GpuOp` nodes and rewrite them back to one in-process
-`fb_blocks(payload)` call, "the Plan 9 spelling at direct-call speed"
+the (now retired) `fbdev-gpu` transforms lifted those writes into `GpuOp`
+nodes and rewrote them back to one in-process `fb_blocks(payload)` call,
+"the Plan 9 spelling at direct-call speed"
 (`MIMEcroft_fb.sh:24`). They are not a filesystem contract, and a node
 that served a verb per path segment would be modelling something that
 never runs. An earlier attempt in this session did exactly that and was
-stopped.
+stopped. (Retired 2026-12-01: `fbdev-gpu*` and `GpuOp` are deleted; the
+direct `fb_*` calls are the only channel.)
 
 **The boundary, asserted rather than assumed.** A userspace node serves
 pixel writers but NOT `fb_try_dev`, which requires
@@ -10151,8 +10152,8 @@ device ⇒ reported skip, present-but-misrender ⇒ loud FAIL), and driver
 PPM — translucent-green-over-red, exercising the blend path).
 `--emit-shader fb-blocks`/`fb-overlay` still prints the pair
 (SPIR-V-checked per stage when a compiler exists) and still requires a
-matching device write in that program (`GpuOp` or the `fb_*` call
-spelling, else a refusal — never a guessed dispatch). The proof caught
+matching device write in that program (the `fb_*` call spelling — the
+old `GpuOp` spelling is deleted — else a refusal, never a guessed dispatch). The proof caught
 two emitter bugs hiding behind the missing dispatch
 (`gl_InstanceID`/`VertexID` are OpenGL names — Vulkan wants
 `gl_InstanceIndex`/`VertexIndex`; `fy`/`fz` missed the `/1e6` milli
@@ -10467,10 +10468,12 @@ Also in this step, the estree renderer had TWO `IrStmt::Ext` arms in
 first and `unreachable!()`ed the rest — hidden from rustc by
 `#![allow(unreachable_patterns)]` — so `cat <<EOF`'s ForEachLine
 (cat_read) panicked, poisoned a shared mutex, and cascaded **207
-PoisonError collateral failures** across the suite. The GpuOp arm is now
+PoisonError collateral failures** across the suite. The GpuOp arm was then
 tag-guarded (`IrStmt::Ext(n) if n.tag() == "GpuOp"`) so the committed
-ForEachLine/WalkDir renderings and the loud unknown-tag refusal stay
-reachable; the `cat <<EOF` estree runner probe is green again.
+ForEachLine/WalkDir renderings and the loud unknown-tag refusal stayed
+reachable; the `cat <<EOF` estree runner probe was green again. (The arm and
+the `GpuOp` node were deleted with the `/dev/fb0/<verb>` channel on
+2026-12-01.)
 
 Verification of record: full `./fail` **560/560** (14/14 chunks rc=0;
 the driver was externally SIGKILLed twice mid-chunk and the on-disk
@@ -10618,8 +10621,10 @@ Recorded 2026-11-21. The plan is `docs/GENERAL-GPU-LIFT.md`; this entry
 records what landed and what deliberately did not.
 
 **The generalisation.** The lift is defined against contracts that
-already exist — C1 draw submission (`/dev/fb0/{blocks,overlay,
-overlay_flash}`), C2 vertex stage (`ap_*`…`uov` → `vp_*/vc_*/vu_*`), C3
+already exist — C1 draw submission (`fb_blocks`/`fb_overlay`/
+`fb_overlay_flash`; the `/dev/fb0/<verb>` spelling this entry was written
+with is retired - a device is not a directory), C2 vertex stage (`ap_*`…
+`uov` → `vp_*/vc_*/vu_*`), C3
 fragment stage (`frag_x`…`cr_*` → `putb`), C4 present (`call`/`swap`) —
 never against a program. Every name in that list is a device verb or a
 `glsl_backend` bridge, i.e. an interface. Recognition is structural: a

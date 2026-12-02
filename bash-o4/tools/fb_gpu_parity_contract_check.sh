@@ -17,7 +17,7 @@
 #      which is exactly what the default is designed to produce.
 #   B) RAW OPT-IN IS RECOGNIZED: setting SH2_FB_GPU_PROVE=raw (or SH2_FB_GPU_RAW=1)
 #      changes the gate flag read by the runtime (G_prove_compare), even though the
-#      live path still cannot dispatch here. We assert the flag is recognized as a
+#      GPU path still cannot dispatch here. We assert the flag is recognized as a
 #      distinct setting, not silently ignored as an unknown env.
 #   C) CPU-ONLY OVERRIDE WINS: SH2_FB_CPU_ONLY=1 forces the CPU path and produces a
 #      distinct refusal reason, as the contract specifies.
@@ -26,7 +26,7 @@
 #      that keeps refusal visible in the witness that matters.
 #
 # This is a CONTRACT/SURFACE test. It complements, and does not replace, the oracle
-# matrix (P2, blocked here) or the live swapchain validation (P3, blocked here).
+# matrix (P2, blocked here) or the GPU render+read-back validation (P3, blocked here).
 
 set -euo pipefail
 cd "$(dirname "$0")/.."

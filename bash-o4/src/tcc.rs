@@ -253,7 +253,14 @@ pub fn link_needs(c_src: &str) -> LinkNeeds {
         fb: c_src.contains("fbdev.h"),
         fbi: c_src.contains("fbinput.h"),
         fbs: c_src.contains("fbsound.h"),
-        gpu: c_src.contains("fb_gpu.h"),
+        // `fb_gpu.h` in the render means a `_sh_gpu_*` split site. `fbdev.h`
+        // ALSO needs the GPU half: fbdev.c's present/collect path calls
+        // `fb_gpu_frame_pending`/`fb_gpu_blocks_ready` unconditionally (the
+        // frame-write precedence decision lives there), and the device calls
+        // the split entry points. Linking fbdev.c alone therefore dies on
+        // undefined references, which is a LINK error, not a fallback: a
+        // program that draws at all needs both halves of the device.
+        gpu: c_src.contains("fb_gpu.h") || c_src.contains("fbdev.h"),
     }
 }
 

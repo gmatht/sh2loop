@@ -1,0 +1,4 @@
+# A 16x8 surface, every pixel the clear colour, from the lifted read - and
+# the program ran to completion with a `dd if=/dev/fb0` in it.
+size 16 8
+all 112233

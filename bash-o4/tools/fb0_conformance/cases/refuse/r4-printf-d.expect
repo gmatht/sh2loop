@@ -1,0 +1,1 @@
+only printf '%s'/'%b' > /dev/fb0 is lowered to a frame

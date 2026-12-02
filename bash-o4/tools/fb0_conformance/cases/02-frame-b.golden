@@ -1,0 +1,11 @@
+# wire order is B G R X and the payload is a LINEAR pixel stream, so the
+# first pixel is (0,0) and the fourth is (3,0) — the node is a pixel array,
+# not a rectangle chosen by the writer.
+size 8 8
+px 0 0 332211
+px 1 0 665544
+px 2 0 998877
+px 3 0 ccbbaa
+px 4 0 000000
+px 0 1 000000
+px 7 7 000000

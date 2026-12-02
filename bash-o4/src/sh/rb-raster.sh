@@ -1,5 +1,10 @@
 #!/usr/bin/env sh2perl
 # rb-raster.sh — a software rasterizer for /dev/fb0, in plain bash.
+
+# The world-xz tiling threshold and its predicate (FB_WIDE_SX /
+# rbc_is_wide) are GENERATED from sh2perl/runtime/fbdev.h into
+# cube_tables.sh, which this file sources below — the rule has one
+# definition and this file must not carry a copy of it.
 #
 # WHAT IT IS
 #   The game's draw backend as shell functions. The scene code calls
@@ -631,7 +636,9 @@ rb_cube() {
   if [ "$rbc_tex" = "" ]; then rbc_tex=-1; fi
   if [ "$rbc_dam" = "" ]; then rbc_dam=0; fi
   rbc_wide=0
-  if [ "$rbc_sx" -gt 1100 ]; then rbc_wide=1; fi
+  # The world-xz tiling rule: rbc_sx is MILLI world units, and rbc_is_wide
+  # is the generated predicate (fbdev.h FB_WIDE_X) — no threshold here.
+  if rbc_is_wide "$rbc_sx"; then rbc_wide=1; fi
   rbc_thin=0
   if [ "$rbc_sy" -lt 100 ] && [ "$rbc_wide" -eq 0 ]; then rbc_thin=1; fi
   rbc_i=0

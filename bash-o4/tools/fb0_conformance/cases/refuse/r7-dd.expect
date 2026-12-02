@@ -1,0 +1,1 @@
+write to /dev/fb0 from `dd` (argument `of=/dev/fb0`)

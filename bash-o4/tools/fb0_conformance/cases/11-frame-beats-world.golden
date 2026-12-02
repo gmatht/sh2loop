@@ -1,0 +1,7 @@
+# THE WRITTEN FRAME WINS over an outstanding world frame: (0,0) is the frame
+# colour although the world drew cccccc there, and (2,1) is the world, which
+# the write collected and landed first.
+size 32 24
+px 0 0 33ee11
+px 2 1 999999
+px 31 23 000000

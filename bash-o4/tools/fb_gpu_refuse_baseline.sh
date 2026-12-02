@@ -24,9 +24,10 @@
 #
 # What this is NOT:
 #   - It is NOT the j.cmd/JS/bash oracle matrix (P2 blocked: missing).
-#   - It is NOT a live swapchain/no-readback validation (P3 blocked:
-#     this environment + the built libbash_o4.so here do not export the
-#     bash_o4_fb_gpu_* graphics symbols the emitted C dlopen's).
+#   - It is NOT a GPU render+read-back validation (P3 blocked: this
+#     environment + the built libbash_o4.so here do not export the
+#     bash_o4_fb_gpu_* graphics symbols the emitted C dlopen's; there is
+#     no swapchain in this tree).
 #   - It is NOT perf, and it does not report perf numbers (P4 gated on
 #     P1-P3).
 #
@@ -98,10 +99,10 @@ fi
 # 4) The reason must indicate the GPU path did NOT take the frame here.
 #    Expected classes on this box: host symbol / device probe / not enabled.
 if echo "$out" | grep -q 'gpu_active=1'; then
-    fail "refusal baseline claims the live swapchain path was active here, which this environment does not validate"
+    fail "refusal baseline claims a GPU path was active here, which this environment does not validate"
 fi
 
-# 5) No claim of a GPU-present/dispatch verdict. The emitted contract tags
+# 5) No claim of a GPU dispatch verdict. The emitted contract tags
 #    a GPU frame with "dispatch" and a refused frame with "refused". We
 #    assert we did NOT emit a dispatch verdict.
 if echo "$out" | grep -q 'dispatch'; then

@@ -115,10 +115,28 @@ layout(push_constant) uniform Push {
 
 /// `blocks` vertex stage: one instance per cube record, 36 verts.
 /// Transcribed from `draw_cube`/`project` (fbdev.c:1275/1209).
+///
+/// THE WORLD-XZ TILING THRESHOLD is NOT defined in this file. It is
+/// `FB_WIDE_X` in runtime/fbdev.h, which is embedded at compile time
+/// (`crate::devices::FBDEV_H`) and parsed here, so this emitter cannot carry
+/// a second copy of the rule — the bash painter's copy is generated from the
+/// same header by tools/gen_cube_tables.py. `tools/fb_wide_pin.sh` proves
+/// the device predicate, the emitted GLSL and the bash predicate agree.
+fn fb_wide_x_milli() -> i32 {
+    crate::devices::fb_wide_x_milli()
+        .expect("runtime/fbdev.h must define FB_WIDE_X (the wide-tiling rule)")
+}
+
 pub fn blocks_vertex() -> String {
+    let wide_milli = fb_wide_x_milli();
     let mut s = String::new();
     s.push_str("#version 450\n");
     s.push_str("// bash-O4 fbdev-gpu: `blocks` vertex stage.\n");
+    s.push_str(&format!(
+        "// world-xz tiling threshold: {wide_milli} milli world units \
+         (parsed from FB_WIDE_X in runtime/fbdev.h)\n"
+    ));
+    s.push_str(&format!("const float WIDE_X = {wide_milli}.0;\n"));
     s.push_str(&push_constants_glsl());
     s.push_str(
         r#"// Tables transcribed byte-identical from runtime/fbdev.c
@@ -209,7 +227,7 @@ void main() {
   // the whole face — the same world-xz rule as fbdev.c / the bash painter
   // (rbc_wide / rb_wuv). frag_sample/atlas fract() then gives 1 repeat
   // per unit; without this a 20-unit floor quad is one smooth 20x texel.
-  if (sc.x > 1100.0) {
+  if (sc.x > WIDE_X) {
     vUv = vec2(corner.x * sc.x / 1000000.0 + centre.x,
                corner.z * sc.z / 1000000.0 + centre.z);
   } else {
@@ -259,14 +277,18 @@ void main() {
   int r = tr * tx.r / 128;
   int g = tg * tx.g / 128;
   int b = tb * tx.b / 128;
-  // device y-down vs gl_FragCoord y-up: scanline/CRT/vignette math uses
-  // the flipped row (a same-phase flip shifts CRT bands on even heights).
-  // The flip constant is the view HEIGHT (cam1.w); cam1.z is the width
-  // (`vec4 cam1; // sin(yaw), shift, view_w, view_h`). Using cam1.z here
-  // put every corrupt-hash and scanline row at 1280-1-y instead of
-  // 720-1-y, so the corrupt noise landed on the mirrored rows and the
-  // parity gate saw a magenta panel where the device drew static.
-  int px = int(gl_FragCoord.x);
+  // BOTH AXES COME BACK TO THE DEVICE PIXEL. The host draws into a
+  // 180deg-rotated target (reflect_scene's point reflection; the read-back
+  // un-rotates it), so the fragment at target (x,y) is device pixel
+  // (vw-1-x, vh-1-y). The row is un-flipped below and the column was NOT,
+  // so every x-dependent rule — the corrupt hash, the vignette centre —
+  // ran at vw-1-x: measured at 64x48, SH2_FB_DAMAGE=corrupt put the one
+  // noise hit of a row 3 columns off the CPU's, the exact mirror of it.
+  // The flip constants are the view WIDTH/HEIGHT (cam1.z/cam1.w); using
+  // the height for the row is load-bearing (a 1280-1-y row flip moved the
+  // scanline bands on even heights and the parity gate saw a magenta panel
+  // where the device drew static).
+  int px = int(cam1.z) - 1 - int(gl_FragCoord.x);
   int py = int(cam1.w) - 1 - int(gl_FragCoord.y);
   if ((cfg.x & 1) != 0) {
     if (py % 6 == 0) { r = r * 90 / 100; g = g * 90 / 100; b = b * 90 / 100; }
@@ -383,51 +405,71 @@ void main() { o = vCol; }
     s
 }
 
-/// Find the first device draw for `verb` — an in-process
+/// The three real device DRAW calls, by the name a program writes — and the
+/// ONLY vocabulary `--emit-shader` accepts. The `/dev/fb0/<verb>` spelling
+/// is gone: a device is not a directory, so `<verb>` named nothing a program
+/// could contain. Accepting `blocks` as a shorthand for `fb_blocks` is fine
+/// (an id is a shorthand); inventing a fourth draw is not.
+fn draw_call(id: &str) -> Option<&'static str> {
+    match id {
+        "blocks" | "fb_blocks" => Some("fb_blocks"),
+        "overlay" | "fb_overlay" => Some("fb_overlay"),
+        "overlay_flash" | "fb_overlay_flash" => Some("fb_overlay_flash"),
+        _ => None,
+    }
+}
+
+/// Find the first device draw for `id` — an in-process
 /// `fb_blocks`/`fb_overlay`/`fb_overlay_flash` call (any depth) — and emit
 /// its GLSL pair. Returns `(vertex_src, fragment_src)`.
 ///
-/// Refusals (REFUSE > GUESS): unknown verbs, `call` (present is host
-/// work), `depthmask`/`uniform/*` (push-constant slots, not programs),
-/// and programs with no matching write at all.
-pub fn emit_fb_shader(prog: &IrProgram, verb: &str) -> Result<(String, String), String> {
-    let (vertex, fragment) = match verb {
+/// The SHADER FAMILY is resolved through `fb_call_verb`, the same map the
+/// finder matches on, so `fb-overlay_flash` emits the overlay pair instead
+/// of refusing: it used to demand a draw literally called `overlay_flash`,
+/// which no program can contain, so the flag refused a call that exists.
+///
+/// Refusals (REFUSE > GUESS): anything that is not one of the three draws
+/// (present is host work, `fb_set_camera` is state, a push constant is not a
+/// program), and programs that never name the draw they asked for.
+pub fn emit_fb_shader(prog: &IrProgram, id: &str) -> Result<(String, String), String> {
+    let call = draw_call(id).ok_or_else(|| {
+        format!(
+            "fb0: {id:?} is not a device draw — the fb0 draws are fb_blocks, \
+             fb_overlay and fb_overlay_flash (present is device work, not a shader)"
+        )
+    })?;
+    let family = fb_call_verb(call).expect("every draw call has a shader family");
+    let (vertex, fragment) = match family {
         "blocks" => (blocks_vertex(), blocks_fragment()),
-        "overlay" | "overlay_flash" => (overlay_vertex(), overlay_fragment()),
-        "call" => {
-            return Err("fb-dev-gpu: `call` is present (host work), not a shader".into());
-        }
-        "depthmask" => {
-            return Err("fb-dev-gpu: `depthmask` is a push-constant bit, not a shader".into());
-        }
-        v if v.starts_with("uniform") => {
-            return Err("fb-dev-gpu: `uniform/*` is a push-constant slot, not a shader".into());
-        }
-        other => return Err(format!("fb-dev-gpu: unknown verb {other:?}")),
+        _ => (overlay_vertex(), overlay_fragment()),
     };
-    let found = find_device_write(&prog.stmts, verb);
     let mut vertex = vertex;
     let mut fragment = fragment;
-    match found {
-        Some(id) => {
-            let note = format!("// dispatch site {id} (docs/BASH-O4.md §4.4 `_sh_spv_<id>`)\n");
+    match find_device_write(&prog.stmts, call) {
+        Some(found) => {
+            // `found` is the call as written in the program (`fb_blocks`,
+            // `fb_overlay`, `fb_overlay_flash`) — not a `/dev/fb0/<verb>`
+            // path, and not `fb_` + a call name (which read `fb_fb_blocks`).
+            let note = format!(
+                "// dispatch site {found}: the `{call}` draw's runtime call (docs/BASH-O4.md §4.4)\n"
+            );
             vertex.insert_str("#version 450\n".len(), &note);
             fragment.insert_str("#version 450\n".len(), &note);
         }
         None => {
             return Err(format!(
-                "fb-dev-gpu: no write to /dev/fb0/{verb} (or fb_* equivalent) in this program"
+                "fb0: this program never draws `{call}` — there is nothing to emit for {id}"
             ));
         }
     }
     Ok((vertex, fragment))
 }
 
-/// First matching device draw: the `fb_*` call's id. Recursive over
-/// composite bodies.
-fn find_device_write(stmts: &[IrStmt], verb: &str) -> Option<String> {
+/// First matching device draw: the `fb_*` call as written (its own name is
+/// the site id). Recursive over composite bodies.
+fn find_device_write(stmts: &[IrStmt], call: &str) -> Option<String> {
     for st in stmts {
-        if let Some(id) = find_device_write_stmt(st, verb) {
+        if let Some(id) = find_device_write_stmt(st, call) {
             return Some(id);
         }
     }
@@ -442,14 +484,14 @@ fn fb_call_verb(cmd: &str) -> Option<&'static str> {
     }
 }
 
-fn find_device_write_stmt(st: &IrStmt, verb: &str) -> Option<String> {
+fn find_device_write_stmt(st: &IrStmt, call: &str) -> Option<String> {
     match st {
         IrStmt::Expr(IrExpr::Call { func, args }) if func == "exec" || func == "builtin" => {
             let [IrExpr::Str(cmd, _), IrExpr::Array(_)] = args.as_slice() else {
                 return None;
             };
-            if fb_call_verb(cmd) == Some(verb) {
-                return Some(format!("fb_{cmd}"));
+            if cmd == call {
+                return Some(cmd.clone());
             }
             None
         }
@@ -458,23 +500,23 @@ fn find_device_write_stmt(st: &IrStmt, verb: &str) -> Option<String> {
         | IrStmt::While { body: b, .. }
         | IrStmt::For { body: b, .. }
         | IrStmt::ForInit { body: b, .. }
-        | IrStmt::DoWhile { body: b, .. } => find_device_write(b, verb),
-        IrStmt::Subshell(b) | IrStmt::Background(b) => find_device_write(b, verb),
+        | IrStmt::DoWhile { body: b, .. } => find_device_write(b, call),
+        IrStmt::Subshell(b) | IrStmt::Background(b) => find_device_write(b, call),
         IrStmt::If {
             then: b,
             elsifs,
             else_,
             ..
-        } => find_device_write(b, verb)
+        } => find_device_write(b, call)
             .or_else(|| {
                 elsifs
                     .iter()
-                    .find_map(|(_, eb)| find_device_write(eb, verb))
+                    .find_map(|(_, eb)| find_device_write(eb, call))
             })
-            .or_else(|| find_device_write(else_, verb)),
+            .or_else(|| find_device_write(else_, call)),
         IrStmt::Pipeline { stages, .. } => stages
             .iter()
-            .find_map(|stage| find_device_write(stage, verb)),
+            .find_map(|stage| find_device_write(stage, call)),
         _ => None,
     }
 }
@@ -494,7 +536,7 @@ pub fn rb_frag_fragment_scaffold() -> String {
     s.push_str("#version 450\n");
     s.push_str("// bash-O4 Phase 2: rb_frag parity scaffold (oracle-derived; validate vs j.cmd/JS/bash)\n");
     s.push_str(&push_constants_glsl());
-    s.push_str(r#"layout(set = 0, binding = 1) uniform sampler2DArray atlas;\nconst int CRACK_LAYER = 9; // slot 9 crack/damage\nlayout(location = 0) in vec3 vTint;\nlayout(location = 1) in float vShade;\nlayout(location = 2) in vec2 vUv;\nlayout(location = 3) flat in int vTex;\nlayout(location = 4) flat in int vDmg;\nlayout(location = 0) out vec4 o;\n\nivec4 sample_tex(int layer, vec2 uv) {\n  // Wrap semantics must match rb_tex_sample/oracle exactly (validate).\n  vec2 w = fract(uv);\n  return ivec4(texture(atlas, vec3(w, float(layer))) * 255.0);\n}\n\nvoid main() {\n  ivec4 tx = sample_tex(vTex, vUv);\n  // Tint/shade bridge: preserve integer divide/truncation and 127/128 scaling\n  // per oracle/_sh_div* semantics (no silent float narrowing).\n  int tr = int(vTint.x * 255.0 + 0.5);\n  int tg = int(vTint.y * 255.0 + 0.5);\n  int tb = int(vTint.z * 255.0 + 0.5);\n  int sh = int(vShade * 1000.0);\n  tr = tr * sh / 1000; tg = tg * sh / 1000; tb = tb * sh / 1000;\n  if (tr < 0) tr = 0; if (tr > 255) tr = 255;\n  if (tg < 0) tg = 0; if (tg > 255) tg = 255;\n  if (tb < 0) tb = 0; if (tb > 255) tb = 255;\n  int r = tr * tx.r / 128;\n  int g = tg * tx.g / 128;\n  int b = tb * tx.b / 128;\n\n  // Device y-down vs gl_FragCoord y-up for scanline/vignette parity.\n  int px = int(gl_FragCoord.x);\n  int vh = int(cam1.w > 0.5 ? cam1.w : 1.0);\n  int py = vh - 1 - int(gl_FragCoord.y);\n\n  // CRT (scanline/vignette) — order per oracle/spec.\n  if ((cfg.x & 1) != 0) {\n    if (py % 6 == 0) { r = r * 90 / 100; g = g * 90 / 100; b = b * 90 / 100; }\n    int vx = px - int(cam1.z) / 2; if (vx < 0) vx = -vx;\n    int vy = py - vh / 2; if (vy < 0) vy = -vy;\n    int edge = vx + vy;\n    if (edge > 450) {\n      int dim = edge - 450; if (dim > 30) dim = 30;\n      r = r - r * dim / 256; g = g - g * dim / 256; b = b - b * dim / 256;\n    }\n  }\n\n  // Crack/damage blend (slot 9) — mix factor must match rbp_fdam/oracle.\n  if (vDmg > 0) {\n    ivec4 ck = sample_tex(CRACK_LAYER, vUv);\n    int mix = vDmg * ck.a / 4;\n    if (mix > 127) mix = 127;\n    r = r - (r - ck.r) * mix / 128;\n    g = g - (g - ck.g) * mix / 128;\n    b = b - (b - ck.b) * mix / 128;\n  }\n\n  // Corruption noise (deterministic hash per oracle/spec).\n  if ((cfg.x & 2) != 0) {\n    int hash = px * 7 + py * 13;\n    if (hash % 97 == 0) { r = 255; g = g / 2; b = b / 2; }\n  }\n\n  if (r < 0) r = 0; if (g < 0) g = 0; if (b < 0) b = 0;\n  uint packed = (uint(r) << 16u) | (uint(g) << 8u) | uint(b);\n  o = vec4(float((packed >> 16u) & 0xFFu), float((packed >> 8u) & 0xFFu), float(packed & 0xFFu), 1.0) / 255.0;\n}\n"#);
+    s.push_str(r#"layout(set = 0, binding = 1) uniform sampler2DArray atlas;\nconst int CRACK_LAYER = 9; // slot 9 crack/damage\nlayout(location = 0) in vec3 vTint;\nlayout(location = 1) in float vShade;\nlayout(location = 2) in vec2 vUv;\nlayout(location = 3) flat in int vTex;\nlayout(location = 4) flat in int vDmg;\nlayout(location = 0) out vec4 o;\n\nivec4 sample_tex(int layer, vec2 uv) {\n  // Wrap semantics must match rb_tex_sample/oracle exactly (validate).\n  vec2 w = fract(uv);\n  return ivec4(texture(atlas, vec3(w, float(layer))) * 255.0);\n}\n\nvoid main() {\n  ivec4 tx = sample_tex(vTex, vUv);\n  // Tint/shade bridge: preserve integer divide/truncation and 127/128 scaling\n  // per oracle/_sh_div* semantics (no silent float narrowing).\n  int tr = int(vTint.x * 255.0 + 0.5);\n  int tg = int(vTint.y * 255.0 + 0.5);\n  int tb = int(vTint.z * 255.0 + 0.5);\n  int sh = int(vShade * 1000.0);\n  tr = tr * sh / 1000; tg = tg * sh / 1000; tb = tb * sh / 1000;\n  if (tr < 0) tr = 0; if (tr > 255) tr = 255;\n  if (tg < 0) tg = 0; if (tg > 255) tg = 255;\n  if (tb < 0) tb = 0; if (tb > 255) tb = 255;\n  int r = tr * tx.r / 128;\n  int g = tg * tx.g / 128;\n  int b = tb * tx.b / 128;\n\n  // Same device-pixel recovery as blocks_fragment: the target is drawn\n  // 180deg-rotated, so both axes are mirrored back (vw-1-x, vh-1-y).\n  int px = int(cam1.z) - 1 - int(gl_FragCoord.x);\n  int vh = int(cam1.w > 0.5 ? cam1.w : 1.0);\n  int py = vh - 1 - int(gl_FragCoord.y);\n\n  // CRT (scanline/vignette) — order per oracle/spec.\n  if ((cfg.x & 1) != 0) {\n    if (py % 6 == 0) { r = r * 90 / 100; g = g * 90 / 100; b = b * 90 / 100; }\n    int vx = px - int(cam1.z) / 2; if (vx < 0) vx = -vx;\n    int vy = py - vh / 2; if (vy < 0) vy = -vy;\n    int edge = vx + vy;\n    if (edge > 450) {\n      int dim = edge - 450; if (dim > 30) dim = 30;\n      r = r - r * dim / 256; g = g - g * dim / 256; b = b - b * dim / 256;\n    }\n  }\n\n  // Crack/damage blend (slot 9) — mix factor must match rbp_fdam/oracle.\n  if (vDmg > 0) {\n    ivec4 ck = sample_tex(CRACK_LAYER, vUv);\n    int mix = vDmg * ck.a / 4;\n    if (mix > 127) mix = 127;\n    r = r - (r - ck.r) * mix / 128;\n    g = g - (g - ck.g) * mix / 128;\n    b = b - (b - ck.b) * mix / 128;\n  }\n\n  // Corruption noise (deterministic hash per oracle/spec).\n  if ((cfg.x & 2) != 0) {\n    int hash = px * 7 + py * 13;\n    if (hash % 97 == 0) { r = 255; g = g / 2; b = b / 2; }\n  }\n\n  if (r < 0) r = 0; if (g < 0) g = 0; if (b < 0) b = 0;\n  uint packed = (uint(r) << 16u) | (uint(g) << 8u) | uint(b);\n  o = vec4(float((packed >> 16u) & 0xFFu), float((packed >> 8u) & 0xFFu), float(packed & 0xFFu), 1.0) / 255.0;\n}\n"#);
     s
 }
 
@@ -701,7 +743,19 @@ mod tests {
         // Wide floor/ceiling boxes tile once per world unit (the bash
         // painter's rbc_wide/rb_wuv rule, mirrored in fbdev.c draw_cube);
         // narrow cubes keep the 0..1 CUBE_UV stretch.
-        assert!(v.contains("sc.x > 1100.0"), "wide-box uv rule");
+        let wide_milli = fb_wide_x_milli();
+        assert!(
+            v.contains(&format!("const float WIDE_X = {wide_milli}.0;")),
+            "the wide-box threshold is emitted from FB_WIDE_X in fbdev.h:\n{v}"
+        );
+        assert!(
+            v.contains("if (sc.x > WIDE_X)"),
+            "the wide-box uv rule is the named constant, not a literal"
+        );
+        assert!(
+            !v.contains(&format!("sc.x > {wide_milli}.0")),
+            "the threshold must not reappear as a bare literal (the drift item 7 pins)"
+        );
         assert!(
             v.contains("corner.x * sc.x / 1000000.0 + centre.x,")
                 && v.contains("corner.z * sc.z / 1000000.0 + centre.z"),
@@ -776,10 +830,36 @@ mod tests {
 
     #[test]
     fn emit_finds_the_device_call_spelling() {
-        let (v, f) = emit_fb_shader(&fb_call_prog("fb_blocks"), "blocks").expect("blocks must emit");
+        let (v, f) = emit_fb_shader(&fb_call_prog("fb_blocks"), "fb_blocks").expect("blocks must emit");
         assert!(v.contains("gl_InstanceIndex") && f.contains("sampler2DArray"));
-        let (v, _) = emit_fb_shader(&fb_call_prog("fb_overlay"), "overlay").expect("overlay must emit");
+        let (v, _) = emit_fb_shader(&fb_call_prog("fb_overlay"), "fb_overlay").expect("overlay must emit");
         assert!(v.contains("OvRec"));
+    }
+
+    /// The site id names the draw call as the program writes it. The call
+    /// name already carries the `fb_` prefix, so prefixing it again logged
+    /// `fb_fb_blocks` at the only live draw path.
+    #[test]
+    fn dispatch_site_names_the_call_once() {
+        // `fb_overlay_flash` is served by the `overlay` shader pair
+        // (`fb_call_verb`), but the site id is still the flash call.
+        for (cmd, verb) in [
+            ("fb_blocks", "fb_blocks"),
+            ("fb_overlay", "fb_overlay"),
+            ("fb_overlay_flash", "fb_overlay_flash"),
+        ] {
+            let (v, f) = emit_fb_shader(&fb_call_prog(cmd), verb).expect("draw must emit");
+            for src in [&v, &f] {
+                assert!(
+                    src.contains(&format!("// dispatch site {cmd}:")),
+                    "{verb}: site id must be {cmd}:\n{src}"
+                );
+                assert!(
+                    !src.contains("fb_fb_"),
+                    "{verb}: doubled prefix in site id:\n{src}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -794,9 +874,13 @@ mod tests {
             );
         }
         // no matching draw anywhere: a present is not a draw
-        assert!(emit_fb_shader(&fb_call_prog("fb_present"), "blocks").is_err());
+        assert!(emit_fb_shader(&fb_call_prog("fb_present"), "fb_blocks").is_err());
         // a draw of one kind is not a draw of another
-        assert!(emit_fb_shader(&fb_call_prog("fb_blocks"), "overlay").is_err());
+        assert!(emit_fb_shader(&fb_call_prog("fb_blocks"), "fb_overlay").is_err());
+        // …and the FLASH draw emits the overlay pair instead of refusing a
+        // call no program could contain (`fb-overlay_flash` used to demand a
+        // draw literally named `overlay_flash`).
+        assert!(emit_fb_shader(&fb_call_prog("fb_overlay_flash"), "fb_overlay_flash").is_ok());
     }
 
     #[test]

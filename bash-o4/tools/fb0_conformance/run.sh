@@ -1,0 +1,364 @@
+#!/usr/bin/env bash
+# fb0 device-contract conformance corpus.
+#
+# The fb0 channel (frames in, geometry and pixels out) is the whole surface a
+# transpiled program sees, and every clause of it is checked here by a TINY
+# program whose output is compared against a golden written as TEXT — the
+# expectations live next to the program in `cases/NN-*.golden`, one clause per
+# line, so a person can read what the case claims without a pixel viewer:
+#
+#   size  W H         the captured frame is exactly W*H*4 bytes (sets W/H)
+#   all   RRGGBB      every pixel of the frame is this colour
+#   px    X Y RRGGBB  this one pixel is this colour
+#   row   Y RRGGBB    every pixel of row Y is this colour
+#   stdout TEXT       the program printed exactly this line
+#
+# The frame a case reads back is `cat /dev/fb0 > out.bin` (the read side of
+# the same contract), so the corpus exercises the read path on every pixel
+# case instead of trusting an internal dump. `check.py` turns a golden plus
+# that frame into a verdict, and its EXIT STATUS is the verdict — a checker
+# that could not compare can never read as a pass.
+#
+# Second section: the writes the lift REFUSES. `cases/refuse/r*.sh` are
+# programs that would compile to a doomed fopen("/dev/fb0"); the driver
+# requires the C backend's `#error` to name the producer (its `.expect`
+# fragment) and the JIT to fail the build rather than run it.
+#
+# Also: the `printf '%b'` ESCAPE DIFFERENTIAL (cases/escapes/matrix.txt).
+# fb_frame_b re-implements printf's escape grammar, and no pixel golden can
+# tell "the shell would have written these bytes" from "the device thought
+# so". So each matrix line is decoded by real bash and, through the emitted
+# `printf '%b' '...' > /dev/fb0` lift, by the device — and the bytes must
+# agree. Run it alone with `run.sh escapes`.
+#
+# Third section: the same fixtures through the NON-C backends (perl js go
+# python rust). Only C hard-refuses; every other backend compiles and prints
+# one diagnostic instead, so the guard there is that exact sentence — pinned
+# per fixture in `cases/refuse/*.nonc` (@TARGET@ = backend name), every
+# `.nonc` a case and no fixture unlisted — plus the absence of a
+# fopen("/dev/fb0") in the render. Without it a reworded or dropped diagnostic
+# would ship a doomed file write silently. Needs otranspilerl-cli
+# (OTRANSPILERL_CLI=... to point at one); a missing CLI FAILS, it never skips.
+#
+# Frame-write vs pending-world-frame precedence is NOT a case here: it is
+# asserted once, at full strength, by tools/fb_damage_parity.sh (which can
+# observe fb_gpu_frame_pending after a world submit, then proves the written
+# frame wins). A corpus program cannot see the pending flag, so adding one
+# would only be a weaker duplicate of the same decision.
+#
+# Usage:  tools/fb0_conformance/run.sh [-v]
+#         BASH_O4_BIN=/path/to/bash-O4 to test a specific build
+#         SH2_FB_GPU=1 to run the world cases with the GPU route as well
+# Exits 0 only when every case matches.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+
+# The JIT links the driver library out of the same build tree as the binary,
+# and the GPU host is dlopen'd from it, so the corpus runs without the caller
+# having to export this.
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$HERE/../../target/release"
+BIN=${BASH_O4_BIN:-$HERE/../../target/release/bash-O4}
+ONLY=${1:-}
+VERBOSE=
+[ "$ONLY" = -v ] && VERBOSE=-v
+CASES=$HERE/cases
+CHECK=$HERE/check.py
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/fb0-conformance.XXXXXX") || exit 1
+trap 'rm -rf "$TMP"' EXIT
+
+fail=0
+ok=0
+
+[ -x "$BIN" ] || {
+    echo "fb0-conformance: no bash-O4 at $BIN (build it: cargo build --release)" >&2
+    exit 2
+}
+
+# Non-C diagnostic section: the CLI that renders the other backends.
+NON_C_TARGETS="perl js go python rust"
+CLI=${OTRANSPILERL_CLI:-}
+if [ -z "$CLI" ]; then
+    for c in "$HERE/../../../otranspilerl/target/release/otranspilerl-cli" \
+             "$HERE/../../../otranspilerl/target/debug/otranspilerl-cli"; do
+        [ -x "$c" ] && { CLI=$c; break; }
+    done
+fi
+
+run_case() {
+    sh=$1
+    name=$(basename "$sh" .sh)
+    golden=$CASES/$name.golden
+    dir=$TMP/$name
+    mkdir -p "$dir"
+    # A case may pin runtime env for itself on one `# env: A=1 B=2` line, so
+    # the cases that must take the GPU route ask for it (SH2_FB_GPU=1) while
+    # every other case stays on the CPU route the corpus has always used.
+    envline=$(sed -n 's/^# env: //p' "$sh" | head -1)
+    ( cd "$dir" && env $envline FBWIN=off "$BIN" "$sh" > stdout.txt 2> stderr.txt )
+    rc=$?
+    if [ $rc -ne 0 ]; then
+        echo "  FAIL $name: exit $rc"
+        sed -n '1,6p' "$dir/stderr.txt" | sed 's/^/       /'
+        fail=$((fail + 1))
+        return
+    fi
+    if ! python3 "$CHECK" "$golden" "$dir/out.bin" "$dir/stdout.txt" \
+            > "$dir/verdict.txt" 2>&1; then
+        echo "  FAIL $name"
+        sed 's/^/       /' "$dir/verdict.txt"
+        [ -n "$VERBOSE" ] && sed -n '1,4p' "$dir/stderr.txt" | sed 's/^/       log: /'
+        fail=$((fail + 1))
+    else
+        echo "  ok   $name"
+        ok=$((ok + 1))
+        [ -n "$VERBOSE" ] && sed -n '1,4p' "$dir/stderr.txt" | sed 's/^/       log: /'
+    fi
+}
+
+run_refusal() {
+    sh=$1
+    name=$(basename "$sh" .sh)
+    expect_file=$CASES/refuse/$name.expect
+    cfile=$TMP/$name.c
+    if [ ! -s "$expect_file" ]; then
+        echo "  FAIL $name: missing or empty ${name}.expect"
+        fail=$((fail + 1))
+        return
+    fi
+    expect=$(cat "$expect_file")
+    "$BIN" --emit-c "$sh" > "$cfile" 2> "$TMP/$name.emit.err"
+    if ! grep -q '^#error "fbdev-frame:' "$cfile"; then
+        echo "  FAIL $name: --emit-c has no #error (the write compiled)"
+        fail=$((fail + 1))
+        return
+    fi
+    if ! grep -qF "$expect" "$cfile"; then
+        echo "  FAIL $name: the #error does not name the producer ($expect)"
+        grep '^#error' "$cfile" | head -2 | sed 's/^/       /'
+        fail=$((fail + 1))
+        return
+    fi
+    # and the JIT must fail to BUILD, so nothing runs and no doomed fopen ships
+    ( cd "$TMP" && FBWIN=off "$BIN" "$sh" > "$TMP/$name.run.out" 2> "$TMP/$name.run.err" )
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "  FAIL $name: the program RAN (exit 0) around the refusal"
+        fail=$((fail + 1))
+        return
+    fi
+    if ! grep -q 'fbdev-frame:' "$TMP/$name.run.err"; then
+        echo "  FAIL $name: the build failed without the fbdev-frame diagnostic"
+        sed -n '1,4p' "$TMP/$name.run.err" | sed 's/^/       /'
+        fail=$((fail + 1))
+        return
+    fi
+    echo "  ok   $name: refused at compile time ($expect)"
+    ok=$((ok + 1))
+}
+
+# The non-C section: same fixture, every non-C backend. There is no #error
+# there, so the diagnostic is the guard. Each render still carries the
+# unlifted write (the lift declines to REWRITE it, not to emit it) but must
+# not turn it into a fopen("/dev/fb0") that fails on a box without fbdev.
+run_non_c_refusal() {
+    fmt_file=$1
+    name=$(basename "$fmt_file" .nonc)
+    sh=$CASES/refuse/$name.sh
+    if [ ! -s "$fmt_file" ] || [ ! -f "$sh" ]; then
+        echo "  FAIL $name (non-C): ${name}.nonc needs a sibling ${name}.sh"
+        fail=$((fail + 1))
+        return
+    fi
+    if [ -z "$CLI" ] || [ ! -x "$CLI" ]; then
+        echo "  FAIL $name (non-C): no otranspilerl-cli (set OTRANSPILERL_CLI=...)"
+        fail=$((fail + 1))
+        return
+    fi
+    fmt=$(cat "$fmt_file")
+    for target in $NON_C_TARGETS; do
+        out=$TMP/$name.$target.out
+        err=$TMP/$name.$target.err
+        expect=${fmt//@TARGET@/$target}
+        "$CLI" --target "$target" "$sh" > "$out" 2> "$err"
+        rc=$?
+        if [ $rc -ne 0 ]; then
+            echo "  FAIL $name ($target): exit $rc"
+            sed -n '1,4p' "$err" | sed 's/^/       /'
+            fail=$((fail + 1))
+            continue
+        fi
+        # exact: the diagnostic is one line and nothing else came with it
+        if [ "$(cat "$err")" != "$expect" ]; then
+            echo "  FAIL $name ($target): diagnostic is not the pinned sentence"
+            sed 's/^/       got: /' "$err" | sed -n '1,3p'
+            echo "       want: $expect"
+            fail=$((fail + 1))
+            continue
+        fi
+        # the write still reaches the render (the guard is the diagnostic), so
+        # the fopen check below cannot pass just because the emit disappeared
+        if ! grep -qF '/dev/fb0' "$out"; then
+            echo "  FAIL $name ($target): render no longer names /dev/fb0 at all"
+            fail=$((fail + 1))
+            continue
+        fi
+        if grep -F 'fopen' "$out" | grep -qF '/dev/fb0'; then
+            echo "  FAIL $name ($target): still emits a fopen on /dev/fb0"
+            grep -F 'fopen' "$out" | grep -F '/dev/fb0' | head -2 | sed 's/^/       /'
+            fail=$((fail + 1))
+            continue
+        fi
+        echo "  ok   $name ($target): UNLIFTED WRITE diagnosed, no fopen(\"/dev/fb0\")"
+        ok=$((ok + 1))
+    done
+}
+
+# The escape differential: the LIFTED `printf '%b' ... > /dev/fb0` against
+# real bash, byte for byte, over cases/escapes/matrix.txt.
+#
+# This is the end-to-end half of the grammar pin. fb_frame_b re-implements
+# printf's %b rule set (\0NNN, \xHH, \c, unknown escapes, doubled and
+# trailing backslashes), so the ORACLE here is bash itself: for each line the
+# driver takes `printf '%b' <line>`'s bytes and requires the device to hold
+# those bytes after the compiler lowered the same string to fb_frame_b. A
+# rule the decoder reads differently cannot agree with bash on all of them.
+#
+# The device stores B,G,R,X per pixel and forces the X byte opaque, so a
+# capture reads ff there and clears the pixels the payload did not reach.
+# escapeframe.py applies exactly that framing and compares every other byte.
+# Each case is zero-padded (\x00 ...) to a whole pixel first, because a short
+# tail would otherwise be dropped by the device and verify nothing. A
+# divergence confined to a sub-pixel tail is unobservable through /dev/fb0 by
+# construction — sh2perl/runtime/tools/fbdev-frame-diff.sh pins fb_frame_decode's
+# raw bytes for that layer.
+run_escape_diff() {
+    matrix=$CASES/escapes/matrix.txt
+    dir=$TMP/escapes
+    mkdir -p "$dir"
+    if [ ! -s "$matrix" ]; then
+        echo "  FAIL escapes: missing or empty $matrix"
+        fail=$((fail + 1))
+        return
+    fi
+    prog=$dir/prog.sh
+    : > "$prog"
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in '' | '#'*) continue ;; esac
+        # align the case to a pixel boundary, then plant a sentinel pixel
+        # AFTER it: a decoder that fails to stop at \c would decode the rest
+        # of the case plus this sentinel, and the sentinel's last three bytes
+        # are always compared (the X byte is masked). Without it, "did not
+        # stop" hides in the sub-pixel tail the device drops — measured: a
+        # deliberately broken \c passed 4 of its 5 cases.
+        # a case ending in an odd run of backslashes would make the sentinel
+        # part of its last escape, so such a case gets none (none of them
+        # contains a stop escape, so the tripwire is not needed there).
+        bs=$(printf '\\')
+        tail=${line}
+        nbs=0
+        while [ -n "$tail" ] && [ "${tail: -1}" = "$bs" ]; do
+            tail=${tail%?}
+            nbs=$((nbs + 1))
+        done
+        sent=
+        [ $((nbs % 2)) -eq 0 ] && sent="${bs}xDE${bs}xAD${bs}xBE${bs}xEF"
+        printf '%b' "$line" > "$dir/case.$n.bin" 2> /dev/null
+        blen=$(wc -c < "$dir/case.$n.bin")
+        pad=$(( (4 - blen % 4) % 4 ))
+        pref=
+        i=0
+        while [ $i -lt $pad ]; do
+            pref="${pref}\\x00"
+            i=$((i + 1))
+        done
+        # the ORACLE: the exact literal the lift is asked to decode, through
+        # real bash (warning suppressed: a bare \x makes bash print "missing
+        # hex digit" and still write the bytes)
+        printf '%b' "$pref$line$sent" > "$dir/exp.$n.bin" 2> /dev/null
+        {
+            echo "fb_open 8 2"
+            echo "fb_clear 0xFF000000"
+            printf "printf '%%b' '%s%s%s' > /dev/fb0\n" "$pref" "$line" "$sent"
+            echo "cat /dev/fb0 > out.$n.bin"
+        } >> "$prog"
+        printf '%s\n' "$line" >> "$dir/cases.txt"
+        n=$((n + 1))
+    done < "$matrix"
+
+    ( cd "$dir" && FBWIN=off "$BIN" "$prog" > run.out 2> run.err )
+    rc=$?
+    if [ $rc -ne 0 ]; then
+        echo "  FAIL escapes: the lifted matrix program exited $rc"
+        sed -n '1,6p' "$dir/run.err" | sed 's/^/       /'
+        fail=$((fail + 1))
+        return
+    fi
+    i=0
+    while [ $i -lt $n ]; do
+        case_text=$(sed -n "$((i + 1))p" "$dir/cases.txt")
+        if [ ! -f "$dir/out.$i.bin" ]; then
+            echo "  FAIL escape[$i]: no capture for [$case_text]"
+            fail=$((fail + 1))
+        elif python3 "$HERE/escapeframe.py" "$dir/exp.$i.bin" "$dir/out.$i.bin" 8 2 \
+                > "$dir/v.$i.txt" 2>&1; then
+            echo "  ok   escape[$i]: [$case_text]"
+            ok=$((ok + 1))
+        else
+            echo "  FAIL escape[$i]: [$case_text]"
+            sed 's/^/       /' "$dir/v.$i.txt"
+            fail=$((fail + 1))
+        fi
+        i=$((i + 1))
+    done
+}
+
+# `run.sh escapes` runs only the bash differential (the loop used while
+# developing the grammar); the default is every section.
+if [ "$ONLY" = escapes ]; then
+    echo "== printf '%b' escape grammar, lifted, against real bash (byte for byte)"
+    run_escape_diff
+    echo
+    if [ $fail -eq 0 ]; then
+        echo "== escape differential: $ok cases match bash =="
+        exit 0
+    fi
+    echo "== escape differential: $ok pass, $fail FAIL =="
+    exit 1
+fi
+
+echo "== fb0 device-contract corpus ($(ls "$CASES"/*.sh | wc -l) programs, $BIN)"
+for sh in "$CASES"/*.sh; do
+    run_case "$sh"
+done
+
+echo "== unlifted /dev/fb0 writes are refused, not compiled"
+for sh in "$CASES"/refuse/*.sh; do
+    run_refusal "$sh"
+done
+
+echo "== printf '%b' escape grammar, lifted, against real bash (byte for byte)"
+run_escape_diff
+
+echo "== ...and the non-C backends say so instead of writing the file"
+# Every refusal fixture must have a pin, or a new fixture would quietly get no
+# non-C coverage at all (the loop below is driven by the .nonc files).
+for sh in "$CASES"/refuse/*.sh; do
+    if [ ! -s "${sh%.sh}.nonc" ]; then
+        echo "  FAIL $(basename "$sh" .sh) (non-C): no $(basename "$sh" .sh).nonc pin"
+        fail=$((fail + 1))
+    fi
+done
+for f in "$CASES"/refuse/*.nonc; do
+    run_non_c_refusal "$f"
+done
+
+echo
+if [ $fail -eq 0 ]; then
+    echo "== fb0 conformance: $ok checks, all pass =="
+    exit 0
+fi
+echo "== fb0 conformance: $ok pass, $fail FAIL =="
+exit 1
