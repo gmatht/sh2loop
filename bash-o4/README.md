@@ -202,7 +202,12 @@ emitted GLSL compiles via `glslangValidator` (skipped if absent).
 v52): the `fb_frag` blocks/overlay pairs dispatch offscreen on Lavapipe
 against a Rust `frag_pixel` oracle (reported skip with no device, loud
 failure on misrender); `bash-O4 --fb-proof[=WxH]` runs the same proof
-scene through the real binary as a P6 PPM.
+scene through the real binary as a P6 PPM. `--fb-proof=fps:N[@WxH]`
+times that scene through the batched frame path (one submit + one
+readback per frame, default 1280x720); `SH2_FB_PROOF_CUBES=N` sizes the
+payload to a synthetic N-cube lattice, and `SH2_FPS_DEBUG=1` /
+`FB_PROF=1` print the record/raster/readback split. Measured baselines:
+[`bench/results-fb-proof-cubes-2026-12-03.md`](bench/results-fb-proof-cubes-2026-12-03.md).
 
 ## Status vs docs/BASH-O4.md §4.9
 

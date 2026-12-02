@@ -20,6 +20,11 @@ fn usage() -> String {
          \x20                     offscreen and print a P6 PPM of the frame to\n\
          \x20                     stdout (default 64x64; proof scene, not the\n\
          \x20                     program's payload)\n\
+         \x20 --fb-proof=fps:N[@WxH]  time N frames of that scene (default\n\
+         \x20                     1280x720); SH2_FB_PROOF_CUBES=N sizes the\n\
+         \x20                     synthetic payload, SH2_FPS_DEBUG=1 and\n\
+         \x20                     FB_PROF=1 print the record/raster/readback\n\
+         \x20                     split\n\
          \x20 --fetch-libs[=ask|auto|off]  library download policy (default ask)\n\
          \x20 --prefetch           warm the fetch cache from the manifest, then exit\n\
          \x20 --audit-fetch        print the fetch audit log, then exit\n\
@@ -566,6 +571,17 @@ fn cmd_fb_proof(arg: &str) -> i32 {
 /// full-frame BGRX conversion the live fb0 path performs, so the number is
 /// the frame cost a player pays — not a record-only figure.
 ///
+/// `SH2_FB_PROOF_CUBES=N` (default 1) replaces the single canvas-sized
+/// cube with a synthetic, deterministic lattice of N cube records that
+/// spans the view and stacks four deep in z. It stands in for a
+/// MIMEcroft-scale draw list, not for MIMEcroft's own record stream: the
+/// cost shape is instanced blocks plus one overlay quad, so record,
+/// raster and readback can be separated without a game driving them.
+/// `SH2_FPS_DEBUG=1` prints the phase totals; `FB_PROF=1` prints the
+/// per-frame submit/raster/readback split. Baseline numbers, the caveats
+/// they carry and the reproduce command:
+/// `bench/results-fb-proof-cubes-2026-12-03.md`.
+///
 /// Prints one line on stdout: `fps: <mean> @ <W>x<H> (...)`. Exit 2 when no
 /// Vulkan device is present (usage-showing skip), 1 on a real failure.
 fn cmd_fb_proof_fps(arg: &str) -> i32 {
@@ -641,21 +657,42 @@ pub fn fb_proof_fps(frames: u32, w: u32, h: u32) -> Result<f64, String> {
     };
     // The proof scene: one red cube scaled to the canvas + one translucent
     // green full-screen quad over it (exercises the blend path).
-    let s = (w.max(h) as f32) * 2000.0 / 64.0;
-    let blocks = [0.0, 0.5, 2.0, s, s, s, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    // `SH2_FB_PROOF_CUBES=N` swaps in a depth-stacked lattice of N cubes that
+    // spans the view, so record cost and raster fill can be measured at a
+    // MIMEcroft-scale draw count instead of one canvas-sized cube.
+    let n_cubes: usize = std::env::var("SH2_FB_PROOF_CUBES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0 && *n <= 4096)
+        .unwrap_or(1);
+    let blocks = proof_blocks(n_cubes, w, h);
     let overlay = [0.0, 0.0, 2.0, 2.0, 0.0, 1.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0];
     let mut bgrx = vec![0u8; (w as usize) * (h as usize) * 4];
     let mut sink = 0u8;
 
-    for _ in 0..2 {
+    let dbg = std::env::var_os("SH2_FPS_DEBUG").is_some();
+    // Warm the device before timing: pipelines compile on first use and a
+    // discrete GPU ramps its clocks under load, so a two-frame warmup
+    // measured a cold RTX 2070 at ~170 fps against ~370 warmed — a 2x lie
+    // that looked like cube-count headroom. Render for at least 2 frames
+    // and up to ~750 ms; none of it is counted in the measured average.
+    let warm = std::time::Instant::now();
+    let mut warm_frames = 0u32;
+    while warm_frames < 2 || (warm_frames < 400 && warm.elapsed().as_millis() < 750) {
         runner.begin_frame()?;
         runner.draw_blocks(&bv, &bf, &blocks, &push, view)?;
         runner.draw_overlay(&ov, &of_, &overlay, &push, view)?;
         runner.end_frame_bgrx(&mut bgrx)?;
         sink ^= bgrx[0];
+        warm_frames += 1;
+    }
+    if dbg {
+        eprintln!(
+            "warmup: {warm_frames} frames in {:.0}ms (not measured)",
+            warm.elapsed().as_secs_f64() * 1e3
+        );
     }
 
-    let dbg = std::env::var_os("SH2_FPS_DEBUG").is_some();
     let (mut t_draw, mut t_close) = (0f64, 0f64);
     let t0 = std::time::Instant::now();
     for _ in 0..frames {
@@ -696,6 +733,38 @@ pub fn fb_proof_fps(frames: u32, w: u32, h: u32) -> Result<f64, String> {
         return Err("measured zero time".to_string());
     }
     Ok(frames as f64 / secs)
+}
+
+/// `blocks` records for the fps proof scene: the default single canvas-sized
+/// cube, or — with `n > 1` — a lattice of `n` cubes covering the view, stacked
+/// four deep in z so near cubes occlude far ones the way a scene of hundreds
+/// of world blocks does. Deterministic; every cube uses the identity-grey
+/// atlas and a red tint, so cost depends only on count and depth, not content.
+fn proof_blocks(n: usize, w: u32, h: u32) -> Vec<f32> {
+    let s = (w.max(h) as f32) * 2000.0 / 64.0;
+    if n <= 1 {
+        return vec![0.0, 0.5, 2.0, s, s, s, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    }
+    const LAYERS: usize = 4;
+    let per = n.div_ceil(LAYERS);
+    let cols = ((per as f32 * (w as f32 / h as f32)).sqrt().ceil() as usize).max(1);
+    let rows = per.div_ceil(cols);
+    let (span_x, span_y) = (5.8f32, 4.4f32);
+    let sc_x = span_x / cols as f32 * 1000.0 * 0.9;
+    let sc_y = span_y / rows as f32 * 1000.0 * 0.9;
+    let mut out = Vec::with_capacity(n * 12);
+    for i in 0..n {
+        let layer = i / per;
+        let cell = i % per;
+        let (col, row) = (cell % cols, cell / cols);
+        let x = -span_x / 2.0 + (col as f32 + 0.5) * (span_x / cols as f32);
+        let y = 0.5 + ((row as f32 + 0.5) / rows as f32 - 0.5) * span_y;
+        let z = 1.6 + layer as f32 * 0.55;
+        out.extend_from_slice(&[
+            x, y, z, sc_x, sc_y, 600.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ]);
+    }
+    out
 }
 
 /// The proof scene, as bytes: P6 `WxH 255` + RGB.
