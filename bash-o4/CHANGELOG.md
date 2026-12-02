@@ -14,8 +14,8 @@ direct `fb_frame`/`fb_frame_b` call forms plus a two-write sequence, a
 `\c`-terminated write, a packed palette frame through `%s`, a short frame,
 span, blend, blocks cube, camera, geometry read, derived size, the read side
 through `dd if=/dev/fb0`, and the two ownership cases below) against
-**golden pixels** under `FBWIN=off`, then **8 refusal fixtures** and, for **all
-eight of them**, the **non-C diagnostic**: perl, js, go, python and rust must each
+**golden pixels** under `FBWIN=off`, then **10 refusal fixtures** and, for **all
+ten of them**, the **non-C diagnostic**: perl, js, go, python and rust must each
 print the pinned `sh2: UNLIFTED WRITE` sentence (its producer and reason clause,
 so the `printf -v` and argument-form wording is pinned too) and no
 `fopen("/dev/fb0")`. **128/128

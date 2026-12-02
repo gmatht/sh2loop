@@ -38,7 +38,7 @@ cargo test --offline --test fb0_conformance
 It hands `run.sh` the binary cargo just built (`$CARGO_BIN_EXE_bash-O4`) and
 asserts its exit status, so a regression in the lift, the decoder or the paint
 fails the normal test run. `core` is programs, refusals and the bash
-differential (**76 checks**); the non-C section stays in the default `run.sh`
+differential (**78 checks**); the non-C section stays in the default `run.sh`
 because it needs `otranspilerl-cli`, which `cargo test` does not build.
 
 ## What it runs
@@ -54,8 +54,8 @@ because it needs `otranspilerl-cli`, which `cargo test` does not build.
    frame-vs-world precedence programs (`11-frame-beats-world`,
    `12-frame-beats-recorded`, both `# env: SH2_FB_GPU=1`).
 2. **Refusals** (`cases/refuse/r*.sh`): writes the lift cannot prove (`cat`,
-   `xxd -r`, `printf -v`, `printf '%d'`, `&&`/`||` expressions, `tee`, `dd
-   of=`, `cp` destination) must be a compile-time `#error` naming the
+   `xxd -r`, `printf -v`, `printf '%d'`, `echo`, an append (`>>`), `&&`/`||`
+   expressions, `tee`, `dd of=`, `cp` destination) must be a compile-time `#error` naming the
    producer, and the JIT must fail to build — never a doomed
    `fopen("/dev/fb0")`. Refusal fixtures render with `SH2_UU_FFI=0` so the
    device-write refusal is the first and only failure, not a utility-backend
