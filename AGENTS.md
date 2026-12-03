@@ -276,6 +276,24 @@ children, so after editing `setup_backends.sh` check for orphaned
 - `./fail-coreutils` — red regression tests from the GNU coreutils suite
   probe (`tests/coreutils/`; each documents a known parser/transpiler gap
   and goes green as the fix lands — never bless them)
+- `harness/rs-determinism.sh` — **the `--target rs` render is a pure function
+  of the source, checked.** Renders the corpus four times — twice at default
+  threads, once with `RAYON_NUM_THREADS=1`, once from a *copy* of the corpus in
+  a temp dir — then compares every emission with `cmp`, the SET of non-zero
+  exits (a pass-dependent panic), and scans the output for an input/temp path
+  baked into a program. The three classes are counted separately so a red says
+  which mechanism broke: A!=B nondeterminism (hash-map order leaking into
+  emitted text), A!=C thread-count dependence (the core has no rayon dependency
+  today; the pass makes the day it gains one a red check), A!=D path leakage.
+  556 programs, ~55 s, exit 0 clean. `--quiet` one line, `--json`,
+  `<prefix>` subset, `--keep` leaves the four trees. `--selftest` is 3 negative
+  controls — a deterministic stub (must pass), a stub appending `$RANDOM`
+  (must be caught as `repeat=N`), a stub echoing the input path (caught as
+  `copytree=N` *and* `leaks=N`) — because a check nobody has seen fail is a
+  check nobody can trust, and blaming the wrong mechanism is still a fail.
+  Run it whenever the renderer changes: every byte-level comparison in this
+  tree (a per-round render delta, the census's content-hash cache, `fail-rs`'s
+  stdout compare) silently assumes these bytes are stable.
 - `harness/rust-dogfood.sh` — **the rust-frontend dogfooding scoreboard.**
   Runs `frontends/rust-frontend` over every `.rs` under `sh2perl/src` from
   a content-hashed snapshot and reports the lowered/refused split plus a

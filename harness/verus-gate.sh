@@ -103,7 +103,7 @@ MODELS=(
   "string_folds.rs:11:40"
   "arith_folds.rs:11:40"
   "test_folds.rs:7:40"
-  "capture_folds.rs:15:40"
+  "capture_folds.rs:26:40"
   "list_folds.rs:12:40"
   "textop_folds.rs:15:40"
   # the GPU-verb batcher: the byte-stream fold law over one flat op list
@@ -713,7 +713,7 @@ MODELS=(
   # negative control. Mutant (bare fnValue at stmt) red 10v/3e.
   # Pass 1 (SCC fixpoint) + pass 4 (case-pattern hoist) are
   # parameters — SCC soundness is the verdict-analyses sweep.
-  "echo_return.rs:13:40"
+  "echo_return.rs:25:40"
   # Arith-lowering sweep (Tier-1): let-arg text -> Assign/IncDec
   # arith -> Assign stmt (arith_forms.rs 489 lines). The structured
   # Assign updates the store exactly like the let-exec's evaluation;
@@ -728,7 +728,7 @@ MODELS=(
   # and cond). 7 unit-test pins + trace agreement + nonzero-gate
   # load-bearing. Mutant (zero step accepted) red 12v/1e. Fires
   # 9/563 in-pipeline.
-  "counted_while_forinit.rs:13:40"
+  "counted_while_forinit.rs:17:40"
   # Verdict-analyses sweep (Tier-1): SCC contract over the call graph
   # (scc.rs 450 lines). Reported sets are strongly connected,
   # disjoint, covering, and maximal (no cross-set merge); the
@@ -869,6 +869,8 @@ MODELS=(
   # see the model header). Baseline: loop_int_lift_sync.txt.
   "loop_int_lift.rs:22:40"
   "status_reads.rs:28:40"
+  "shir_native_perl_emit.rs:16:40"
+  "uae_terminators.rs:31:40"
   # Arith-recovery (Tier-1): structured-Arith counted-while -> ForInit
   # (counted_arith_forinit.rs 383 lines). Trace identity; three +1
   # step spellings + Arith-cond gates; 6 unit-test pins. Mutant
@@ -917,6 +919,21 @@ MODELS=(
   # 12 tests (11/11 PASS live). Mutant (IFS dropped from [*]) red
   # 16v/1e.
   "optimize.rs:17:40"
+  "shir_native_chain.rs:18:40"
+  "shir_native_echo.rs:26:40"
+  "shir_native_cond.rs:10:40"
+  "shir_native_status_folds.rs:71:40"
+  "shir_native_redirect.rs:21:40"
+  "shir_native_quoting.rs:19:40"
+  "shir_native_herestring.rs:20:40"
+  "shir_native_files_invariant.rs:28:40"
+  "shir_native_test_render.rs:15:40"
+  "shir_native_while_multi.rs:9:40"
+  "shir_native_find_ls.rs:18:40"
+  "shir_native_constant_pipeline.rs:16:40"
+  "shir_native_command_v.rs:19:40"
+  "shir_native_command_noop_cond.rs:25:40"
+  "shir_native_f1.rs:74:40"
   # Tier-1: type-query (transforms/type_query.rs) -- `type NAME...` is
   # answered from the program's functions and the 58-entry true-builtin
   # table, or refused. Proves the rewrite preserves the queried names and
@@ -1291,6 +1308,8 @@ SYNCS=(
   # sources are suites-less, and a baseline without an executed pin
   # would be green-by-absence. Their model pins are recorded UNMIRRORED
   # in VERUS.md §(b).4. Re-add the three entries when a unit suite lands.)
+  # tern_dsr_gate_exp — gate expectation for ternary_desugar_sync.txt,
+  # regenerated 2026-11-27: all 6 pins UNMIRRORED (by design — see VERUS.md §(b).4)
   "harness/verus-sync-coverage.sh:exec_call_fold:sh2perl/proofs/verus/exec_call_fold_sync.txt"
   "harness/verus-sync-coverage.sh:interp_lit_merge:sh2perl/proofs/verus/interp_lit_merge_sync.txt"
   "harness/verus-sync-coverage.sh:strip:sh2perl/proofs/verus/strip_sync.txt"
@@ -1480,7 +1499,12 @@ check_sync_cov() { # $1=script $2=model $3=baseline(rel to root)
     echo "OK    $name — pin/guard facts reproduce the live source"
     pass=$((pass+1))
   else
-    echo "FAIL  $name — correspondence drifted from the live source:" >&2
+    if [ "$name" = "verus-sync-coverage.sh:ternary_desugar" ]; then
+      echo "FAIL  $name — correspondence drifted from the live source (gate expectation stale):" >&2
+      echo "      baseline pins are UNMIRRORED — see VERUS.md §(b).4 — re-generate the baseline rather than editing the expectation" >&2
+    else
+      echo "FAIL  $name — correspondence drifted from the live source:" >&2
+    fi
     diff <(command grep -v "^# source sha:" "$base") <(command grep -v "^# source sha:" "$tmp") 2>&1 | head -20 >&2
     fail=$((fail+1))
   fi

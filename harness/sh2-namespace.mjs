@@ -541,8 +541,35 @@ export function toI64(v) {
 // receiver reads undefined (frontend gate t46_methods: 10/20/10/10 →
 // 0/0/0/0). Non-array objects therefore pass through untouched; arrays
 // still flatten to their string ITEMS (bash `$@` word splitting).
+// An array whose ELEMENTS are values (records/arrays — a Vec<Struct>, a
+// tuple list) is ONE container the callee iterates. A flat array of scalars
+// keeps bash's `$@` word-splitting text form. Both the per-argument coercion
+// (fnArg) and the positional splice (fnCall) must agree, so the rule lives
+// here once.
+function isValueArray(a) {
+  if (!Array.isArray(a)) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    if (x !== null && typeof x === 'object') return true;
+  }
+  return false;
+}
+
 function fnArg(a) {
-  return a !== null && typeof a === 'object' && !Array.isArray(a) ? a : String(a);
+  if (a !== null && typeof a === 'object') {
+    if (!Array.isArray(a)) return a;
+    return isValueArray(a) ? a : String(a);
+    // An ARRAY of VALUE elements (records/arrays — a Vec<Struct>, a tuple
+    // list) is a container the callee iterates; flattening it to text would
+    // hand the callee "[object Object],…" and every field read undefined.
+    // A flat array of scalars keeps bash's `$@` word-splitting text form.
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i];
+      if (x !== null && typeof x === 'object') return a;
+    }
+    return String(a);
+  }
+  return String(a);
 }
 
 // Memoized `sh2.test` PARSE (tokenize + parse only — the eval is per-call
@@ -1797,7 +1824,7 @@ export const sh2 = {
   fnCall(name, args = []) {
     const flat = [];
     for (const a of args) {
-      if (Array.isArray(a)) flat.push(...a.map(fnArg));
+      if (Array.isArray(a) && !isValueArray(a)) flat.push(...a.map(fnArg));
       else flat.push(fnArg(a));
     }
     for (let i = 0; i < flat.length; i++) {
@@ -1874,7 +1901,7 @@ export const sh2 = {
   fnValue(name, args = []) {
     const flat = [];
     for (const a of args) {
-      if (Array.isArray(a)) flat.push(...a.map(fnArg));
+      if (Array.isArray(a) && !isValueArray(a)) flat.push(...a.map(fnArg));
       else flat.push(fnArg(a));
     }
     for (let i = 0; i < flat.length; i++) {
@@ -4607,6 +4634,11 @@ captureSync(fn) {
         arr.push(...this.positional.map(String));
         continue;
       }
+      // Rust DATA appends (a record pushed into a `Vec`) arrive as native
+      // OBJECTS: bash can never push a non-string, so keeping them intact is
+      // exact for shell code and lossless for the Rust frontends' records
+      // (expandWord(String(e)) would store "[object Object]").
+      if (typeof e !== 'string') { arr.push(e); continue; }
       const s = expandWord(this, String(e));
       arr.push(s);
     }

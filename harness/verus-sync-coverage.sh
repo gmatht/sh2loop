@@ -36,7 +36,7 @@ OUT="${OUT_TMP:-/dev/stdout}"
 
 fail() { echo "verus-sync-coverage($MODEL): FATAL: $*" >&2; exit 1; }
 
-[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize"
+[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize|shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|shir_native_status_folds|shir_native_redirect|shir_native_quoting|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|shir_native_command_v|shir_native_command_noop_cond|shir_native_f1"
 # A model may span several source files (the P6 sweep groups folds by
 # family). model_srcs lists them; SRC is the first (legacy single-file
 # uses keep working).
@@ -59,6 +59,7 @@ model_srcs() {
     ternary_desugar) echo "ternary_desugar" ;;
     escape_classes) echo "escape_classes" ;;
     f32_narrow) echo "f32_narrow" ;;
+    shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|\
     append_store) echo "append_to_store" ;;
     split_set) echo "split_set" ;;
     echo_return) echo "echo_return" ;;
@@ -100,6 +101,11 @@ SRCS="$(model_srcs "$MODEL")"
 model_dir() {
   case "$1" in
     scc|used_before_decl|maskable|lifetime|numstr|numeric_observed|strip|lane_private|analysis|loop_opt|restructure|optimize|status_reads) echo "shir_passes" ;;
+    shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|\
+    shir_native_status_folds|shir_native_redirect|shir_native_quoting|\
+    shir_native_herestring|shir_native_files_invariant|shir_native_test_render|\
+    shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|\
+    shir_native_command_v|shir_native_command_noop_cond|shir_native_f1) echo "transforms" ;;
     # c_backend.rs lives at the crate root (src/c_backend.rs), so the
     # dir part is empty — paths below collapse to src/<file>.rs.
     c_decl_coverage) echo "" ;;
@@ -170,6 +176,12 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     capture_folds:pin_or_chain_reachable) echo const_capture_fold:or_chain_folds_to_reachable_arm ;;
     capture_folds:pin_and_chain_status_refuses) echo const_capture_fold:chain_status_loss_refuses ;;
     capture_folds:pin_unknown_refuses) echo const_capture_fold:other_command_refuses ;;
+    capture_folds:pin_printf_flag_refuses) echo UNMIRRORED ;;
+    capture_folds:pin_printf_literal_format) echo const_capture_fold:printf_literal_folds_via_format ;;
+    capture_folds:pin_printf_numeric_out_of_scope) echo UNMIRRORED ;;
+    capture_folds:pin_printf_percent_escape) echo UNMIRRORED ;;
+    capture_folds:pin_printf_passes_cycle) echo UNMIRRORED ;;
+    capture_folds:pin_printf_surplus_args_refuses) echo const_capture_fold:printf_unsupported_shapes_refuse ;;
     list_folds:pin_brace_two_words) echo brace_fold:echo_arg_fans_out ;;
     list_folds:pin_brace_empty_group) echo brace_fold:empty_expansion_is_refused ;;
     list_folds:pin_splice_keeps_neighbours) echo brace_fold:array_literal_expands_elements ;;
@@ -297,6 +309,10 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     echo_return:pin_last_stage_echoes) echo echo_return:pipeline_last_stage_echoes_the_value ;;
     echo_return:pin_wrapped_prints_value) echo echo_return:simple_value_function_lifts ;;
     echo_return:pin_bare_is_not_echo) echo UNMIRRORED ;;
+    echo_return:pin_bare_return_after_echo_ok) echo UNMIRRORED ;;
+    echo_return:pin_bare_return_before_echo_refuses) echo UNMIRRORED ;;
+    echo_return:pin_status_return_in_an_arm_refused) echo UNMIRRORED ;;
+    echo_return:pin_status_return_refused) echo UNMIRRORED ;;
     # Arith-lowering sweep: per-rewrite models over the transform's own
     # unit suite (mapped pins) plus model-internal runtime checks.
     arith_forms:pin_plain_assign) echo arith_forms:let_simple_assign_becomes_structured_assign ;;
@@ -319,6 +335,10 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     counted_while_forinit:pin_plain_while_untouched) echo counted_while_forinit:plain_while_is_untouched ;;
     counted_while_forinit:pin_declare_refuses) echo counted_while_forinit:declare_in_body_refuses ;;
     counted_while_forinit:pin_trace_agrees) echo UNMIRRORED ;;
+    counted_while_forinit:pin_counter_cond_accepted) echo UNMIRRORED ;;
+    counted_while_forinit:pin_accumulator_refuses) echo UNMIRRORED ;;
+    counted_while_forinit:pin_guard_is_the_mentions_test) echo UNMIRRORED ;;
+
     counted_while_forinit:pin_step_gate_load_bearing) echo UNMIRRORED ;;
     # c_decl_coverage: the living tie is NOT a unit test — §22 records
     # it as the statement-position probe battery (14 cases: compile +
@@ -591,7 +611,7 @@ while IFS= read -r pin; do
   if [ -z "$entry" ]; then
     fail "pin $pin has no pin_map entry (add one — even UNMIRRORED needs a conscious entry)"
   elif [ "$entry" = "UNMIRRORED" ]; then
-    echo "pin $pin -> UNMIRRORED (by design — see VERUS.md §(b).4)"
+    echo "pin $pin -> UNMIRRORED (by design — see the proof-campaign plan §(b).4)"
   else
     mapped="${entry##*:}"
     # Here-string, NOT `printf | grep -q`: with `set -o pipefail` a match
@@ -1372,7 +1392,7 @@ case "$MODEL" in
       || fail "stmts_read_as_text walker not found in source"
     echo "guard stmt text-read walker: PRESENT"
     # A numeric context is NOT a text read (the law's one allowance).
-    sgrep -q "IrExpr::Arith(_) => false," \
+    sgrep -q "IrExpr::Arith(_, _) => false," \
       || fail "numeric-context arm not found in source"
     echo "guard numeric-context arm: PRESENT"
     # The lift site: verdict + body guard, then the per-element rewrite.

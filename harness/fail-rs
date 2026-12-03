@@ -15,7 +15,11 @@
 #     faithful translations as failures);
 #   - `exec -a prog.sh` so $0 matches the bash arm;
 #   - timeout 15 per side; rc must be equal and neither may be 124;
-#   - byte-for-byte stdout compare in a per-example private dir.
+#   - byte-for-byte stdout compare in a per-example private dir;
+#   - COMPILE-ONLY, at the end: `harness/rs-compile.sh --quiet --cargo` types
+#     every render, including the SKIP-bashn examples this loop never reaches
+#     (it renders them, so the loop never even produces their text). A render
+#     rustc rejects fails the gate even when no verdict row above names it.
 #
 # RESUMABLE: one verdict line per example is appended to
 # $OUT/verdicts.log and examples already verdicted are skipped on
@@ -60,7 +64,13 @@ set -u
 exec </dev/null
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI="${OTRANSPILERL_BIN:-$ROOT/otranspilerl/target/debug/otranspilerl-cli}"
-EX="$ROOT/sh2perl/examples"
+# EX is overridable ONLY so a control can drive the gate over a reduced
+# corpus: "the gate exits 1" says nothing about WHICH check did it while this
+# box has 20 known example-level reds (see the compile-only sweep near the
+# exit). The sweep is handed the SAME dir explicitly (RS_COMPILE_EXAMPLES),
+# so both halves always check one corpus — never set the override for a real
+# gate run.
+EX="${RS_GATE_EXAMPLES:-$ROOT/sh2perl/examples}"
 OUT="${RS_GATE_OUT:-/tmp/fail_rs}"
 LOG="$OUT/verdicts.log"
 mkdir -p "$OUT"; touch "$LOG"
@@ -145,6 +155,26 @@ todo_p=$(command grep -l 'TODO(unsupported)' "$OUT"/*.rs 2>/dev/null | wc -l)
 echo "FAIL-RS emitted TODO(unsupported): ${todo_n:-0} markers in ${todo_p:-0} programs"
 p=$(command grep -c ' PASS$' "$LOG"); f=$(command grep -c ' FAIL' "$LOG"); s=$(command grep -c ' SKIP' "$LOG")
 echo "FAIL-RS pass=$p fail=$f skip=$s resumed=$resumed (log: $LOG)"
+# COMPILE-ONLY SWEEP: this loop compiles a render only on the way to RUNNING
+# it, so a render it never reaches is never type-checked (the seven SKIP-bashn
+# examples leave before their render exists). The sweep renders all 556 and
+# type-checks each one; `--cargo` covers the 16 renders that need
+# `regex`/`revera`, so the sweep is the whole corpus, not the single-file
+# compilable subset. A render rustc rejects fails the gate on its own — the
+# four FAIL-rustc rows above are exactly this class, and nothing about a
+# non-compiling render should depend on whether its output was ever compared.
+#
+# The sweep is handed the corpus EXPLICITLY: `rs-compile.sh` reads
+# `RS_COMPILE_EXAMPLES`, not this script's `RS_GATE_EXAMPLES`, and a
+# reduced-corpus control that the sweep ignored would be a control over the
+# loop only — measured: it checked all 556 while the loop saw 552.
+compile_bad=0
+if ! RS_COMPILE_EXAMPLES="$EX" "$ROOT/harness/rs-compile.sh" --quiet --cargo; then
+  compile_bad=1
+  echo "FAIL-RS compile-only sweep: FAILED (FAIL-compile rows above)"
+else
+  echo "FAIL-RS compile-only sweep: every corpus render type-checks"
+fi
 # Exit reflects the verdict: the known reds above (2 as of 2026-10-21)
 # mean exit 1 TODAY — honest, and it is what lets a caller detect a 3rd.
-[ "$f" = 0 ]
+[ "$f" = 0 ] && [ "$compile_bad" = 0 ]
