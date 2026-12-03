@@ -172,7 +172,11 @@ Each is a shared technique first, then a renderer consumer.
     `range_of` (ascending `+1` induction, `c < stop` / `c <= stop`) and
     `sole_loop_counters` (the counter appears only inside its own loop, so
     the while/`for` difference in its final value is unobservable).
-    `010_substring_loop` now emits `for i in range(0, 10):`. Measured:
+    `010_substring_loop` now emits `for i in range(0, 10):`. The
+    counter-escape test is a whole-identifier count over the IR's debug form
+    (any spelling counts, `i` is not found in `ix`; the only possible error
+    is an extra hit, which declines the conversion), and the range arm
+    reproduces the generic `ForInit` bookkeeping exactly. Measured:
     `while` 195 → 188, `range` 63 → 70, `atoi` 182 → 180. Range cannot
     overtake while in this corpus: the counted-while recovery finds only
     **10** `ForInit` nodes in all 549 programs (7 convert; the other 3 have a

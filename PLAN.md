@@ -14467,6 +14467,17 @@ whether a `ForInit` is a native `for c in range(...)`: `range_of` (ascending
 while-vs-`for` differences in its final value are unobservable).
 `010_substring_loop` now emits `for i in range(0, 10):`.
 
+Review pass (same milestone): the counter-escape test is spelling-agnostic.
+It matched two debug spellings (`Var("i")`, `var: "i"`), so a counter read via
+a `Declare` name or raw text (`echo $i`) looked unused — the unsound
+direction. It now matches the identifier with whole-word boundaries over the
+IR's debug form: every spelling is caught, `i` is not found in `ix`, and the
+only possible error (a string literal containing the name) declines a
+conversion rather than taking one. Nested loops inside a redirect or a
+pipeline stage are reached too, the ad-hoc `SH2_LOOP_DEBUG` print is gone,
+and the arm is documented as mirroring the generic `ForInit` bookkeeping it
+replaces (same `loop_depth`/`block`, no ran-flag, which that path never had).
+
 Measured: `rcStores` 813 → **686** (`rcZero` 402 → 360), `whileLoops` 195
 → 188, `rangeLoops` 63 → 70, `atoi` 182 → 180, `idiomDebt` 2100 → 1968,
 bytes 961,545 → 959,078. The 686 decompose as 345 `$?`-reader stores, 303
