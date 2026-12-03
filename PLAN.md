@@ -14344,6 +14344,15 @@ Baseline pins: `harness/py-idiom-pins.txt`.
   which would have made every future census delta meaningless. Fixed by
   emitting one sorted `global a, b, c` line (`python_backend.rs` Function
   arm). A!=B 0, A!=C 0.
+- **census v3 (2026-12-03): every counter is scope-split** into `body`
+  (top-level program code) and `helper` (inside a `def __sh_` helper), in
+  the report and as `body`/`helper` objects in `--json`; the flat keys
+  stay the totals and `harness/py-idiom-pins.txt` matches byte for byte.
+  This retires the ad-hoc split that treated everything from the first
+  `def` to EOF as preamble and so mis-filed program code in files that
+  emit helpers first. Measured: rcStores 485 body / 201 helper, `while`
+  35/153, `range` 17/53, atoi 78/102, predecl 777/0, idiomDebt
+  1609/359 — the ≤150 and range targets are body targets now.
 
 ### W1 — numeric homing from the shared numstr analysis
 
@@ -14487,6 +14496,51 @@ counted recovery yields only **10** `ForInit` nodes corpus-wide and the
 other 188 `while`s are `while read`/`while true`/condition loops (W6), not
 counted ones. `≤150` needs the register recomputed at read points (W7).
 
+### M3 — W2 tail: the preamble read-set (`rcStores` 686 → 593)
+
+The stores M2b could not reach are owned by helper *templates*, and one
+template serves every call site, so the decision has to be a read-set over
+the emitted preamble rather than per store. Two shared facts settle it, both
+unit-tested in `shir_passes::status_register`:
+
+- `capture_keeps_register(&sites)` — `__sh_cap`/`__sh_cap_fd` keep
+  `global __sh_rc` plus their stores iff at least one capture site's status
+  is observable. The renderer feeds it the same per-statement liveness it
+  already uses for its own stores, recorded by one hook in `emit` (every
+  capture reaches the output as text, so no call-site spelling can be
+  forgotten; the preamble's own `def __sh_cap(` line has no `cur_stmt` and
+  therefore cannot vote).
+- `preamble_reads_register(sources)` — a helper that READS the register
+  consumes the status of the command handed to it (`sh2_redirect` and
+  `sh2_block` return `__sh_rc == 0` for the command they wrap). This half is
+  not optional: choosing the register-free template from site liveness alone
+  broke exactly the six examples the M2 log had already named
+  (`000__03_file_manipulation_commands`, `000__04e_file_manipulation`,
+  `042_process_substitution_advanced`, `083_process_sub_missing_files`,
+  `double-bracket-and-chain` → `NameError: __sh_rc`, `parse-ef-test-operator`),
+  because `sh2_redirect(__sh_cap(…), …) or print(…)` branches on the value
+  the capture just wrote and no body line mentions the register.
+- `strip_unread_stores`/`no_reader_follows` — `__sh_exit`'s store is dead for
+  a different reason: after it the helper only raises (the `__ShSubExit`
+  handler assigns the same code from the exception) or calls `sys.exit`. The
+  store is dropped (25 lines), the helper's `rc_zero` invalidation is kept
+  explicitly so the tail `sys.exit(__sh_rc)` stays exactly as it was.
+
+The `__sh_rm` / `__sh_ok` / `__sh_touch` helpers were already status-*returning*
+and never touched the register; the store at their call site is body
+liveness, which M2 already prunes. `__sh_which` and `__sh_cap_fd` keep theirs
+(one program each reads it).
+
+Measured: `rcStores` 686 → **593** (`rcZero` 360 → 329, `rcOther` 334 → 272),
+helper-side `rcStores` 201 → **108** (31 programs lost the register entirely:
+93 stores + 31 `global` lines), helper lines 15,436 → 15,142, `idiomDebt`
+1968 → 1875, lines 28,682 → 28,383, bytes 959,078 → 953,659; `predecl` 777,
+`whileLoops` 188, `rangeLoops` 70, `sysExit` 128, `scalar` 0 unchanged. The
+preamble was worth **93** stores, not the 490 the pre-v3 split attributed to
+it; what stands is 108 live capture stores in programs where a site or a
+redirect seam needs the status, and 485 body stores, both of which need W7's
+RunSpec (status as a value) rather than another liveness tweak.
+
 ### Gates (this exact code)
 
 - `harness/fail-py`: **546 pass / 3 fail / 7 skip of 556**, the recorded
@@ -14494,7 +14548,13 @@ counted ones. `≤150` needs the register recomputed at read points (W7).
   `063_hard_to_parse`; the last two predate this work and are
   parameter-expansion torture cases).
 - `harness/py-determinism.sh`: A!=B 0, A!=C 0 over 549 programs.
-- `harness/py-idiom-census.sh --json` matches `harness/py-idiom-pins.txt`.
+- `harness/py-idiom-census.sh --json` matches `harness/py-idiom-pins.txt`
+  (flat totals and both scoped objects).
+- All 549 `--target c` renders are byte-identical to a snapshot taken before
+  M3 (the milestone is a python-renderer change plus an additive shared
+  verdict; no IR mutation, so other backends cannot move).
+- `cargo test --lib status_register`: 17 passed (11 from M2b + 6 for the
+  capture read-set, the preamble reader scan and the unread-store strip).
 - `cargo test --lib python_backend`: 21 passed / 1 failed
   (`factor_fl0_no_stub`, pre-existing); `shir_passes::status_reads`: 41
   passed including the four `stmts_status_provably_zero` tests;
@@ -14505,9 +14565,10 @@ counted ones. `≤150` needs the register recomputed at read points (W7).
   `c_backend::tests::int_homed_element_read_stringifies_zero`, confirmed at
   HEAD without this milestone's files (stashed and re-run).
 
-### Still open (M1 tail → M6)
+### Still open (M4 → M7)
 
-Subscript/slice operands still emit `__sh_atoi(i)`; `__sh_scalar` 126 is the
-interpolation class; `rcStores` 897, `predecl` 804, `concatStr` 200 and
-`bashReentry` 116 are the next four classes, each with its shared technique
-named in the mission doc.
+`rcStores` 593 = 485 body + 108 preamble, and neither half moves without
+recomputing the status at its read point (W7's RunSpec: `sh2_redirect` takes
+its status as a value instead of reading the register). `predecl` 777,
+`concatStr` 200 and `bashReentry` 116 are the next classes, each with its
+shared technique named in the mission doc (§6 M4–M7).

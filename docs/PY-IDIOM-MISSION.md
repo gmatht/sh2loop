@@ -1,8 +1,8 @@
 # PY-IDIOM-MISSION — idiomatic python output via shared shIR
 
-Status: **M0, M1/M1b landed; M2 (W2 status) landed partially** (2026-12-02)
-— `rcStores` 897 → 813 against a ≤150 target; §3 W2 counts what stands.
-Milestones M3–M6 are open; see §6.
+Status: **M0, M1/M1b, M2/M2b, M3 landed; M4–M7 open** (2026-12-03) —
+`rcStores` 897 → 593 against a ≤150 target, of which the helper-side
+preamble is 201 → 108; §3 W2 counts what stands.
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -39,6 +39,13 @@ The rendered `010_substring_loop` was the exemplar: `i = "0"`,
 - `harness/py-idiom-census.sh` (extended): `--json`, `idiomDebt`, and the
   class counters above. It is a trend line: a change is judged by the class
   it removes, never by the line count (a lower helper can add lines).
+- **Scope split (census v3).** Every counter is reported as a total plus
+  `body` (top-level program code, shell-derived functions included) and
+  `helper` (inside a `def __sh_` preamble helper); `--json` keeps the flat
+  keys as totals and adds `body`/`helper` objects. The targets are body
+  targets: a helper template is a cost, not debt. At v3 the mixture hid
+  that 201 of the 686 `rcStores` and 153 of the 188 `while`s are helper
+  code, which is why those targets read as unwinnable.
 - `harness/py-idiom-pins.txt` — the recorded baseline. Regenerate after a
   deliberate change and read the diff.
 - `harness/py-determinism.sh` — the render must be a pure function of the
@@ -184,6 +191,37 @@ Each is a shared technique first, then a renderer consumer.
     counted loops at all (`while read line`, `while true`, condition-driven
     loops). Overtaking would need W6/`while read` idioms, not more range
     recovery.
+  **M3 — the preamble read-set.** The stores M2b could not reach are owned
+  by helper *templates*, and one template serves every call site, so the
+  decision has to be a read-set over the emitted preamble rather than per
+  store. Two shared facts now settle it: `status_register::capture_keeps_register`
+  takes the per-site verdict (the `status_store_liveness` the renderer
+  already applies per statement) and keeps `global __sh_rc` plus the three
+  `__sh_cap` stores iff at least one capture's status is observable, and
+  `status_register::preamble_reads_register` adds the half the site verdict
+  cannot see: a preamble helper that READS the register consumes the status
+  of the command handed to it (`sh2_redirect`/`sh2_block` return
+  `__sh_rc == 0` for the command they wrap). Without that second half the
+  first attempt regressed exactly the six examples M2 had already named
+  (`000__03`, `000__04e`, `042`, `083`, `double-bracket-and-chain`,
+  `parse-ef-test-operator`): `sh2_redirect(__sh_cap(…), …) or print(…)`
+  branches on the value the capture just wrote. The read-set is recorded by
+  one hook in `emit` — every capture reaches the output as text, so no
+  call-site spelling can be forgotten — and the template is chosen where it
+  is emitted. `__sh_exit`'s store is dead for a different reason (after it
+  the helper only raises, and the `__ShSubExit` handler assigns the same code
+  from the exception, or it exits the process) and
+  `status_register::strip_unread_stores` owns that verdict. The `__sh_rm` /
+  `__sh_ok` / `__sh_touch` helpers already RETURN their status and never
+  touched the register; the store at their call site is body liveness.
+  Measured: `rcStores` 686 → **593**, helper-side 201 → **108** (31 programs
+  register-free: 93 stores + 31 `global` lines, plus 25 dead `__sh_exit`
+  store lines), `idiomDebt` 1968 → 1875, lines 28,682 → 28,383, bytes
+  959,078 → 953,659; body-side unchanged at **485**. What stands is **108**
+  capture stores in the 36 programs where a live site or a
+  `sh2_redirect`/`sh2_block` read needs the register, plus `__sh_cap_fd` 1
+  and `__sh_which` 1 — W7's RunSpec (status as a value, not a register) is
+  the only way past those.
 - **W3 prologue** — `first_touch_writes` already skips a var written before
   any read; the 804 that remain are read-before-write or inside a
   compound. Extend it (Declare-with-init, functions read as a unit) and,
@@ -240,10 +278,31 @@ explicitly rejects the node.
 | M0 | census v2, pins, determinism, goldens | **done** (determinism found + fixed 7) |
 | M1 | W1 → scalar 0, atoi ≤40 | **scalar 0 done**; atoi 192 → 182, floor 90 while 45 programs need a coercion (see §3 W1) |
 | M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: rcStores 897 → 686, sysExit 146 → 128, range 63 → 70 (counted recovery finds only 10 loops); 686 = 345 readers + 303 tails + 38 eval helpers (§3 W2) |
-| M3 | W3 + W8 → predecl 0 | open |
-| M4 | W5 + W6 → concatStr 0, sites ≤1600 | open |
-| M5 | W7 → reentry ≤90, test TODOs rendered | open |
-| M6 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
+| M3 | W2 tail: preamble read-set | **done**: rcStores 686 → 593 (helper 201 → 108); 108 live capture stores need W7 |
+| M4 | W3 + W8 → predecl 0 | open |
+| M5 | W5 + W6 → concatStr 0, sites ≤1600 | open |
+| M6 | W7 → reentry ≤90, test TODOs rendered | open |
+| M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
+
+**M3 log (2026-12-03).** Preamble status register. New shared code in
+`shir_passes::status_register`: `capture_keeps_register` (a capture template
+keeps the register iff some site's status is observable),
+`preamble_reads_register` (a helper that reads it consumes the status of the
+command passed in) and `strip_unread_stores`/`no_reader_follows` (a store
+whose every continuation terminates has no reader), with 6 new unit tests
+(17 total). Census before → after: `rcStores` 686 → **593**, `rcZero` 360 →
+329, `rcOther` 334 → 272, helper-side `rcStores` 201 → **108**, helper
+lines 15,436 → 15,142, `idiomDebt` 1968 → 1875, lines 28,682 → 28,383,
+bytes 959,078 → 953,659; `predecl` 777, `whileLoops` 188, `rangeLoops` 70,
+`scalar` 0 unchanged. 31 programs lost the capture register entirely. Gates:
+`fail-py` 546/3/7 (the same three reds), determinism A≠B 0 / A≠C 0,
+`status_register` 17 pass, `status_reads` 41 pass, `python_backend` 21 pass /
+1 pre-existing red (`factor_fl0_no_stub`); all 549 `--target c` renders
+byte-identical to a snapshot taken before the change (py-only renderer plus
+an additive shared verdict — no IR mutation). One unsound variant was
+measured and fixed before landing: choosing the register-free template from
+site liveness alone broke the six redirect examples, which is why
+`preamble_reads_register` exists and is tested.
 
 **M2b log (2026-12-02).** Dead-register strip + W4 range loops. Census
 before → after: `rcStores` 813 → **686**, `rcZero` 402 → 360, `whileLoops`

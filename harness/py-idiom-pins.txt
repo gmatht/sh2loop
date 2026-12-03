@@ -34,12 +34,44 @@
 #
 # M1b (function-argument copies, 2026-12-02): atoi 185 -> 182, helperSites
 # 2416 -> 2413, bytes 963182 -> 963104, idiomDebt 2212 -> 2209.
+#
+# census v3 (scope split, 2026-12-03): the flat keys below are UNCHANGED
+# totals, so every figure above keeps its meaning; every counter is now
+# also split into `body` (top-level program code, including shell-derived
+# functions such as `def complex_function`) and `helper` (inside a
+# `def __sh_` preamble helper; a helper is a cost, not debt). A helper
+# owns its `def` line and the indented lines after it; the next top-level
+# statement ends it. `programs`, `emitFailed`, `bashRejected`, `todoFiles`
+# and `unusedHelpers` are per-file / per-helper-set facts and stay
+# unscoped. This supersedes the pre-v3 ad-hoc split that called everything
+# from the first `def` to EOF "preamble": in files that emit helpers first
+# that mis-filed program code as helper code (rcStores read 204/490
+# instead of 485/201).
+#
+# Why it matters: the rcStores <=150 and while/range targets were being
+# read against a mixture in which 201 rc stores and 153 of the 188
+# `while`s live in helper templates the program author never wrote.
+#
+# M3 (W2 tail: preamble read-set, 2026-12-03): the capture template keeps
+# `global __sh_rc` and its three stores only when some capture site's status
+# is observable (shared `status_store_liveness` per site) or a preamble
+# helper READS the register (`sh2_redirect`/`sh2_block` branch on the
+# command they wrap). 31 programs lost the register: rcStores 686 -> 593,
+# rcZero 360 -> 329, rcOther 334 -> 272, helper rcStores 201 -> 108,
+# helper lines 15436 -> 15142, idiomDebt 1968 -> 1875, lines 28682 -> 28383,
+# bytes 959078 -> 953659. `__sh_exit`'s store is dead too (after it the
+# helper only raises or exits): 25 lines, counted in helper/body lines but
+# not in `rcStores` (its `globals()[...]` spelling is not a `^__sh_rc = `).
+# What stands: 108 capture stores in the 36 programs where a live site or a
+# redirect seam needs the register (`__sh_cap_fd` 1, `__sh_which` 1 also),
+# and the whole body side at 485 -> the register needs W7's RunSpec (status
+# as a value), not another liveness tweak.
 programs 549
-lines 28682
-bytes 959078
-rcZero 360
-rcOther 334
-rcStores 686
+lines 28383
+bytes 953659
+rcZero 329
+rcOther 272
+rcStores 593
 ranFlags 22
 helperDefs 1010
 helperSites 2411
@@ -59,4 +91,51 @@ todo 67
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 1968
+idiomDebt 1875
+# ── scope split (flat key above = body + helper) ───────────────────
+body.lines 13241
+body.bytes 412543
+body.rcZero 293
+body.rcOther 200
+body.rcStores 485
+body.ranFlags 22
+body.helperDefs 0
+body.helperSites 1023
+body.scalar 0
+body.atoi 78
+body.atoiInt 0
+body.predecl 777
+body.strNumInit 9
+body.whileLoops 35
+body.rangeLoops 17
+body.sysExit 104
+body.fstrings 565
+body.concatStr 200
+body.lineComments 0
+body.todo 67
+body.fnValue 0
+body.bashReentry 60
+body.idiomDebt 1609
+helper.lines 15142
+helper.bytes 541116
+helper.rcZero 36
+helper.rcOther 72
+helper.rcStores 108
+helper.ranFlags 0
+helper.helperDefs 1010
+helper.helperSites 1388
+helper.scalar 0
+helper.atoi 102
+helper.atoiInt 0
+helper.predecl 0
+helper.strNumInit 0
+helper.whileLoops 153
+helper.rangeLoops 53
+helper.sysExit 24
+helper.fstrings 141
+helper.concatStr 0
+helper.lineComments 0
+helper.todo 0
+helper.fnValue 0
+helper.bashReentry 56
+helper.idiomDebt 266
