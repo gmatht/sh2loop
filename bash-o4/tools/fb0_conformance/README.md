@@ -39,7 +39,9 @@ It hands `run.sh` the binary cargo just built (`$CARGO_BIN_EXE_bash-O4`) and
 asserts its exit status, so a regression in the lift, the decoder or the paint
 fails the normal test run. `core` is the WHOLE corpus — programs, refusals,
 the CLI verb vocabulary, both layers of the bash differential, the world-xz
-tiling matrix and the non-C refusals (**207 checks**). The non-C section
+tiling matrix, the damage-parity states (7 `SH2_FB_DAMAGE` states × frames
+1/2/4 on the GPU-vs-CPU gate, plus the two precedence arms) and the non-C
+refusals (**216 checks**). The non-C section
 needs `otranspilerl-cli` as well as `bash-O4`, so `cargo test` requires it
 too (a missing CLI fails; it never skips).
 
