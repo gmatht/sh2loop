@@ -26,26 +26,32 @@
 # stores in the 316 no-observer programs, 293 in the 90 TAIL-mode programs,
 # 345 in the 143 programs that read `$?`.
 #
+# M2b (W2 dead-register removal + W4 range loops, 2026-12-02): rcStores
+# 813 -> 686, rcZero 402 -> 360, atoi 182 -> 180, while 195 -> 188, range
+# 63 -> 70, idiomDebt 2100 -> 1968, bytes 961545 -> 959078. Counter classes
+# now: 345 `$?`-reader stores, 303 TAIL exit-code carriers, 38 helper
+# leftovers in programs with an eval seam.
+#
 # M1b (function-argument copies, 2026-12-02): atoi 185 -> 182, helperSites
 # 2416 -> 2413, bytes 963182 -> 963104, idiomDebt 2212 -> 2209.
 programs 549
-lines 28678
-bytes 961545
-rcZero 392
-rcOther 429
-rcStores 813
+lines 28682
+bytes 959078
+rcZero 360
+rcOther 334
+rcStores 686
 ranFlags 22
 helperDefs 1010
-helperSites 2413
+helperSites 2411
 unusedHelpers 3
 scalar 0
-atoi 182
+atoi 180
 atoiInt 0
-predecl 780
+predecl 777
 strNumInit 9
-whileLoops 195
-rangeLoops 63
-sysExit 124
+whileLoops 188
+rangeLoops 70
+sysExit 128
 fstrings 706
 concatStr 200
 lineComments 0
@@ -53,4 +59,4 @@ todo 67
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 2100
+idiomDebt 1968

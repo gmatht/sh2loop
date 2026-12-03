@@ -147,8 +147,33 @@ Each is a shared technique first, then a renderer consumer.
      the next store. Collapsing these needs a different representation
      (recompute the status at the read point instead of storing after every
      command), which is W7's RunSpec direction, not a liveness tweak.
-  The ≤150 target is therefore not met; the honest floor with this register
-  shape is 813 minus class 1's pure-writer subset.
+  **M2b — the dead-register strip.** When the emitted text never READS the
+  register anywhere (`lazy_rc` plus no helper returning `__sh_rc == 0`, no
+  `sys.exit(__sh_rc)`, no eval seam), every store in it is dead by
+  construction and is dropped at emission (a store that is the only
+  statement of a python block becomes `pass` rather than an
+  IndentationError; a program with `__sh_eval` keeps its register because
+  dynamic text can read `$?`). That removes the helper-internal class for
+  programs with no reader: 38 stores remain, all in eval-seam programs.
+  Measured: `rcStores` 813 → **686** (`rcZero` 402 → 360), `idiomDebt`
+  2100 → 1968, bytes 961,545 → 959,078. Splits for the 686: **345** in the
+  143 programs that read `$?` (liveness-kept), **303** in the 90 TAIL-mode
+  programs whose exit code is the register (each `sys.exit(__sh_rc)` is a
+  real read), **38** helper leftovers behind an eval seam.
+  - **W4 range loops** (same milestone) — `transforms::counted_while_forinit`
+    and `counted_arith_forinit` now run for python, and the new shared
+    `shir_passes::loop_range` supplies the two facts a native `for` needs:
+    `range_of` (ascending `+1` induction, `c < stop` / `c <= stop`) and
+    `sole_loop_counters` (the counter appears only inside its own loop, so
+    the while/`for` difference in its final value is unobservable).
+    `010_substring_loop` now emits `for i in range(0, 10):`. Measured:
+    `while` 195 → 188, `range` 63 → 70, `atoi` 182 → 180. Range cannot
+    overtake while in this corpus: the counted-while recovery finds only
+    **10** `ForInit` nodes in all 549 programs (7 convert; the other 3 have a
+    counter read after the loop), and the remaining 188 `while`s are not
+    counted loops at all (`while read line`, `while true`, condition-driven
+    loops). Overtaking would need W6/`while read` idioms, not more range
+    recovery.
 - **W3 prologue** — `first_touch_writes` already skips a var written before
   any read; the 804 that remain are read-before-write or inside a
   compound. Extend it (Declare-with-init, functions read as a unit) and,
@@ -204,11 +229,24 @@ explicitly rejects the node.
 |---|---|---|
 | M0 | census v2, pins, determinism, goldens | **done** (determinism found + fixed 7) |
 | M1 | W1 → scalar 0, atoi ≤40 | **scalar 0 done**; atoi 192 → 182, floor 90 while 45 programs need a coercion (see §3 W1) |
-| M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: rcStores 897 → 813, sysExit 146 → 124 (see §3 W2 for the three standing classes); range loops open |
+| M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: rcStores 897 → 686, sysExit 146 → 128, range 63 → 70 (counted recovery finds only 10 loops); 686 = 345 readers + 303 tails + 38 eval helpers (§3 W2) |
 | M3 | W3 + W8 → predecl 0 | open |
 | M4 | W5 + W6 → concatStr 0, sites ≤1600 | open |
 | M5 | W7 → reentry ≤90, test TODOs rendered | open |
 | M6 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
+
+**M2b log (2026-12-02).** Dead-register strip + W4 range loops. Census
+before → after: `rcStores` 813 → **686**, `rcZero` 402 → 360, `whileLoops`
+195 → 188, `rangeLoops` 63 → 70, `atoi` 182 → 180, `idiomDebt` 2100 → 1968,
+bytes 961,545 → 959,078; `scalar` stays 0. Classes left, counted: 345
+`$?`-reader stores (liveness-kept), 303 TAIL exit-code carriers, 38 helper
+leftovers in eval-seam programs. Gates: `fail-py` 546/3/7 (same three
+reds); determinism A≠B 0 / A≠C 0; `loop_range` 5 tests, `status_reads` 41,
+`python_backend` 21 / 1 pre-existing red; all 549 `--target c` renders
+byte-identical to the pre-milestone render (the new shared module is
+additive and only python calls it). Two unsound variants were measured and
+fixed before landing: removing the last statement of an `except` block (20
+failures → `pass`), and stripping behind `__sh_eval` (2 failures → keep).
 
 **M2 log (2026-12-02).** W2 status. New shared analysis:
 `status_reads::stmts_status_provably_zero` (+4 unit tests: case/echo tails,

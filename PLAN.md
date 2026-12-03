@@ -14412,6 +14412,34 @@ found")` arm).
 `sysExit` 578 → 146; the census is byte-identical across two runs (pins),
 determinism clean.
 
+### M2b — W2b dead-register strip + W4 range loops
+
+A program whose emitted text never READS `__sh_rc` at all cannot observe a
+store in it, so every remaining store is dead by construction and drops at
+emission (the `lazy_rc` verdict plus a textual read-scan of the rendered
+lines; a store that was the only statement of a python block becomes
+`pass`; a program with `__sh_eval` keeps its register because dynamic text
+can read `$?`). Two unsound variants were measured first and fixed: the
+plain `retain` broke 20 programs with an empty `except` body, and stripping
+the eval-seam programs broke 2 (`063_12_complex_eval`, `eval-assign`).
+
+W4: `transforms::counted_while_forinit` + `counted_arith_forinit` now run
+in `shir_to_python`, and the new shared `shir_passes::loop_range` decides
+whether a `ForInit` is a native `for c in range(...)`: `range_of` (ascending
+`+1` induction, `c < e` / `c <= e`; inclusive adds one) and
+`sole_loop_counters` (the counter occurs only inside its own loop, so
+while-vs-`for` differences in its final value are unobservable).
+`010_substring_loop` now emits `for i in range(0, 10):`.
+
+Measured: `rcStores` 813 → **686** (`rcZero` 402 → 360), `whileLoops` 195
+→ 188, `rangeLoops` 63 → 70, `atoi` 182 → 180, `idiomDebt` 2100 → 1968,
+bytes 961,545 → 959,078. The 686 decompose as 345 `$?`-reader stores, 303
+TAIL exit-code carriers (each `sys.exit(__sh_rc)` is a real read), 38
+helper leftovers behind an eval seam. Range cannot overtake while here:
+counted recovery yields only **10** `ForInit` nodes corpus-wide and the
+other 188 `while`s are `while read`/`while true`/condition loops (W6), not
+counted ones. `≤150` needs the register recomputed at read points (W7).
+
 ### Gates (this exact code)
 
 - `harness/fail-py`: **546 pass / 3 fail / 7 skip of 556**, the recorded
