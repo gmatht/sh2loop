@@ -1,8 +1,8 @@
 # PY-IDIOM-MISSION — idiomatic python output via shared shIR
 
-Status: **M0, M1/M1b, M2/M2b, M3 landed; M4–M7 open** (2026-12-03) —
-`rcStores` 897 → 593 against a ≤150 target, of which the helper-side
-preamble is 201 → 108; §3 W2 counts what stands.
+Status: **M0, M1/M1b, M2/M2b, M3/M3b landed; M4–M7 open** (2026-12-03) —
+`rcStores` 897 → 542 against a ≤150 target, of which the helper-side
+preamble is 201 → 108 and the body 485 → 434; §3 W2 counts what stands.
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -222,6 +222,36 @@ Each is a shared technique first, then a renderer consumer.
   `sh2_redirect`/`sh2_block` read needs the register, plus `__sh_cap_fd` 1
   and `__sh_which` 1 — W7's RunSpec (status as a value, not a register) is
   the only way past those.
+  **M3b — the program-side sites.** When the producer and its one reader are
+  adjacent, the store is not merely dead, it can be *fused*: the reader
+  evaluates the producer's own status expression. The new shared pass
+  `shir_passes::status_site` answers exactly that binding — for each
+  statement that stores a status, which later statement (or the process
+  exit) reads it, and whether that read is `direct`: exactly one `$?` read,
+  in the statement immediately after the producer, not through an f-string
+  replacement field. `IrStmt::Exit` and compound readers are declined by
+  construction; a branch or a loop between producer and reader keeps the
+  register, because the value would be re-evaluated (or not evaluated at
+  all) at the read. The pass deliberately does *not* decide whether the
+  producer's emitted status is reusable as an expression — that is a fact
+  about the renderer's own emission. So the renderer defers the store only
+  when that statement emitted one lone `__sh_rc = <expr>` line at its own
+  depth, substitutes `({expr})` at a numeric read and `str({expr})` at a
+  text read, and **flushes** (re-emits the store) whenever the value was not
+  consumed, so a deferral can never lose a side effect. Two exclusions are
+  intentional: a success reset is never deferred (`0` needs no store at all,
+  the fold already removes the line), and an f-string read is declined in
+  the shared pass (`print(f"exit: {str(__sh_run([...]))}")` is unreadable,
+  and before Python 3.12 unquotable). Measured (M3b): `rcStores` 593 → **542**
+  (body **485 → 434**), `rcZero` 329 → 321, `rcOther` 272 → 229,
+  `idiomDebt` 1875 → 1824, lines 28,383 → 28,332, bytes 953,659 → 952,743;
+  `sysExit` 128, `predecl` 777, `whileLoops` 188, `rangeLoops` 70,
+  `scalar` 0 unchanged (a fuse removes a store, never the exit line). 49 of
+  the 101 `sys.exit(__sh_rc)` tails now carry their producer's expression
+  (`sys.exit(__sh_rm([d], True, True))`), and 42 `__sh_rc = __sh_rm(...)`
+  statement stores disappeared, across 50 of the 549 programs. What remains
+  is the liveness-kept class: a producer whose status is read after a
+  branch, a loop or a compound reader, or never read at all.
 - **W3 prologue** — `first_touch_writes` already skips a var written before
   any read; the 804 that remain are read-before-write or inside a
   compound. Extend it (Declare-with-init, functions read as a unit) and,
@@ -279,6 +309,7 @@ explicitly rejects the node.
 | M1 | W1 → scalar 0, atoi ≤40 | **scalar 0 done**; atoi 192 → 182, floor 90 while 45 programs need a coercion (see §3 W1) |
 | M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: rcStores 897 → 686, sysExit 146 → 128, range 63 → 70 (counted recovery finds only 10 loops); 686 = 345 readers + 303 tails + 38 eval helpers (§3 W2) |
 | M3 | W2 tail: preamble read-set | **done**: rcStores 686 → 593 (helper 201 → 108); 108 live capture stores need W7 |
+| M3b | W2 sites: `status_site` producer→reader binding | **done**: rcStores 593 → 542 (body 485 → 434), 49 of 101 `sys.exit(__sh_rc)` tails fused; the rest are non-adjacent or unobservable |
 | M4 | W3 + W8 → predecl 0 | open |
 | M5 | W5 + W6 → concatStr 0, sites ≤1600 | open |
 | M6 | W7 → reentry ≤90, test TODOs rendered | open |
@@ -303,6 +334,27 @@ an additive shared verdict — no IR mutation). One unsound variant was
 measured and fixed before landing: choosing the register-free template from
 site liveness alone broke the six redirect examples, which is why
 `preamble_reads_register` exists and is tested.
+
+**M3b log (2026-12-03).** Program-side status sites. New shared module
+`shir_passes::status_site`: `bindings(&IrProgram)` returns, per statement, the
+producer whose status its `$?` read observes plus an `exit` site, and says
+whether the read is `direct` (one read, next statement, no f-string payload);
+`simple_read_count`/`expr_read_count` walk the expression forms and stop at
+compound readers. 10 unit tests. The renderer consumes the verdict:
+`bound_reader`/`defer_producers` are set up once per program, the store
+helpers (`rc_effect`, `rc_bool`, `rc_set`) call `try_defer`, the read sites
+(`test_value`/`getVar("?")`) call `take_bound_status`, and every non-producer
+statement flushes a pending store it did not consume. Two bugs were found and
+fixed before landing, both by measuring rather than by review: deferring the
+success *reset* turned an already-absent line into an explicit `__sh_rc = 0`
+(+18 sysExit, +18 predecl) and was removed; and a tail fused into
+`sys.exit(__sh_rm(...))` dropped the `__sh_rm` definition, because the tail
+line is emitted after the preamble's helper-usage scan — the tail expression
+is now bound before that scan. Gates: `fail-py` 546/3/7 (the same three reds),
+determinism A!=B 0 / A!=C 0, `status_site` 10, `status_reads` 41,
+`status_register` 17, `python_backend` 21 / 1 pre-existing red
+(`factor_fl0_no_stub`); all 549 `--target c` renders byte-identical (the
+change is python-only plus an additive shared pass).
 
 **M2b log (2026-12-02).** Dead-register strip + W4 range loops. Census
 before → after: `rcStores` 813 → **686**, `rcZero` 402 → 360, `whileLoops`

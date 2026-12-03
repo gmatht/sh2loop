@@ -14572,3 +14572,68 @@ recomputing the status at its read point (W7's RunSpec: `sh2_redirect` takes
 its status as a value instead of reading the register). `predecl` 777,
 `concatStr` 200 and `bashReentry` 116 are the next classes, each with its
 shared technique named in the mission doc (§6 M4–M7).
+
+### M3b — W2 sites: `status_site` producer→reader binding (`rcStores` 593 → 542)
+
+M3 left 485 body stores. Most of them are not *dead* — a `$?` read follows —
+but they are **adjacent**: the reader is the very next statement, so the value
+does not have to travel through a register at all. New shared pass
+`shir_passes::status_site`:
+
+- `bindings(&IrProgram)` → per statement, `Site { producer, direct }`, plus an
+  `exit` site for the tail. A read binds to the nearest preceding statement
+  that definitely stores a status; `direct` means exactly one `$?` read, in
+  the next statement, and not through an f-string replacement field.
+  `IrStmt::Exit` and compound readers are declined (a `sys.exit` inside an
+  `if`/`case` branch is a different statement, and a reader behind a branch or
+  loop must not re-evaluate a side-effecting producer).
+- `simple_read_count`/`expr_read_count` count `$?` reads with an over-counting
+  walker (unknown node ⇒ "maybe reads"), so the pass can never bind a read the
+  renderer will not see.
+
+What the pass deliberately does **not** decide: whether the producer's emitted
+status is reusable as an expression. That is a fact about the renderer's own
+emission, so the renderer defers the store only when the statement produced
+one lone `__sh_rc = <expr>` line at its own depth, substitutes `({expr})` at a
+numeric read and `str({expr})` at a text read, and **flushes** (re-emits the
+store) whenever the value was not consumed — a deferral can never lose a side
+effect. Two exclusions are intentional: a success reset is never deferred (`0`
+needs no store; the fold already removes the line), and an f-string read is
+declined in the shared pass (`print(f"exit: {str(__sh_run([...]))}")` is
+unreadable and, before Python 3.12, unquotable).
+
+Render shape: `__sh_rc = __sh_rm([d], True, True)` + `sys.exit(__sh_rc)` becomes
+`sys.exit(__sh_rm([d], True, True))`.
+
+Measured: `rcStores` 593 → **542** (body **485 → 434**, helper 108 unchanged),
+`rcZero` 329 → 321, `rcOther` 272 → 229, `idiomDebt` 1875 → 1824, lines
+28,383 → 28,332, bytes 953,659 → 952,743; `sysExit` 128, `predecl` 777,
+`whileLoops` 188, `rangeLoops` 70, `scalar` 0 unchanged. 49 of the 101
+`sys.exit(__sh_rc)` tails now carry their producer's expression and 42
+`__sh_rc = __sh_rm(...)` statement stores are gone, in 50 of 549 programs.
+
+### Gates (M3b)
+
+- `harness/fail-py`: **546 pass / 3 fail / 7 skip of 556**, the same three
+  reds (`057_case`, `063_04_complex_parameter_expansion`,
+  `063_hard_to_parse`).
+- `harness/py-determinism.sh`: A!=B 0, A!=C 0 over 549 programs.
+- `harness/py-idiom-census.sh --json` matches `harness/py-idiom-pins.txt`
+  (flat totals and both scoped objects; re-run reproduces it byte for byte).
+- 549/549 `--target c` renders byte-identical to the pre-M3b snapshot.
+- A static pass over all 549 renders finds **zero** `__sh_rc` reads before any
+  assignment (a deferral that forgot to flush would show up as a NameError).
+- `cargo test --lib status_site` 10 passed, `status_reads` 41,
+  `status_register` 17, `python_backend` 21 / 1 pre-existing red
+  (`factor_fl0_no_stub`).
+
+Two bugs were found by measuring, not by review, and fixed before landing:
+deferring the success *reset* turned an already-absent line into an explicit
+`__sh_rc = 0` (+18 `sysExit`, +18 `predecl`), and a fused tail
+(`sys.exit(__sh_rm(...))`) lost the `__sh_rm` definition because the tail line
+is emitted after the preamble's helper-usage scan — the tail expression is now
+bound before that scan.
+
+What stands in `rcStores` 542 is the liveness-kept class: a producer whose
+status is read after a branch, a loop or a compound reader, or never read at
+all. The helper half is unchanged at 108 and still needs W7's RunSpec.

@@ -66,12 +66,24 @@
 # redirect seam needs the register (`__sh_cap_fd` 1, `__sh_which` 1 also),
 # and the whole body side at 485 -> the register needs W7's RunSpec (status
 # as a value), not another liveness tweak.
+# M3b (W2 program-side sites, 2026-12-03): a status store whose single reader
+# is the very next statement (or the exit) is fused into that reader, so the
+# register is not written at all: 49 of the 101 `sys.exit(__sh_rc)` tails and
+# 42 `__sh_rc = __sh_rm(...)` statement stores, in 50 programs. rcStores
+# 593 -> 542 (body 485 -> 434, helper 108 unchanged), rcZero 329 -> 321,
+# rcOther 272 -> 229, idiomDebt 1875 -> 1824, lines 28383 -> 28332, bytes
+# 953659 -> 952743. sysExit, predecl, whileLoops, rangeLoops, scalar and the
+# whole helper scope are unchanged. What stands is the liveness-kept class:
+# a `$?` read after a branch, a loop or a compound reader, or no read at all.
+# A read rendered inside an f-string is declined on purpose (shared
+# `status_site`), so the `print(f"exit: {str(__sh_rc)}")` class keeps its
+# store.
 programs 549
-lines 28383
-bytes 953659
-rcZero 329
-rcOther 272
-rcStores 593
+lines 28332
+bytes 952743
+rcZero 321
+rcOther 229
+rcStores 542
 ranFlags 22
 helperDefs 1010
 helperSites 2411
@@ -91,13 +103,13 @@ todo 67
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 1875
+idiomDebt 1824
 # ── scope split (flat key above = body + helper) ───────────────────
-body.lines 13241
-body.bytes 412543
-body.rcZero 293
-body.rcOther 200
-body.rcStores 485
+body.lines 13190
+body.bytes 411627
+body.rcZero 285
+body.rcOther 157
+body.rcStores 434
 body.ranFlags 22
 body.helperDefs 0
 body.helperSites 1023
@@ -115,7 +127,7 @@ body.lineComments 0
 body.todo 67
 body.fnValue 0
 body.bashReentry 60
-body.idiomDebt 1609
+body.idiomDebt 1558
 helper.lines 15142
 helper.bytes 541116
 helper.rcZero 36
