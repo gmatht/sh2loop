@@ -36,6 +36,46 @@ Covers three related work items:
 >   **No output moves**: all 549 renders are byte-identical before and after, the census is unchanged (`predecl`
 >   666, `idiomDebt` 1,712), `decl_defaults` 13 tests pass, `fail-py` 546/3/7 with the same three reds, determinism
 >   A≠B 0 / A≠C 0. sh2perl `0ea4ec72` → `e7cdb632`.
+> - v191: **The python preamble, glob matcher and f-string builder were each decided in shared code — and two of the
+>   three remove emitted bytes (M5b + glob lowering).** One submodule commit, three changes, all gated:
+>   1. **Preamble gate** (`shir_passes::dead_predecl`). The `sh2.*` state block is emitted whenever ANY `sh2.*` helper
+>      ships, but the body and the filtered helper set do not exist yet at that point, so `000__03` — whose only helper
+>      is `sh2_redirect` — shipped `__sh_store`, `__sh_mem`, `__sh_mem_seq` and `__sh_arrays` that nothing touches. The
+>      gate is a verdict on the FINAL text (like `status_register`): a column-0 zero-value global whose name no other
+>      line mentions as a whole identifier is dropped. Whole-identifier matters — `__sh_mem` is a prefix of
+>      `__sh_mem_seq`, so a substring test would keep every dead `__sh_mem` forever. 209 lines go in 79 programs
+>      (`__sh_mem` 47, `__sh_mem_seq` 47, `__sh_arrays` 43, `__sh_store` 36, `__sh_rc` 34 — predecls `status_reads` had
+>      already proved unobservable — and `__sh_names` 2): `predecl` 664 → **455** (scaffold 484 → 275, bindings 180
+>      unchanged), `rcStores` 540 → 506, `idiomDebt` 1,531 → **1,288**. `__ps*` is deliberately out of scope:
+>      `__sh_env`'s globals sweep exports `__ps_tmp*` to a `bash -c` child, so a dropped predecl there would change a
+>      child's environment. Program bindings are untouched too — a textual "assigned, never read" verdict is not sound
+>      for a shell variable, and W3 owns that in `decl_defaults`.
+>   2. **Literal globs → `fnmatch`** (`shir_passes::glob_match`). The anchored matcher is a dispatcher: it decodes
+>      `$'…'`, strips NUL, rewrites bash's `[^` to fnmatch's `[!`, spells a backslash-quoted character as a
+>      one-element bracket, folds case under `nocasematch`, and takes the backtracking extglob arm only when `extglob`
+>      is on — otherwise it ENDS in `fnmatch.fnmatchcase`. So a literal pattern that needs none of those
+>      normalisations, in a program that never runs `shopt` (both flags then provably sit at the preamble's `False`),
+>      can only ever reach that last line: both pattern sites now emit `fnmatch.fnmatchcase(v, "pat")` and the
+>      6-definition matcher is not emitted. Program-wide, not per-site, because the flags are read at the match site.
+>      Body pattern call sites **62 → 25** (37 lowered, exactly the new `fnmatch` sites), helper defs 1,009 → **919**
+>      (15 programs), helper call sites 2,410 → 2,099, helper lines 15,202 → **13,376** (−1,826 = the matcher bodies
+>      and their `while`/`range` loops: helper `while` 153 → 78, `range` 53 → 23), lines 27,947 → **26,149**, bytes
+>      942,986 → **885,744**; `idiomDebt` unchanged at 1,288. The four `shopt` users (010, 037, 064_hard_to_generate,
+>      at-in-test — extglob/nocasematch) and the programs with backslash / `[^` / POSIX-class / variable patterns keep
+>      the matcher: 9 of the 24 glob programs still need it.
+>   3. **f-string builder review.** `fstring` stripped `str(...)` twice per field and carried a `Raw` arm its own first
+>      pass had already rejected; it now strips once into the field list (which the delimiter choice needs) and the
+>      second pass indexes it. `fstring_or_concat` matches the slice instead of `len() == 1` + `unwrap()`. Every
+>      remaining arm is corpus-exercised and was checked rather than assumed: brace doubling (3 renders), escaped
+>      backslash (8), the single-piece concat (68 sites, e.g. `write(str("test content\n"))`), the 22 `+ str(` residues,
+>      the printf `Raw` join (2 programs) and the literal-`%s` inline (`000__02`/`000__04f`). The only unexercised arms
+>      are `fstr_lit`'s `\n`/`\t`/`\r`/control escapes, kept on purpose (a raw newline inside a literal is a syntax
+>      error). **No emitted byte changes**: all 556 renders are identical before and after.
+>   Gated together: `fail-py` 546 pass / 3 fail / 7 skip (the same three reds), determinism A≠B 0 / A≠C 0,
+>   `python_backend` 25 pass / 1 pre-existing red (`factor_fl0_no_stub`), `dead_predecl` 7 and `glob_match` 4 unit
+>   tests. Only `src/python_backend.rs`, `src/shir_passes/{mod,dead_predecl,glob_match}.rs` are staged — the Rust
+>   worker's `src/rust_backend.rs` and the Verus manifests stay untouched — and the commit was verified to compile in
+>   a throwaway worktree of `HEAD` + those four files. sh2perl `716fcac9` → `e0552aef`.
 > - v189: **The python renderer prints interpolations as f-strings — and the `+ str(` class it could not reach went with
 >   the `printf` builder (W5/M5).** `interp` used to accept an f-string only when every replacement field was a bare
 >   name or an arith node, so any CALL, any quote-bearing field and any `str(...)`-rendered read fell back to
