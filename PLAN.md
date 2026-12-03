@@ -23,6 +23,36 @@ Covers three related work items:
 > `examples/*.sh`; every gitlink in the last 60 workspace commits has 555; and none of the 267
 > submodule commits that touch `examples/` (out of 4,991 reachable) has 563 or 564. Treat 563 as
 > another tree state, and the v156 numbers as the ones that hold here.*
+> - v159: **The four `FAIL-rustc` renders are fixed, and the same dead-store bug was silently wrong on
+>   four more examples.** `harness/rs-compile.sh` existed because the corpus gate types a render only
+>   on the way to running it; the four rows it named were two bugs, neither of them `rustc`-specific.
+>   (1) **`${#s}` in a STRING position was a bare `i64`.** `expr_any`'s `StrLen` arm returned
+>   `(x.len() as i64)` while every sibling numeric arm returns a `String`, so `len=${#s}` bound an
+>   `i64` and the numeric read of it (`[ "$len" -lt 3 ]` → `len.trim().parse::<i64>()`) was `E0599`
+>   on an `i64` — corpus example `010_substring_loop`. The arm now appends `.to_string()`, which also
+>   closes the class the corpus did not reach: `arr=(${#s})` renders a `Vec<String>` element and
+>   needed the owned form (`E0308` before). (2) **A `test` condition's reads are raw shell TEXT.**
+>   `${MAXWAIT% *}` arrives as `Call{func:"test", args:[Str("${MAXWAIT% *} -gt ${MAXWAIT#* }")]}` —
+>   no `Var` child anywhere — so the ordered read/write walk recorded the store to `MAXWAIT` and no
+>   read at all. `dead_store_scan` then ruled the store dead: `let _ = "20 10".to_string();` while the
+>   condition still read the name, which had no binding (`E0425`) — `param-expand-hash`,
+>   `param-expand-hash-sameline`, and `${p##*/}` inside `[[ … ]]` in `parse-dollar-brace-hash-hash`.
+>   Fixed with a `test` arm in `scan_expr` plus `text_mentions_var`, a parameter-reference scan
+>   (`$v`, `${v…}`, `${#v}`, identifier-boundary checked; a bare name inside `$((…))` is deliberately
+>   NOT a read, which errs toward keeping a store alive rather than dropping one that is read).
+>   **Corpus: 15 of 556 renders changed, 541 byte-identical**; 1,779,631 → 1,779,698 bytes (+67), lines
+>   35,398 → 35,398. Nine of the fifteen get SHORTER (−3 B, the deferred `let x: String;` replacing
+>   `let x = String::new(); let _ = …`), 010 +14, and five gain a redundant `.to_string()` inside a
+>   format argument — the measured cost of making `StrLen` a `String` like every other numeric arm
+>   (stringifying at the binding instead would leave `arr=(${#s})` an `E0308`).
+>   **Gates.** `harness/rs-compile.sh --quiet --cargo`: **552 pass / 4 FAIL-compile → 556 pass / 0 /
+>   0**. `harness/fail-rs`: **529 pass / 20 fail / 7 skip → 537 / 12 / 7**, and the verdict log diffs
+>   **FAIL → PASS only**, row by row: the four compile failures plus four `FAIL-equiv` rows the same
+>   dropped store had produced (`double-bracket-and-chain`, `regexpattern-eats-close-paren`,
+>   `test-bracket-command-sub` — which ran with rc=1 — and `test-expr-backtick`).
+>   `cargo test --lib rust_backend::` **217 pass / 0 fail** (214 + three pins: the length binding's
+>   text shape, the test-condition store surviving, and the reference scan's boundaries). **Nothing
+>   blessed**: `harness/rs-compile.sh` gained no allowlist — its header now records the four as fixed.
 > - v158: **Rust output: `"literal".to_string()` is folded out of argument position (293 sites, two
 >   compiler-checked classes), and the leftover item-6 helper bodies are closed out with measured
 >   numbers — two of four rejected on measurement.** Method is v119's, re-baselined against this tree
@@ -14422,6 +14452,12 @@ lines; a store that was the only statement of a python block becomes
 can read `$?`). Two unsound variants were measured first and fixed: the
 plain `retain` broke 20 programs with an empty `except` body, and stripping
 the eval-seam programs broke 2 (`063_12_complex_eval`, `eval-assign`).
+The decision is shared, not inline: `shir_passes::status_register` owns the
+store/read spellings, the eval seam, the consumer verdict and the `pass` that
+keeps a python block non-empty (11 unit tests: store spellings incl.
+`global`/`globals()[…] =`, read detector, eval seam, kept-register verdict,
+`pass`-vs-drop), and the renderer is a single call. Its output is
+byte-identical to the inline scan (549/549 py renders diff clean).
 
 W4: `transforms::counted_while_forinit` + `counted_arith_forinit` now run
 in `shir_to_python`, and the new shared `shir_passes::loop_range` decides

@@ -153,7 +153,13 @@ Each is a shared technique first, then a renderer consumer.
   construction and is dropped at emission (a store that is the only
   statement of a python block becomes `pass` rather than an
   IndentationError; a program with `__sh_eval` keeps its register because
-  dynamic text can read `$?`). That removes the helper-internal class for
+  dynamic text can read `$?`). The decision itself is shared and tested —
+  `shir_passes::status_register` holds the store/read spellings
+  (`is_store_line`, `line_reads`), the eval seam (`has_eval_seam`), the
+  consumer-verdict gate (`stores_are_dead`) and the strip (`strip_dead_stores`,
+  `pass` for a store that would empty its block), with 11 unit tests; the
+  renderer is one call. Its output is byte-identical to the earlier inline
+  scan (549/549 renders), so the census did not move. That removes the helper-internal class for
   programs with no reader: 38 stores remain, all in eval-seam programs.
   Measured: `rcStores` 813 → **686** (`rcZero` 402 → 360), `idiomDebt`
   2100 → 1968, bytes 961,545 → 959,078. Splits for the 686: **345** in the
