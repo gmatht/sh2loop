@@ -28,6 +28,7 @@ Captures written by this work live at the root or next to their harness.
 | 2 | Optimised scale: C/GPU/CUDA at ~1 s | `bash-o4/bench/bench-opt.sh` | gcc -O3 | bash-O4, transpiled CUDA | fresh (GPU/Vulkan SKIPs) |
 | 3 | Autoshaderisation (bash → GPU) | `gpuleg` / `cudabench` / `cutranspile` (via §2) | gcc -O3, hand PTX | bash → PTX (`cuda-tx`) | fresh |
 | 3a | **Where autoshaderised bash beats `gcc -O3`** (no bash leg, large N) | `cutranspile` + `bench/c/*.c` | gcc -O3 | bash → PTX | fresh |
+| 3b | **fb0 GPU path** — the proof scene's own frame loop | `bash-O4 --fb-proof=fps` | — | Vulkan (Lavapipe recorded) | fresh (loaded box; lower bound) |
 | 4 | `sqrt1337` + Collatz (the showcase kernels) | §1, §2, `bench_sqrt.sh` | bash/dash | C, JS, PTX | fresh |
 | 5 | **uutils calling conventions** | `benchmarks/uu-ffi/*`, `benchmarks/uu-conventions/` | fork+exec | in-proc / capture / threaded | fresh |
 | 6 | Shellbench micro-suite (fork/exec-bound) | `bench.sh` | bash, dash | transpiled JS/C | fresh (bash/dash/js complete; C partial) |
@@ -232,6 +233,28 @@ bash loop into a lane-parallel kernel at all (before them, candidacy vetoed
 `collatz` for `no candidate loop`).
 
 ---
+
+### The fb0 GPU path's own frame loop
+
+Separate from the kernels above: the fb0 fragment leg has its own batched
+frame loop (`bash-O4 --fb-proof=fps:60@1280x720`). It draws the
+program-facing **two-draw proof scene** — one instanced `fb_blocks`
+payload plus one translucent full-screen `fb_overlay` quad — offscreen,
+then one submit, one fence wait and one readback per frame; with
+`SH2_FPS_DEBUG=1` it prints fps plus `phase ms/frame: draw=…
+submit+readback+bgrx=…` and `last frame: ops=2 submits=1 readbacks=1`.
+
+Recorded on **Lavapipe** (Mesa llvmpipe 21.1.8, 256-bit — **software
+Vulkan**, the raster runs on the CPU, not a hardware GPU), 2026-12-03,
+1280x720, release build, median of 5 runs at load 1-min 5.7: **88.7 fps**,
+draw **0.09 ms**, submit+readback **11.18 ms** per frame. Lavapipe is
+CPU-bound, so a shared box lowers it: the same cell measured 106.9 fps in
+the lower-load cube sweep, and this row is quoted as a **lower bound**.
+The split says the host-side record is under 1% of the frame; the fence
+wait (the raster itself on a software device) plus the mandatory readback
+is over 99%. Full per-run capture, device and reproduce command:
+`bash-o4/bench/results-fb-proof-gpu-2026-12-03.md`; the per-device
+cube-count sweep is `results-fb-proof-cubes-2026-12-03.md`.
 
 ## 3a. Where autoshaderised bash beats `gcc -O3` — and by how much
 
