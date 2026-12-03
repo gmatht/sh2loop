@@ -82,7 +82,7 @@ renderer, not for the software-rasterizer form:
   is no present path here, `fb_present` owns the window/CPU side, and the
   header says so.
 - `sh2perl/src/transforms/fbdev_hexrun.rs` — the rasterizer's verified
-  run-builder → `RepeatStr` (C target). The old `fbdev_gpu*` verb/`GpuOp`
+  run-builder → `RepeatStr` (C target). The old `fbdev_gpu*` verb
   lift is deleted; MIMEcroft calls `fb_blocks`/`fb_overlay` directly.
 - `sh2perl/src/bin/sh2glsl.rs` + `glsl_backend.rs` — bash → GLSL ES 1.00
   fragment/vertex compilers keyed on the bridge contract.

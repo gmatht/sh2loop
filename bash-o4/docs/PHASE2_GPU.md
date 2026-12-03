@@ -2,7 +2,7 @@
 
 > **PARTLY SUPERSEDED (2026-12-01).** This document's codegen story is stale:
 > the `fbdev-gpu`, `fbdev-gpu-batch`, `fbdev-gpu-elim` and `fbdev-gpu-calls`
-> transforms and the `GpuOp` shIR node they produced are deleted. There is no
+> transforms and the device-verb shIR node they produced are deleted. There is no
 > `/dev/fb0/<verb>` shader map in the compiler. Today's fb0 channel is
 > `fbdev-frame` (one whole-frame `printf '%s'|'%b'|literal > /dev/fb0` →
 > `fb_frame`/`fb_frame_b`) and `fbdev-hexrun`, both C target only, plus
@@ -77,7 +77,7 @@ This worktree is a partial snapshot: oracle artifacts (`bash-o4/oracles/phase0`,
 
 ### Automatic lowering / scene-batch emission (status)
 - **Seam (Option A, chosen):** a single auditable GPU scene/batch contract (triangles + per-vertex interpolants uv/shade/depth/damage/tex id/flags, textures `RBTEX_*` incl. slot 9 crack, per-frame uniforms `RBF_CRT/RBF_CORRUPT`/view/camera, overlay/blend, frame lifecycle) targeting the runtime API when the GPU path is available/proven; otherwise emit the CPU `rb_*` path over the Phase-1 linear buffer. `--cpu-only` / `SH2_FB_CPU_ONLY=1` / `SH2_FB_GPU=0` force CPU unconditionally; any runtime incapability or `SH2_FB_GPU_PROVE=compare` mismatch ⇒ CPU fallback with clear reason (never a degraded/unproven GPU path).
-- **Not wired in this snapshot** (historical): no `fbdev-gpu-calls`–style transform or C-backend scene/batch emission was present here. That transform family was subsequently written and then **deleted** (2026-12-01); the seam it targeted is no longer reached through `GpuOp` at all. MIMEcroft now calls `fb_blocks`/`fb_overlay`/`fb_overlay_flash` directly in `MIMEcroft_fb.sh`, and `fb_frag.rs` recognises those call sites; a per-backend offer that invented a new verb channel would have to argue its own oracle. The runtime/contract hooks above remain the stable seam.
+- **Not wired in this snapshot** (historical): no `fbdev-gpu-calls`–style transform or C-backend scene/batch emission was present here. That transform family was subsequently written and then **deleted** (2026-12-01); the seam it targeted is no longer reached through a device-verb node at all. MIMEcroft now calls `fb_blocks`/`fb_overlay`/`fb_overlay_flash` directly in `MIMEcroft_fb.sh`, and `fb_frag.rs` recognises those call sites; a per-backend offer that invented a new verb channel would have to argue its own oracle. The runtime/contract hooks above remain the stable seam.
 
 ### Runtime + SPIR-V materialization & exe-cache correctness (implemented)
 - **Device/runtime embedding:** `bash-o4/src/devices.rs` now embeds and materializes `fb_gpu.c/.h` alongside `fbdev/fbwin/fbinput/fbsound`; `content_digest()` exposed so the materialized device dir is content-addressed over the full embedded runtime set.

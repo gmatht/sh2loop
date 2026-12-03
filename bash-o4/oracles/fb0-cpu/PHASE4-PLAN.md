@@ -2,8 +2,8 @@
 
 > **PARTLY SUPERSEDED (2026-12-01): the transform channel this plan assumes no
 > longer exists.** `fbdev-gpu`, `fbdev-gpu-batch`, `fbdev-gpu-elim` and
-> `fbdev-gpu-calls` (and the `GpuOp` shIR node they produced) are deleted, so
-> nothing proposes a `GpuOp` and nothing lifts `/dev/fb0/<verb>` writes into
+> `fbdev-gpu-calls` (and the device-verb shIR node they produced) are deleted, so
+> nothing proposes a device-verb node and nothing lifts `/dev/fb0/<verb>` writes into
 > draw verbs. The compiler's fb0 input is now: `fbdev-frame` (a whole-frame
 > `printf '%s'|'%b'|literal > /dev/fb0` → `fb_frame`/`fb_frame_b`) and
 > `fbdev-hexrun`, both C target only, plus **direct `fb_blocks`/
@@ -28,7 +28,7 @@ first; Phase 3 is performance/presentation after correctness.
 - **`depthmask` / blend / ordering:** **pipeline state** and draw ordering that
   preserves CPU-painter semantics. `fb_frag` refuses `depthmask` as a shader
   program. There is no longer any transform to "leave it unmapped": the
-  `fbdev-gpu*` family (and its `GpuOp` fallback) is deleted, so `depthmask` is
+  `fbdev-gpu*` family (and its device-verb fallback) is deleted, so `depthmask` is
   never lifted out of the source by the compiler.
 - **`call`/`swap`/present:** **host ops only** (sync/present) — never shaders.
   No transform lifts or refuses them any more (`fbdev-gpu-calls` is deleted);
@@ -46,8 +46,8 @@ first; Phase 3 is performance/presentation after correctness.
 
 ## Architectural boundary (required)
 
-- **Transforms ~~propose `GpuOp`~~; renderers give the render-time verdict** (per
-  PLAN §11 marketplace / toolkit-purity). Nothing emits a `GpuOp` any more: the
+- **Transforms ~~propose a device-verb node~~; renderers give the render-time verdict** (per
+  PLAN §11 marketplace / toolkit-purity). Nothing emits a device-verb node any more: the
   verdict's input is the program's direct `fb_blocks`/`fb_overlay` call sites
   (`fb_frag::fb_call_verb`). Vulkan specifics, SPIR-V embedding,
   descriptor/upload/dispatch, and presenter code live in `bash-o4`/fb backend
@@ -68,7 +68,7 @@ first; Phase 3 is performance/presentation after correctness.
 | fbview/file-backed readback overhead erases gains | Correctness first with readback; direct-present/SHM path later (Phase 3), measured. |
 | No real GPU / llvmpipe slower than CPU | Capability check + profitability/`--cpu-only` + measure before defaulting to GPU. |
 | i64/precision & device limits | Explicit capability veto, never silent narrowing. |
-| Architectural bleed (Vulkan in shared core) | Vulkan/host-dispatch in `bash-o4` backend/driver; the program's direct `fb_*` calls are the verdict input (no `GpuOp`), renderers verdict. |
+| Architectural bleed (Vulkan in shared core) | Vulkan/host-dispatch in `bash-o4` backend/driver; the program's direct `fb_*` calls are the verdict input (no device-verb node), renderers verdict. |
 
 ## Prerequisites / exit expectations
 - Phase 2 gate green (GPU oracle-equivalent at 320×240/800×600, `--cpu-only`

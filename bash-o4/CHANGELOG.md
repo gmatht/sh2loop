@@ -233,7 +233,7 @@ witness is accepted under `fbdev-hexrun` with the
 `fbdev-gpu-hexrun` the diagnostic above is printed and that fill is absent
 (**check tests pass**; the fb0 corpus is **197**, all of them run from
 `cargo test` by `tests/fb0_conformance.rs`). The stale
-vocabulary sweep removed the last `GpuOp`/verb-channel wording from live code
+vocabulary sweep removed the last device-verb-node/verb-channel wording from live code
 (`src/cache.rs`'s cache-key history, `shir_passes/gpu_lift/mod.rs`'s `Ext`-arm
 note, `transforms/fbdev_frame.rs`'s refusal rationale); what remains is dated
 history — this changelog, `PLAN.md`'s 2026-12-01 retirement entries,

@@ -10107,13 +10107,13 @@ a JIT run publishing best-effort when the path is absent.
 
 **`/dev/fb0` has NO sub-files.** The `/dev/fb0/blocks` and
 `/dev/fb0/overlay` lines in `MIMEcroft_fb.sh` are the pre-port SPELLING:
-the (now retired) `fbdev-gpu` transforms lifted those writes into `GpuOp`
+the (now retired) `fbdev-gpu` transforms lifted those writes into device-verb
 nodes and rewrote them back to one in-process `fb_blocks(payload)` call,
 "the Plan 9 spelling at direct-call speed"
 (`MIMEcroft_fb.sh:24`). They are not a filesystem contract, and a node
 that served a verb per path segment would be modelling something that
 never runs. An earlier attempt in this session did exactly that and was
-stopped. (Retired 2026-12-01: `fbdev-gpu*` and `GpuOp` are deleted; the
+stopped. (Retired 2026-12-01: `fbdev-gpu*` and its device-verb node are deleted; the
 direct `fb_*` calls are the only channel.)
 
 **The boundary, asserted rather than assumed.** A userspace node serves
@@ -10153,7 +10153,7 @@ PPM — translucent-green-over-red, exercising the blend path).
 `--emit-shader fb-blocks`/`fb-overlay` still prints the pair
 (SPIR-V-checked per stage when a compiler exists) and still requires a
 matching device write in that program (the `fb_*` call spelling — the
-old `GpuOp` spelling is deleted — else a refusal, never a guessed dispatch). The proof caught
+old verb-path spelling is deleted — else a refusal, never a guessed dispatch). The proof caught
 two emitter bugs hiding behind the missing dispatch
 (`gl_InstanceID`/`VertexID` are OpenGL names — Vulkan wants
 `gl_InstanceIndex`/`VertexIndex`; `fy`/`fz` missed the `/1e6` milli
@@ -10464,15 +10464,15 @@ print — measured, then fixed by routing pure-bool conds through the same
 RawText arm).
 
 Also in this step, the estree renderer had TWO `IrStmt::Ext` arms in
-`stmt_to_estree`: the newer fbdev-gpu GpuOp arm matched every Ext node
+`stmt_to_estree`: the newer fbdev-gpu device-verb arm matched every Ext node
 first and `unreachable!()`ed the rest — hidden from rustc by
 `#![allow(unreachable_patterns)]` — so `cat <<EOF`'s ForEachLine
 (cat_read) panicked, poisoned a shared mutex, and cascaded **207
-PoisonError collateral failures** across the suite. The GpuOp arm was then
-tag-guarded (`IrStmt::Ext(n) if n.tag() == "GpuOp"`) so the committed
+PoisonError collateral failures** across the suite. That arm was then
+tag-guarded (`IrStmt::Ext(n)` matched on the deleted node's tag string) so the committed
 ForEachLine/WalkDir renderings and the loud unknown-tag refusal stayed
 reachable; the `cat <<EOF` estree runner probe was green again. (The arm and
-the `GpuOp` node were deleted with the `/dev/fb0/<verb>` channel on
+the device-verb node were deleted with the `/dev/fb0/<verb>` channel on
 2026-12-01.)
 
 Verification of record: full `./fail` **560/560** (14/14 chunks rc=0;
@@ -10487,7 +10487,7 @@ statement arm disabled vs enabled): **TOTAL 2290 → 2283, `test` 154 →
 exactly the lowered chain leaves; a `chain.sh` probe diff-clean vs bash
 on perl (`if (strHasSuffix($s, ".txt"))` + guarded `do { … }` chains),
 estree (sequence + `lastExit` write, through `estree-runner.mjs`) and C
-(`strlen`/`fnmatch`), plus `cat <<EOF` on estree post-GpuOp-fix.
+(`strlen`/`fnmatch`), plus `cat <<EOF` on estree post-device-verb-fix.
 Cross-backend note: the transform is shared, every backend's unit
 fixtures pass at 1420, and the other lanes' full corpus gates are theirs
 to run from their worktrees. Core-owned update to the canonical

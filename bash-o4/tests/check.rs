@@ -249,7 +249,7 @@ fn retired_hexrun_spelling_is_refused_and_the_live_one_runs_the_pass() {
     // pass was written for (a gallery program), so "accepted" means the
     // RepeatStr fill is IN the emitted C, not merely "no complaint".
     let witness = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../sh2perl/gallery/fb_gallery/hexstring-row-gpu-lift.sh");
+        .join("../sh2perl/gallery/fb_gallery/hexstring-row-hexrun.sh");
     assert!(
         witness.exists(),
         "the run-builder witness is missing: {}",
