@@ -11745,4 +11745,40 @@ comparisons are made: **the C emitter is not comment-invariant.** Inserting a
 single comment line moved a counter's home type from `uint8_t` to `long long` (22
 lines of emitted C), so frame bytes — not emitted text — are the equality
 target for "the change is invisible".
+
+### 2026-12-03 — `emit_function` opens on `c_ident(name)`: the last `if false &&` arms go, and the clip crossing loses a branch the clip had already ruled out
+
+`rb_present`'s name-keyed body went with 475fd69c; `rb_dump_ppm` and
+`_rb_write_bgrx`/`_rb_write_ppm` stayed behind the same literal-`false` guard, so
+nothing could reach them — and they were stale as well as dead, reading
+`RFB_PIX`, `rbd_p` and `_sh_noecho`, names this renderer does not have. They are
+gone (23 lines), and `emit_function` now opens on `c_ident(name)`.
+
+In `fbdev.c` the guard-band crossing kept an `iw == 0.0` fallback. The near clip
+runs first and leaves only positive weights (that is what `t_wide_uv` pins), and
+`project()` already divides by `w` on the same `w >= W_NEAR` invariant, so the
+fallback was a branch that could not be taken; the crossing is the two divisions
+it is, and the 28-line comment above it is 9 lines keeping the measurement — 1.8
+world units of difference on the clipped edge, `v` 4.425 against the ray-plane
+2.634, screen-linear in the rest. `fbdev-test.c` spells the yaw as the constant.
+
+`rb_show` goes too: once the backend stopped replacing `rb_present`, the wrapper
+only repeated the `RBD_BLOCKS` branch `rb_present` already has, so its 17 call
+sites call `rb_present` directly and the function has one spelling.
+
+Evidence for all of it is the same three numbers: `== 139 checks, 0 failures ==`
+(re-run against exactly this `fbdev.c`), frame 1 at 320x240 byte-identical (PPM
+md5 `444f755d…`), and 300 demo frames at 11.006 s user against 11.148 s (5
+interleaved pairs) — unchanged.
+
+The review that produced this also found that the emitter can change the program
+in a way the frame cannot see: copy-propagation folds a bare `$name` into a
+string literal by textual replace with no identifier boundary, so with both
+`TREASURE=7` and `TREASURE_TOTAL=10` foldable, a `HashSet` order that puts the
+shorter name first rewrites the guard into `"$pt_t" -lt "7_TOTAL"` and the level
+places 7 treasures instead of 10 — invisible in frame 1, where no treasure cell
+is on screen. The fix (boundary-aware substitution in
+`src/transforms/copy_propagation.rs`) and its end-to-end pin
+(`bash-o4/tools/fb_treasure_pin.sh`, which counts the board's `?` cells) are not
+in this commit.
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       

@@ -278,8 +278,8 @@ while [ "$ml_i" -lt "$CELLS" ]; do
   ml_i=$((ml_i + 1))
 done
 frame=0
-# FRAMES PRESENTED, counted where the frame leaves through rb_show (blocks
-# mode: one rb_show = one fb_present = one frame on the X window or the
+# FRAMES PRESENTED, counted where the frame leaves through rb_present (blocks
+# mode: one rb_present = one fb_present = one frame on the X window or the
 # device). `frame` above counts LOOP ITERATIONS, and most iterations draw
 # nothing because the view did not change, so the two are different numbers
 # and only this one is a frame rate. Reported by print_stats.
@@ -380,12 +380,12 @@ if [ "${FB0_GEOM:-}" != "" ]; then
 fi
 # the surface must fit the size buffers: 4 digits per side (disp_w/disp_h
 # are 5-byte strings on the C path). The 1024-ROW ceiling belongs to
-# RFB_ROWS, the bash rasterizer's row store, which only the `pixels` draw
-# backend builds; the default `blocks` backend draws straight into the C
+# RFB_ROWS, the bash rasterizer's row store, which the default `pixels`
+# draw backend builds; the `blocks` backend draws straight into the C
 # surface (fb_open → calloc(w*h*4), no row cap), so Full HD (1080 rows)
 # is a legal blocks surface — capping it there was the reason 1920x1080
 # silently fell back to 320x240. An impossible request is refused LOUDLY.
-case ${MIMECROFT_DRAW:-blocks} in
+case ${MIMECROFT_DRAW:-pixels} in
   pixels) fb_maxh=1024 ;;
   *)      fb_maxh=2160 ;;
 esac
@@ -2000,17 +2000,19 @@ rb_sincos() {
 # RFBH, set by rb_resize) and clear them; the path honours $FB0_DEV.
 # ── draw backend ───────────────────────────────────────────────────────
 # MIMECROFT_DRAW selects how a frame reaches the surface:
-#   blocks (default) — the world goes out as ONE fb_blocks payload per
+#   pixels (default) — the bash rasterizer builds RFB_ROWS hex strings and
+#                      rb_present writes them out (7.4 MB of text at
+#                      1280x720, which IS the frame's cost). This is the
+#                      specification's own renderer, so its frames are the
+#                      reference every device renderer has to match.
+#   blocks           — the world goes out as ONE fb_blocks payload per
 #                      frame and the HUD as span/blend calls into the C
 #                      surface, so no per-pixel row string exists. The
 #                      payload is the device protocol the C runtime (and
 #                      the GPU host behind it) already draws. 95 fps at
-#                      1280x720 against 12 fps for the row-string path.
-#   pixels           — the bash rasterizer builds RFB_ROWS hex strings and
-#                      rb_present writes them out (7.4 MB of text at
-#                      1280x720, which IS the frame's cost). Kept as the
-#                      escape hatch: MIMECROFT_DRAW=pixels.
-RBD_MODE=${MIMECROFT_DRAW:-blocks}
+#                      1280x720 against 12 fps for the row-string path;
+#                      kept as the device fast path being retired.
+RBD_MODE=${MIMECROFT_DRAW:-pixels}
 RBD_BLOCKS=0
 if [ "$RBD_MODE" = "blocks" ]; then RBD_BLOCKS=1; fi
 # BLOCKS MODE IS THE DEVICE PATH. The runtime reads SH2_FB_GPU from the
@@ -2174,25 +2176,14 @@ rb_rect() {
   done
 }
 
-# rb_present: the ROW-STRING frame to the node (MIMECROFT_DRAW=pixels).
-# The rows are joined whole ("${RFB_ROWS[*]}", no loop-varying index
-# under any redirect), echoed to a temp hex file, and decoded by one
-# `xxd -r -p` with a tiny argv (xxd ignores the join spaces).
-#
-# DO NOT CALL THIS for the device path, and do not put anything in it
-# that has to run: the transpiler SPECIAL-CASES a function named
-# `rb_present` (c_backend.rs emit_function) and emits its own native
-# body for it, discarding this one. That body decodes RFB_ROWS / copies
-# RFB_PIX to RFB_PATH or the fbwin window and NEVER calls fb_present —
-# and blocks mode has neither rows nor RFB_PIX, so the emitted body
-# truncated the frame file and blitted an all-zero buffer to the
-# window. The game rendered correctly into S_px (FB_DUMP shows the
-# frame) and presented nothing. rb_show, below, is the real entry
-# point; it carries the name the backend does not claim.
+# rb_present: the frame to the DISPLAY — blocks mode runs fb_present, pixels
+# mode writes the row-string frame to the node. Rows are joined whole,
+# echoed to a temp hex file and decoded by one `xxd -r -p` (xxd ignores the
+# join spaces). This body is transpiled like any other: the backend used to
+# replace a function named `rb_present` with its own (2026-12-03 removal),
+# which is why the loop used to present through a wrapper instead.
 rb_present() {
   if [ "$RBD_BLOCKS" -eq 1 ]; then
-    # Unreachable from the game loop (it calls rb_show), kept for a
-    # direct caller. See the header: this body is not what runs.
     fb_present
     return 0
   fi
@@ -2223,30 +2214,6 @@ rb_present() {
   done
   xxd -r -p /tmp/rb-frame.hex > "$RFB_PATH"
   return 0
-}
-
-# rb_show: the frame to the DISPLAY — the loop's one present entry point.
-#
-# Named rb_show, not rb_present, ON PURPOSE. The transpiler replaces any
-# function called `rb_present` with its own body (see the header above);
-# under a name it does not claim, the emitted body is this one, and the
-# device branch finally runs: fb_present() composites the HUD layer over
-# the GPU's readback in S_px and blits it to the node or the fbwin
-# window. The legacy row-string path is handed to rb_present, which still
-# gets the backend's fast intrinsic.
-rb_show() {
-  if [ "$RBD_BLOCKS" -eq 1 ]; then
-    # NO KEY PLUMBING HERE. fbwin_present drains the X event queue every
-    # frame, and it used to DISCARD any KeyPress in it — so a key typed
-    # during a present went on the floor, and this function worked around
-    # it by popping one `fb_window_key` per frame into RB_KEYS_FILE. The
-    # device queues keys now (x_kq_push / x_kq_pop in fbwin.c), so a
-    # present moves them into the queue instead of dropping them and the
-    # window path no longer detours through the key file at all.
-    fb_present
-    return 0
-  fi
-  rb_present
 }
 
 # rb_dump_ppm PATH: the frame as binary P6 (the headless diagnostic).
@@ -4096,7 +4063,7 @@ setup_webgl() {
   rb_frag_flags $CRT_ON $CORRUPT_ON
   rb_frag_view $disp_w $disp_h
   rb_clear 4278190080
-  rb_show
+  rb_present
 }
 
 # ─── texture loading (background-first) ─────────────────────────────
@@ -4222,7 +4189,7 @@ load_tex_payload() { ltp_name=$1; ltp_idx=$2
   fi
   # one swap keeps the keyboard grab fresh, so keys typed during
   # startup queue
-  rb_show
+  rb_present
 }
 
 # the effective texture size for a generator: the MIME entity icons
@@ -4411,6 +4378,36 @@ tex_bg_harvest() { tbh_n=$1; tbh_name=$2; tbh_idx=$3; tbh_chan=$4
   lt_ts=$lt_eff
   lt_chan=$tbh_chan
   load_tex_payload $tbh_name $tbh_idx
+}
+
+# ── the parity fixture texture ─────────────────────────────────────────
+# `--first-frame` runs never upload a texture: load_textures below has no
+# caller on the headless path, so the device's T_tex is empty
+# (FB_TEX_ACTIVE = 0) and fb_blocks draws every face FLAT. That makes the
+# whole textured path — the perspective uv, the tint chain, the
+# background-plane rules — unreachable in the frame the parity harness
+# captures, so the fixes could not be measured in a frame at all.
+#
+# MIMECROFT_PARITY_TEX (read once here, never assigned anywhere) makes the
+# harness bind ONE block texture into its game slot before the first
+# present, through the ordinary loader — the same fb_texture call and the
+# same RBTEX_* tables the menu path fills, so the pixels oracle and the
+# device both see it. Unset (every normal run) this is dead code.
+parity_bind_tex() {
+  pbt_name=$1
+  pbt_slot=1
+  case $pbt_name in
+    sandstone) pbt_slot=2 ;;
+    water) pbt_slot=3 ;;
+    brick) pbt_slot=4 ;;
+    grass) pbt_slot=5 ;;
+    leaves) pbt_slot=6 ;;
+    wood) pbt_slot=7 ;;
+    dirt) pbt_slot=8 ;;
+    obsidian) pbt_slot=10 ;;
+  esac
+  echo "  parity texture: $pbt_name -> slot $pbt_slot"
+  load_tex $pbt_name $pbt_slot
 }
 
 load_textures() {
@@ -7138,7 +7135,7 @@ settings_menu() {
       rb_clear 4278190080
     fi
     draw_settings_card
-    rb_show
+    rb_present
     sleep 0.05
   done
   # the preview is done — restore the full brightness; the real game
@@ -7295,7 +7292,7 @@ level_clear_popup() {
   draw_text "CLEARED" 7 760 1210 12 16 0.60 0.95 0.75
   draw_text "ALL ARTIFACTS RECOVERED" 23 660 1070 7 10 0.85 0.85 0.85
   draw_text "PRESS SPACE FOR THE NEXT LEVEL" 30 560 980 7 10 0.85 0.85 0.85
-  rb_show
+  rb_present
   # pause until the player dismisses the popup
   lp_done=0
   while [ "$lp_done" -eq 0 ] && [ "$quit" -eq 0 ]; do
@@ -7310,7 +7307,7 @@ level_clear_popup() {
         ;;
     esac
     # heartbeat swap keeps the canvas + the keyboard grab alive
-    rb_show
+    rb_present
     sleep 0.05
   done
   # popup overpainted next frame: the loop re-clears and re-renders
@@ -7341,7 +7338,7 @@ mined_out_popup() {
   draw_text "MINED OUT" 9 760 1210 12 16 0.95 0.60 0.40
   draw_text "AN ARTIFACT WAS LOST" 22 660 1070 7 10 0.85 0.85 0.85
   draw_text "PRESS SPACE FOR THE NEXT LEVEL" 30 560 980 7 10 0.85 0.85 0.85
-  rb_show
+  rb_present
   # pause until the player dismisses the popup
   mp_done=0
   while [ "$mp_done" -eq 0 ] && [ "$quit" -eq 0 ]; do
@@ -7356,7 +7353,7 @@ mined_out_popup() {
         ;;
     esac
     # heartbeat swap keeps the canvas + the keyboard grab alive
-    rb_show
+    rb_present
     sleep 0.05
   done
   # popup overpainted next frame: the loop re-clears and re-renders
@@ -7390,7 +7387,7 @@ game_over_popup() {
   fi
   #TODO: draw_text "PRESS R TO RESTART  SPACE TO QUIT" 33 560 980 6 8 0.85 0.85 0.85
   draw_text "PRESS SPACE TO QUIT" 33 560 980 6 8 0.85 0.85 0.85
-  rb_show
+  rb_present
   # drop any keys queued during the losing frame (the shot/move that
   # killed the player) so the popup PAUSES for a fresh keypress instead
   # of being dismissed instantly by the leftover input
@@ -7414,7 +7411,7 @@ game_over_popup() {
         ;;
     esac
     # heartbeat swap keeps the canvas + the keyboard grab alive
-    rb_show
+    rb_present
     sleep 0.05
   done
   # (the canvas hides right after; nothing to wipe — see above)
@@ -7586,6 +7583,12 @@ main() {
   if [ "$FBWIN" = "1" ]; then
     echo "  fb0: window — none on the simple path (use FB_DUMP for a PPM)"
   fi
+  # the parity harness's fixture texture (see parity_bind_tex): bound here,
+  # after the surface exists and before the menu/loop, so frame 1 renders
+  # with T_tex active on both paths.
+  if [ "${MIMECROFT_PARITY_TEX:-}" != "" ]; then
+    parity_bind_tex $MIMECROFT_PARITY_TEX
+  fi
 
   # the stats window covers the settings menu too: a menu quit (q at
   # the pre-game menu) still reports a stats block with the menu
@@ -7598,7 +7601,7 @@ main() {
     if [ "$quit" -eq 1 ]; then
       echo "== Quit."
       print_stats
-      rb_show
+      rb_present
       return
     fi
     # the pre-game menu can change the DISPLAY row — apply the new canvas
@@ -7947,13 +7950,13 @@ main() {
       fp_swapped=1
       draw_hud_canvas
       gspan "hud"
-      rb_show
+      rb_present
       presents=$((presents + 1))
       gspan "swap"
-      # counted HERE, at the loop's top level: an increment inside rb_show
+      # counted HERE, at the loop's top level: an increment inside rb_present
       # updated a function-local copy (measured: 76 counted against 332
       # fb_present calls on the same run), so the counter has to live where
-      # the global is visible. One rb_show = one presented frame.
+      # the global is visible. One rb_present = one presented frame.
       fps_rendered=$((fps_rendered + 1))
       if [ "$anim" -eq 1 ]; then afr[0]=$((afr[0] + 1)); fi
     else
@@ -7966,7 +7969,7 @@ main() {
       # so the window expired on slow machines and keys stopped arriving)
       hb=$((frame % 100))
       if [ "$hb" -eq 0 ]; then
-        rb_show
+        rb_present
         presents=$((presents + 1))
       fi
     fi
@@ -8178,7 +8181,7 @@ main() {
   fi
   break
   done
-  rb_show
+  rb_present
   echo ""
   if [ "$quit" -eq 1 ]; then
     echo "== Quit at level $level. Score $score — $found_count artifacts this level. =="
