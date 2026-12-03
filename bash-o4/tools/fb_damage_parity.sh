@@ -187,6 +187,10 @@ while IFS='|' read -r label state; do
 done <<<"$STATES"
 
 echo "== frame-write vs pending world frame (SH2_FB_GPU=1) =="
+# Both orders, because the rule is "the last write owns the surface": the
+# written frame must survive a PENDING world frame (it collects first), and
+# a world frame submitted AFTER a written one must land over it. One order
+# alone cannot tell "collect first" from "the frame happened to be last".
 # Run it twice: with the GPU enabled (the pending-frame case) and CPU-only (the
 # same precedence with nothing pending, so the two numbers mean different
 # things and neither is allowed to pass silently).
@@ -210,6 +214,34 @@ for arm in gpu cpu; do
         skips=$((skips + 1))
     else
         echo "  ok   precedence/$arm: the written frame won, pending=$pending, stray_px=$probe"
+    fi
+done
+
+for arm in gpu cpu; do
+    if [ "$arm" = gpu ]; then
+        envs=(SH2_FB_GPU=1)
+    else
+        envs=(SH2_FB_CPU_ONLY=1)
+    fi
+    out="$TMP/precwl.$arm.out"
+    if ! env FBWIN=off "${envs[@]}" "$BIN" precedence-world-last "$TMP/precwl.$arm.ppm" \
+            >"$out" 2>"$TMP/precwl.$arm.err"; then
+        echo "  FAIL precedence-world-last/$arm: the world did not land over the written frame"
+        sed 's/^/    /' "$out" "$TMP/precwl.$arm.err"
+        fails=$((fails + 1)); continue
+    fi
+    npx=$((64 * 48))
+    ga=$(sed -n 's/.*gpu_active=\([01]\).*/\1/p' "$out")
+    probe=$(sed -n 's/.*written_px=\([0-9]*\).*/\1/p' "$out")
+    if [ "$arm" = gpu ] && [ "$ga" != 1 ]; then
+        echo "  SKIP precedence-world-last/gpu: no GPU frame (written frame unchanged at ${probe} px) — the CPU arm covers the order"
+        skips=$((skips + 1))
+    elif [ -z "$probe" ] || [ "$probe" -ne 0 ]; then
+        echo "  FAIL precedence-world-last/$arm: ${probe:-?} of $npx written pixels survived — the later world frame did not own the surface"
+        sed 's/^/    /' "$out"
+        fails=$((fails + 1))
+    else
+        echo "  ok   precedence-world-last/$arm: the later world frame replaced the written one (written_px=0 of $npx)"
     fi
 done
 

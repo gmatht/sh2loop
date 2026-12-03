@@ -15,6 +15,12 @@
  *
  *         route=cpu|gpu   gpu_active=0|1  frames=N  reason=<refusal or empty>
  *
+ *   fb_parity_fixture precedence-world-last OUT.ppm
+ *       The symmetric order: write a frame, THEN submit a world frame. Last
+ *       writer owns, so the world must land over the written pixels;
+ *       `written_px` is how many written pixels survived (the whole surface
+ *       means the world never landed).
+ *
  *   fb_parity_fixture precedence OUT.ppm
  *       The frame-write vs pending-world-frame precedence case: submit a
  *       world payload through the same fb_blocks entry a script uses, then
@@ -177,6 +183,11 @@ static int run_precedence(const char *out)
     fb_clear(0xFF000000u);
     upload_textures();
     fb_set_camera(0.0, 1.6, 2.0, 180.0, 0.0);
+    /* The world path needs the fragment stage set up exactly as a program
+     * does (run_scene does); without it `fb_world` records nothing, and a
+     * precedence arm whose world never drew would pass vacuously. */
+    fb_frag_view(W, H);
+    fb_frag_flags(0, 0);
     scene_payload_at(1, payload, sizeof payload);
     fb_world(payload);                 /* the world channel (GPU when asked) */
     pending = fb_gpu_frame_pending();
@@ -195,12 +206,60 @@ static int run_precedence(const char *out)
     return stray == 0 ? 0 : 1;
 }
 
+/* The symmetric order: the frame is written FIRST, then a world frame is
+ * submitted. The same rule applies from the other side — whoever wrote last
+ * owns the surface — so the world must land OVER the written frame; one
+ * surviving written pixel would mean the surface was stamped in the wrong
+ * order. The world payload is a single full-surface block so "landed" is
+ * exact on both routes: the CPU rasterizer replaces what it covers, and the
+ * GPU read-back replaces every pixel, so the required count is 0 either
+ * way. */
+static int run_precedence_world_last(const char *out)
+{
+    const unsigned char FB_ = 0x11, FG = 0xEE, FR = 0x33;
+    char payload[256];
+    char *frame = solid_frame(FB_, FG, FR);
+    const uint32_t want = 0xFF000000u | ((uint32_t)FR << 16) | ((uint32_t)FG << 8) | FB_;
+    int pending, gpu, x, y, survive = 0;
+    const uint32_t *surf;
+
+    if (!frame) return 2;
+    fb_open(W, H);
+    fb_clear(0xFF000000u);
+    upload_textures();
+    fb_set_camera(0.0, 1.6, 2.0, 180.0, 0.0);
+    fb_frag_view(W, H);
+    fb_frag_flags(0, 0);
+    fb_frame(frame);                   /* the written channel first (presents) */
+    free(frame);
+    /* One block big enough to cover the 64x48 surface at this camera, so
+     * "the world landed" is exact: every written pixel must be replaced,
+     * not merely "most of them". The parity scene keeps its own payload. */
+    snprintf(payload, sizeof payload, "0 1 6 20 20 0.5 0.80 0.70 0.50 0 9\n");
+    fb_world(payload);                 /* the newer statement, submitted after */
+    gpu = fb_gpu_active();
+    pending = fb_gpu_frame_pending();
+    fb_world_collect();                /* the same boundary a program uses */
+    fb_present();
+
+    surf = fb_surface(&x, &y);
+    if (!surf) { fprintf(stderr, "fb_parity_fixture: no surface\n"); return 2; }
+    for (x = 0; x < W * H; x++) {
+        if (surf[x] == want) survive++;
+    }
+    printf("order=world-last pending=%d world_wins=%d written_px=%d gpu_active=%d reason=%s\n",
+           pending, survive == 0, survive, gpu, fb_gpu_reason());
+    if (fb_dump_ppm(out) != 0) return 2;
+    return survive == 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "scene";
     const char *out = argc > 2 ? argv[2] : "/tmp/fb_parity";
     if (!strcmp(mode, "scene")) return run_scene(out);
     if (!strcmp(mode, "precedence")) return run_precedence(out);
-    fprintf(stderr, "usage: %s scene PREFIX | precedence OUT.ppm\n", argv[0]);
+    if (!strcmp(mode, "precedence-world-last")) return run_precedence_world_last(out);
+    fprintf(stderr, "usage: %s scene PREFIX | precedence OUT.ppm | precedence-world-last OUT.ppm\n", argv[0]);
     return 2;
 }

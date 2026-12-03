@@ -29,7 +29,7 @@ const MIN_PIXEL_GOLDENS: usize = 10;
 /// x frames 1/2/4 on the GPU-vs-CPU gate, plus the two written-frame-vs-
 /// pending-world arms). A section that stops running still exits 0, so pin the
 /// sum rather than only the individual cases it was meant to test.
-const EXPECTED_CORE_CHECKS: usize = 218;
+const EXPECTED_CORE_CHECKS: usize = 220;
 
 /// The total is the sum of the counts in the final verdict. The all-pass form
 /// has one count; the oracle-unavailable form separates passes and SKIPs, but
@@ -45,11 +45,11 @@ fn core_total(verdict: &str) -> usize {
 #[test]
 fn core_total_counts_pass_and_skip_forms() {
     assert_eq!(
-        core_total("== fb0 conformance: 218 checks, all pass =="),
+        core_total("== fb0 conformance: 220 checks, all pass =="),
         EXPECTED_CORE_CHECKS
     );
     assert_eq!(
-        core_total("== fb0 conformance: 167 checks pass, 51 SKIP (oracle unavailable) =="),
+        core_total("== fb0 conformance: 169 checks pass, 51 SKIP (oracle unavailable) =="),
         EXPECTED_CORE_CHECKS
     );
 }

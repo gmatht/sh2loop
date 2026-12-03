@@ -41,7 +41,7 @@ fails the normal test run. `core` is the WHOLE corpus — programs, refusals,
 the CLI verb vocabulary, both layers of the bash differential, the world-xz
 tiling matrix, the damage-parity states (7 `SH2_FB_DAMAGE` states × frames
 1/2/4 on the GPU-vs-CPU gate, plus the two precedence arms) and the non-C
-refusals (**218 checks**). The non-C section
+refusals (**220 checks**). The non-C section
 needs `otranspilerl-cli` as well as `bash-O4`, so `cargo test` requires it
 too (a missing CLI fails; it never skips).
 
