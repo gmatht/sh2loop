@@ -73,7 +73,9 @@ too (a missing CLI fails; it never skips).
 2. **Refusals** (`cases/refuse/r*.sh`): writes the lift cannot prove (`cat`,
    `xxd -r`, `printf -v`, `printf '%d'`, `echo`, an append (`>>`), `&&`/`||`
    expressions, `tee`, `dd of=`, `cp` destination) must be a compile-time `#error` naming the
-   producer, and the JIT must fail to build — never a doomed
+   producer AND the source `file:line` (the pins write `@FILE@`, the driver
+   substitutes the fixture's basename, so the expectation does not embed a
+   temp-directory path), and the JIT must fail to build — never a doomed
    `fopen("/dev/fb0")`. Refusal fixtures render with `SH2_UU_FFI=0` so the
    device-write refusal is the first and only failure, not a utility-backend
    refusal.
@@ -102,7 +104,8 @@ too (a missing CLI fails; it never skips).
    (`DRAW fb_blocks line=…`) and must not count `_sh_gpu_*` splits.
 6. **Non-C refusals**: the same fixtures through perl, js, go, python and
    rust — each compile must FAIL with the pinned `UNLIFTED WRITE` sentence
-   (construct, destination and target) and must write no output at all, so
+   (target, `file:line`, construct, destination and reason) and must write
+   no output at all, so
    no target can carry an `open("/dev/fb0")` or a shell-out redirect. The
    lifted forms are the control: the golden-pixel cases (e.g.
    `02-frame-b`, `14-frame-calls`) keep rendering the same frames.

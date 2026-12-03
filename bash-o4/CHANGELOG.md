@@ -91,10 +91,13 @@ NUL — a C string cannot carry) stays in the IR; the C backend emits
 refuse). The `printf -v` case is refused specifically (`${frame}`, "decoded
 at run time"), not as a generic fold.
 
-**The refusal names the source LINE.** Every sentence now begins
-`line N:` — the offending write's line in the shell source, from the
-parser's per-statement `stmt_lines` markup — and the same line is inside the
-C `#error`. It is real plumbing, not "line 1": the fixtures put the write
+**The refusal names the source LOCATION.** Every sentence now begins
+`file:line:` — the offending write's file and line in the shell source, from
+the parser's per-statement `stmt_lines` markup plus the file the caller read
+(the basename: `prog.sh:6:`, not the temp directory) — and the same location
+is inside the C `#error`. The pins write `@FILE@` and the driver substitutes
+the fixture's basename; the artifact cache keys on the basename too, because
+the rendered C now depends on it. It is real plumbing, not "line 1": the fixtures put the write
 off line 1 behind a harmless self-assignment the optimizer removes, so the
 line survives a statement-index shift, and each pin names that fixture's own
 line (5–9). A statement the parser genuinely has no line for says

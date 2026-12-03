@@ -1,1 +1,1 @@
-line 5: write to /dev/fb0 from `xxd`
+@FILE@:5: write to /dev/fb0 from `xxd`

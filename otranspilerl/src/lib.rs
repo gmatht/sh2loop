@@ -340,7 +340,9 @@ pub fn compile(src: &str, _opts: &str) -> Result<String, String> {
     // The browser/ESTree channel is a JS target too: a `/dev/fb0` write the
     // lift did not lower has no primitive there, and this entry is reached
     // from the wasm build as well as the CLI.
-    if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, "js") {
+    if let Some(e) =
+        debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, "js", None)
+    {
         return Err(e);
     }
     let estree = debashl::shir::shir_to_estree_compiled(&prog);
@@ -809,25 +811,43 @@ pub fn render(a1: &str, lang: &str) -> Result<String, String> {
     render_with_source(a1, lang, None)
 }
 
+/// [`render_with_source`] with the SOURCE FILE's name, so an fbdev-frame
+/// refusal names `file:line` instead of only the line. Every sentence keeps
+/// its line-only spelling when the caller has no file (A1 from stdin, a
+/// synthesized program).
+pub fn render_named(
+    a1: &str,
+    lang: &str,
+    src_lang: Option<&str>,
+    source: Option<&str>,
+) -> Result<String, String> {
+    debashl::shir::set_source_lang(src_lang);
+    let r = render_ingested(a1, lang, source);
+    debashl::shir::set_source_lang(None);
+    r
+}
+
 /// [`render`] with the SOURCE language recorded — the pipeline's answer
 /// to "what was this A1 lowered from?". A backend that carries a shell
 /// exit-status register suppresses it when the source language has no
 /// `$?` (see `debashl::shir::source_has_exit_status`); `None` keeps the
 /// shell default, so every existing caller is unchanged.
 pub fn render_with_source(a1: &str, lang: &str, src_lang: Option<&str>) -> Result<String, String> {
-    debashl::shir::set_source_lang(src_lang);
-    let r = render_ingested(a1, lang);
-    debashl::shir::set_source_lang(None);
-    r
+    render_named(a1, lang, src_lang, None)
 }
 
-fn render_ingested(a1: &str, lang: &str) -> Result<String, String> {
+fn render_ingested(a1: &str, lang: &str, source: Option<&str>) -> Result<String, String> {
     let (prog, kind) = ingest(a1, lang)?;
-    render_kind(&prog, &kind, a1)
+    render_kind(&prog, &kind, a1, source)
 }
 
 /// The backend dispatch: lowered A1 + canonical kind -> target source.
-fn render_kind(prog: &debashl::ir::IrProgram, kind: &str, a1: &str) -> Result<String, String> {
+fn render_kind(
+    prog: &debashl::ir::IrProgram,
+    kind: &str,
+    a1: &str,
+    source: Option<&str>,
+) -> Result<String, String> {
     // REFUSE > GUESS. `/dev/fb0` is a DEVICE, not a directory: a write the
     // fbdev-frame lift did not lower has no device primitive in a compiled
     // target, and emitting it would be an `open("/dev/fb0")` (or a shell-out
@@ -838,7 +858,9 @@ fn render_kind(prog: &debashl::ir::IrProgram, kind: &str, a1: &str) -> Result<St
     // and `shir` is the intermediate contract, not a runnable target.
     if !matches!(kind, "c" | "sh" | "fish" | "zsh" | "shir") {
         let label = if kind == "estree" { "js" } else { kind };
-        if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, label) {
+        if let Some(e) =
+            debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, label, source)
+        {
             return Err(e);
         }
     }
@@ -847,7 +869,7 @@ fn render_kind(prog: &debashl::ir::IrProgram, kind: &str, a1: &str) -> Result<St
             debashl::shir::shir_to_estree_json(&prog).map_err(|e| format!("estree: {e}"))?
         }
         "perl" => debashl::perl_generator_fixed::generate(&prog),
-        "c" => debashl::c_backend::shir_to_c(&prog),
+        "c" => debashl::c_backend::shir_to_c_named(&prog, source),
         "go" => debashl::go_backend::shir_to_go(&prog),
         "python" => debashl::python_backend::shir_to_python(&prog),
         "sh" => debashl::sh_backend::shir_to_sh(&prog)?,
@@ -936,7 +958,7 @@ pub fn render_exported_prog(
         // render_kind's "shir" arm wants the A1 text and every other arm
         // ignores it — and that arm just returned above.
         let a1 = debashl::shir_json::shir_to_shir_json(&prog);
-        render_kind(&prog, &kind, &a1)
+        render_kind(&prog, &kind, &a1, None)
     })();
     debashl::shir::set_source_lang(None);
     r
@@ -997,9 +1019,12 @@ pub fn shir_from(root: &Path, src: &str, src_lang: &str) -> Result<String, Strin
                 let shown = if kind == "estree" { "js" } else { kind.as_str() };
                 if let Ok((commands, lines)) = debashl::Parser::new(&content).parse_with_lines() {
                     let prog = debashl::shir::ast_to_ir_with_lines(&commands, &lines);
-                    if let Some(e) =
-                        debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, shown)
-                    {
+                    if let Some(e) = debashl::transforms::unlifted_write_refusal(
+                        &prog.stmts,
+                        &prog.stmt_lines,
+                        shown,
+                        Some(src),
+                    ) {
                         return Err(e);
                     }
                 }
@@ -1012,7 +1037,10 @@ pub fn shir_from(root: &Path, src: &str, src_lang: &str) -> Result<String, Strin
 /// Full pipeline: source file → A1 → target source.
 pub fn transpile(root: &Path, src: &str, src_lang: &str, tgt_lang: &str) -> Result<String, String> {
     let a1 = shir_from(root, src, src_lang)?;
-    render_with_source(&a1, tgt_lang, Some(src_lang))
+    // A file named on the command line gives refusals a `file:line`; stdin
+    // and literal snippets stay line-only.
+    let named = if src == "-" { None } else { Some(src) };
+    render_named(&a1, tgt_lang, Some(src_lang), named)
 }
 
 // ── CLI ───────────────────────────────────────────────────────────────
@@ -1453,7 +1481,12 @@ pub fn cli_at(
         // keeps the detection parse off ordinary programs.
         if content.contains("/dev/fb0") {
             let prog = debashl::shir::ast_to_ir_with_lines(&commands, &lines);
-            if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, "js") {
+            if let Some(e) = debashl::transforms::unlifted_write_refusal(
+                &prog.stmts,
+                &prog.stmt_lines,
+                "js",
+                Some(&input),
+            ) {
                 let _ = writeln!(stderr, "otranspiler: {e}");
                 return 1;
             }
@@ -1556,7 +1589,8 @@ pub fn cli_at(
         false
     };
     debashl::rust_backend::set_regex_engine_posix(regex_engine == "posix");
-    let rendered = render_with_source(&a1, &tgt_lang, Some(&src_lang));
+    let named = if input == "-" { None } else { Some(input.as_str()) };
+    let rendered = render_named(&a1, &tgt_lang, Some(&src_lang), named);
     debashl::rust_backend::set_regex_engine_posix(false);
     let out = match rendered {
         Ok(out) => out,

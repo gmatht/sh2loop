@@ -1,2 +1,2 @@
-UNLIFTED WRITE (target @TARGET@): line 9: write to /dev/fb0 from `printf` (mode 'w'): only printf '%s'/'%b' > /dev/fb0 is lowered to a frame
-UNLIFTED WRITE (target @TARGET@): line 9: write to /dev/fb0 from `cat` (mode 'w'): only printf '%s'/'%b' > /dev/fb0 is lowered to a frame
+UNLIFTED WRITE (target @TARGET@): @FILE@:9: write to /dev/fb0 from `printf` (mode 'w'): only printf '%s'/'%b' > /dev/fb0 is lowered to a frame
+UNLIFTED WRITE (target @TARGET@): @FILE@:9: write to /dev/fb0 from `cat` (mode 'w'): only printf '%s'/'%b' > /dev/fb0 is lowered to a frame

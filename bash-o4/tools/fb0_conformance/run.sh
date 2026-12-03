@@ -168,6 +168,10 @@ run_refusal() {
         return
     fi
     expect=$(cat "$expect_file")
+    # `@FILE@` is the fixture's basename: the diagnostic names the path the
+    # compiler was given (an absolute path in this harness), and pinning the
+    # absolute path would make the corpus depend on where the tree lives.
+    expect=${expect//@FILE@/$(basename "$sh")}
     # `SH2_UU_FFI=0`: a refusal fixture is about the DEVICE WRITE, not about
     # the utility-backend seam. With uu-ffi on, `cp`'s render references
     # uu_run.h, so on a box without the (uncommitted) libcoreutils_ffi.so the
@@ -236,7 +240,8 @@ run_non_c_refusal() {
     for target in $NON_C_TARGETS; do
         out=$TMP/$name.$target.out
         err=$TMP/$name.$target.err
-        expect=${fmt//@TARGET@/$target}
+        expect=${fmt//@FILE@/$(basename "$sh")}
+        expect=${expect//@TARGET@/$target}
         "$CLI" --target "$target" "$sh" > "$out" 2> "$err"
         rc=$?
         if [ $rc -eq 0 ]; then

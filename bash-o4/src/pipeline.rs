@@ -88,6 +88,19 @@ pub fn render_c(a1: &str) -> Result<String, String> {
 
 /// `render_c` with an explicit `-O` level and `--true64` override.
 pub fn render_c_with(a1: &str, opt_level: &str, true64: Option<bool>) -> Result<String, String> {
+    render_c_with_named(a1, opt_level, true64, None)
+}
+
+/// [`render_c_with`] with the SOURCE FILE's name. The fbdev-frame `#error`
+/// names `file:line`, so the caller that read the program must pass it; the
+/// renderer has no other way to know where the bytes came from. `None`
+/// (tests, A1 round-trips) keeps the line-only spelling.
+pub fn render_c_with_named(
+    a1: &str,
+    opt_level: &str,
+    true64: Option<bool>,
+    source: Option<&str>,
+) -> Result<String, String> {
     debashl::transforms::set_target(Some("c"));
     match opt_level {
         "O0" => {
@@ -170,7 +183,7 @@ pub fn render_c_with(a1: &str, opt_level: &str, true64: Option<bool>) -> Result<
         None
     };
     let a1_ref = hoisted.as_deref().unwrap_or(a1);
-    let c = otranspilerl::render(a1_ref, "c")?;
+    let c = otranspilerl::render_named(a1_ref, "c", None, source)?;
     Ok(inject_stage_split(c, a1_ref))
 }
 

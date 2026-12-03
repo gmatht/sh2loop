@@ -1,1 +1,1 @@
-line 6: write to /dev/fb0 from a `printf -v` variable `${frame}`
+@FILE@:6: write to /dev/fb0 from a `printf -v` variable `${frame}`

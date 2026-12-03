@@ -339,6 +339,15 @@ pub fn run(args: &[String]) -> i32 {
         None => "t64=env",
     };
     let mut opts_key = format!("opt={} {t64key} gpu={:?}", o.common.opt_level, o.common.gpu);
+    // The rendered C carries the SOURCE FILE's basename in an fbdev-frame
+    // `#error` (`file:line`), so two byte-identical programs with different
+    // names do NOT render the same text (and two paths with the same
+    // basename do). Fold the basename into the key or the artifact cache
+    // would serve the first file's diagnostic for the second.
+    opts_key.push_str(&format!(
+        " src={}",
+        prog_path.file_name().unwrap_or_default().to_string_lossy()
+    ));
     // The SH2_* validation switches change the render (they disable
     // pre-render passes / renderer arms), so they MUST bust the artifact
     // cache — otherwise a `SH2_NO_SPLIT_FOLD=1` "baseline" run is served
@@ -406,8 +415,9 @@ pub fn run(args: &[String]) -> i32 {
     let key = crate::cache::artifact_key(&a1, &opts_key, &tc_id);
     let opt_level = o.common.opt_level.clone();
     let true64 = o.common.true64;
+    let src_name = prog_path.display().to_string();
     let cached = match crate::cache::cached_c(&cache_root, &key, &a1, || {
-        crate::pipeline::render_c_with(&a1, &opt_level, true64)
+        crate::pipeline::render_c_with_named(&a1, &opt_level, true64, Some(&src_name))
     }) {
         Ok(c) => c,
         Err(e) => {

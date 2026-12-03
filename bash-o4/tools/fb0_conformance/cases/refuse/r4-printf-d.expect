@@ -1,1 +1,1 @@
-line 5: write to /dev/fb0 of a computed text value (a folded echo/printf)
+@FILE@:5: write to /dev/fb0 of a computed text value (a folded echo/printf)
