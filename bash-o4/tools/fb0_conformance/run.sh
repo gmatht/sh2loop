@@ -56,8 +56,12 @@
 # 12-frame-beats-recorded (draws recorded into the open frame) both run with
 # SH2_FB_GPU=1, write a frame over the world, and read the surface back — the
 # written frame must own its pixels and the world must have landed underneath.
-# tools/fb_damage_parity.sh compares the SAME decision over frames 1/2/4 for
-# the damage states; it does not replace these pixel assertions.
+# `run_damage_parity` then runs tools/fb_damage_parity.sh as part of `core`: it
+# pins the damage inputs (SH2_FB_DAMAGE=crt/corrupt/crack=N/flash), renders
+# each state through the GPU path and the CPU reference, and requires frames
+# 1/2/4 to match exactly — so a GPU frame beyond the first, or one under a
+# damage state, is compared rather than assumed. Those checks are counted like
+# every other case; a box with no GPU frame reports SKIP with the reason.
 #
 # The whole corpus is one command (see README.md):
 #
@@ -641,6 +645,50 @@ run_cli_verbs() {
     fi
 }
 
+# The damage-parity half of the GPU contract, in the same headless run.
+# `SH2_FB_DAMAGE` pins the inputs the game normally supplies (CRT, corruption,
+# a block's crack level, the flash layer); tools/fb_damage_parity.sh renders
+# each state through the GPU path (SH2_FB_GPU=1) and the CPU reference, then
+# compares frames 1, 2 and 4 — a pipeline that drops a damage input after the
+# first present agrees at frame 1 and nowhere else. Each state and each of the
+# two written-frame-vs-pending-world arms is one check. A box with no GPU
+# frame reports SKIP with the runtime's own reason; it never reads as a pass.
+run_damage_parity() {
+    echo "== damage parity: GPU frame vs CPU reference, frames 1/2/4"
+    local out line rc rest label seen=0
+    out=$(FBWIN=off bash "$HERE/../fb_damage_parity.sh" 2>&1); rc=$?
+    while IFS= read -r line; do
+        case $line in
+        "  ok   "*)
+            rest=${line#  ok   }
+            label=${rest%%:*}
+            echo "  ok   damage[$label]:${rest#*:}"
+            ok=$((ok + 1)); seen=$((seen + 1))
+            ;;
+        "  SKIP "*)
+            rest=${line#  SKIP }
+            label=${rest%%:*}
+            echo "  SKIP damage[$label]:${rest#*:}"
+            skip=$((skip + 1)); seen=$((seen + 1))
+            ;;
+        "  FAIL "*)
+            rest=${line#  FAIL }
+            label=${rest%%:*}
+            echo "  FAIL damage[$label]:${rest#*:}"
+            fail=$((fail + 1)); seen=$((seen + 1))
+            ;;
+        esac
+    done <<<"$out"
+    if [ "$seen" -eq 0 ]; then
+        echo "  FAIL damage[driver]: the parity driver produced no verdict (rc=$rc)"
+        printf '%s\n' "$out" | sed 's/^/    /'
+        fail=$((fail + 1))
+    elif [ "$rc" -ne 0 ] && [ "$fail" -eq 0 ]; then
+        echo "  FAIL damage[driver]: parity exited $rc without naming a failed case"
+        fail=$((fail + 1))
+    fi
+}
+
 run_non_c() {
     echo "== ...and the non-C backends say so instead of writing the file"
     # Every refusal fixture must have a pin, or a new fixture would quietly get
@@ -688,6 +736,7 @@ core)
     run_cli_verbs
     run_escape_section
     run_wide_matrix
+    run_damage_parity
     run_non_c
     ;;
 '')
@@ -697,6 +746,7 @@ core)
     run_cli_verbs
     run_escape_section
     run_wide_matrix
+    run_damage_parity
     run_non_c
     ;;
 *)

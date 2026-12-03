@@ -24,10 +24,12 @@ use std::process::Command;
 const MIN_PROGRAMS: usize = 17;
 const MIN_ESCAPE_CASES: usize = 51;
 const MIN_PIXEL_GOLDENS: usize = 10;
-/// The exact core total: the original 197 checks plus the ten whole-frame
-/// pixel goldens. A section that stops running still exits 0, so pin the sum
-/// rather than only the individual cases it was meant to test.
-const EXPECTED_CORE_CHECKS: usize = 207;
+/// The exact core total: the original 197 checks, the ten whole-frame pixel
+/// goldens, and the nine damage-parity checks (seven `SH2_FB_DAMAGE` states
+/// x frames 1/2/4 on the GPU-vs-CPU gate, plus the two written-frame-vs-
+/// pending-world arms). A section that stops running still exits 0, so pin the
+/// sum rather than only the individual cases it was meant to test.
+const EXPECTED_CORE_CHECKS: usize = 216;
 
 /// The total is the sum of the counts in the final verdict. The all-pass form
 /// has one count; the oracle-unavailable form separates passes and SKIPs, but
@@ -43,13 +45,41 @@ fn core_total(verdict: &str) -> usize {
 #[test]
 fn core_total_counts_pass_and_skip_forms() {
     assert_eq!(
-        core_total("== fb0 conformance: 207 checks, all pass =="),
+        core_total("== fb0 conformance: 216 checks, all pass =="),
         EXPECTED_CORE_CHECKS
     );
     assert_eq!(
-        core_total("== fb0 conformance: 156 checks pass, 51 SKIP (oracle unavailable) =="),
+        core_total("== fb0 conformance: 165 checks pass, 51 SKIP (oracle unavailable) =="),
         EXPECTED_CORE_CHECKS
     );
+}
+
+/// The retirement must stay retired. `fb_gpu_present_frame` and
+/// `fb_gpu_readback` were stubs that returned 0 while their comments promised
+/// a swapchain, and that phantom surface is what sent an earlier analysis off
+/// to "wire up a swapchain". The real channel is the offscreen render plus a
+/// readback into the device surface (`bash_o4_fb_gpu_readback_bgrx`), and
+/// `fb_gpu_active` is a real flag (`return G_active`), so neither name may
+/// come back into the runtime headers or the GPU path the corpus drives.
+#[test]
+fn no_phantom_present_or_readback_entry_points() {
+    let rt = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sh2perl/runtime");
+    for file in ["fb_gpu.h", "fb_gpu.c", "fbdev.h"] {
+        let path = rt.join(file);
+        let src = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        for banned in ["fb_gpu_present_frame", "fb_gpu_readback("] {
+            assert!(
+                !src.contains(banned),
+                "{} still mentions {banned:?}: that entry point is a retired stub \
+                 (see bash-o4/CHANGELOG.md, the no-phantom-present/readback entry). \
+                 The GPU path renders offscreen and reads back with \
+                 bash_o4_fb_gpu_readback_bgrx; do not reintroduce a present/readback \
+                 surface the code does not implement",
+                path.display()
+            );
+        }
+    }
 }
 
 #[test]

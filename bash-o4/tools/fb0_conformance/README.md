@@ -119,7 +119,9 @@ stated in the matrix header rather than silently skipped.
   `run.sh` runs it over the boundary matrix through `wide-size-matrix.sh`
   and counts each size.
 - `bash-o4/tools/fb_damage_parity.sh` — the damage states compared frame by
-  frame.
+  frame; `run.sh core` now runs it (`run_damage_parity`), so the parity is
+  part of the same headless check count (7 `SH2_FB_DAMAGE` states × frames
+  1/2/4 plus the two written-frame-vs-pending-world arms).
 - `sh2perl/runtime/tools/fbdev-frame-diff.sh` — the decoder-level `%b`
   differential against real bash; `run.sh` invokes it over the corpus matrix
   as well as over its own table.
