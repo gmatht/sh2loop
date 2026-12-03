@@ -8,15 +8,16 @@ sharing one flag surface (`bash-o4/src/flags.rs`) and one dispatch vehicle
 ## Unreleased — the fb0 channel has a contract, and the compiler refuses what it cannot prove
 
 `/dev/fb0` is now the whole device surface, so it gets a corpus instead of
-ad-hoc probes: `tools/fb0_conformance/` runs **17 tiny programs** (clear,
+ad-hoc probes: `tools/fb0_conformance/` runs **21 tiny programs** (clear,
 `printf '%b'` and `%s` frames, every escape spelling through the lift, the
 direct `fb_frame`/`fb_frame_b` call forms plus a two-write sequence, a
 `\c`-terminated write, a packed palette frame through `%s`, a short frame,
 span, blend, blocks cube, camera, geometry read, derived size, the read side
-through `dd if=/dev/fb0`, and the two ownership cases below) against
-**golden pixels** under `FBWIN=off` — ten of the programs additionally pin the
+through `dd if=/dev/fb0`, the two ownership cases below, and one program
+per damage class) against
+**golden pixels** under `FBWIN=off` — fourteen of the programs additionally pin the
 WHOLE capture to a committed raw-frame golden (`cases/NN-*.pixels`, compared
-byte-for-byte, **10 frames**, with missing goldens/captures reported by
+byte-for-byte, **14 frames**, with missing goldens/captures reported by
 count) — then **10 refusal fixtures** and, for **all
 ten of them**, the **non-C refusal**: perl, js, go, python and rust must each
 FAIL the compile with the pinned `UNLIFTED WRITE` sentence (construct,
@@ -24,13 +25,13 @@ destination and reason clause, so the `printf -v` and argument-form wording is
 pinned too) and write NO output — no `open("/dev/fb0")`, no shell-out
 redirect — plus **the CLI verb vocabulary** (one case per real draw call, the
 retired spellings refused, and `--check` naming the `fb_*` draw sites).
-**207/207
+**228/228
 pass**, the count now including both layers of the differential, the
 tiling matrix below and the ten raw-frame goldens. The whole
 corpus is one command — `bash bash-o4/tools/fb0_conformance/run.sh` — documented
 in `tools/fb0_conformance/README.md`, with `run.sh escapes` for the
 `%b` differential alone and `run.sh core` for everything that needs only the
-binary (**207 checks**, the non-C refusal and CLI-vocabulary sections
+binary (**228 checks**, the non-C refusal and CLI-vocabulary sections
 included). `cargo test --offline --test fb0_conformance` runs
 that `core` section from the project's own test command, handing it
 `$CARGO_BIN_EXE_bash-O4`, so a regression fails `cargo test` instead of
@@ -142,7 +143,17 @@ The level now comes from one rule, `fb_effective_damage`, which the painter
 asks per record and `_sh_gpu_blocks` writes into the damage field of the
 device's copy of the payload — so the text the device parses is the frame
 the painter would draw, and the first frame is no longer the only one that
-agrees.
+agrees. The four classes now also have **committed corpus fixtures and
+goldens**: `cases/18-damage-crt` … `21-damage-flash` each force one state
+(`SH2_FB_DAMAGE=crt|corrupt|crack=40|flash`) with the payload's own damage at
+0, render **two frames** through `fb_world`, and capture the **second** — so
+the golden is a damaged frame past the untouched base, compared
+byte-for-byte against a committed CPU-rendered `.pixels`. The GPU run
+reproduces all four captures exactly (972 covered pixels at 64x48: CRT dims
+the scanline row, corrupt selects its (21,26) hash pixel, crack=40 mixes 968
+of them, flash composites over the surface). Turning the state off makes the
+same program's GPU frame differ from its golden, so the goldens cannot pass
+as base-scene copies.
 
 **One vocabulary for the fb0 draws — the three real calls, and nothing else.**
 The draws a program can contain are `fb_blocks`, `fb_overlay` and

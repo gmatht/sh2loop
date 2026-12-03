@@ -1,0 +1,9 @@
+# CORRUPTION noise at FRAME 2. SH2_FB_DAMAGE=corrupt forces the streak pass
+# ON; its hash is (px*7 + py*13) % 97 == 0, derived from the pixel position
+# and NOT from random() or the clock, so the frame is reproducible.
+size 64 48
+px 5 45 f03030
+# a pixel the hash selects: its colour is pushed to r=255, g/2, b/2
+px 21 26 ff3d46
+# a covered neighbour the hash does not select, still the plain texture
+px 10 24 ff80a6

@@ -41,14 +41,14 @@ fails the normal test run. `core` is the WHOLE corpus — programs, refusals,
 the CLI verb vocabulary, both layers of the bash differential, the world-xz
 tiling matrix, the damage-parity states (7 `SH2_FB_DAMAGE` states × frames
 1/2/4 on the GPU-vs-CPU gate, plus the two precedence arms) and the non-C
-refusals (**220 checks**). The non-C section
+refusals (**228 checks**). The non-C section
 needs `otranspilerl-cli` as well as `bash-O4`, so `cargo test` requires it
 too (a missing CLI fails; it never skips).
 
 ## What it runs
 
 1. **Golden pixels** (`cases/NN-*.sh` + `.golden`, under `FBWIN=off`):
-   17 programs whose frame output is compared against a committed, readable
+   21 programs whose frame output is compared against a committed, readable
    golden — `size W H`, `all RRGGBB`, `row Y RRGGBB`, `px X Y RRGGBB`,
    `stdout TEXT`. They cover `fb_clear`, `printf '%b'` and `'%s'` writes,
    the direct `fb_frame`/`fb_frame_b` calls, a two-write sequence, a short
@@ -56,14 +56,18 @@ too (a missing CLI fails; it never skips).
    `fb_span`, blend, a blocks cube, the camera, the geometry read
    (`cat /dev/fb0`), a derived size, the read-back through `dd`, and the
    frame-vs-world precedence programs (`11-frame-beats-world`,
-   `12-frame-beats-recorded`, both `# env: SH2_FB_GPU=1`).
-   Ten of those programs also have a **raw-frame golden**
+   `12-frame-beats-recorded`, both `# env: SH2_FB_GPU=1`), and the four
+   damage-class programs (`18-damage-crt`, `19-damage-corrupt`,
+   `20-damage-crack`, `21-damage-flash`), each of which renders TWO frames
+   with its state forced by `SH2_FB_DAMAGE` and captures the SECOND, so the
+   golden pins damaged pixels past the untouched base frame.
+   Fourteen of those programs also have a **raw-frame golden**
    (`cases/NN-*.pixels`): the entire `cat /dev/fb0` capture is compared
    byte-for-byte, so a change the readable clauses happen not to sample still
    fails. Geometry is each program's own `fb_open W H`, never an ambient
    display size (FBWIN=off opens no X display), and the section reports its
    own counts inside the single verdict — `pixels: 10 frames compared, 0
-   goldens missing, 0 captures missing (10 cases listed)` — so a missing
+   goldens missing, 0 captures missing (14 cases listed)` — so a missing
    golden or capture is an explicit FAIL with the affected count, not a
    shorter green run.
 2. **Refusals** (`cases/refuse/r*.sh`): writes the lift cannot prove (`cat`,

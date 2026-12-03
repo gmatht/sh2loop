@@ -1,0 +1,9 @@
+# FLASH at FRAME 2. SH2_FB_DAMAGE=flash paints the runtime's fixed 64x48 white
+# rect at (8,8), alpha 0x40, at every present; the composite is what a parity
+# run needs, not the game's timing (which is not deterministic off-screen).
+size 64 48
+# the flash over the frame-2 HUD span (frame 1's span is two pixels wide)
+px 5 45 9b6c6c
+# the flash over the clear colour, at the frame's corners
+px 0 0 606060
+px 63 47 606060

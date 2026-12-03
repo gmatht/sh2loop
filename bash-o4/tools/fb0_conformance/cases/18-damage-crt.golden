@@ -1,0 +1,12 @@
+# CRT damage at FRAME 2 (the fixture renders two frames; the captured one is
+# the second). SH2_FB_DAMAGE=crt forces the scanline/vignette pass ON, which a
+# base-scene parity run could never exercise.
+size 64 48
+# the frame-2 HUD span: four pixels wide, where frame 1's was two — this pixel
+# only exists because the second frame ran, so the capture is a later frame
+# and not a stale first surface.
+px 5 45 f03030
+# a covered pixel on row 24: 24 % 6 == 0, so the CRT scanline dims it
+px 10 24 ff7395
+# the pixel below it, off the scanline, keeps the undimmed texture
+px 10 25 ff80a6

@@ -1,0 +1,9 @@
+# CRACK damage at FRAME 2, at a FIXED level. The payload gives every block
+# damage 0, so the only crack in the picture is the one
+# SH2_FB_DAMAGE=crack=40 forces; the crack texture is slot 9.
+size 64 48
+px 5 45 f03030
+# the forced crack mix: the texture colour blended toward the crack texel
+px 10 24 ff7402
+# outside the block: nothing to crack, so the clear colour survives untouched
+px 0 0 000000

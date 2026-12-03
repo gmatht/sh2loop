@@ -21,15 +21,17 @@ use std::process::Command;
 /// read) into a failing test instead of a smaller green run. They are the
 /// corpus's current size: lowering either is a deliberate edit, not a side
 /// effect of removing a case.
-const MIN_PROGRAMS: usize = 17;
+const MIN_PROGRAMS: usize = 21;
 const MIN_ESCAPE_CASES: usize = 51;
-const MIN_PIXEL_GOLDENS: usize = 10;
-/// The exact core total: the original 197 checks, the ten whole-frame pixel
-/// goldens, and the nine damage-parity checks (seven `SH2_FB_DAMAGE` states
+const MIN_PIXEL_GOLDENS: usize = 14;
+/// The exact core total: the original 197 checks, the fourteen whole-frame
+/// pixel goldens, the nine damage-parity checks (seven `SH2_FB_DAMAGE` states
 /// x frames 1/2/4 on the GPU-vs-CPU gate, plus the two written-frame-vs-
-/// pending-world arms). A section that stops running still exits 0, so pin the
-/// sum rather than only the individual cases it was meant to test.
-const EXPECTED_CORE_CHECKS: usize = 220;
+/// pending-world arms), and the four damage-class fixture pairs (a program
+/// plus its whole-frame golden for CRT, corrupt, crack and flash). A section
+/// that stops running still exits 0, so pin the sum rather than only the
+/// individual cases it was meant to test.
+const EXPECTED_CORE_CHECKS: usize = 228;
 
 /// The total is the sum of the counts in the final verdict. The all-pass form
 /// has one count; the oracle-unavailable form separates passes and SKIPs, but
@@ -45,11 +47,11 @@ fn core_total(verdict: &str) -> usize {
 #[test]
 fn core_total_counts_pass_and_skip_forms() {
     assert_eq!(
-        core_total("== fb0 conformance: 220 checks, all pass =="),
+        core_total("== fb0 conformance: 228 checks, all pass =="),
         EXPECTED_CORE_CHECKS
     );
     assert_eq!(
-        core_total("== fb0 conformance: 169 checks pass, 51 SKIP (oracle unavailable) =="),
+        core_total("== fb0 conformance: 177 checks pass, 51 SKIP (oracle unavailable) =="),
         EXPECTED_CORE_CHECKS
     );
 }
