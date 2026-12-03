@@ -105,11 +105,6 @@
 # whileLoops 188 -> 187, rangeLoops 70 -> 71, rcStores 542 -> 541,
 # rcZero 321 -> 320, sysExit 128 -> 127 come from the W4 loop recovery in
 # the same tree, not from W3.
-# NOTE: the figures below are sh2perl `716fcac9` — the W5 tree. The worktree
-# in this clone additionally carries a LATER, UNCOMMITTED python change, so a
-# census of the dirty tree reads lower (`predecl` 455, `idiomDebt` 1288,
-# `rcStores` 506); that is not a regression and not part of this record.
-# Re-record here when that change lands as its own milestone.
 # M5 (W5 text, 2026-12-03): an interpolation (and a native printf) now
 # prints as an f-string whenever every replacement field is legal before
 # PEP 701 — no backslash and no brace in the field, and a delimiter chosen
@@ -131,47 +126,114 @@
 # `sys.exit`). `echo_fold` and `affix_strip_fold` were each measured to
 # change ZERO of the 549 renders (python's echo/param arms already print
 # and emit removeprefix), so the renderer deliberately does not run them.
+# M5b (preamble gate: unread runtime globals, 2026-12-03): the sh2.* state
+# block is emitted for every program with ANY sh2 helper, and the helper set
+# is filtered afterwards, so `000__03` (only helper `sh2_redirect`) shipped
+# `__sh_store`, `__sh_mem`, `__sh_mem_seq` and `__sh_arrays` that no line
+# touches. The shared `shir_passes::dead_predecl` gate drops a column-0
+# zero-value global when no line of the FINAL text mentions the name as a
+# whole identifier (`__sh_mem` is a prefix of `__sh_mem_seq`, so a substring
+# test would keep it forever). 209 lines in 79 programs: __sh_mem 47,
+# __sh_mem_seq 47, __sh_arrays 43, __sh_store 36, __sh_rc 34 (dead
+# `status_reads` predecls), __sh_names 2. predecl 664 -> 455 (scaffold
+# 484 -> 275; bindings 180 unchanged), rcStores 540 -> 506, rcZero 319 -> 285,
+# idiomDebt 1531 -> 1288, lines 28203 -> 27947, bytes 948681 -> 942986.
+# `__ps*` is OUT of scope on purpose: __sh_env's globals sweep exports
+# `__ps_tmp*` to a `bash -c` child, so dropping a predecl there would change
+# a child's environment. Program bindings stay too - a textual "assigned,
+# never read" verdict is not sound for a shell name (eval, array elements and
+# a child's environment read one invisibly); that is W3's dataflow.
+# M5c (literal-glob lowering, 2026-12-03): the anchored matcher is a
+# dispatcher that normalises `$'...'`, NUL, `[^` and backslash-quoted chars,
+# folds case under nocasematch, and otherwise ENDS in
+# `fnmatch.fnmatchcase`. `shir_passes::glob_match` proves a literal pattern
+# needs none of that and that the program never runs `shopt` (so both flags
+# sit at the preamble defaults), and both pattern sites then emit
+# `fnmatch.fnmatchcase(v, "pat")` directly; the 6-definition backtracking
+# matcher is not emitted at all. Body pattern call sites 62 -> 25 (37
+# lowered), helper defs 1009 -> 919 (15 programs lose the whole matcher),
+# helper call sites 2410 -> 2099, helper lines 15202 -> 13376 (-1826 = the
+# matcher bodies and their while/range loops: helper while 153 -> 78, range
+# 53 -> 23), lines 27947 -> 26149, bytes 942986 -> 885744. idiomDebt is
+# unchanged at 1288 - this removes a helper cost, not a debt class. 15
+# programs lost the matcher outright; the 9 that keep it emit 24 inline call
+# sites, and they are the four `shopt` users (010, 037, 064_hard_to_generate,
+# at-in-test) plus the backslash / `[^` / POSIX-class / variable patterns
+# (parse-param-pattern-match 4, 063_11 3, 063_hard_to_parse 3,
+# parse-case-quoted-pattern 1, realpath-cmdsub 1). All 556 renders compile
+# (`python3 -m py_compile`), and fnmatch is imported wherever it is called:
+# top-level in the lowered programs, inside the matcher defs that keep it.
+# M5d (emission hygiene: duplicate imports + chr spelling, 2026-12-03): two
+# classes of line a python reader never writes. (1) The preamble and the
+# helper blocks compute their import demands INDEPENDENTLY (`need_os` for the
+# stderr hardening, `os.pipe` for the fork helper), so 35 of the 549 renders
+# carried the same module-level import twice: `import re` 20, `import sys` 18,
+# `import os` 13, `import io as _io, contextlib as _ctl` 2 (53 lines).
+# `Render::emit_import` keeps the set of column-0 import lines and drops a
+# repeat; a function-local (indented) import is scoped to its function and is
+# left alone, and a distinct binding (`import os as _sh_os`) is not a repeat.
+# (2) The bash-string templates were authored with `chr(N)` for every quote
+# and separator, and those calls survived into the output (`'IFS=' + chr(36) +
+# chr(39) + chr(92) + ...`). The rule is shared and unit-tested —
+# `shir_passes::char_lit::py_char_literal` — and applied at the renderer's
+# text sink AND before the f-string delimiter is chosen (the spelling changes
+# what a field CONTAINS). A PRINTABLE code becomes a string literal:
+# chr(34) -> '"', chr(39) -> "'", chr(92) -> '\\', chr(36) -> '$'.
+# Control codes keep chr(N) by decision: chr(10) spelled "\n" is a backslash
+# inside a replacement field, which would undo an f-string decision made
+# earlier, and chr(0)/chr(27) are not clearer as escapes.
+# The scanner is string-literal aware: a script that PRINTS the text
+# `chr(34)` is program DATA and is not rewritten.
+# dupImports 35 -> 0 (53 lines), chrPrintable 510 -> 0, chrCalls 790 -> 280
+# (all control: chr(10) 192, chr(9) 24, chr(0) 16, chr(13)/chr(7)/chr(8)/
+# chr(12)/chr(11) 8 each, chr(27) 8), lines 26149 -> 26096, bytes 885744 ->
+# 883201. concatStr 22 and fstrings 714 DO NOT MOVE: no printable chr() reached
+# a replacement field, so every delimiter choice is unchanged. All 556 renders
+# compile; fail-py 546/3/7 (same three reds); determinism A!=B 0 / A!=C 0.
 programs 549
-lines 28203
-bytes 948681
-rcZero 319
+lines 26096
+bytes 883201
+rcZero 285
 rcOther 229
-rcStores 540
+rcStores 506
 ranFlags 22
-helperDefs 1009
-helperSites 2410
+helperDefs 919
+helperSites 2099
 unusedHelpers 3
 scalar 0
 atoi 180
 atoiInt 0
-predecl 664
-predeclScaffold 484
+predecl 455
+predeclScaffold 275
 predeclBinding 180
 strNumInit 9
-whileLoops 187
-rangeLoops 71
+whileLoops 112
+rangeLoops 41
 sysExit 126
 fstrings 714
 concatStr 22
 lineComments 0
+chrCalls 280
+chrPrintable 0
+dupImports 0
 todo 67
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 1531
+idiomDebt 1288
 # ── scope split (flat key above = body + helper) ───────────────────
-body.lines 13054
-body.bytes 407683
-body.rcZero 283
+body.lines 12720
+body.bytes 401739
+body.rcZero 249
 body.rcOther 157
-body.rcStores 432
+body.rcStores 398
 body.helperDefs 0
-body.helperSites 1023
+body.helperSites 997
 body.scalar 0
 body.atoi 78
 body.atoiInt 0
-body.predecl 664
-body.predeclScaffold 484
+body.predecl 455
+body.predeclScaffold 275
 body.predeclBinding 180
 body.strNumInit 9
 body.whileLoops 34
@@ -180,17 +242,18 @@ body.sysExit 102
 body.fstrings 573
 body.concatStr 22
 body.lineComments 0
+body.chrCalls 145
 body.todo 67
 body.fnValue 0
 body.bashReentry 60
-body.idiomDebt 1265
-helper.lines 15149
-helper.bytes 540998
+body.idiomDebt 1022
+helper.lines 13376
+helper.bytes 481462
 helper.rcZero 36
 helper.rcOther 72
 helper.rcStores 108
-helper.helperDefs 1009
-helper.helperSites 1387
+helper.helperDefs 919
+helper.helperSites 1102
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -198,12 +261,13 @@ helper.predecl 0
 helper.predeclScaffold 0
 helper.predeclBinding 0
 helper.strNumInit 0
-helper.whileLoops 153
-helper.rangeLoops 53
+helper.whileLoops 78
+helper.rangeLoops 23
 helper.sysExit 24
 helper.fstrings 141
 helper.concatStr 0
 helper.lineComments 0
+helper.chrCalls 135
 helper.todo 0
 helper.fnValue 0
 helper.bashReentry 56

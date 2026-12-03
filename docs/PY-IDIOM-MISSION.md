@@ -1,11 +1,17 @@
 # PY-IDIOM-MISSION — idiomatic python output via shared shIR
 
-Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, and W5 of M5 landed; M6–M7
-open** (2026-12-03) — `rcStores` 897 → 540 against a ≤150 target
-(helper-side 201 → 108, and the rest is W7's register); `predecl` 777 → 664
-(484 of them W7 scaffolding, 180 bindings); `concatStr` 200 → **22**, which
-is exactly the PEP 498 residue in capture expressions. §3 W2/W5 count what
-stands.
+Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, M5 (W5 text), M5b (preamble
+gate), M5c (literal-glob lowering) and M5d (emission spelling) landed; M6–M7
+open** (2026-12-03) —
+`rcStores` 897 → 506 against a ≤150 target (helper-side 201 → 108, and the
+rest is W7's register); `predecl` 777 → **455** = 275 W7 scaffolding + 180
+bindings (W3's whole reachable target); `concatStr` 200 → **22**, exactly
+the PEP 498 residue in capture expressions; body pattern call sites 62 → 25
+and the 6-definition glob matcher is no longer emitted by 15 programs
+(helper lines 15,202 → 13,376); `dupImports` 35 → **0** and `chrPrintable`
+510 → **0** (M5d). §3 W2/W3/W5/W6 count what stands. The output
+floor is **Python 3.12** (§2, PEP 701), which legalises 21 of those 22
+`concatStr` lines; the gate change it permits is W5's next measured step.
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -58,7 +64,16 @@ The rendered `010_substring_loop` was the exemplar: `i = "0"`,
   stays their sum, so the flat totals and `idiomDebt` keep their meaning.
   At M4: **666 = 486 scaffold + 180 binding** — the W3 target is the 180.
   Post-W5 (`cat_heredoc` saved one of each): **664 = 484 scaffold + 180
-  binding**, unchanged as a split.
+  binding**, unchanged as a split. Post-M5b: **455 = 275 scaffold + 180
+  binding** — the preamble gate removes runtime globals only, so the W3
+  target is still the 180 and W7's own slice shrank 484 → 275.
+- **Emission-spelling counters (census v5).** `chrCalls` counts occurrences,
+  not lines: one `pre += … chr(36) … chr(39)` line carries six. `chrPrintable`
+  is the residual printable `chr(N)` calls (target 0) and `dupImports` the
+  programs where one module-level import line repeats. Both are decided in
+  shared code — `shir_passes::char_lit` owns the spelling table,
+  `Render::emit_import` the import set — so a second emitter inherits the
+  record instead of re-deriving it.
 - `harness/py-idiom-pins.txt` — the recorded baseline. Regenerate after a
   deliberate change and read the diff.
 - `harness/py-determinism.sh` — the render must be a pure function of the
@@ -68,11 +83,46 @@ The rendered `010_substring_loop` was the exemplar: `i = "0"`,
 - `harness/fail-py` — correctness. No new failures against the recorded base
   **546 pass / 3 fail / 7 skip of 556** (057_case, 063_04 and
   `063_hard_to_parse` are red at this base; they are not idiom work).
-- `cargo test --lib` in `sh2perl` — 21/1 for `python_backend`
-  (`factor_fl0_no_stub` is pre-existing).
+- `cargo test --lib` in `sh2perl` — 25/1 for `python_backend`
+  (`factor_fl0_no_stub` is pre-existing), plus the shared passes' own tests
+  (`dead_predecl` 7, `glob_match` 4 as of M5c).
 - A hand-read of three goldens (010_substring_loop, 055_factorize,
   063_09) before calling a workstream done: the counters cannot see
   readability.
+
+**Output floor: Python 3.12 (decided 2026-12-03).** The emitted output
+targets **3.12**, not 3.10. 3.10 buys `match` only (0 emitted today); 3.12
+buys PEP 701, which is what the 22 `concatStr` lines need. Measured on the
+committed renders (`sh2perl` e0552aef), per line: **15** carry a backslash
+in a `str(...)` field (`.rstrip("\n")` inside a capture), **6** carry a
+field holding both quote kinds (`"bash", "-c", "'wc' '-c' 0<'x.py'"`), and
+**1** is not an interpolation at all — `print(… + chr(34) + str(globals()…))`
+is a hand-written `declare -ir` template at `python_backend.rs:9549`.
+Compiling each field inside `f"…"` with the 3.14 interpreter here
+(`f"{f"a{b}"}"`, `f"{'\n'}"`, `f"{d["a"] + 'y'}"` all accepted)
+legalises **21 of the 22**: 15 by backslash-in-field and 6 by quote reuse,
+neither of which a delimiter-based gate can accept before 3.12. The 22nd is
+a template: drop the `chr(34)` concatenation for
+`f'…{globals().get("x", "")}…'`, no floor involved.
+The gate change this permits is W5's own measured step, not taken here —
+and it is deliberately not *all* of the gate: `fstring` would drop the
+`\`, `{`, `}` rejections and the delimiter choice, always delimiting with
+`"` and keeping `fstr_lit`'s escaping of the literal parts, while it keeps
+rejecting `#` and a newline in a field (both legal at 3.12, but a `#` opens
+a comment that needs a following newline and one statement is one emitted
+line). The `+ str(…)` fallback survives for the `printf` `Raw` pieces
+(`''.join(…)`). Expected: `concatStr` 22 → 1; the f-string counter is the
+change's own measurement (one line already carries an inner `f"`).
+The decision alone moves no gate in this repo: `docs/PY_BENCH.md`
+benchmarks on 3.12.3 and `harness/fail-py` runs the local `python3`
+(3.14.4 here), and nothing emitted today needs more than 3.9's
+`removeprefix`/`removesuffix`.
+Cost accepted: emitted programs no longer run on 3.10/3.11. The floor is a
+statement about the *output*, not the transpiler's own build. 3.10 reached
+EOL in October 2026. Rejected 3.10 for what it leaves — 22 residue lines
+and a delimiter rule that must be re-proved for every new field shape —
+and because `match`, the only thing it buys, is legal at 3.12 too: the
+`case`→`match` design needs no second floor decision.
 
 ## 3. Workstreams
 
@@ -278,6 +328,27 @@ Each is a shared technique first, then a renderer consumer.
   486 as well, so W3 work alone stops at 180. `None` was tried and
   rejected — reads render bare, so `echo $x; x=5` printed `None` where
   bash prints an empty line.
+  **M5b — the scaffolding half.** 209 of M4's 486 runtime globals were
+  written and never read, because the `sh2.*` state block is emitted as soon
+  as ANY `sh2.*` helper ships and the helper set is filtered only afterwards:
+  `000__03`, whose only helper is `sh2_redirect`, shipped `__sh_store`,
+  `__sh_mem`, `__sh_mem_seq` and `__sh_arrays` that no line touches. The new
+  shared `shir_passes::dead_predecl` drops a column-0 zero-value global when
+  no line of the FINAL text mentions the name as a whole identifier — a
+  substring test would keep every dead `__sh_mem` alive forever, because it
+  is a prefix of `__sh_mem_seq`. Like `status_register`, it is a verdict on
+  the final text rather than on the IR: 209 lines in 79 programs
+  (`__sh_mem` 47, `__sh_mem_seq` 47, `__sh_arrays` 43, `__sh_store` 36,
+  `__sh_rc` 34 — the dead predecls `status_reads` had already proved
+  unobservable — and `__sh_names` 2). `__ps*` is deliberately out of scope:
+  `__sh_env`'s globals sweep exports `__ps_tmp*` to a `bash -c` child, so
+  dropping a predecl there would change a child's environment. The 180
+  program bindings are untouched — a textual "assigned, never read" verdict
+  is not sound for a shell name (an `eval`, an array element and a child's
+  environment all read one invisibly), which is exactly why W3 needs the
+  dataflow. Measured: `predecl` 664 → **455** (scaffold 484 → 275, bindings
+  180 unchanged), `rcStores` 540 → 506, `rcZero` 319 → 285, `idiomDebt`
+  1,531 → **1,288**, lines 28,203 → 27,947, bytes 948,681 → 942,986.
 - **W4 loop form** — `transforms::loop_int_lift` + `counted_arith_forinit`
   exist; wire the counted-while recovery and let the int homing of W1 make
   `for i in range(…)` provable. Target range > while.
@@ -292,10 +363,11 @@ Each is a shared technique first, then a renderer consumer.
   `print(("  First word: " + str(lambda …)))` →
   `print(f'  First word: {(lambda …)(…)}')`. `concatStr` 200 → **22**,
   `fstrings` 706 → 714. The residue is precisely what PEP 498 forbids before
-  3.12 — 18 fields carry a backslash (`.rstrip("\n")` inside a nested
-  capture) and 3 carry both quote kinds — i.e. the capture/RunSpec
-  expressions W7 rewrites; there is no remaining concat the renderer could
-  legally f-string.
+  3.12 — per line, 15 carry a backslash field (`.rstrip("\n")` inside a
+  nested capture) and 6 carry a field with both quote kinds — i.e. the
+  capture/RunSpec expressions W7 rewrites, plus one hand-written `chr(34)`
+  template. Taken as a 3.12 floor (§2), 21 of the 22 are legal f-strings
+  already; none of them is legal at 3.10.
   The shared text folds were MEASURED, not assumed: `cat_heredoc` is now
   consumed (a literal-body heredoc becomes a native `Output`/`print`;
   079_heredoc_interpolation also loses its background preamble, register and
@@ -304,9 +376,39 @@ Each is a shared technique first, then a renderer consumer.
   arm already emits `removeprefix`/`removesuffix`), so subscribing to them
   would have been two dead traversals and they are deliberately not run.
   `numstr` is already W1's consumer (`int_homed_scalars`).
+- **W5 emission hygiene** (landed, M5d) — a printable `chr(N)` prints as a
+  string literal (`shir_passes::char_lit`, applied at the renderer's text sink
+  and to the f-string pieces before the delimiter choice) and a module-level
+  import is emitted once (`Render::emit_import`). Measured: `chrPrintable`
+  510 → **0**, `chrCalls` 790 → 280 (the control codes, kept by decision),
+  `dupImports` 35 → 0.
 - **W6 containers** — `list_profile`, `transforms::append_to_store`,
   `split_fold`, `cat_read`: `a = []` + `append`/`extend`, comprehensions.
   Target helper sites ≤1600.
+  **M5c — literal globs (the first W6 cut).** The anchored matcher is not one
+  function but a dispatcher: it decodes `$'…'`, strips NUL, rewrites bash's
+  `[^` to fnmatch's `[!`, spells a backslash-quoted character as a
+  one-element bracket, folds case under `nocasematch`, and takes the
+  backtracking extglob arm only when `extglob` is on — otherwise it ENDS in
+  `fnmatch.fnmatchcase`. So a literal pattern that needs none of those
+  normalisations, in a program that never runs `shopt` (both flags then
+  provably sit at the preamble's `False`), can only ever reach that last
+  line: the new `shir_passes::glob_match` proves both facts, and both pattern
+  sites emit `fnmatch.fnmatchcase(v, "pat")` directly, so the
+  6-definition matcher is not emitted at all. The verdict is program-wide,
+  not per-site, because a flag is read at the match site. Measured: body
+  pattern sites 62 → **25** (37 lowered, exactly the new `fnmatch` sites),
+  helper defs 1,009 → **919** (15 programs), helper call sites 2,410 → 2,099,
+  helper lines 15,202 → **13,376** (−1,826 = the matcher bodies and their
+  `while`/`range` loops: helper `while` 153 → 78, `range` 53 → 23), lines
+  27,947 → **26,149**, bytes 942,986 → **885,744**. `idiomDebt` does not move
+  — a helper is a cost, not debt, which is the whole point of judging by
+  class. 15 programs lost the matcher outright and the 9 that still need it
+  emit 24 inline call sites: the four `shopt` users (010, 037,
+  064_hard_to_generate, at-in-test — `extglob` / `nocasematch`) and the ones
+  with backslash, `[^`, POSIX-class or variable patterns
+  (`parse-param-pattern-match` 4, `063_11` 3, `063_hard_to_parse` 3,
+  `parse-case-quoted-pattern` 1, `realpath-cmdsub` 1).
 - **W7 process + predicate nodes** — one shared `RunSpec` (argv, fd0/1/2,
   capture) to replace the per-shape helpers and the 116 `__sh_bash` seams
   with a `subprocess.run([...])` idiom; one shared `FsPredicate` for
@@ -325,7 +427,7 @@ backend runs it. A new IR node ships as a transform with manifest offers;
 the guardrail is that every other backend's output stays byte-identical or
 explicitly rejects the node.
 
-## 5. What landed in M0/W1 (files)
+## 5. What landed (files, by milestone)
 
 - `harness/py-idiom-census.sh` — class counters, `idiomDebt`, `--json`.
 - `harness/py-idiom-pins.txt` — the recorded baseline above.
@@ -350,6 +452,24 @@ the program and each `sub`; the dead `fstring_safe`/`arith_safe` helpers are
 gone; three unit tests at EOF (delimiter choice + concat fallback, `str(...)`
 unwrapping + brace doubling, `strip_str`'s whole-wrapper rule).
 
+**M5b (W3 scaffolding) — shared pass + one call:**
+`sh2perl/src/shir_passes/dead_predecl.rs` (`zero_init_name`, `line_mentions`,
+`strip_unread`, 7 unit tests) and its call in `shir_to_python`, next to the
+`status_register` strip. Nothing in the renderer decides it.
+
+**M5c (W6 first cut) — shared pass + two call sites:**
+`sh2perl/src/shir_passes/glob_match.rs` (`fnmatch_equivalent`, `can_lower`,
+`program_changes_shopt`, `changes_shopt_in`, 4 unit tests), the renderer's
+`shopt_default` field (filled once from the program) and `pattern_text` /
+`lower_literal_glob` at the two pattern sites (`has_glob` / the `[[ … == ]]`
+arm), which emit `fnmatch.fnmatchcase` instead of the inline matcher call.
+
+**M5d (emission spelling) — shared rule + renderer sinks:**
+`sh2perl/src/shir_passes/char_lit.rs` (`py_char_literal`, `respell_chr`,
+`respell_chr_lines`, 8 unit tests) and, in `python_backend.rs`, its two
+applications (`Render::emit`, `fstring_or_concat`) plus
+`Render::emit_import` / the `top_imports` set.
+
 ## 6. Milestones
 
 | | scope | state |
@@ -361,6 +481,9 @@ unwrapping + brace doubling, `strip_str`'s whole-wrapper rule).
 | M3b | W2 sites: `status_site` producer→reader binding | **done**: rcStores 593 → 542 (body 485 → 434), 49 of 101 `sys.exit(__sh_rc)` tails fused; the rest are non-adjacent or unobservable |
 | M4 | W3 + W8 → predecl 0 | **partial**: predecl 777 → 666 (111 dropped); the census split (v4) is 486 runtime/compiler scaffolding (W7) + 180 genuine read-before-write bindings, so W3's reachable target is 180; W8 open |
 | M5 | W5 + W6 → concatStr 0, sites ≤1600 | **partial**: W5 landed (concatStr 200 → 22, the PEP 498 residue; `cat_heredoc` consumed); W6 open |
+| M5b | W3 scaffolding: unread runtime globals | **done**: predecl 664 → 455 (scaffold 484 → 275; bindings 180 unchanged), rcStores 540 → 506, idiomDebt 1531 → 1288; the 180 bindings remain W3's (§3 W3) |
+| M5c | W6 first cut: literal globs → `fnmatch` | **done**: body pattern sites 62 → 25, 15 programs stop emitting the 6-definition matcher (the 9 that keep it call it inline 24 times), helper lines −1,826, lines 27,947 → 26,149, bytes 942,986 → 885,744; `idiomDebt` unchanged (a helper is a cost, not a debt) |
+| M5d | W5 hygiene: duplicate imports, `chr(N)` spelling | **done**: `dupImports` 35 → 0 (53 lines), `chrPrintable` 510 → 0, `chrCalls` 790 → 280, lines 26,149 → 26,096, bytes 885,744 → 883,201; `concatStr` 22 and `fstrings` 714 unchanged |
 | M6 | W7 → reentry ≤90, test TODOs rendered | open |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
@@ -459,9 +582,13 @@ with it.
 
 Census before → after: `concatStr` 200 → **22**, `fstrings` 706 → 714, lines
 28,216 → 28,203, bytes 951,466 → 948,681, `idiomDebt` 1712 → **1531**. The 22
-are the PEP 498 residue, counted by kind: 18 fields carry a backslash
-(`.rstrip("\n")` inside a nested capture), 3 carry both quote kinds, 1 is a
-`chr(34)` re-entry piece — the capture expressions W7's RunSpec replaces.
+are the PEP 498 residue. Re-counted per line (the first cut counted
+occurrences and over-split them): 15 lines carry a backslash field
+(`.rstrip("\n")` inside a nested capture), 6 carry a field with both quote
+kinds, 1 is a hand-written `chr(34)` template
+(`python_backend.rs:9549`) — the capture expressions W7's RunSpec replaces,
+plus that one template. §2's floor note measures how many a 3.12 floor
+legalises.
 
 `cat_heredoc` is consumed in `shir_to_python` (before the `var_types`
 analysis, so the status pass sees the `Output`): 079_heredoc_interpolation
@@ -476,6 +603,51 @@ choice and the concat fallback; `str(...)` unwrapping plus brace doubling;
 `strip_str`'s whole-wrapper rule). Measurements were taken against a
 snapshot binary via `OTRANSPILERL_BIN`: a concurrent rebuild by another
 workstream moved the byte count between two runs of the same tree.
+
+**M5b log (2026-12-03).** Preamble gate. The `sh2.*` state block is emitted
+before the body and the filtered helper set exist, so "declared" and
+"needed" had never been compared. New shared module
+`shir_passes::dead_predecl`: `zero_init_name` (a COLUMN-0 `name = ""` /
+`name = 0` / `[]` / `{}`, so an indented assignment — a real write — is
+never a candidate), `line_mentions` (whole-identifier match; `__sh_mem` is a
+prefix of `__sh_mem_seq`) and `strip_unread`, with 7 unit tests (prefix
+case, indented write, real use, brace/bracket forms, docstring line). Census
+before → after: `predecl` 664 → **455**, `predeclScaffold` 484 → **275**,
+`predeclBinding` 180 unchanged, `rcStores` 540 → 506, `rcZero` 319 → 285,
+`idiomDebt` 1,531 → **1,288**, lines 28,203 → 27,947, bytes 948,681 →
+942,986; `whileLoops` 112, `rangeLoops` 41, `atoi` 180, `scalar` 0,
+`concatStr` 22 unchanged (only preamble lines moved). 209 lines went in 79
+programs. Gates: `fail-py` 546 pass / 3 fail / 7 skip (the same three
+reds), determinism A≠B 0 / A≠C 0, `dead_predecl` 7 pass, `python_backend`
+25 pass / 1 pre-existing red (`factor_fl0_no_stub`). `__ps*` is excluded by
+design (`__sh_env`'s globals sweep exports `__ps_tmp*` to a `bash -c` child)
+and so are program names (visible to `eval`/arrays/children); both are
+recorded in §3 W3 rather than left as silent omissions.
+
+**M5c log (2026-12-03).** Literal globs. The matcher is emitted as six
+definitions per glob program; for a literal pattern in a program that never
+runs `shopt` it can only ever end in `fnmatch.fnmatchcase`. New shared module
+`shir_passes::glob_match`: `fnmatch_equivalent` (literal only — no `*`, `?`,
+`[`, `]`, `\`, `$`, `` ` ``, `~`, brace or `$'…'`; and no NUL), `can_lower`
+(the per-pattern verdict), `program_changes_shopt` / `changes_shopt_in` (any
+`shopt` text at all clears the premise, since `extglob`/`nocasematch` are
+read at the match site), 4 unit tests. The renderer paints the pattern
+through `pattern_text` and, when the verdict holds, emits
+`fnmatch.fnmatchcase` at both sites. Census before → after: body pattern
+call sites 62 → **25** (37 lowered), `helperDefs` 1,009 → **919** (15
+programs), `helperSites` 2,410 → **2,099**, helper lines 15,202 → **13,376**, lines 27,947 → **26,149**,
+bytes 942,986 → **885,744**, helper `while` 153 → 78, helper `range` 53 →
+23; `predecl` 455, `rcStores` 506, `concatStr` 22, `atoi` 180, `scalar` 0,
+`idiomDebt` 1,288 all unchanged — this removes a helper cost, not a debt
+class, and by the §2 rule that is not progress on the debt line. What stands
+is 24 inline call sites in the 9 programs that keep the matcher; the other
+15 emit none of it and call `fnmatch.fnmatchcase` directly. Gates: `fail-py`
+546/3/7 (the same three reds), determinism A≠B 0 / A≠C 0, `glob_match` 4
+pass, `python_backend` 25 pass / 1 pre-existing red. Readability/validity
+check rather than a counter: all 556 renders pass `python3 -m py_compile`,
+and every program that calls `fnmatch.fnmatchcase` imports it — at top level
+when the call is in body code, and inside the `def` that uses it in the nine
+programs that still emit the matcher.
 
 **M2b log (2026-12-02).** Dead-register strip + W4 range loops. Census
 before → after: `rcStores` 813 → **686**, `rcZero` 402 → 360, `whileLoops`
@@ -535,6 +707,42 @@ it by calling it and no backend's output changed; the
 consumes. Pre-existing failure: `c_backend::tests::
 int_homed_element_read_stringifies_zero` fails at HEAD too (verified by
 stashing this milestone's three files).
+
+**M5d log (2026-12-03).** Emission spelling. Two classes of line a python
+reader never writes. (1) *Duplicate imports.* The preamble and each helper
+block compute their import demand independently — `need_os` for the stderr
+hardening, `os.pipe` for `__sh_fork_capture`, `re.sub` for the param helper —
+so 35 of the 549 renders carried a module-level import twice (53 lines:
+`import re` 20, `import sys` 18, `import os` 13, `import io as _io,
+contextlib as _ctl` 2). `Render::emit_import` keeps the set of column-0
+import lines and drops the repeat; an indented (function-local) import is
+scoped to its function and stays, and `import os as _sh_os` is a different
+binding, not a repeat. (2) *`chr(N)` spelling.* The bash-string templates
+were authored with `chr(34)`/`chr(39)`/`chr(92)` so the Rust source needed no
+nested-quote escaping, and those calls survived into the output
+(`'IFS=' + chr(36) + chr(39) + chr(92) + …`). The rule now lives in
+`shir_passes::char_lit` (`py_char_literal`, `respell_chr`,
+`respell_chr_lines`, 8 unit tests): a PRINTABLE code becomes a literal —
+`chr(34)` → `'"'`, `chr(39)` → `"'"`, `chr(92)` → `'\\'`, `chr(36)` → `'$'`
+— applied at the renderer's text sink AND to the f-string pieces before the
+delimiter is chosen, because the spelling changes what a FIELD contains.
+Control codes keep `chr(N)` by decision: `chr(10)` spelled `"\n"` is a
+backslash inside a replacement field, which would resurrect concat the gate
+had already declined, and `chr(0)`/`chr(27)` are not clearer as escapes. The
+scan is string-literal aware — a script that PRINTS the text `chr(34)` is
+program DATA and is not rewritten — and a `chr(` that is not a constant
+decimal (`chr(c)`, `chr(0x22)`, `__sh_chr(34)`) is left alone.
+
+Census before → after: `dupImports` 35 → **0**, `chrPrintable` 510 → **0**,
+`chrCalls` 790 → **280** (all control: `chr(10)` 192, `chr(9)` 24, `chr(0)`
+16, 13/7/8/12/11 8 each, 27 8), lines 26,149 → 26,096, bytes 885,744 →
+883,201. `concatStr` 22 and `fstrings` 714 do not move — no printable `chr()`
+reached a replacement field, so every delimiter choice is unchanged — and
+`idiomDebt` stays 1,288: a spelling rule is not a debt class, it is the
+renderer printing what a reader writes. All 556 renders compile, `fail-py`
+546 pass / 3 fail / 7 skip (the same three reds), determinism A≠B 0 / A≠C 0,
+`python_backend` 25 pass / 1 pre-existing red (`factor_fl0_no_stub`),
+`char_lit` 8 pass.
 
 ## 7. Rules that came out of the work
 

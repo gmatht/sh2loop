@@ -24,8 +24,14 @@
 # counter, so `predecl` stays their sum and every recorded total keeps its
 # meaning.
 #
-# `programs`, `emitFailed`, `bashRejected`, `todoFiles` and
-# `unusedHelpers` are per-file / per-helper-set facts and stay unscoped.
+# `programs`, `emitFailed`, `bashRejected`, `todoFiles`, `unusedHelpers`
+# and `dupImports` are per-file / per-helper-set facts and stay unscoped.
+#
+# `chrCalls` / `chrPrintable` measure the spelling rule in
+# `shir_passes::char_lit`: a PRINTABLE `chr(N)` is emitted as a string
+# literal (`chr(34)` -> `'"'`) at the renderer's text sink. `chrPrintable`
+# is the residual debt (target 0); the control codes keep `chr(N)` by
+# decision (docs/PY-IDIOM-MISSION.md §2 floor note / M5d log).
 #
 #   ./harness/py-idiom-census.sh            full report
 #   ./harness/py-idiom-census.sh --quiet    one summary line
@@ -122,6 +128,26 @@ tally bash_reentry '__sh_bash\('
 tally fstrings 'f"'
 tally concat '\+ str\('
 tally ran '__sh_ran[0-9]'
+# ── emission spelling (docs/PY-IDIOM-MISSION.md M5d) ────────────────
+# OCCURRENCES, not lines: one `pre += ... chr(36) ... chr(39)` line carries
+# half a dozen calls, and the spelling rule removes each of them.
+occ()        { cat "${ALL[@]}" 2>/dev/null | command grep -oE "$1" | wc -l; }
+occ_body()   { cat "${BODY[@]}" 2>/dev/null | command grep -oE "$1" | wc -l; }
+occ_helper() { cat "${HELPER[@]}" 2>/dev/null | command grep -oE "$1" | wc -l; }
+chr_calls=$(occ 'chr[(][0-9]+[)]')
+chr_calls_body=$(occ_body 'chr[(][0-9]+[)]')
+chr_calls_helper=$(occ_helper 'chr[(][0-9]+[)]')
+# printable ascii only: 32..126 -> three ranges, so the regex stays readable
+chr_printable=$(cat "${ALL[@]}" 2>/dev/null \
+                  | command grep -oE 'chr\((3[2-9]|[4-9][0-9]|1[01][0-9]|12[0-6])\)' | wc -l)
+# a module-level import line repeated inside ONE program (`import re` twice)
+dup_imports=0
+for py in "${ALL[@]}"; do
+  [ -f "$py" ] || continue
+  if command grep -E '^import ' "$py" | sort | uniq -d | command grep -q .; then
+    dup_imports=$((dup_imports + 1))
+  fi
+done
 # ── mission classes (docs/PY-IDIOM-MISSION.md §2) ──────────────────
 tally predecl '^[A-Za-z_][A-Za-z0-9_]* = (""|0|\[\]|\{\})$'
 # The zero-value prologue holds two different things, and only one of them is
@@ -169,6 +195,7 @@ if [ "$json" = 1 ]; then
  "strNumInit": $strnum,
  "whileLoops": $while_loops, "rangeLoops": $range_loops, "sysExit": $sys_exit,
  "fstrings": $fstrings, "concatStr": $concat, "lineComments": $line_comments,
+ "chrCalls": $chr_calls, "chrPrintable": $chr_printable, "dupImports": $dup_imports,
  "todo": $todo, "todoFiles": $todo_files, "fnValue": $fnvalue, "bashReentry": $bash_reentry,
  "idiomDebt": $debt,
  "body": {"lines": $lines_body, "bytes": $bytes_body,
@@ -179,6 +206,7 @@ if [ "$json" = 1 ]; then
   "strNumInit": $strnum_body,
   "whileLoops": $while_loops_body, "rangeLoops": $range_loops_body, "sysExit": $sys_exit_body,
   "fstrings": $fstrings_body, "concatStr": $concat_body, "lineComments": $line_comments_body,
+  "chrCalls": $chr_calls_body,
   "todo": $todo_body, "fnValue": $fnvalue_body, "bashReentry": $bash_reentry_body,
   "idiomDebt": $debt_body},
  "helper": {"lines": $lines_helper, "bytes": $bytes_helper,
@@ -189,6 +217,7 @@ if [ "$json" = 1 ]; then
   "strNumInit": $strnum_helper,
   "whileLoops": $while_loops_helper, "rangeLoops": $range_loops_helper, "sysExit": $sys_exit_helper,
   "fstrings": $fstrings_helper, "concatStr": $concat_helper, "lineComments": $line_comments_helper,
+  "chrCalls": $chr_calls_helper,
   "todo": $todo_helper, "fnValue": $fnvalue_helper, "bashReentry": $bash_reentry_helper,
   "idiomDebt": $debt_helper}}
 EOF
@@ -204,10 +233,11 @@ if [ "$quiet" = 0 ]; then
   echo "helpers: $(pf defs "$helper_defs" "$helper_defs_body" "$helper_defs_helper")  $(pf '__sh_* call sites' "$helper_sites" "$helper_sites_body" "$helper_sites_helper")  unused $unused_helpers (helper-set-wide)  $(pf scalar "$scalar" "$scalar_body" "$scalar_helper")  $(pf atoi "$atoi" "$atoi_body" "$atoi_helper")  $(pf 'atoi(int(' "$atoi_int" "$atoi_int_body" "$atoi_int_helper")"
   echo "shape: $(pf predecl "$predecl" "$predecl_body" "$predecl_helper") = $(pf scaffold "$predecl_scaffold" "$predecl_scaffold_body" "$predecl_scaffold_helper") + $(pf bindings "$predecl_binding" "$predecl_binding_body" "$predecl_binding_helper")  $(pf strNumInit "$strnum" "$strnum_body" "$strnum_helper")  $(pf while "$while_loops" "$while_loops_body" "$while_loops_helper")  $(pf range "$range_loops" "$range_loops_body" "$range_loops_helper")  $(pf sys.exit "$sys_exit" "$sys_exit_body" "$sys_exit_helper")"
   echo "string: $(pf f-strings "$fstrings" "$fstrings_body" "$fstrings_helper")  $(pf concat-+-str "$concat" "$concat_body" "$concat_helper")  $(pf 'line comments' "$line_comments" "$line_comments_body" "$line_comments_helper")"
+  echo "spelling: $(pf 'chr() calls' "$chr_calls" "$chr_calls_body" "$chr_calls_helper")  printable chr() $chr_printable  duplicate import lines in $dup_imports programs"
   echo "gaps: $(pf 'TODO markers' "$todo" "$todo_body" "$todo_helper") in $todo_files programs  $(pf fnValue "$fnvalue" "$fnvalue_body" "$fnvalue_helper")  $(pf bash-reentry "$bash_reentry" "$bash_reentry_body" "$bash_reentry_helper")"
   echo "idiom debt: $debt (b$debt_body/h$debt_helper) (predecl+strNumInit+rcStores+scalar+atoi+concat+reentry)"
 fi
-echo "py idiom census: $rendered programs, $lines lines, rc0 $rc_zero, rcOther $rc_other, scalar $scalar, atoi $atoi, helperDefs $helper_defs, todo $todo/$todo_files, lineComments $line_comments, bashReentry $bash_reentry, predecl $predecl, strNumInit $strnum, rcStores $rc_stores, concatStr $concat, debt $debt"
+echo "py idiom census: $rendered programs, $lines lines, rc0 $rc_zero, rcOther $rc_other, scalar $scalar, atoi $atoi, helperDefs $helper_defs, todo $todo/$todo_files, lineComments $line_comments, bashReentry $bash_reentry, predecl $predecl, strNumInit $strnum, rcStores $rc_stores, concatStr $concat, chrCalls $chr_calls (printable $chr_printable), dupImports $dup_imports, debt $debt"
 if [ "$quiet" = 1 ]; then
   echo "  body/helper: rcStores $rc_stores_body/$rc_stores_helper, while $while_loops_body/$while_loops_helper, range $range_loops_body/$range_loops_helper, predecl $predecl_body/$predecl_helper (scaffold $predecl_scaffold, bindings $predecl_binding), debt $debt_body/$debt_helper"
 fi
