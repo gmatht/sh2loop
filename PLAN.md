@@ -11704,4 +11704,45 @@ always-split fails `glued_is_one_word` (`2 == 1`). The tie from model to source
 is `parser::words::word_boundary_tests` (3 tests, green), which pins the same
 counts on the live AST — so the property is enforced by `cargo test` even if
 the bin goes missing again.
+
+
+**The wide-box uv is perspective-correct and survives the guard-band clip, and
+`rb_present` is no longer a hand-written body (2026-12-03, fb parity / C
+backend).** A perspective-divided coordinate is linear in u/w and 1/w, not in
+the screen u, so the wide-box branch converged to the wrong texel as the plane
+tipped away from the eye. `tri_shaded` now divides by the perspective weight
+(Σ(b·u·i)/Σ(b·i), the pair `rb_face` already used) and leaves the shade factor
+screen-linear, as the bash does; a guard-band clip crossing lerps u/w and v/w and
+divides by the lerped 1/w instead of lerping the screen value. Measured against
+a ray-through-pixel-centre oracle on an 8x11 plane at 320x240 (13,988 top-face
+pixels), exact-texel agreement went 55.8% → 94.9%, the residual being the ±1
+texel boundary rows (481 of the 713 remaining pixels), with the mean error where
+wrong dropping from (u 11.2, v 21.0) to (u 0.7, v 20.2).
+
+`t_wide_uv` pins it with 8 probes, 4 unclipped and 4 through the clip: suite 125
+→ 139 checks, 0 failures, silhouette oracle unchanged at 112 cases. The teeth
+are measured: restoring the screen-linear uv in `tri_shaded` fails 3 of the 4
+unclipped pins, and restoring the screen-linear crossing fails exactly the 2
+clipped probes. None of it is visible in the device-parity frame, because the
+320x240 case uploads no block texture, so no pixel reads a uv and the row stays
+72,911/76,800, max 180, mean 25.085951.
+
+`rb_present` was the last live name-keyed body in the C backend. Its arm
+discarded the bash body and, because its rows path never called `fb_present`, it
+also got blocks mode wrong — which is why the game presents through `rb_show`.
+With the arm gone the hex-row renderer's `rb_clear`, `rb_putrun` and `rb_present`
+are all transpiled (the program's 3 `bash -c` sites mention no `fb_` call), and
+the frame is unchanged: the frame-1 node write is byte-identical at 307,200 bytes
+(md5 `c35f13ca…`), the PPM golden is unchanged (`abcf4bcc…`), and the cost is
+inside the noise — 300 demo frames cost 6.834 s user at 320x240 in both builds (5
+interleaved pairs) and 11.467 s vs 11.667 s at 1280x720 (3 pairs), with `xxd -r
+-p` already lowered in process so no per-frame fork appears. `rb_clear` and
+`rb_putrun` stay, gated on `RFB_PIX`, which this renderer does not have; the
+`if false &&` arms for `rb_present`/`rb_dump_ppm` remain dead code.
+
+One finding outside this change is worth recording because it changes how these
+comparisons are made: **the C emitter is not comment-invariant.** Inserting a
+single comment line moved a counter's home type from `uint8_t` to `long long` (22
+lines of emitted C), so frame bytes — not emitted text — are the equality
+target for "the change is invisible".
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
