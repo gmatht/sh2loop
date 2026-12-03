@@ -14761,3 +14761,42 @@ bound before that scan.
 What stands in `rcStores` 542 is the liveness-kept class: a producer whose
 status is read after a branch, a loop or a compound reader, or never read at
 all. The helper half is unchanged at 108 and still needs W7's RunSpec.
+## python: idiom mission — M5e, the static gate over every render
+
+`fail-py` compares stdout on the paths a fixture takes, so a name the
+renderer never declares on an unexecuted branch stays invisible. M5e adds
+`harness/py-static.sh`: it renders all 556 examples and asks a scope checker
+about every line — `python3 -m pyflakes` when installed (filtered to
+`undefined name` and `imported but unused`; this box has neither pyflakes nor
+pip), else `python3 -m py_compile` for the syntax layer plus
+`harness/py-static-check.py`, an AST checker for the same two classes that
+knows the generated dialect's three dynamic channels (`globals()["x"] = …`
+defines x, `"x" in dir()` guards a maybe-set probe, an import named only
+inside a spawned `exec` source string is a real use; the silences are its
+module docstring). Findings compare against `harness/py-static-known.txt` as
+`count<TAB>basename<TAB>message` with no line numbers — those would churn on
+any unrelated emission change: a NEW finding or a HIGHER count fails the gate,
+an improved/gone entry is reported for pruning, `--update` rewrites the
+baseline deliberately, and `--strict` runs with no baseline at all.
+
+First run: 25 findings in four classes. Fixed in the renderer: 13 dead
+`import io` lines (the `need_io` block's buffer is a plain list and its flush
+goes through `sys.stdout`) and 10 `undefined name '__sh_env'` sites in
+`parse-error-block-in-pipeline` (the subprocess-helper group was gated on
+`need_subprocess`, but a `sh2` RUNTIME body — the arrow lambda's capture —
+reaches `__sh_env` without setting it; the group is now gated on `used`
+alone). Baselined as one class with its written reason: 9 reads of a
+never-written name emitted BARE — `len(array)` for `${#a[@]}`, plus the arith
+legs of `[[ … =~ … && (( … )) ]]` and `[ -n "$line" ] && (( … ))` — each a
+latent NameError that needs a semantics decision first (an unset array's
+`${#a[@]}` is 0, an env scalar's is 1; the fold and the store read must
+agree). The gate was negative-controlled: a wrapper appending
+`print(undefined_xyz)` to every render makes it red (1112 NEW), and
+`--strict` is red on the three known.
+
+Census: lines 26,096 → 26,116, bytes 883,201 → 884,296, helperDefs 919 →
+921, helperSites 2,099 → 2,101, helper lines 13,376 → 13,405, predecl 455 →
+456, rcStores 506 → 509, fstrings 714 → 715, idiomDebt 1,288 → 1,292 — the
+cost of the `__sh_env` fix, in one program. Gates: 556/556 compile,
+py-static 3 known / 0 new, fail-py 546/3/7 (same three reds), determinism
+A!=B 0 / A!=C 0, python_backend 25 pass / 1 pre-existing red.

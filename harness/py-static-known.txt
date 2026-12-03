@@ -1,0 +1,26 @@
+# harness/py-static-known.txt — the static gate's recorded debt.
+# Format: count<TAB>basename<TAB>message (line numbers are deliberately
+# absent: they would churn on every unrelated emission change).
+# A count can only go DOWN. Adding a line is a deliberate decision about
+# a pre-existing finding, never a way to pass a change: run --strict and
+# read every message first.
+#
+# The three entries below are ONE class, found by the gate on its first run:
+# an arithmetic/array read of a shell name the program never writes, which
+# the renderer emits as a BARE python name instead of the environment fold
+# (`os.environ.get("x", "")`) or the store read (`globals().get("x", [])`)
+# it already uses for the sibling reads in the SAME expression:
+#   063_07  `[[ $var =~ ^[0-9]+$ && (( var > 0 )) ]]` — the regex leg folds,
+#           the arith leg does not (one line, two spellings of `var`).
+#   063_20  `${#array[@]}` -> `len(array)`, next to
+#           `__sh_elem(globals().get("array", []), …)` in the same loop.
+#   063_hard_to_parse  `(( counter < max_lines ))` -> `max_lines` bare; the
+#           same rendering of the same shape in a plain `while` folds BOTH
+#           operands (verified with a 1-line fixture), so the missed-arm is
+#           the `[ -n "$line" ] && (( … ))` compound condition.
+# They are latent NameErrors on a branch the corpus does not execute, i.e.
+# exactly what this gate is for. Owner: W3/W4's arith+array read paths; the
+# reason is recorded here so the count can only shrink.
+1	063_07_nested_if_statements.py	undefined name 'var'
+6	063_20_final_complex_construct.py	undefined name 'array'
+2	063_hard_to_parse.py	undefined name 'max_lines'

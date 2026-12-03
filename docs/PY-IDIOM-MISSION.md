@@ -1,15 +1,19 @@
 # PY-IDIOM-MISSION — idiomatic python output via shared shIR
 
 Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, M5 (W5 text), M5b (preamble
-gate), M5c (literal-glob lowering) and M5d (emission spelling) landed; M6–M7
-open** (2026-12-03) —
-`rcStores` 897 → 506 against a ≤150 target (helper-side 201 → 108, and the
-rest is W7's register); `predecl` 777 → **455** = 275 W7 scaffolding + 180
+gate), M5c (literal-glob lowering), M5d (emission spelling) and M5e (static
+gate) landed; M6–M7 open** (2026-12-03) —
+`rcStores` 897 → 509 against a ≤150 target (helper-side 201 → 111, and the
+rest is W7's register); `predecl` 777 → **456** = 276 W7 scaffolding + 180
 bindings (W3's whole reachable target); `concatStr` 200 → **22**, exactly
 the PEP 498 residue in capture expressions; body pattern call sites 62 → 25
 and the 6-definition glob matcher is no longer emitted by 15 programs
-(helper lines 15,202 → 13,376); `dupImports` 35 → **0** and `chrPrintable`
-510 → **0** (M5d). §3 W2/W3/W5/W6 count what stands. The output
+(helper lines 15,202 → 13,405); `dupImports` 35 → **0** and `chrPrintable`
+510 → **0** (M5d). M5e adds the one gate a behavioural corpus cannot be:
+`harness/py-static.sh` reads every rendered program for undefined names and
+unused imports, and its first run found four classes of latent defect that
+the 546-passing corpus could not see (§6 M5e log). §3 W2/W3/W5/W6 count what
+stands. The output
 floor is **Python 3.12** (§2, PEP 701), which legalises 21 of those 22
 `concatStr` lines; the gate change it permits is W5's next measured step.
 
@@ -83,6 +87,20 @@ The rendered `010_substring_loop` was the exemplar: `i = "0"`,
 - `harness/fail-py` — correctness. No new failures against the recorded base
   **546 pass / 3 fail / 7 skip of 556** (057_case, 063_04 and
   `063_hard_to_parse` are red at this base; they are not idiom work).
+- `harness/py-static.sh` — the static gate. `fail-py` only sees the paths a
+  fixture executes; this renders all 556 and asks a scope checker about every
+  line: **undefined names** and **unused imports**. `python3 -m pyflakes`
+  when installed (filtered to exactly those two classes), else the fallback
+  this box needs — `py_compile` for the syntax layer plus
+  `harness/py-static-check.py`, an AST checker for the same two classes that
+  knows the generated dialect's dynamic channels (`globals()["x"] = …`
+  defines x, `"x" in dir()` guards a probe, an import named only inside a
+  spawned `exec` source string is a real use). Findings compare against
+  `harness/py-static-known.txt` as `count<TAB>basename<TAB>message` — no line
+  numbers, which would churn on any unrelated emission change: a NEW finding
+  or a HIGHER count fails the gate, an improved/gone entry is reported for
+  pruning, and `--strict` (no baseline) is what a zero-debt day runs. The
+  baseline is 3, one class, and can only shrink (§6 M5e).
 - `cargo test --lib` in `sh2perl` — 25/1 for `python_backend`
   (`factor_fl0_no_stub` is pre-existing), plus the shared passes' own tests
   (`dead_predecl` 7, `glob_match` 4 as of M5c).
@@ -470,6 +488,16 @@ arm), which emit `fnmatch.fnmatchcase` instead of the inline matcher call.
 applications (`Render::emit`, `fstring_or_concat`) plus
 `Render::emit_import` / the `top_imports` set.
 
+**M5e (static gate) — three harness files, two renderer fixes:**
+`harness/py-static.sh` (mode line, prefix and
+`--quiet`/`--json`/`--strict`/`--update`/`--keep`, exit 2 on a setup
+problem), `harness/py-static-check.py` (AST undefined-name/unused-import
+checker for the generated dialect; the three dynamic channels it silences are
+its module docstring) and `harness/py-static-known.txt` (the recorded 3, with
+the reason). In `python_backend.rs`: the `need_io` block stops emitting the
+dead `import io`, and the subprocess-helper group is gated on
+`!used.is_empty()` rather than `need_subprocess && !used.is_empty()`.
+
 ## 6. Milestones
 
 | | scope | state |
@@ -484,6 +512,7 @@ applications (`Render::emit`, `fstring_or_concat`) plus
 | M5b | W3 scaffolding: unread runtime globals | **done**: predecl 664 → 455 (scaffold 484 → 275; bindings 180 unchanged), rcStores 540 → 506, idiomDebt 1531 → 1288; the 180 bindings remain W3's (§3 W3) |
 | M5c | W6 first cut: literal globs → `fnmatch` | **done**: body pattern sites 62 → 25, 15 programs stop emitting the 6-definition matcher (the 9 that keep it call it inline 24 times), helper lines −1,826, lines 27,947 → 26,149, bytes 942,986 → 885,744; `idiomDebt` unchanged (a helper is a cost, not a debt) |
 | M5d | W5 hygiene: duplicate imports, `chr(N)` spelling | **done**: `dupImports` 35 → 0 (53 lines), `chrPrintable` 510 → 0, `chrCalls` 790 → 280, lines 26,149 → 26,096, bytes 885,744 → 883,201; `concatStr` 22 and `fstrings` 714 unchanged |
+| M5e | W0 gate: a static checker over every render | **done**: `harness/py-static.sh` (pyflakes when present; else `py_compile` + `py-static-check.py`); first run 25 findings in 4 classes — 2 classes fixed in the renderer (13 dead `import io`, 10 `__sh_env`), 1 baselined with its reason (9 never-written names read bare), the gate itself negative-controlled; lines 26,096 → 26,116, helperDefs 919 → 921, idiomDebt 1,288 → 1,292 |
 | M6 | W7 → reentry ≤90, test TODOs rendered | open |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
@@ -744,6 +773,66 @@ renderer printing what a reader writes. All 556 renders compile, `fail-py`
 `python_backend` 25 pass / 1 pre-existing red (`factor_fl0_no_stub`),
 `char_lit` 8 pass.
 
+**M5e log (2026-12-03).** The static gate. `fail-py` compares stdout on the
+paths a fixture takes, so a name the renderer never declares on an
+unexecuted branch is invisible to it — which is why three of the four
+classes below had never been reported. `harness/py-static.sh` renders all
+556 examples and asks about every line, and prints which checker decided:
+`python3 -m pyflakes` when installed (filtered to `undefined name` and
+`imported but unused`); this box has neither pyflakes nor pip, so the
+fallback is `python3 -m py_compile` (a program that does not compile is a
+red, not a finding) plus `py-static-check.py`. That checker is not a
+re-implementation of pyflakes' rule set: it decides the two classes for the
+generated dialect, which means knowing the three channels a plain scope walk
+calls undefined — `globals()["x"] = …` defines `x` (how the runtime
+implements `typeset -g`), a read guarded by `"x" in dir() or "x" in
+globals()` is a deliberate maybe-set probe, and an import named only inside a
+spawned `exec` source string (`time.sleep` in a `__sh_ps_spawn` child) is a
+real use. Without those silences the first run reported five false positives
+(`time`, `counter`, `global_var`, …) and the gate would have been noise; they
+are documented in the script, not in a reviewer's head.
+
+First run: 25 findings, four classes.
+1. **13 × `import io` with no `io.` use.** The `need_io` block's buffer is a
+   plain list and its flush goes through `sys.stdout`; the import was left
+   from an `io.StringIO` form. Removed at the source.
+2. **10 × `undefined name '__sh_env'` in one program**
+   (`parse-error-block-in-pipeline`), every one inside a `class __sh_arrow`
+   method. The subprocess-helper group was gated on `need_subprocess &&
+   !used.is_empty()`; the arrow lambda's capture puts `__sh_env` in `used`
+   through its RUNTIME body without ever setting the flag, so the call was
+   emitted and the def skipped. `used` is the authoritative demand; the group
+   is now gated on it alone.
+3. **9 × a never-written name read bare** — `var` (`063_07`), `array` ×6
+   (`063_20`), `max_lines` ×2 (`063_hard_to_parse`). Not the arith fold in
+   general: a one-line `while (( counter < max_lines ))` folds BOTH operands
+   to `os.environ.get`, and the same expression already renders `array`'s
+   element read as `__sh_elem(globals().get("array", []), …)`. The bare
+   spellings come from three arms — `len(array)` (the `${#a[@]}` length
+   path), the arith leg of a `[[ … =~ … && (( … )) ]]` compound, and the
+   `[ -n "$line" ] && (( … ))` compound condition. Each is a latent
+   NameError on a branch no example executes, and each needs a semantics
+   decision first (an unset array's `${#a[@]}` is 0 but an env scalar's is
+   1; the fold and the store read must agree), so they are baselined as ONE
+   class with the reason and the owner (W3/W4 read paths) in
+   `py-static-known.txt`, where the count can only shrink.
+4. **The gate itself, negative-controlled.** `OTRANSPILERL_BIN` pointed at a
+   wrapper that appends `print(undefined_xyz)` to every render turns it red
+   (1112 NEW); `--strict` is red on the baseline's own 3. A gate never seen
+   to fail is not a gate.
+
+Census before → after: lines 26,096 → **26,116**, bytes 883,201 → 884,296,
+`helperDefs` 919 → **921**, `helperSites` 2,099 → **2,101**, helper lines
+13,376 → 13,405, `predecl` 455 → 456 (scaffold +1), `rcStores` 506 → 509
+(helper 108 → 111), `fstrings` 714 → 715, `idiomDebt` 1,288 → **1,292**.
+Every delta is one program: emitting `__sh_env`'s body (and the `__sh_names`
+it needs) in `parse-error-block-in-pipeline` is exactly the fix for class 2,
+and its cost is the honest price of not shipping a NameError; the 13 removed
+`import io` lines offset part of it. `concatStr` 22 and `chrPrintable` 0 are
+unchanged. Gates: 556/556 compile, `py-static` 3 known / 0 new / `--strict`
+red, `fail-py` 546 pass / 3 fail / 7 skip (the same three reds), determinism
+A≠B 0 / A≠C 0, `python_backend` 25 pass / 1 pre-existing red.
+
 ## 7. Rules that came out of the work
 
 - A homing claim needs BOTH an every-read-numeric fact and an
@@ -757,3 +846,11 @@ renderer printing what a reader writes. All 556 renders compile, `fail-py`
   renderer moved `global` lines between identical runs, which would have
   made every census delta meaningless.
 - Never bless a red example to move a counter.
+- A behavioural gate sees only the paths its fixtures execute. On its first
+  run the static gate found a NameError and a missing helper on branches no
+  example reaches, which is the whole argument for it existing next to
+  `fail-py`. A static checker for a *generated* dialect must also be told
+  that dialect's dynamic channels (`globals()` writes, `dir()` probes,
+  spawned source strings): that knowledge belongs in the checker's docstring,
+  and a finding it cannot decide belongs in a baseline with a written reason,
+  never in a silence.
