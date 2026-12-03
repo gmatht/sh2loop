@@ -1,1 +1,1 @@
-write to /dev/fb0 from `cat` (mode 'w')
+line 9: write to /dev/fb0 from `cat` (mode 'w')

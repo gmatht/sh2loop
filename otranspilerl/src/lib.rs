@@ -340,7 +340,7 @@ pub fn compile(src: &str, _opts: &str) -> Result<String, String> {
     // The browser/ESTree channel is a JS target too: a `/dev/fb0` write the
     // lift did not lower has no primitive there, and this entry is reached
     // from the wasm build as well as the CLI.
-    if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, "js") {
+    if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, "js") {
         return Err(e);
     }
     let estree = debashl::shir::shir_to_estree_compiled(&prog);
@@ -380,6 +380,19 @@ fn ingest(a1: &str, lang: &str) -> Result<(debashl::ir::IrProgram, String), Stri
 /// applies the identical normalisations to a program that never went
 /// through the JSON round-trip.
 fn ingress_normalize(mut prog: &mut debashl::ir::IrProgram, kind: &str) {
+    // The A1 `stmt_lines` markup is indexed against the list that arrived.
+    // The passes below can drop (a dead self-assignment) or rewrite a
+    // statement, so an index into one list does NOT name the same
+    // statement in the other — for `x="$x"` + `tee /dev/fb0` the dead
+    // assignment went away and the device write became index 0 while the
+    // markup still said 1, which read as "line unknown" for a statement
+    // the parser had a line for. Snapshot the incoming list and re-align
+    // the surviving statements to their origin by identity (greedy,
+    // order-preserving: a dropped statement takes its entry with it, a
+    // rewritten one has no origin and gets none — a missing line is
+    // recoverable, a wrong one is not).
+    let before: Vec<debashl::ir::IrStmt> = prog.stmts.clone();
+    let old_lines = prog.stmt_lines.clone();
     // FRONTEND A1 ingress — the deleted CLI layer's --shir-in-* contract:
     // process_subst + OPT-IN text-ops, NEVER the full transform set (the
     // full set fires echo-return on frontend-emitted Function nodes and
@@ -476,6 +489,28 @@ fn ingress_normalize(mut prog: &mut debashl::ir::IrProgram, kind: &str) {
             debashl::shir_passes::echo_fold::EchoFold.run(&mut prog, &ctx);
         }
     }
+    let mut lines = Vec::new();
+    let mut cursor = 0usize;
+    let same_len = prog.stmts.len() == before.len();
+    for (i, st) in prog.stmts.iter().enumerate() {
+        // A same-length rewrite (`echo …` → `Output`) happens IN PLACE, so
+        // position still names the same statement; only when a pass drops
+        // or inserts a statement does the list need identity matching.
+        let j = if same_len {
+            Some(i)
+        } else if let Some(pos) = before[cursor..].iter().position(|b| b == st) {
+            let j = cursor + pos;
+            cursor = j + 1;
+            Some(j)
+        } else {
+            None
+        };
+        let Some(j) = j else { continue };
+        if let Some((_, line)) = old_lines.iter().find(|(k, _)| *k == j) {
+            lines.push((i, *line));
+        }
+    }
+    prog.stmt_lines = lines;
 }
 
 /// The OPTIMIZED A1 contract — exactly what `render(a1, lang)` feeds its
@@ -803,7 +838,7 @@ fn render_kind(prog: &debashl::ir::IrProgram, kind: &str, a1: &str) -> Result<St
     // and `shir` is the intermediate contract, not a runnable target.
     if !matches!(kind, "c" | "sh" | "fish" | "zsh" | "shir") {
         let label = if kind == "estree" { "js" } else { kind };
-        if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, label) {
+        if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, label) {
             return Err(e);
         }
     }
@@ -963,7 +998,7 @@ pub fn shir_from(root: &Path, src: &str, src_lang: &str) -> Result<String, Strin
                 if let Ok((commands, lines)) = debashl::Parser::new(&content).parse_with_lines() {
                     let prog = debashl::shir::ast_to_ir_with_lines(&commands, &lines);
                     if let Some(e) =
-                        debashl::transforms::unlifted_write_refusal(&prog.stmts, shown)
+                        debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, shown)
                     {
                         return Err(e);
                     }
@@ -1392,7 +1427,11 @@ pub fn cli_at(
                 return 1;
             }
         };
-        let commands = match debashl::Parser::new(&content).parse() {
+        // The device-write refusal names the parser's source line, so the
+        // js/estree path keeps the per-statement lines too (it used the
+        // line-less `parse`/`ast_to_ir`, which made every js refusal say
+        // "line unknown").
+        let (commands, lines) = match debashl::Parser::new(&content).parse_with_lines() {
             Ok(c) => c,
             Err(_) => {
                 let fallback = parse_error_estree_fallback();
@@ -1413,8 +1452,8 @@ pub fn cli_at(
         // so ANY device write is unlifted by construction. The marker gate
         // keeps the detection parse off ordinary programs.
         if content.contains("/dev/fb0") {
-            let prog = debashl::shir::ast_to_ir(&commands);
-            if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, "js") {
+            let prog = debashl::shir::ast_to_ir_with_lines(&commands, &lines);
+            if let Some(e) = debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, "js") {
                 let _ = writeln!(stderr, "otranspiler: {e}");
                 return 1;
             }

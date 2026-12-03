@@ -5,4 +5,5 @@
 # `system()` that wrote /dev/fb0 and failed there. The refusal now scans
 # expressions too (fbdev_frame::scan_expr), so this is the same compile-time
 # #error as a bare `cat > /dev/fb0` - and it fires for BOTH sides.
+x="$x"  # a harmless earlier command the optimizer removes: the write is not at index 0
 printf '%b' '\x01\x02\x03\xff' > /dev/fb0 && cat payload.bin > /dev/fb0

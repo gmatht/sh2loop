@@ -84,6 +84,19 @@ NUL — a C string cannot carry) stays in the IR; the C backend emits
 refuse). The `printf -v` case is refused specifically (`${frame}`, "decoded
 at run time"), not as a generic fold.
 
+**The refusal names the source LINE.** Every sentence now begins
+`line N:` — the offending write's line in the shell source, from the
+parser's per-statement `stmt_lines` markup — and the same line is inside the
+C `#error`. It is real plumbing, not "line 1": the fixtures put the write
+off line 1 behind a harmless self-assignment the optimizer removes, so the
+line survives a statement-index shift, and each pin names that fixture's own
+line (5–9). A statement the parser genuinely has no line for says
+`line unknown:` rather than guessing. The line survives the constant-echo
+fold because a DEVICE redirect is no longer folded to `WriteFile` (the fold
+kept the shape but lost the parser's line); `unlifted_stmt` names the folded
+shape in the same sentence, so the `printf -v`/computed-text wording is
+unchanged.
+
 **The refusal sees the shapes a statement walk cannot.** `a && b`, `a || b`
 and a `( … )` body keep their commands as `redirect` CALL EXPRESSIONS, not
 `IrStmt::Redirect`, so they used to fall through to the run-time `system()`
