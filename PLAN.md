@@ -23,6 +23,19 @@ Covers three related work items:
 > `examples/*.sh`; every gitlink in the last 60 workspace commits has 555; and none of the 267
 > submodule commits that touch `examples/` (out of 4,991 reachable) has 563 or 564. Treat 563 as
 > another tree state, and the v156 numbers as the ones that hold here.*
+> - v184: **The M4 observable-defaults verdict was reviewed with fresh eyes: three unreachable cuts, one measured
+>   guard kept.** Review of the W3/M4 change, not a behaviour change. `decl_defaults`'s `survey_arith` is deleted: an
+>   `ArithAst` holds numbers, operators and variable names, so it can carry neither a string operand nor a deferred
+>   body — the two channels that walk harvests — and `Arith` is now a leaf. `Call`/`MethodCall` are two plain arms
+>   instead of one arm that re-matched the node to reach its object; the deferred regions are built from `prog.subs`
+>   in one expression; the `j.max(i + 1)` guard was unreachable (the scan advances by one on a non-match, so
+>   `j > i`); the test-only `empty_prog` alias is gone. `python_backend::first_touch_writes` reads an expression
+>   through the shared `collect_vars_expr` walker instead of cloning it into a synthetic `IrStmt::Expr` and
+>   re-running the whole statement scan. **The `unconditional_writes` prologue filter is kept on a measurement**:
+>   disabling it raises `predecl` 666 → 955, so the filter, not the verdict alone, holds the line.
+>   **No output moves**: all 549 renders are byte-identical before and after, the census is unchanged (`predecl`
+>   666, `idiomDebt` 1,712), `decl_defaults` 13 tests pass, `fail-py` 546/3/7 with the same three reds, determinism
+>   A≠B 0 / A≠C 0. sh2perl `0ea4ec72` → `e7cdb632`.
 > - v176: **The python prologue declared names nothing could read — the decision moved into a shared verdict (W3/M4).**
 >   The renderer emitted a zero-value line for every program-level temp (`i = "0"`, `ch = ""`, `len_ = 0`) before any
 >   statement, whether or not a reader could reach it first. The decision now comes from a new shared module,
