@@ -38,6 +38,34 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+/// Deliberate, out-of-grammar constructs: **not** matrix rows, and the test
+/// asserts they stay out. This is the exemption list the contract requires,
+/// with its rationale in code rather than only in prose.
+///
+/// `bash`'s `%b` expands `\uHHHH`/`\UHHHHHHHH` per locale (under UTF-8
+/// `\u00e9` is `c3 a9`; under `LC_ALL=C` it is the literal six bytes), and
+/// `fb_frame_b`'s documented grammar does not claim them at all. Encoding
+/// that as an expected difference would make the device's answer depend on
+/// the locale of whoever generated the table; keeping the constructs out of
+/// the table, and failing if one is added without updating this list, is the
+/// only form that cannot silently drift.
+///
+/// Everything else the matrix names — `\0NNN`, `\xHH`, `\c`, `\\`, unknown
+/// escapes, a trailing backslash, embedded NULs — must match bash exactly.
+/// Non-`%s`/`%b` format strings are not `fb_frame_b` inputs at all: the lift
+/// refuses them (`tools/fb0_conformance/cases/refuse/r4-printf-d` etc.), which
+/// the fb0 corpus pins.
+const EXEMPT_CONSTRUCTS: &[(&str, &str)] = &[
+    (
+        "\\u",
+        "bash %b expands \\uHHHH per locale (UTF-8 and LC_ALL=C differ); fb_frame_b does not claim it",
+    ),
+    (
+        "\\U",
+        "bash %b expands \\UHHHHHHHH per locale (UTF-8 and LC_ALL=C differ); fb_frame_b does not claim it",
+    ),
+];
+
 /// One row of the matrix: the raw `printf '%b'` argument and the construct
 /// heading it sits under (used only to make a failure readable).
 struct Case {
@@ -264,6 +292,21 @@ fn compare(cases: &[Case], device: &[String], reference: &[String], what: &str) 
         cases.len(),
         bad.join("\n")
     );
+}
+
+/// The exemption list is only honest while the matrix really excludes each
+/// construct. A `\u` case added to the table must fail here (and be either
+/// implemented or listed), never drift into the comparison.
+#[test]
+fn escape_matrix_excludes_the_documented_out_of_grammar_constructs() {
+    let cases = read_cases();
+    for (needle, why) in EXEMPT_CONSTRUCTS {
+        assert!(
+            !cases.iter().any(|c| c.text.contains(needle)),
+            "escape pin: the matrix contains {needle:?}, which is exempt because: {why}. \
+             Either implement it and delete the exemption, or keep it out of matrix.txt"
+        );
+    }
 }
 
 /// `fb_frame_b`'s escape grammar, against real bash when it is present and
