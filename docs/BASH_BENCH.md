@@ -256,6 +256,17 @@ is over 99%. Full per-run capture, device and reproduce command:
 `bash-o4/bench/results-fb-proof-gpu-2026-12-03.md`; the per-device
 cube-count sweep is `results-fb-proof-cubes-2026-12-03.md`.
 
+Whether allowing **two frames in flight** (a staging ring / double-buffered
+pending fence) would speed that loop up has its own measured answer:
+**no, not for the one-payload path.** On the dGPU at 1280x720 the submit →
+collect window already hides CPU work (adding ~11 MB of writes after submit
+cost nothing), and hiding the remaining pre-submit draw plus post-fence
+convert would need one frame of latency and a second surface for ~0.9 ms
+of a 2.2 ms path. Harness and numbers:
+`bash-o4/tools/fb_pipeline_bench.c`,
+`bash-o4/bench/results-fb-pipeline-2026-12-03.md` (which also records an
+open dispatch anomaly for two payloads in one frame).
+
 ## 3a. Where autoshaderised bash beats `gcc -O3` — and by how much
 
 §3 says how a loop becomes a candidate; this section is the payoff table.
