@@ -56,16 +56,23 @@ The two channels also have **one owner**. A frame written to `/dev/fb0` while
 a world frame was outstanding used to be erased by the device readback landing
 at present time, so `fb_blocks` and the frame write disagreed about the
 surface. **The written frame wins**: it is the newest statement about the
-surface, so `frame_bytes` flushes and collects any outstanding world frame
-first, paints the written bytes over it, and presents. The rule lives with the
-contract: `runtime/fb_gpu.h`'s header comment (the fb_blocks/fb_gpu seam)
-states it in full, and `runtime/fbdev.c`'s `frame_bytes` is the implementation.
-That covers both shapes
-of outstanding - a submitted, pending `fb_world` frame, and a `fb_blocks` site
-recorded into the open frame but not yet submitted, whose draws would otherwise
-never be submitted at all and would leak into the next frame's flush. Refusing
-the mix was the alternative and lost: it breaks programs that already write a
-frame into a live world and buys no safety the collect does not already give.
+surface, so any outstanding world work is flushed and collected first, then
+the written bytes are painted over it, then presented. That rule is ONE NAMED
+RUNTIME STEP, `fbdev.c fb_surface_claim`, not two calls spelled inline in
+`frame_bytes`. It covers both shapes of outstanding - a submitted, pending
+`fb_world` frame, and a `fb_blocks` site recorded into the open frame but not
+yet submitted, whose draws would otherwise never be submitted at all and
+would leak into the next frame's flush - and it REPORTS what it did:
+`fb_precedence: resolved outstanding world work before the written frame
+(recorded=0 submitted=1 readback=1)` on stderr, plus
+`fb_surface_claim_resolved()`/`fb_surface_claim_readback()` for tests that
+cannot read stderr. `readback=1` means the GPU really landed the frame;
+`0` means a CPU replay stood in - still resolved, but not device evidence.
+(The pending bit must be sampled BEFORE the flush: `_sh_gpu_flush` collects a
+pending frame as its opening move, so reading it afterwards reported a
+resolution as "nothing happened".) Refusing the mix was the alternative and
+lost: it breaks programs that already write a frame into a live world and
+buys no safety the collect does not already give.
 `11-frame-beats-world` (submitted) and `12-frame-beats-recorded` (recorded)
 pin it under `SH2_FB_GPU=1`, which a case asks for itself on a `# env:` line,
 with a scene placed so the world covers the frame's first pixel, and assert
@@ -129,11 +136,22 @@ files, and the compiler cannot see the path. Also undecided: `cp -t /dev/fb0`,
 
 **The written frame owns the surface.** When a `fb_blocks` payload is
 submitted and a frame is written before present, the frame wins:
-`frame_bytes` collects the pending world frame first, paints, lands it,
-then presents. `tools/fb_damage_parity.sh` proves `pending=1, stray_px=0`
-on the GPU leg, and `stray_px=0` with nothing pending on the CPU leg — the
-one place the precedence is asserted (a corpus program cannot observe
-`fb_gpu_frame_pending`, so it would only be a weaker duplicate).
+`fb_surface_claim` collects the pending world frame first, paints, lands it,
+then presents. `tools/fb_damage_parity.sh` proves `pending=1, stray_px=0,
+resolved=1, readback=1` and the printed report on the GPU leg; the CPU leg
+must show `resolved=0` and NO report, because there is nothing pending there.
+The symmetric order is pinned too, and was previously passing vacuously: the
+world-last arm used ONE WIDE plane, a wide box takes the world-xz tiling path
+(where the GPU fragment stage and the CPU painter disagree), so the parity
+gate kept the CPU frame and the arm "passed" while proving only the CPU
+fallback. The later world is now a FULL-COVERAGE COMPOSITION OF 216 NARROW
+blocks (`sx=1.0 < FB_WIDE_X=1.1`, 12x18 at z=6): the gate accepts it exactly
+(0 px, max_abs=0) and `readback=1` asserts the DEVICE landed it. Put the wide
+plane back and the arm fails with `readback=0 — ... did not land through the
+GPU read-back`; neuter `fb_surface_claim` and the pending arm fails with
+`frame_wins=0, stray_px=53`. (A corpus program cannot observe
+`fb_gpu_frame_pending`, so the driver is the one place the precedence is
+asserted.)
 
 **Damage states are deterministic, comparable and now agree**: `SH2_FB_DAMAGE=crt,
 corrupt,crack=N,flash` drives CRT, corrupt, crack and flash hooks through

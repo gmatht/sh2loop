@@ -8,7 +8,8 @@
 # owning the surface: fbdev.c `frame_bytes` flushes the open frame (submit +
 # land) and then paints. Without that flush the recorded draws are never
 # submitted at all and leak into the NEXT frame's flush, landing over a
-# surface they do not own.
+# surface they do not own. `fb_surface_claim` reports the resolution on
+# stderr (`fb_precedence: resolved outstanding world work ...`).
 #
 # Same scene and same three pixels as case 11: frame colour at (0,0) where the
 # world had drawn cccccc, the landed world at (2,1), the clear at (31,23).

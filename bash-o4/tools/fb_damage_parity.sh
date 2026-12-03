@@ -209,11 +209,41 @@ for arm in gpu cpu; do
     fi
     pending=$(sed -n 's/^pending=\([01]\).*/\1/p' "$out")
     probe=$(sed -n 's/.*stray_px=\([0-9]*\).*/\1/p' "$out")
+    resolved=$(sed -n 's/.*resolved=\([01]\).*/\1/p' "$out")
+    rback=$(sed -n 's/.*readback=\([01]\).*/\1/p' "$out")
+    # The named step must REPORT what it did, not only return it: the
+    # fixture reads the accessors, the runtime prints the line. A report
+    # where nothing was resolved is as wrong as a silent resolution.
+    if command grep -qF "fb_precedence: resolved outstanding world work before the written frame" \
+            "$TMP/prec.$arm.err"; then
+        reported=1
+    else
+        reported=0
+    fi
     if [ "$arm" = gpu ] && [ "$pending" != "1" ]; then
         echo "  SKIP precedence/gpu: nothing pending to erase (no GPU frame) — ${probe} stray px, written frame intact"
         skips=$((skips + 1))
+    elif [ "$arm" = gpu ] && [ "$reported" != "1" ]; then
+        echo "  FAIL precedence/gpu: the precedence step did not report resolving the pending world frame"
+        sed 's/^/    /' "$out" "$TMP/prec.$arm.err"
+        fails=$((fails + 1))
+    elif [ "$arm" = gpu ] && { [ "$resolved" != "1" ] || [ "$rback" != "1" ]; }; then
+        # A reported resolution that did not land through the read-back is
+        # a CPU replay standing in: the order is still honoured, but the
+        # arm would not be evidence about the device.
+        echo "  FAIL precedence/gpu: resolved=$resolved readback=$rback — the world was not landed by the GPU read-back"
+        sed 's/^/    /' "$out"
+        fails=$((fails + 1))
+    elif [ "$arm" = cpu ] && [ "$resolved" != "0" ]; then
+        echo "  FAIL precedence/cpu: resolved=$resolved — there is no pending world frame on the CPU path, so the step claimed to resolve one"
+        sed 's/^/    /' "$out"
+        fails=$((fails + 1))
+    elif [ "$arm" = cpu ] && [ "$reported" != "0" ]; then
+        echo "  FAIL precedence/cpu: the step reported resolving world work with nothing outstanding"
+        sed 's/^/    /' "$TMP/prec.$arm.err"
+        fails=$((fails + 1))
     else
-        echo "  ok   precedence/$arm: the written frame won, pending=$pending, stray_px=$probe"
+        echo "  ok   precedence/$arm: the written frame won, pending=$pending, stray_px=$probe, resolved=$resolved, readback=$rback, reported=$reported"
     fi
 done
 
@@ -233,15 +263,23 @@ for arm in gpu cpu; do
     npx=$((64 * 48))
     ga=$(sed -n 's/.*gpu_active=\([01]\).*/\1/p' "$out")
     probe=$(sed -n 's/.*written_px=\([0-9]*\).*/\1/p' "$out")
+    rback=$(sed -n 's/.*readback=\([01]\).*/\1/p' "$out")
     if [ "$arm" = gpu ] && [ "$ga" != 1 ]; then
         echo "  SKIP precedence-world-last/gpu: no GPU frame (written frame unchanged at ${probe} px) — the CPU arm covers the order"
         skips=$((skips + 1))
+    elif [ "$arm" = gpu ] && [ "$rback" != 1 ]; then
+        # The written frame being replaced by a CPU replay is not evidence
+        # that the READ-BACK lands a later world frame; the whole point of
+        # the narrow composition is that the gate accepts it.
+        echo "  FAIL precedence-world-last/gpu: readback=${rback:-?} — the later world frame did not land through the GPU read-back (CPU fallback)"
+        sed 's/^/    /' "$out" "$TMP/precwl.gpu.err"
+        fails=$((fails + 1))
     elif [ -z "$probe" ] || [ "$probe" -ne 0 ]; then
         echo "  FAIL precedence-world-last/$arm: ${probe:-?} of $npx written pixels survived — the later world frame did not own the surface"
         sed 's/^/    /' "$out"
         fails=$((fails + 1))
     else
-        echo "  ok   precedence-world-last/$arm: the later world frame replaced the written one (written_px=0 of $npx)"
+        echo "  ok   precedence-world-last/$arm: the later world frame replaced the written one (written_px=0 of $npx, readback=$rback)"
     fi
 done
 

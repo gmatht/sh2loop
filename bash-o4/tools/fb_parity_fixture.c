@@ -19,18 +19,26 @@
  *       The symmetric order: write a frame, THEN submit a world frame. Last
  *       writer owns, so the world must land over the written pixels;
  *       `written_px` is how many written pixels survived (the whole surface
- *       means the world never landed).
+ *       means the world never landed). The later world is a COMPOSITION of
+ *       narrow blocks (216 of them, sx=1.0, never wide) tiling the surface,
+ *       so the GPU parity gate accepts it and the read-back really lands it;
+ *       `readback` is the device's landed-frame delta across the collect, so
+ *       an arm where the CPU had to stand in cannot pass as GPU evidence.
  *
  *   fb_parity_fixture precedence OUT.ppm
  *       The frame-write vs pending-world-frame precedence case: submit a
  *       world payload through the same fb_blocks entry a script uses, then
  *       WRITE a frame over the node, then present. Prints
  *
- *         pending=0|1   frame_wins=0|1   stray_px=<pixels the world left>
+ *         pending=0|1  frame_wins=0|1  stray_px=<n>
+ *         resolved=0|1 readback=0|1
  *
- *       The decision is WRITTEN FRAME WINS (fbdev.c `frame_bytes` collects
- *       the pending world frame first), so the surface must be the written
- *       frame and no world pixel may survive it.
+ *       The decision is WRITTEN FRAME WINS (fbdev.c `fb_surface_claim`
+ *       collects the pending world frame first), so the surface must be the
+ *       written frame and no world pixel may survive it. `resolved` is the
+ *       step's return (did it have world work to resolve) and `readback`
+ *       says the GPU actually landed that frame rather than a CPU replay
+ *       standing in for it.
  *
  * Build (no X11 needed; fbwin is dlopen'd):
  *   cc -D_GNU_SOURCE -I ../sh2perl/runtime fb_parity_fixture.c \
@@ -167,6 +175,27 @@ static char *solid_frame(unsigned char b, unsigned char g, unsigned char r)
     return buf;
 }
 
+/* 12x18 narrow blocks, one unit apart, at z=6: every sx is 1.0 world unit
+ * (< FB_WIDE_X), and together they cover the whole 64x48 surface at the
+ * precedence camera. Colour 0.8/0.7/0.5 is not the written frame's colour,
+ * so a surviving written pixel is unambiguous. */
+static void build_narrow_cover(char *buf, size_t cap)
+{
+    int k, i;
+    size_t n = 0;
+    for (k = 0; k < 18; k++) {
+        double y = 1.6 + ((double)k - 8.5);
+        for (i = 0; i < 12; i++) {
+            double x = (double)i - 5.5;
+            int w = snprintf(buf + n, cap - n,
+                             "%.1f %.1f 6 1 1 0.5 0.80 0.70 0.50 0 0\n",
+                             x, y);
+            if (w <= 0 || (size_t)w >= cap - n) return;  /* keep it NUL-terminated */
+            n += (size_t)w;
+        }
+    }
+}
+
 static int run_precedence(const char *out)
 {
     /* The frame is a colour the scene does not contain at all, so a
@@ -200,8 +229,10 @@ static int run_precedence(const char *out)
     for (x = 0; x < W * H; x++) {
         if (surf[x] != want) stray++;
     }
-    printf("pending=%d frame_wins=%d stray_px=%d gpu_active=%d reason=%s\n",
-           pending, stray == 0, stray, fb_gpu_active(), fb_gpu_reason());
+    printf("pending=%d frame_wins=%d stray_px=%d resolved=%d readback=%d"
+           " gpu_active=%d reason=%s\n",
+           pending, stray == 0, stray, fb_surface_claim_resolved(),
+           fb_surface_claim_readback(), fb_gpu_active(), fb_gpu_reason());
     if (fb_dump_ppm(out) != 0) return 2;
     return stray == 0 ? 0 : 1;
 }
@@ -217,10 +248,10 @@ static int run_precedence(const char *out)
 static int run_precedence_world_last(const char *out)
 {
     const unsigned char FB_ = 0x11, FG = 0xEE, FR = 0x33;
-    char payload[256];
+    char payload[16384];   /* 216 narrow records fit with room to spare */
     char *frame = solid_frame(FB_, FG, FR);
     const uint32_t want = 0xFF000000u | ((uint32_t)FR << 16) | ((uint32_t)FG << 8) | FB_;
-    int pending, gpu, x, y, survive = 0;
+    int pending, gpu, x, y, survive = 0, landed0, readback;
     const uint32_t *surf;
 
     if (!frame) return 2;
@@ -232,23 +263,31 @@ static int run_precedence_world_last(const char *out)
     fb_frag_flags(0, 0);
     fb_frame(frame);                   /* the written channel first (presents) */
     free(frame);
-    /* One block big enough to cover the 64x48 surface at this camera, so
-     * "the world landed" is exact: every written pixel must be replaced,
-     * not merely "most of them". The parity scene keeps its own payload. */
-    snprintf(payload, sizeof payload, "0 1 6 20 20 0.5 0.80 0.70 0.50 0 9\n");
+    /* A FULL-COVERAGE COMPOSITION OF NARROW BLOCKS, not one wide plane.
+     * The surface is 64x48; at this camera a 1x1 unit block at z=6 covers
+     * 6x3 px, so a 12x18 grid one unit apart covers every pixel with
+     * overlap. Every block's sx is 1.0 (< FB_WIDE_X=1.1), which matters:
+     * a WIDE box takes the world-xz tiling path, and that is the one shape
+     * the GPU fragment stage and the CPU painter do not agree on — the
+     * parity gate then keeps the CPU frame, so a wide arm would "pass"
+     * while proving only the CPU fallback. With this composition the gate
+     * agrees exactly (0 px, max_abs=0) and the read-back lands the frame,
+     * which the `readback` delta below asserts. */
+    build_narrow_cover(payload, sizeof payload);
     fb_world(payload);                 /* the newer statement, submitted after */
     gpu = fb_gpu_active();
     pending = fb_gpu_frame_pending();
+    landed0 = fb_gpu_landed_frames();  /* frames the device has landed so far */
     fb_world_collect();                /* the same boundary a program uses */
-    fb_present();
-
+    readback = fb_gpu_landed_frames() > landed0;
     surf = fb_surface(&x, &y);
     if (!surf) { fprintf(stderr, "fb_parity_fixture: no surface\n"); return 2; }
     for (x = 0; x < W * H; x++) {
         if (surf[x] == want) survive++;
     }
-    printf("order=world-last pending=%d world_wins=%d written_px=%d gpu_active=%d reason=%s\n",
-           pending, survive == 0, survive, gpu, fb_gpu_reason());
+    printf("order=world-last pending=%d world_wins=%d written_px=%d readback=%d"
+           " gpu_active=%d reason=%s\n",
+           pending, survive == 0, survive, readback, gpu, fb_gpu_reason());
     if (fb_dump_ppm(out) != 0) return 2;
     return survive == 0 ? 0 : 1;
 }

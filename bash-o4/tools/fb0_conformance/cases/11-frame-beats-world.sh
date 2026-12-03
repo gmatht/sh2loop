@@ -11,8 +11,9 @@
 # which a written frame used to be erased.
 #
 # THE RULE IS WRITTEN FRAME WINS. The write is the newest statement about the
-# surface, so fbdev.c `frame_bytes` first flushes and collects the outstanding
-# world frame (submit + land), then paints the written bytes, then presents.
+# surface, so fbdev.c `frame_bytes` calls `fb_surface_claim`, which flushes
+# and collects the outstanding world frame (submit + land) and reports it,
+# then paints the written bytes, then presents.
 # The rejected rule - let the present-time readback land the world - has the
 # GPU readback overwrite the written pixels, or the parity gate refuse the
 # frame because the written pixel contaminated its reference and then replay
