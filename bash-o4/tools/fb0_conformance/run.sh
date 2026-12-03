@@ -654,16 +654,28 @@ run_cli_verbs() {
         echo "  ok   --emit-shader $v: unknown verb named, roster listed"
         ok=$((ok + 1))
     fi
-    # Nothing user-visible advertises the retired `/dev/fb0/<verb>` spelling
-    # (a plain `/dev/fb0` device node in help is fine; a path below it is not).
+    # Help is a PARSER too: the vocabulary it prints must be the one the
+    # flag accepts. So `/dev/fb0/<verb>` must be gone (a plain `/dev/fb0`
+    # device node is fine; a path below it is not), the three real call
+    # names must be spelled out, and no retired `fb-`/bare spelling may be
+    # advertised beside them (one vocabulary, not two).
     "$BIN" --help > "$TMP/help.out" 2>&1
-    if command grep -qE '/dev/fb0/[A-Za-z_]' "$TMP/help.out"; then
-        echo "  FAIL --help: advertises a /dev/fb0/<verb> path"
-        command grep -nE '/dev/fb0/[A-Za-z_]' "$TMP/help.out" |
-            sed -n '1,3p' | sed 's/^/       /'
+    why=
+    command grep -qE '/dev/fb0/[A-Za-z_]' "$TMP/help.out" &&
+        why="it advertises a /dev/fb0/<verb> path"
+    for v in fb_blocks fb_overlay fb_overlay_flash; do
+        command grep -qF "$v" "$TMP/help.out" ||
+            why="${why:+$why; }$v is not named"
+    done
+    command grep -qE 'fb-blocks|fb-overlay|(^|[^_a-z])overlay_flash([^_a-z]|$)' "$TMP/help.out" &&
+        why="${why:+$why; }it advertises a retired spelling"
+    if [ -n "$why" ]; then
+        echo "  FAIL --help: $why"
+        command grep -nE 'emit-shader|fb_|fb-|/dev/fb0/' "$TMP/help.out" |
+            sed -n '1,4p' | sed 's/^/       /'
         fail=$((fail + 1))
     else
-        echo "  ok   --help: no /dev/fb0/<verb> spelling"
+        echo "  ok   --help: the three call names, no retired spelling"
         ok=$((ok + 1))
     fi
     out=$TMP/check.out err=$TMP/check.err

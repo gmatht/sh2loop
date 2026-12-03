@@ -192,10 +192,13 @@ as base-scene copies.
 **One vocabulary for the fb0 draws — the three real calls, and nothing else.**
 The draws a program can contain are `fb_blocks`, `fb_overlay` and
 `fb_overlay_flash`, so those three ARE the vocabulary: `--emit-shader`
-resolves each real name, its `fb-` spelling and its bare family, and emits
-the pair of a draw the program actually names — `fb-overlay_flash` used to
-refuse because the shader family was looked up by a name no program can
-contain. An unknown id is refused with the vocabulary in the message
+resolves each real name and emits the pair of a draw the program actually
+names — `fb-overlay_flash` used to refuse because the shader family was
+looked up by the flag's old spelling (`overlay_flash`), a name no program
+can contain. That spelling is not aliased now: a `fb-`/bare spelling is
+refused by name with the roster (see "One vocabulary: the compiler's draw
+roster" below), because the tool must not advertise a vocabulary it does
+not parse. An unknown id is refused with the vocabulary in the message
 (`fb-frob` → "the fb0 draws are fb_blocks, fb_overlay and fb_overlay_flash";
 any other id gets the same sentence after `unknown loop id`, which used to
 name nothing), and no `/dev/fb0/<verb>` phrasing remains anywhere in the
