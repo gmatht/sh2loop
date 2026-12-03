@@ -36,6 +36,34 @@ Covers three related work items:
 >   **No output moves**: all 549 renders are byte-identical before and after, the census is unchanged (`predecl`
 >   666, `idiomDebt` 1,712), `decl_defaults` 13 tests pass, `fail-py` 546/3/7 with the same three reds, determinism
 >   A≠B 0 / A≠C 0. sh2perl `0ea4ec72` → `e7cdb632`.
+> - v189: **The python renderer prints interpolations as f-strings — and the `+ str(` class it could not reach went with
+>   the `printf` builder (W5/M5).** `interp` used to accept an f-string only when every replacement field was a bare
+>   name or an arith node, so any CALL, any quote-bearing field and any `str(...)`-rendered read fell back to
+>   `("a" + str(b))`: 200 sites, each one a word bash would interpolate. One builder now renders the parts once
+>   (`FPart::Lit/Expr/Raw` → `fstring_or_concat`) and emits `f"…"` when `fstring` accepts it — no backslash, newline
+>   or brace in a field; a delimiter (`"`, else `'` once a field carries `"`) that no field carries; literal text
+>   escaped for that delimiter with braces doubled; and a whole `str(...)` wrapper stripped, because the f-string
+>   stringifies anyway. The same builder drives `printf`'s native pieces (`printf_pieces` returns `Vec<FPart>`), so a
+>   literal `%s` argument is printed in place instead of concatenated — that is where the
+>   `sys.stdout.write("…" + str(…))` class went.
+>   The shared `transforms::cat_heredoc` fold is consumed too (in `shir_to_python`, before the `var_types` analysis so
+>   the status pass sees the `Output`): a literal-body heredoc becomes one `print`, which also retires
+>   079_heredoc_interpolation's background-print preamble, its `__sh_rc` and its `sys.exit`.
+>   **`echo_fold` and `affix_strip_fold` were wired and MEASURED — each changes ZERO of the 549 renders** (python's echo
+>   arm already prints literal words; its `param` arm already emits `removeprefix`/`removesuffix`), so both calls were
+>   removed instead of shipped dead. A shared fold a renderer does not need is two dead traversals.
+>   **Measured** (`harness/py-idiom-census.sh`): `concatStr` **200 → 22**, `fstrings` 706 → 714, `predecl` 666 → 664,
+>   `rcStores` 541 → 540, `sysExit` 127 → 126, `helperDefs` 1010 → 1009, `idiomDebt` **1,712 → 1,531**, lines
+>   28,216 → 28,203, bytes 951,466 → 948,681. The 22 are the PEP 498 residue, counted by kind: 18 fields carry a
+>   backslash (`.rstrip("\n")` inside a nested capture), 3 carry both quote kinds, 1 is a `chr(34)` re-entry piece —
+>   the capture expressions W7's RunSpec replaces, not something another eligibility rule can take.
+>   **Gates**: `fail-py` 546 pass / 3 fail / 7 skip (the same three reds: 057_case, 063_04, 063_hard_to_parse),
+>   `py-determinism.sh` A≠B 0 / A≠C 0, `python_backend` 24 pass / 1 pre-existing red (`factor_fl0_no_stub`) including
+>   three new tests (delimiter choice and the concat fallback; `str(...)` unwrapping plus brace doubling; `str`-wrapper
+>   stripping). Measurements were taken against a SNAPSHOT binary via `OTRANSPILERL_BIN`: a concurrent rebuild by
+>   another workstream moved the byte count between two runs of the same tree. Only `sh2perl/src/python_backend.rs`
+>   was staged (the review-simplified `decl_defaults` hunk had already landed); `src/rust_backend.rs` and the Verus
+>   manifests stayed unstaged. sh2perl `e7cdb632` → `716fcac9`.
 > - v176: **The python prologue declared names nothing could read — the decision moved into a shared verdict (W3/M4).**
 >   The renderer emitted a zero-value line for every program-level temp (`i = "0"`, `ch = ""`, `len_ = 0`) before any
 >   statement, whether or not a reader could reach it first. The decision now comes from a new shared module,
