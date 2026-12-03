@@ -1,8 +1,11 @@
 # PY-IDIOM-MISSION — idiomatic python output via shared shIR
 
-Status: **M0, M1/M1b, M2/M2b, M3/M3b landed; M4–M7 open** (2026-12-03) —
-`rcStores` 897 → 542 against a ≤150 target, of which the helper-side
-preamble is 201 → 108 and the body 485 → 434; §3 W2 counts what stands.
+Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, and W5 of M5 landed; M6–M7
+open** (2026-12-03) — `rcStores` 897 → 540 against a ≤150 target
+(helper-side 201 → 108, and the rest is W7's register); `predecl` 777 → 664
+(484 of them W7 scaffolding, 180 bindings); `concatStr` 200 → **22**, which
+is exactly the PEP 498 residue in capture expressions. §3 W2/W5 count what
+stands.
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -46,6 +49,16 @@ The rendered `010_substring_loop` was the exemplar: `i = "0"`,
   targets: a helper template is a cost, not debt. At v3 the mixture hid
   that 201 of the 686 `rcStores` and 153 of the 188 `while`s are helper
   code, which is why those targets read as unwinnable.
+- **`predecl` split by kind (census v4).** The one counter held two things
+  with different owners, so `--json` now also reports `predeclScaffold` (a
+  name in the emitted runtime/compiler namespace — `__sh*`, `__ps*`,
+  `__SH*`: W7's to remove, and a helper is a cost) and `predeclBinding`
+  (any other name: a program variable a reader can reach before its write,
+  which is what W3 can remove). Both are derived from `predecl`, which
+  stays their sum, so the flat totals and `idiomDebt` keep their meaning.
+  At M4: **666 = 486 scaffold + 180 binding** — the W3 target is the 180.
+  Post-W5 (`cat_heredoc` saved one of each): **664 = 484 scaffold + 180
+  binding**, unchanged as a split.
 - `harness/py-idiom-pins.txt` — the recorded baseline. Regenerate after a
   deliberate change and read the diff.
 - `harness/py-determinism.sh` — the render must be a pure function of the
@@ -257,19 +270,40 @@ Each is a shared technique first, then a renderer consumer.
   compound. **M4:** the binding decision now comes from the shared
   `shir_passes::decl_defaults` verdict (the `used_before_decl` dataflow plus
   its two missing edges: deferred bodies analyzed on their own, and reads
-  encoded as TEXT in call arguments). `predecl` 777 → **666**, and 486 of
-  the 666 are runtime-block globals (`__sh_names`, `__sh_store`,
-  `__sh_mem*` …) that W7 removes, not program prologue: 180 are variable
-  bindings, every one a read that can precede its write on some path.
-  `None` was tried and rejected — reads render bare, so `echo $x; x=5`
-  printed `None` where bash prints an empty line. Target predecl 0 needs
-  W7 (the runtime globals) and the remaining read-before-write shapes.
+  encoded as TEXT in call arguments). `predecl` 777 → **666**, which the
+  census splits into **486 scaffolding** (`__sh_names`, `__sh_store`,
+  `__sh_mem*` … — runtime/compiler names that W7 removes, not program
+  prologue) and **180 bindings**, every one a read that can precede its
+  write on some path. That is the honest W3 target: `predecl 0` needs W7's
+  486 as well, so W3 work alone stops at 180. `None` was tried and
+  rejected — reads render bare, so `echo $x; x=5` printed `None` where
+  bash prints an empty line.
 - **W4 loop form** — `transforms::loop_int_lift` + `counted_arith_forinit`
   exist; wire the counted-while recovery and let the int homing of W1 make
   `for i in range(…)` provable. Target range > while.
-- **W5 text** — `echo_fold`, `affix_strip_fold`, `cat_heredoc`,
-  `numstr::shape`; emit `print(...)`, `" ".join(...)`, f-strings. Target
-  `concatStr` 0.
+- **W5 text** (landed, M5) — the renderer now prints an interpolation (and a
+  native `printf`) as an **f-string** whenever every replacement field is
+  legal before PEP 701: no backslash, newline or brace in the field, and a
+  delimiter chosen from what the fields contain (`'` once a field carries a
+  `"`, with literal text escaped for it, braces doubled, and a whole
+  `str(...)` field wrapper unwrapped because the f-string stringifies
+  already). A constant part is inlined as text. That one rule retires the
+  concat: `print(("x=" + str(y)))` → `print(f"x={y}")`, and 058's
+  `print(("  First word: " + str(lambda …)))` →
+  `print(f'  First word: {(lambda …)(…)}')`. `concatStr` 200 → **22**,
+  `fstrings` 706 → 714. The residue is precisely what PEP 498 forbids before
+  3.12 — 18 fields carry a backslash (`.rstrip("\n")` inside a nested
+  capture) and 3 carry both quote kinds — i.e. the capture/RunSpec
+  expressions W7 rewrites; there is no remaining concat the renderer could
+  legally f-string.
+  The shared text folds were MEASURED, not assumed: `cat_heredoc` is now
+  consumed (a literal-body heredoc becomes a native `Output`/`print`;
+  079_heredoc_interpolation also loses its background preamble, register and
+  `sys.exit`); `echo_fold` and `affix_strip_fold` change **zero** of the 549
+  renders (python's echo arm already prints literal words, and its `param`
+  arm already emits `removeprefix`/`removesuffix`), so subscribing to them
+  would have been two dead traversals and they are deliberately not run.
+  `numstr` is already W1's consumer (`int_homed_scalars`).
 - **W6 containers** — `list_profile`, `transforms::append_to_store`,
   `split_fold`, `cat_read`: `a = []` + `append`/`extend`, comprehensions.
   Target helper sites ≤1600.
@@ -307,6 +341,14 @@ explicitly rejects the node.
   a slice offset; refuses a text read; refuses an unproven `$1` copy).
 - `sh2perl/src/shir_passes/numeric_observed.rs` — the `slice`/`substr`
   offset leg (offsets are arithmetic, the subject is text).
+**M5 (W5 text) — `sh2perl/src/python_backend.rs` only:** `FPart { Lit, Expr,
+Raw }`, `fstring_or_concat`, `fstring`, `strip_str`, `fstr_lit`; `interp`
+inlines `IrExpr::Str` parts as literal text; `printf_pieces` returns
+`Vec<FPart>` and both printf call sites go through the builder; the shared
+`transforms::cat_heredoc::transform` runs at the top of `shir_to_python` for
+the program and each `sub`; the dead `fstring_safe`/`arith_safe` helpers are
+gone; three unit tests at EOF (delimiter choice + concat fallback, `str(...)`
+unwrapping + brace doubling, `strip_str`'s whole-wrapper rule).
 
 ## 6. Milestones
 
@@ -317,8 +359,8 @@ explicitly rejects the node.
 | M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: rcStores 897 → 686, sysExit 146 → 128, range 63 → 70 (counted recovery finds only 10 loops); 686 = 345 readers + 303 tails + 38 eval helpers (§3 W2) |
 | M3 | W2 tail: preamble read-set | **done**: rcStores 686 → 593 (helper 201 → 108); 108 live capture stores need W7 |
 | M3b | W2 sites: `status_site` producer→reader binding | **done**: rcStores 593 → 542 (body 485 → 434), 49 of 101 `sys.exit(__sh_rc)` tails fused; the rest are non-adjacent or unobservable |
-| M4 | W3 + W8 → predecl 0 | **partial**: predecl 777 → 666 (111 dropped); 486 of the rest are runtime-block globals (W7), 180 are genuine read-before-write bindings; W8 open |
-| M5 | W5 + W6 → concatStr 0, sites ≤1600 | open |
+| M4 | W3 + W8 → predecl 0 | **partial**: predecl 777 → 666 (111 dropped); the census split (v4) is 486 runtime/compiler scaffolding (W7) + 180 genuine read-before-write bindings, so W3's reachable target is 180; W8 open |
+| M5 | W5 + W6 → concatStr 0, sites ≤1600 | **partial**: W5 landed (concatStr 200 → 22, the PEP 498 residue; `cat_heredoc` consumed); W6 open |
 | M6 | W7 → reentry ≤90, test TODOs rendered | open |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
@@ -384,8 +426,11 @@ unchanged (those five come from the M4 loop/status work already in this
 tree, not from W3). Of the 666, **486 are runtime-block globals**
 (`__sh_names` 137, `__sh_rc` 119, `__sh_store`/`__sh_mem*`/`__sh_arrays` 188,
 `__sh_bg` 17, `__ps_tmp*` …) — a helper is a cost, not debt, and W7 removes
-them; the remaining **180 are variable bindings**, each a read that can
-precede its write on some path (e.g. 058_advanced_bash_idioms' 12).
+  them; the remaining **180 are variable bindings**, each a read that can
+  precede its write on some path (e.g. 058_advanced_bash_idioms' 12). The
+  census now reports that split itself (`predeclScaffold` 486 +
+  `predeclBinding` 180 = `predecl` 666), so the figure is reproducible
+  rather than a hand tally.
 
 An `= None` default was implemented and rejected on evidence: reads render as
 bare identifiers, and its first red was `echo $x; x=5` printing `None` where
@@ -399,6 +444,38 @@ cut and restored by the text-read scan, both caught by the gate:
 `arithmetic-bracket-old-syntax` (`arith("$j+1")`) and `051_primes`
 (`setArrayAppend("z", …)`). Python-only renderer plus an additive shared
 pass, so no c/pl/estree output changes.
+
+**M5 log (2026-12-03).** W5 text. `interp` used to accept an f-string only
+when every field was a bare name or an arith node, so any call, any
+quote-bearing field and any `str(...)`-rendered read fell back to
+`("a" + str(b))` — 200 sites, every one a word bash would interpolate.
+`fstring_or_concat` now renders each part once (`FPart::Lit/Expr/Raw`) and
+builds `f"…"` when `fstring` accepts it: no backslash/newline/brace in a
+field, a delimiter (`"` or `'`) that no field carries, literal text escaped
+for that delimiter with braces doubled, and a whole `str(...)` wrapper
+stripped. The same builder drives `printf`'s native pieces (a literal `%s`
+arg is printed in place), so the `sys.stdout.write("…" + str(…))` class went
+with it.
+
+Census before → after: `concatStr` 200 → **22**, `fstrings` 706 → 714, lines
+28,216 → 28,203, bytes 951,466 → 948,681, `idiomDebt` 1712 → **1531**. The 22
+are the PEP 498 residue, counted by kind: 18 fields carry a backslash
+(`.rstrip("\n")` inside a nested capture), 3 carry both quote kinds, 1 is a
+`chr(34)` re-entry piece — the capture expressions W7's RunSpec replaces.
+
+`cat_heredoc` is consumed in `shir_to_python` (before the `var_types`
+analysis, so the status pass sees the `Output`): 079_heredoc_interpolation
+drops its background-print preamble, `__sh_rc` and `sys.exit` for one
+`print` — `predecl` 666 → 664, `rcStores` 541 → 540, `sysExit` 127 → 126,
+`helperDefs` 1010 → 1009. `echo_fold` and `affix_strip_fold` were each wired
+and measured: **zero** of the 549 renders change, so both calls were removed
+rather than shipped dead. Gates: `fail-py` 546 pass / 3 fail / 7 skip (the
+same three reds), determinism A≠B 0 / A≠C 0, `python_backend` 24 pass / 1
+pre-existing red (`factor_fl0_no_stub`), including three new tests (delimiter
+choice and the concat fallback; `str(...)` unwrapping plus brace doubling;
+`strip_str`'s whole-wrapper rule). Measurements were taken against a
+snapshot binary via `OTRANSPILERL_BIN`: a concurrent rebuild by another
+workstream moved the byte count between two runs of the same tree.
 
 **M2b log (2026-12-02).** Dead-register strip + W4 range loops. Census
 before → after: `rcStores` 813 → **686**, `rcZero` 402 → 360, `whileLoops`

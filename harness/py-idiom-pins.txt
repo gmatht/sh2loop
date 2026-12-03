@@ -79,6 +79,19 @@
 # `status_site`), so the `print(f"exit: {str(__sh_rc)}")` class keeps its
 # store.
 #
+# census v4 (predecl split, 2026-12-03): `predecl` now also reports the two
+# kinds it always contained, as separate counters — `predeclScaffold` (a
+# name in the emitted runtime/compiler namespace: `__sh*`, `__ps*`, `__SH*`)
+# and `predeclBinding` (any other name: a program variable a reader can reach
+# before its write). The halves are derived from the predecl count, so the
+# flat `predecl` is unchanged and still their sum; `idiomDebt` is untouched.
+# Measured on the M4 tree: 666 = 486 scaffold + 180 binding, which is why
+# "predecl 0" was never reachable from W3 alone — 486 of them are W7's (the
+# W3 target is the 180 bindings). Scaffolding composition: `__sh_names` 137,
+# `__sh_rc` 117, `__sh_store`/`__sh_mem`/`__sh_mem_seq`/`__sh_arrays` 47 each,
+# `__sh_bg` 17, `__sh2_tc0` 7, `__sh_ps_children` 6, `__ps_tmp*` 13,
+# `__SH_GLOB_RX` 1.
+#
 # M4 (W3 prologue + the W4 loop recovery still uncommitted in this tree,
 # 2026-12-03): the default-binding set is now the shared
 # `shir_passes::decl_defaults` verdict (used_before_decl + a per-body
@@ -92,68 +105,98 @@
 # whileLoops 188 -> 187, rangeLoops 70 -> 71, rcStores 542 -> 541,
 # rcZero 321 -> 320, sysExit 128 -> 127 come from the W4 loop recovery in
 # the same tree, not from W3.
+# NOTE: the figures below are sh2perl `716fcac9` — the W5 tree. The worktree
+# in this clone additionally carries a LATER, UNCOMMITTED python change, so a
+# census of the dirty tree reads lower (`predecl` 455, `idiomDebt` 1288,
+# `rcStores` 506); that is not a regression and not part of this record.
+# Re-record here when that change lands as its own milestone.
+# M5 (W5 text, 2026-12-03): an interpolation (and a native printf) now
+# prints as an f-string whenever every replacement field is legal before
+# PEP 701 — no backslash and no brace in the field, and a delimiter chosen
+# from what the fields contain (`'` once a field carries a `"`, literal
+# text escaped for it). A whole `str(...)` field wrapper is unwrapped (the
+# f-string stringifies already) and a literal part is inlined as text, so
+# `print(("Usage: " + str($0)))` becomes `print(f'Usage: {...}')`.
+# concatStr 200 -> 22, fstrings 706 -> 714, lines 28216 -> 28203, bytes
+# 951466 -> 948681, idiomDebt 1712 -> 1531. The remaining `+ str(` class
+# (22 sites in 18 programs) is exactly what PEP 498 forbids before 3.12:
+# 18 fields carry a backslash (`.rstrip("\n")` inside a nested capture),
+# 3 carry BOTH quote kinds, 1 is a `chr(34)` re-entry piece. They are the
+# capture/RunSpec shapes W7 rewrites, not a concat-rendering gap.
+# predecl 666 -> 664, rcStores 541 -> 540, sysExit 127 -> 126,
+# helperDefs 1010 -> 1009, body lines 28,216 -> 28,203 come from consuming
+# the SHARED `transforms::cat_heredoc` fold (079_heredoc_interpolation: the
+# literal-body heredoc becomes a native `print`, which also retires that
+# program's background-print preamble, its status register and its
+# `sys.exit`). `echo_fold` and `affix_strip_fold` were each measured to
+# change ZERO of the 549 renders (python's echo/param arms already print
+# and emit removeprefix), so the renderer deliberately does not run them.
 programs 549
-lines 28216
-bytes 951466
-rcZero 320
+lines 28203
+bytes 948681
+rcZero 319
 rcOther 229
-rcStores 541
+rcStores 540
 ranFlags 22
-helperDefs 1010
-helperSites 2411
+helperDefs 1009
+helperSites 2410
 unusedHelpers 3
 scalar 0
 atoi 180
 atoiInt 0
-predecl 666
+predecl 664
+predeclScaffold 484
+predeclBinding 180
 strNumInit 9
 whileLoops 187
 rangeLoops 71
-sysExit 127
-fstrings 706
-concatStr 200
+sysExit 126
+fstrings 714
+concatStr 22
 lineComments 0
 todo 67
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 1712
+idiomDebt 1531
 # ── scope split (flat key above = body + helper) ───────────────────
-body.lines 13062
-body.bytes 410338
-body.rcZero 284
+body.lines 13054
+body.bytes 407683
+body.rcZero 283
 body.rcOther 157
-body.rcStores 433
-body.ranFlags 22
+body.rcStores 432
 body.helperDefs 0
 body.helperSites 1023
 body.scalar 0
 body.atoi 78
 body.atoiInt 0
-body.predecl 666
+body.predecl 664
+body.predeclScaffold 484
+body.predeclBinding 180
 body.strNumInit 9
 body.whileLoops 34
 body.rangeLoops 18
-body.sysExit 103
-body.fstrings 565
-body.concatStr 200
+body.sysExit 102
+body.fstrings 573
+body.concatStr 22
 body.lineComments 0
 body.todo 67
 body.fnValue 0
 body.bashReentry 60
-body.idiomDebt 1446
-helper.lines 15154
-helper.bytes 541128
+body.idiomDebt 1265
+helper.lines 15149
+helper.bytes 540998
 helper.rcZero 36
 helper.rcOther 72
 helper.rcStores 108
-helper.ranFlags 0
-helper.helperDefs 1010
-helper.helperSites 1388
+helper.helperDefs 1009
+helper.helperSites 1387
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
 helper.predecl 0
+helper.predeclScaffold 0
+helper.predeclBinding 0
 helper.strNumInit 0
 helper.whileLoops 153
 helper.rangeLoops 53

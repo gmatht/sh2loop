@@ -16,6 +16,14 @@
 # reader never sees, and a helper is a cost, not debt
 # (docs/PY-IDIOM-MISSION.md §2).
 #
+# `predecl` is ALSO split by KIND, because its two halves have different
+# owners: `predeclScaffold` is a name in the emitted runtime/compiler
+# namespace (`__sh*`, `__ps*`, `__SH*` — W7 removes it, and a helper is a
+# cost, not debt) and `predeclBinding` is a program variable a reader can
+# reach before its write (W3's target). The halves are DERIVED from the one
+# counter, so `predecl` stays their sum and every recorded total keeps its
+# meaning.
+#
 # `programs`, `emitFailed`, `bashRejected`, `todoFiles` and
 # `unusedHelpers` are per-file / per-helper-set facts and stay unscoped.
 #
@@ -116,6 +124,19 @@ tally concat '\+ str\('
 tally ran '__sh_ran[0-9]'
 # ── mission classes (docs/PY-IDIOM-MISSION.md §2) ──────────────────
 tally predecl '^[A-Za-z_][A-Za-z0-9_]* = (""|0|\[\]|\{\})$'
+# The zero-value prologue holds two different things, and only one of them is
+# W3 debt. SCAFFOLDING is a name in the emitted runtime/compiler namespace —
+# `__sh*` (`__sh_names`, `__sh_rc`, `__sh_store`, `__sh_mem*`, `__sh_arrays`,
+# `__sh_bg`, `__sh_ps_children`, the `__sh2_*` temps), `__ps*` (`__ps_tmp*`
+# process bookkeeping) and `__SH*` statics (`__SH_GLOB_RX`): W7 removes it, and
+# a helper is a cost, not debt. A BINDING is any other name: a shell variable
+# the program can read before its write, which is what W3 can remove. `predecl`
+# stays the SUM, so every recorded total keeps its meaning; the split is
+# derived, not counted twice, so the two halves cannot disagree with it.
+tally predecl_scaffold '^(__sh|__SH|__ps)[A-Za-z0-9_]* = (""|0|\[\]|\{\})$'
+predecl_binding=$((predecl - predecl_scaffold))
+predecl_binding_body=$((predecl_body - predecl_scaffold_body))
+predecl_binding_helper=$((predecl_helper - predecl_scaffold_helper))
 tally strnum '^[A-Za-z_][A-Za-z0-9_]* = "-?[0-9]+"$'
 tally rc_stores '^ *__sh_rc = '
 tally while_loops '^ *while '
@@ -144,7 +165,8 @@ if [ "$json" = 1 ]; then
  "rcZero": $rc_zero, "rcOther": $rc_other, "rcStores": $rc_stores, "ranFlags": $ran,
  "helperDefs": $helper_defs, "helperSites": $helper_sites, "unusedHelpers": $unused_helpers,
  "scalar": $scalar, "atoi": $atoi, "atoiInt": $atoi_int,
- "predecl": $predecl, "strNumInit": $strnum,
+ "predecl": $predecl, "predeclScaffold": $predecl_scaffold, "predeclBinding": $predecl_binding,
+ "strNumInit": $strnum,
  "whileLoops": $while_loops, "rangeLoops": $range_loops, "sysExit": $sys_exit,
  "fstrings": $fstrings, "concatStr": $concat, "lineComments": $line_comments,
  "todo": $todo, "todoFiles": $todo_files, "fnValue": $fnvalue, "bashReentry": $bash_reentry,
@@ -153,7 +175,8 @@ if [ "$json" = 1 ]; then
   "rcZero": $rc_zero_body, "rcOther": $rc_other_body, "rcStores": $rc_stores_body, "ranFlags": $ran_body,
   "helperDefs": $helper_defs_body, "helperSites": $helper_sites_body,
   "scalar": $scalar_body, "atoi": $atoi_body, "atoiInt": $atoi_int_body,
-  "predecl": $predecl_body, "strNumInit": $strnum_body,
+  "predecl": $predecl_body, "predeclScaffold": $predecl_scaffold_body, "predeclBinding": $predecl_binding_body,
+  "strNumInit": $strnum_body,
   "whileLoops": $while_loops_body, "rangeLoops": $range_loops_body, "sysExit": $sys_exit_body,
   "fstrings": $fstrings_body, "concatStr": $concat_body, "lineComments": $line_comments_body,
   "todo": $todo_body, "fnValue": $fnvalue_body, "bashReentry": $bash_reentry_body,
@@ -162,7 +185,8 @@ if [ "$json" = 1 ]; then
   "rcZero": $rc_zero_helper, "rcOther": $rc_other_helper, "rcStores": $rc_stores_helper, "ranFlags": $ran_helper,
   "helperDefs": $helper_defs_helper, "helperSites": $helper_sites_helper,
   "scalar": $scalar_helper, "atoi": $atoi_helper, "atoiInt": $atoi_int_helper,
-  "predecl": $predecl_helper, "strNumInit": $strnum_helper,
+  "predecl": $predecl_helper, "predeclScaffold": $predecl_scaffold_helper, "predeclBinding": $predecl_binding_helper,
+  "strNumInit": $strnum_helper,
   "whileLoops": $while_loops_helper, "rangeLoops": $range_loops_helper, "sysExit": $sys_exit_helper,
   "fstrings": $fstrings_helper, "concatStr": $concat_helper, "lineComments": $line_comments_helper,
   "todo": $todo_helper, "fnValue": $fnvalue_helper, "bashReentry": $bash_reentry_helper,
@@ -178,13 +202,13 @@ if [ "$quiet" = 0 ]; then
   echo "$(pf 'lines:' "$lines" "$lines_body" "$lines_helper")  $(pf 'bytes:' "$bytes" "$bytes_body" "$bytes_helper")"
   echo "status: $(pf '__sh_rc=0' "$rc_zero" "$rc_zero_body" "$rc_zero_helper")  $(pf '__sh_rc=<other>' "$rc_other" "$rc_other_body" "$rc_other_helper")  $(pf stores "$rc_stores" "$rc_stores_body" "$rc_stores_helper")  $(pf ran-flags "$ran" "$ran_body" "$ran_helper")"
   echo "helpers: $(pf defs "$helper_defs" "$helper_defs_body" "$helper_defs_helper")  $(pf '__sh_* call sites' "$helper_sites" "$helper_sites_body" "$helper_sites_helper")  unused $unused_helpers (helper-set-wide)  $(pf scalar "$scalar" "$scalar_body" "$scalar_helper")  $(pf atoi "$atoi" "$atoi_body" "$atoi_helper")  $(pf 'atoi(int(' "$atoi_int" "$atoi_int_body" "$atoi_int_helper")"
-  echo "shape: $(pf predecl "$predecl" "$predecl_body" "$predecl_helper")  $(pf strNumInit "$strnum" "$strnum_body" "$strnum_helper")  $(pf while "$while_loops" "$while_loops_body" "$while_loops_helper")  $(pf range "$range_loops" "$range_loops_body" "$range_loops_helper")  $(pf sys.exit "$sys_exit" "$sys_exit_body" "$sys_exit_helper")"
+  echo "shape: $(pf predecl "$predecl" "$predecl_body" "$predecl_helper") = $(pf scaffold "$predecl_scaffold" "$predecl_scaffold_body" "$predecl_scaffold_helper") + $(pf bindings "$predecl_binding" "$predecl_binding_body" "$predecl_binding_helper")  $(pf strNumInit "$strnum" "$strnum_body" "$strnum_helper")  $(pf while "$while_loops" "$while_loops_body" "$while_loops_helper")  $(pf range "$range_loops" "$range_loops_body" "$range_loops_helper")  $(pf sys.exit "$sys_exit" "$sys_exit_body" "$sys_exit_helper")"
   echo "string: $(pf f-strings "$fstrings" "$fstrings_body" "$fstrings_helper")  $(pf concat-+-str "$concat" "$concat_body" "$concat_helper")  $(pf 'line comments' "$line_comments" "$line_comments_body" "$line_comments_helper")"
   echo "gaps: $(pf 'TODO markers' "$todo" "$todo_body" "$todo_helper") in $todo_files programs  $(pf fnValue "$fnvalue" "$fnvalue_body" "$fnvalue_helper")  $(pf bash-reentry "$bash_reentry" "$bash_reentry_body" "$bash_reentry_helper")"
   echo "idiom debt: $debt (b$debt_body/h$debt_helper) (predecl+strNumInit+rcStores+scalar+atoi+concat+reentry)"
 fi
 echo "py idiom census: $rendered programs, $lines lines, rc0 $rc_zero, rcOther $rc_other, scalar $scalar, atoi $atoi, helperDefs $helper_defs, todo $todo/$todo_files, lineComments $line_comments, bashReentry $bash_reentry, predecl $predecl, strNumInit $strnum, rcStores $rc_stores, concatStr $concat, debt $debt"
 if [ "$quiet" = 1 ]; then
-  echo "  body/helper: rcStores $rc_stores_body/$rc_stores_helper, while $while_loops_body/$while_loops_helper, range $range_loops_body/$range_loops_helper, predecl $predecl_body/$predecl_helper, debt $debt_body/$debt_helper"
+  echo "  body/helper: rcStores $rc_stores_body/$rc_stores_helper, while $while_loops_body/$while_loops_helper, range $range_loops_body/$range_loops_helper, predecl $predecl_body/$predecl_helper (scaffold $predecl_scaffold, bindings $predecl_binding), debt $debt_body/$debt_helper"
 fi
 exit 0
