@@ -23,6 +23,47 @@ Covers three related work items:
 > `examples/*.sh`; every gitlink in the last 60 workspace commits has 555; and none of the 267
 > submodule commits that touch `examples/` (out of 4,991 reachable) has 563 or 564. Treat 563 as
 > another tree state, and the v156 numbers as the ones that hold here.*
+> - v176: **The python prologue declared names nothing could read — the decision moved into a shared verdict (W3/M4).**
+>   The renderer emitted a zero-value line for every program-level temp (`i = "0"`, `ch = ""`, `len_ = 0`) before any
+>   statement, whether or not a reader could reach it first. The decision now comes from a new shared module,
+>   `shir_passes::decl_defaults`: `names(&IrProgram)` is the set a renderer must bind a default for, and a renderer
+>   only prints it. It is the `used_before_decl` must-defined verdict plus the two read channels that dataflow
+>   cannot see — (1) deferred bodies (function/arrow/lambda) analyzed as programs of their own, because the lint's
+>   documented globals-union (`x=5; f(){ echo $x; }` stays silent) is a warning policy, not a binding proof: `f; x=1`
+>   calls `f` first; (2) reads encoded as TEXT, harvested from every call's string arguments (`arith("$j+1")`,
+>   `param(OP, "v", …)`, the read-modify-write name operand `setArrayAppend("z", …)`). 13 unit tests.
+>   The renderer keeps its existing filters (unconditional first-touch write, non-plain names, store-resident names,
+>   bash-defined env names) and skips any name outside the set.
+>   **Measured** (`harness/py-idiom-census.sh`): `predecl` **777 → 666**, `idiomDebt` **1,824 → 1,712**, lines
+>   28,332 → 28,216, bytes 952,743 → 951,466. Of the 666 that remain, **486 are runtime-block globals** (`__sh_names`
+>   137, `__sh_rc` 119, `__sh_store`/`__sh_mem*`/`__sh_arrays` 188, `__sh_bg` 17, `__ps_tmp*` …) — a helper is a
+>   constant cost, not debt, and W7 removes them — so the W3 target is **180 variable bindings**, each one a read
+>   that can precede its write on some path (`058_advanced_bash_idioms` alone contributes 12). Every removed line is
+>   a removal: a `diff` of the render snapshots against HEAD contains no added or changed line.
+>   **`None` was implemented and rejected on evidence, not taste.** Reads render as bare identifiers, so `None`
+>   reached the program text as a value: `echo $x; x=5` printed `None` where bash prints an empty line, and `None`
+>   is truthy where bash's `""` is false. The bound value therefore stays the shell's empty integer/string (`""`/`0`)
+>   and a name gets a line only when something can observe it — the sound half of the plan.
+>   **Two lost bindings were caught by the gate, not by review**, which is why the text-read scan exists:
+>   `arithmetic-bracket-old-syntax` (`arith("$j+1")`) and `051_primes` (`setArrayAppend("z", …)`) rendered a bare
+>   read with no default. Both are in the corpus gate's normal run.
+>   **Carried in the same commit** (earlier uncommitted work in this tree, all python-idiom): range-loop recovery —
+>   `shir_passes::loop_range` (truth-wrapper unwrapping, `$(…)`-free start literals, step extraction) with
+>   `counted_while_forinit`'s spelling-agnostic initialiser/step/cond-mention gates and the `ForInit` silence arm in
+>   `echo_return` — plus the shared `shir_passes::arith_text` (`${#name}` → `__sh_len_name`, `let`-text condition
+>   extraction). Its metrics on the same census: `whileLoops` 188 → 187, `rangeLoops` 70 → 71, `rcStores` 542 → 541,
+>   `rcZero` 321 → 320, `sysExit` 128 → 127.
+>   **Gates.** `PY_GATE_OUT=/tmp/fpy-w3c ./harness/fail-py`: **546 pass / 3 fail / 7 skip**, the same three reds
+>   (`057_case`, `063_04_complex_parameter_expansion`, `063_hard_to_parse`) — zero new failures.
+>   `./harness/py-determinism.sh --quiet`: A≠B **0**, A≠C **0**. `cargo test --lib`: **2,279 pass / 57 fail**, and a
+>   clean worktree of HEAD measures **2,231 pass / 57 fail** with the **identical failure set** — the 48 added tests
+>   are additions, the 57 reds are pre-existing in every backend (the only set difference is
+>   `rust_backend::stat_predicates_execute_like_bash`, in another agent's dirty `rust_backend.rs`).
+>   **Proofs.** `echo_return_sync.txt` is re-pinned `e0041b63d8dd → dd9e4d0ad6a8` with the audit note that the delta
+>   is one conservative `ForInit` arm in `post_lift_silent`; `counted_arith_forinit` / `counted_while_forinit` record
+>   their new sources with the added guard rows. `check_sync.py --no-tests -m` is 0 failures for all three.
+>   Files: `src/shir_passes/{decl_defaults,arith_text,loop_range,mod}.rs`, `src/python_backend.rs`,
+>   `src/transforms/{counted_arith_forinit,counted_while_forinit,echo_return}.rs`, three Verus manifests.
 > - v159: **The four `FAIL-rustc` renders are fixed, and the same dead-store bug was silently wrong on
 >   four more examples.** `harness/rs-compile.sh` existed because the corpus gate types a render only
 >   on the way to running it; the four rows it named were two bugs, neither of them `rustc`-specific.

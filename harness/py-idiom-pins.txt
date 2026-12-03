@@ -78,12 +78,26 @@
 # A read rendered inside an f-string is declined on purpose (shared
 # `status_site`), so the `print(f"exit: {str(__sh_rc)}")` class keeps its
 # store.
+#
+# M4 (W3 prologue + the W4 loop recovery still uncommitted in this tree,
+# 2026-12-03): the default-binding set is now the shared
+# `shir_passes::decl_defaults` verdict (used_before_decl + a per-body
+# dataflow for deferred regions + a text-read scan of call operands).
+# predecl 777 -> 666 (all body; helper 0 both sides), idiomDebt 1824 -> 1712,
+# lines 28332 -> 28216, bytes 952743 -> 951466. Of the 666, 486 are
+# runtime-block globals (`__sh_names`, `__sh_rc`, `__sh_store`, `__sh_mem*`,
+# `__sh_arrays`, `__sh_bg`, `__ps_tmp*`) that W7 removes and 180 are
+# program bindings, each a read that can precede its write on some path;
+# `= None` was measured and rejected (bare reads would print `None`).
+# whileLoops 188 -> 187, rangeLoops 70 -> 71, rcStores 542 -> 541,
+# rcZero 321 -> 320, sysExit 128 -> 127 come from the W4 loop recovery in
+# the same tree, not from W3.
 programs 549
-lines 28332
-bytes 952743
-rcZero 321
+lines 28216
+bytes 951466
+rcZero 320
 rcOther 229
-rcStores 542
+rcStores 541
 ranFlags 22
 helperDefs 1010
 helperSites 2411
@@ -91,11 +105,11 @@ unusedHelpers 3
 scalar 0
 atoi 180
 atoiInt 0
-predecl 777
+predecl 666
 strNumInit 9
-whileLoops 188
-rangeLoops 70
-sysExit 128
+whileLoops 187
+rangeLoops 71
+sysExit 127
 fstrings 706
 concatStr 200
 lineComments 0
@@ -103,33 +117,33 @@ todo 67
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 1824
+idiomDebt 1712
 # ── scope split (flat key above = body + helper) ───────────────────
-body.lines 13190
-body.bytes 411627
-body.rcZero 285
+body.lines 13062
+body.bytes 410338
+body.rcZero 284
 body.rcOther 157
-body.rcStores 434
+body.rcStores 433
 body.ranFlags 22
 body.helperDefs 0
 body.helperSites 1023
 body.scalar 0
 body.atoi 78
 body.atoiInt 0
-body.predecl 777
+body.predecl 666
 body.strNumInit 9
-body.whileLoops 35
-body.rangeLoops 17
-body.sysExit 104
+body.whileLoops 34
+body.rangeLoops 18
+body.sysExit 103
 body.fstrings 565
 body.concatStr 200
 body.lineComments 0
 body.todo 67
 body.fnValue 0
 body.bashReentry 60
-body.idiomDebt 1558
-helper.lines 15142
-helper.bytes 541116
+body.idiomDebt 1446
+helper.lines 15154
+helper.bytes 541128
 helper.rcZero 36
 helper.rcOther 72
 helper.rcStores 108

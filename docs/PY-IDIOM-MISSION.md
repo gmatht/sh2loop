@@ -254,9 +254,16 @@ Each is a shared technique first, then a renderer consumer.
   branch, a loop or a compound reader, or never read at all.
 - **W3 prologue** — `first_touch_writes` already skips a var written before
   any read; the 804 that remain are read-before-write or inside a
-  compound. Extend it (Declare-with-init, functions read as a unit) and,
-  where a default is still owed, emit `None` only when something can
-  observe it. Target predecl 0.
+  compound. **M4:** the binding decision now comes from the shared
+  `shir_passes::decl_defaults` verdict (the `used_before_decl` dataflow plus
+  its two missing edges: deferred bodies analyzed on their own, and reads
+  encoded as TEXT in call arguments). `predecl` 777 → **666**, and 486 of
+  the 666 are runtime-block globals (`__sh_names`, `__sh_store`,
+  `__sh_mem*` …) that W7 removes, not program prologue: 180 are variable
+  bindings, every one a read that can precede its write on some path.
+  `None` was tried and rejected — reads render bare, so `echo $x; x=5`
+  printed `None` where bash prints an empty line. Target predecl 0 needs
+  W7 (the runtime globals) and the remaining read-before-write shapes.
 - **W4 loop form** — `transforms::loop_int_lift` + `counted_arith_forinit`
   exist; wire the counted-while recovery and let the int homing of W1 make
   `for i in range(…)` provable. Target range > while.
@@ -310,7 +317,7 @@ explicitly rejects the node.
 | M2 | W2 + W4 → rcStores ≤150, range loops | **partial**: rcStores 897 → 686, sysExit 146 → 128, range 63 → 70 (counted recovery finds only 10 loops); 686 = 345 readers + 303 tails + 38 eval helpers (§3 W2) |
 | M3 | W2 tail: preamble read-set | **done**: rcStores 686 → 593 (helper 201 → 108); 108 live capture stores need W7 |
 | M3b | W2 sites: `status_site` producer→reader binding | **done**: rcStores 593 → 542 (body 485 → 434), 49 of 101 `sys.exit(__sh_rc)` tails fused; the rest are non-adjacent or unobservable |
-| M4 | W3 + W8 → predecl 0 | open |
+| M4 | W3 + W8 → predecl 0 | **partial**: predecl 777 → 666 (111 dropped); 486 of the rest are runtime-block globals (W7), 180 are genuine read-before-write bindings; W8 open |
 | M5 | W5 + W6 → concatStr 0, sites ≤1600 | open |
 | M6 | W7 → reentry ≤90, test TODOs rendered | open |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
@@ -355,6 +362,43 @@ determinism A!=B 0 / A!=C 0, `status_site` 10, `status_reads` 41,
 `status_register` 17, `python_backend` 21 / 1 pre-existing red
 (`factor_fl0_no_stub`); all 549 `--target c` renders byte-identical (the
 change is python-only plus an additive shared pass).
+
+**M4 log (2026-12-03).** W3 prologue. New shared module
+`shir_passes::decl_defaults`: `names(&IrProgram)` is the set a renderer must
+bind a default for. It starts from the `used_before_decl` must-defined
+verdict and adds the two read channels that dataflow cannot see: (1) deferred
+bodies (function/arrow/lambda) are analyzed as programs of their own, because
+the lint's documented globals-union (`x=5; f(){ echo $x; }` stays silent) is
+a warning policy, not a binding proof — `f; x=1` calls `f` first; (2) reads
+encoded as TEXT (`arith("$j+1")`, `param(OP, "v", …)`, the
+read-modify-write name operand `setArrayAppend("z", …)`) are harvested from
+every call's string arguments. 13 unit tests. The renderer keeps its existing
+filters (unconditional first-touch write, non-plain names, store-resident
+names, bash-defined env names) and skips any name outside the set.
+
+Census before → after: `predecl` 777 → **666** (all body: helper scope 0
+both sides), `idiomDebt` 1824 → **1712**, lines 28,332 → 28,216, bytes
+952,743 → 951,466; `whileLoops` 188 → 187, `rangeLoops` 70 → 71,
+`rcStores` 542 → 541, `rcZero` 321 → 320, `sysExit` 128 → 127, `scalar` 0
+unchanged (those five come from the M4 loop/status work already in this
+tree, not from W3). Of the 666, **486 are runtime-block globals**
+(`__sh_names` 137, `__sh_rc` 119, `__sh_store`/`__sh_mem*`/`__sh_arrays` 188,
+`__sh_bg` 17, `__ps_tmp*` …) — a helper is a cost, not debt, and W7 removes
+them; the remaining **180 are variable bindings**, each a read that can
+precede its write on some path (e.g. 058_advanced_bash_idioms' 12).
+
+An `= None` default was implemented and rejected on evidence: reads render as
+bare identifiers, and its first red was `echo $x; x=5` printing `None` where
+bash prints an empty line; `None` is also truthy where bash's `""` is false.
+The bound value therefore stays the shell's empty integer/string, and a name
+gets a line only when something can observe it — the part of the plan that
+was sound. Gates: `fail-py` 546/3/7 (the same three reds), determinism
+A≠B 0 / A≠C 0, `decl_defaults` 13 pass; `python_backend` 21 pass / 1
+pre-existing red (`factor_fl0_no_stub`). Two bindings were lost in the first
+cut and restored by the text-read scan, both caught by the gate:
+`arithmetic-bracket-old-syntax` (`arith("$j+1")`) and `051_primes`
+(`setArrayAppend("z", …)`). Python-only renderer plus an additive shared
+pass, so no c/pl/estree output changes.
 
 **M2b log (2026-12-02).** Dead-register strip + W4 range loops. Census
 before → after: `rcStores` 813 → **686**, `rcZero` 402 → 360, `whileLoops`
