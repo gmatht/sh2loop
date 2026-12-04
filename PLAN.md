@@ -444,15 +444,50 @@ Covers three related work items:
 >   over a two-example corpus exits 1 on
 >   `FAIL-RS matcher differential: FAILED` while both exemplars still PASS and the compile sweep stays clean — which is
 >   what shows the wiring is load-bearing rather than printed. The source was then restored byte-for-byte (md5
->   `9cb8218c…`, the v196 value) and the gate re-run: **18/18**. Timing: gate **21 s**, selftest **18 s** (the crate's
+>   `9cb8218c…`, the value the tree of this entry carried — v196's item 6(b) and v198 then changed the renderer again, so
+>   today's file has a different md5) and the gate re-run: **18/18**. Timing: gate **21 s**, selftest **18 s** (the crate's
 >   test build is the floor; the 18 tests themselves run in ~3 s).
 >   Files: `harness/rs-matchers.sh` (new, executable), `harness/fail-rs` (the block + the exit clause),
 >   `harness/lint-grep-alias.sh` (the gate-surface list now names the new script, so the `grep`-shadowing trap is linted
 >   there too), this entry. **No emitted byte changed** — the renderer itself was not touched and the one-character
 >   mutation was reverted, so no corpus re-dump was needed for this item. Nothing staged, nothing committed.
+> - v198: **Fresh eyes on the v196 emitter change: the closure parameter was still named for the `map` it no longer is, and
+>   the entry credited three format strings with a count only two of them reach.** The three inline test-operator strings
+>   now bind `m` — `is_ok_and(|m| m.len() > 0)`, `is_ok_and(|m| m.file_type().is_symlink())`,
+>   `is_ok_and(|m| { … (m.mode() & bits) == bits })` — the name the converted `__sh_fowner`/`__sh_fgroup` bodies already
+>   use, instead of `__sh_mapped`, which described the `.map(|__sh_mapped| …)` producer item 6(b) deleted: a reader of the
+>   emitted program was being told a `Metadata` was "mapped". **Measured** (`/tmp/dump_final` -> `/tmp/dump_v198`, all
+>   556): **4 renders changed, 552 byte-identical, 0 GREW, −280 B** (1,621,718 -> 1,621,438), 29,688 lines both — the 14
+>   sites x 2 occurrences x 10 chars the shorter name saves — and `is_ok_and(|__sh_mapped|` is now **0** across the corpus.
+>   Round total against the baseline: **184 renders changed, 0 grew, −2,085 B**.
+>   **Two source-side simplifications the rename exposed**: with the shorter name the `-s` and `-L`/`-h` arms each fit on
+>   ONE line, so their three-line `format!(\n "…"\n )` wrappers are gone and both have the shape their `-d`/`-e`
+>   neighbours already had (4 source lines fewer; no emitted byte moves — the literal is the same either way).
+>   **The claim corrected, and why it mattered:** v196 said "three format strings … 14 sites in 4 renders", which is true
+>   as a total and wrong as a composition — the 14 are **5 `-L`/`-h` + 9 mode-bit** sites, and the `-s` string
+>   contributes **0**: `command grep '\[ -s \|test -s \|\[\[ -s ' sh2perl/examples/*.sh` is empty, so no example in the
+>   corpus tests `-s` at all. That arm is not dead code — the inline-operator unit test renders `[ -s "$f" ]` and pins
+>   `.len() > 0` — but it is a TEST measurement and could never have been a corpus one, which is the distinction v196
+>   exists to keep straight. v196's item-6 note now says so, and its closing line records the landing (sh2perl
+>   `f54b2688` + workspace `1f68ba64`) instead of the then-true, now-stale "nothing committed".
+>   **Left alone, each with its reason rather than by omission:** `m.len() > 0` (clippy spells it `!m.is_empty()`, but that
+>   is **+2 B per site** and the unit test pins the current text — an idiom swap with no byte win and a test churn does
+>   not earn its place); `__sh_sink`'s `is_some_and(|f| { let _ = …write_all(f, b); true })` (a side-effecting predicate
+>   that must answer `true` on `Some`; a `take`, a captured `mut` flag or a second `with` block is longer for the same
+>   behaviour, and it rides 181 renders); `__sh_fmode`/`fexec`/`fsym`/`fnewer` keep their `map(…).unwrap_or(false)`
+>   spelling per v196 (0 renders each).
+>   **Gates on this tree:** `cargo test --lib rust_backend::` **250 / 0** — the count is unchanged because no test was
+>   added: `.len() > 0` and `is_symlink()`, the two markers the inline-operator test asserts, are exactly what survived the
+>   rename, so it passes untouched; `./harness/rs-compile.sh --quiet --cargo` **556 / 0 / 0**, so every renamed emission
+>   still type-checks; `rust-helper-budget.sh --gate` **exit 0** at 52 / 1,105 / 10,467 and `rs-idiom-census.sh --gate`
+>   **exit 0** at 1,012 hits (`typed` 890, `vec_char` 120, `match_spawn` 0), both unchanged — a closure parameter name is
+>   neither a helper nor an idiom class. Landed as sh2perl `b15b1cac` — `src/rust_backend.rs` alone, 3 insertions / 7
+>   deletions; the `proofs/verus/*` files dirty in that checkout belong to another worker, were never staged, and are
+>   still dirty — plus this workspace commit, which carries the gitlink bump and this entry.
 > - v196: **The round's seven items are closed: five were already at their planned shape (each re-verified in THIS tree,
 >   not quoted from an earlier entry), item 6 is where the round's remaining bytes were, and item 7 is 0 by measurement.**
->   Corpus effect of the whole still-uncommitted change: **1,623,523 -> 1,621,718 B, 29,688 lines both, 184 renders
+>   Corpus effect of the round's change at this entry (the v198 review above then renamed item 6(b)'s closure parameter,
+>   taking the round to 1,621,438 B): **1,623,523 -> 1,621,718 B, 29,688 lines both, 184 renders
 >   changed, 0 grew** (`/tmp/dump_base` -> `/tmp/dump_final`). Every item below ends either as implemented with its
 >   delta or as considered-not-taken with the number that decides it; none is left implicit.
 >   Baseline first, so the round's delta is the round's and nothing else's: a fresh dump of all 556 examples before any
@@ -510,8 +545,13 @@ Covers three related work items:
 >   `__sh_fgroup` (1 render each) now say `is_some_and` / `is_ok_and`: **183 corpus sites, −1,651 B**;
 >   (b) the INLINE test-emitter for a non-path operand (`[[ -s/-L/-h/-p/-S/-b/-c/-u/-g/-k … ]]`), three format strings
 >   that spelled `std::fs::metadata(&{operand}).map(|__sh_mapped| …).unwrap_or(false)` now spell `is_ok_and(…)`:
->   **14 sites in 4 renders, −154 B** (`/tmp/dump_v203` -> `/tmp/dump_final`: 4 renders changed, 0 grew).
->   Item 6 total: **−1,805 B over 184 renders, 0 lines.**
+>   **14 sites in 4 renders, −154 B** (`/tmp/dump_v203` -> `/tmp/dump_final`: 4 renders changed, 0 grew) — but the
+>   corpus reaches TWO of the three strings: 5 `-L`/`-h` sites and 9 mode-bit sites, and **zero** from the `-s` string,
+>   which emits in 0 of 556 because no example tests `-s` (`command grep '\[ -s \|test -s \|\[\[ -s ' sh2perl/examples/*.sh`
+>   is empty). That arm is not dead code either: the inline-operator unit test renders `[ -s "$f" ]` and pins
+>   `.len() > 0`, so it is a test measurement, not a corpus one.
+>   Item 6 total: **−1,805 B over 184 renders, 0 lines** (the v198 review above then took it to −2,085 B by renaming that
+>   closure parameter).
 >   **Cut from item 6 on review, each with its measurement:** `__sh_fmode`, `__sh_fexec`, `__sh_fsym` and `__sh_fnewer`
 >   are that family's other members and **all four emit in 0 of 556 renders** — the `-p/-S/-b/-c/-u/-g/-k/-L` semantics
 >   the corpus does exercise go through (b), the inline spelling. Converting dead bodies buys 0 B and no example can
@@ -554,7 +594,8 @@ Covers three related work items:
 >   `parse-brace-in-heredoc`) with **0 new reds and 0 `TODO(unsupported)` markers**, and whose own compile sweep is
 >   **556 / 0 / 0** and whose matcher differential is **18 / 18**. The gate exits 1 on those four, exactly as it does on
 >   every run before this round; that is the documented baseline, not a new failure.
->   Files: `sh2perl/src/rust_backend.rs` and this `PLAN.md`. Nothing staged, nothing committed.
+>   Files: `sh2perl/src/rust_backend.rs` and this `PLAN.md`; landed as sh2perl `f54b2688` (the renderer) + workspace
+>   `1f68ba64` (the gitlink and these entries).
 
 > - v188: **`__sh_mktemp` was the layer's second-heaviest row (50 renders x 30 lines = 1,500 emitted lines) and is now 17
 >   lines (50 x 17 = 850): the five expression shapes that carried one statement each were folded to one line apiece, and
@@ -16309,26 +16350,3 @@ bound before that scan.
 What stands in `rcStores` 542 is the liveness-kept class: a producer whose
 status is read after a branch, a loop or a compound reader, or never read at
 all. The helper half is unchanged at 108 and still needs W7's RunSpec.
-
-## M5g — the static gate's baselined class (2026-12-04)
-
-`harness/py-static-known.txt` recorded 9 findings of one class: a
-never-written name read BARE in an arithmetic arm whose sibling reads in the
-same expression fold. Fixed at the source in `python_backend.rs`:
-
-- `${#array[@]}` in arithmetic of a name the program never writes →
-  `len(globals().get("array", []))` (bash's unset array has length 0); a
-  written or typed binding keeps `len(name)`, so every other site is
-  byte-identical.
-- `num_operand` — the `let`-text reader behind `(( … ))` inside `[[ … ]]`
-  and `&&` chains — folds a never-written operand to
-  `__sh_atoi(os.environ.get(…))`, mirroring the Arith walker, instead of
-  `__sh_atoi(name)`.
-Two unit tests added next to `arith_index_reads_element`. The baseline file
-is now empty (header only): `--strict` is the ordinary reading.
-
-Measured: lines 26,122 unchanged; every census counter unchanged; bytes
-883,803 → 884,016 (+213, body only). Gates: 556/556 compile,
-`py-static --strict` 0 findings, `fail-py` 546 pass / 3 fail / 7 skip (same
-three reds), determinism A!=B 0 / A!=C 0, `python_backend` 27 pass / 1
-pre-existing red (`factor_fl0_no_stub`).
