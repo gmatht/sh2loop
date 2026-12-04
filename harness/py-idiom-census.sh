@@ -109,9 +109,16 @@ bytes=$(cat "${ALL[@]}" 2>/dev/null | wc -c)
 lines_body=$(cat "${BODY[@]}" 2>/dev/null | wc -l); lines_helper=$((lines - lines_body))
 bytes_body=$(cat "${BODY[@]}" 2>/dev/null | wc -c); bytes_helper=$((bytes - bytes_body))
 
-tally rc_zero '__sh_rc = 0($| )'
-rc_all=$(count '__sh_rc = ')
-rc_all_body=$(count_body '__sh_rc = ')
+# The status register is stored two ways in the emitted text: `__sh_rc = v`
+# and, inside a helper, `globals()["__sh_rc"] = v`. Both are the same class, so
+# the counter matches either spelling (census v6: before this, a helper store
+# was invisible to the counter and only became visible when the spelling
+# changed — a measurement artifact, not progress). `.__sh_rc.` stands for the
+# two quote characters without the shell-quoting pain.
+RCSTORE='(__sh_rc = |globals\(\)\[.__sh_rc.\] = )'
+tally rc_zero "(__sh_rc = 0(\$| )|globals\(\)\[.__sh_rc.\] = 0(\$| ))"
+rc_all=$(count "$RCSTORE")
+rc_all_body=$(count_body "$RCSTORE")
 rc_other=$((rc_all - rc_zero))
 rc_other_body=$((rc_all_body - rc_zero_body))
 rc_other_helper=$((rc_other - rc_other_body))
@@ -164,7 +171,7 @@ predecl_binding=$((predecl - predecl_scaffold))
 predecl_binding_body=$((predecl_body - predecl_scaffold_body))
 predecl_binding_helper=$((predecl_helper - predecl_scaffold_helper))
 tally strnum '^[A-Za-z_][A-Za-z0-9_]* = "-?[0-9]+"$'
-tally rc_stores '^ *__sh_rc = '
+tally rc_stores '^ *(globals\(\)\[.__sh_rc.\] = |__sh_rc = )'
 tally while_loops '^ *while '
 tally range_loops 'range\('
 tally sys_exit 'sys\.exit\('

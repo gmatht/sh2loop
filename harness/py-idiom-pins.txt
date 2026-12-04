@@ -191,11 +191,11 @@
 # a replacement field, so every delimiter choice is unchanged. All 556 renders
 # compile; fail-py 546/3/7 (same three reds); determinism A!=B 0 / A!=C 0.
 programs 549
-lines 26116
-bytes 884296
-rcZero 286
-rcOther 231
-rcStores 509
+lines 26122
+bytes 883803
+rcZero 288
+rcOther 275
+rcStores 555
 ranFlags 22
 helperDefs 921
 helperSites 2101
@@ -220,13 +220,13 @@ todo 67
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 1292
+idiomDebt 1338
 # ── scope split (flat key above = body + helper) ───────────────────
-body.lines 12711
-body.bytes 401655
-body.rcZero 249
-body.rcOther 157
-body.rcStores 398
+body.lines 12715
+body.bytes 401150
+body.rcZero 251
+body.rcOther 199
+body.rcStores 442
 body.helperDefs 0
 body.helperSites 997
 body.scalar 0
@@ -246,12 +246,12 @@ body.chrCalls 145
 body.todo 67
 body.fnValue 0
 body.bashReentry 60
-body.idiomDebt 1023
-helper.lines 13405
-helper.bytes 482641
+body.idiomDebt 1067
+helper.lines 13407
+helper.bytes 482653
 helper.rcZero 37
-helper.rcOther 74
-helper.rcStores 111
+helper.rcOther 76
+helper.rcStores 113
 helper.helperDefs 921
 helper.helperSites 1104
 helper.scalar 0
@@ -271,4 +271,4 @@ helper.chrCalls 135
 helper.todo 0
 helper.fnValue 0
 helper.bashReentry 56
-helper.idiomDebt 269
+helper.idiomDebt 271

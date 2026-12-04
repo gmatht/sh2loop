@@ -1,10 +1,12 @@
 # PY-IDIOM-MISSION — idiomatic python output via shared shIR
 
 Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, M5 (W5 text), M5b (preamble
-gate), M5c (literal-glob lowering), M5d (emission spelling) and M5e (static
-gate) landed; M6–M7 open** (2026-12-03) —
-`rcStores` 897 → 509 against a ≤150 target (helper-side 201 → 111, and the
-rest is W7's register); `predecl` 777 → **456** = 276 W7 scaffolding + 180
+gate), M5c (literal-glob lowering), M5d (emission spelling), M5e (static
+gate) and M5f (declared globals) landed; M6–M7 open** (2026-12-03) —
+`rcStores` 897 → 555 against a ≤150 target (helper-side 201 → 113, and the
+rest is W7's register; the 509 of M5e was the store counter missing the
+helper spelling, not 46 fewer stores — §2 census v6); `predecl` 777 →
+**456** = 276 W7 scaffolding + 180
 bindings (W3's whole reachable target); `concatStr` 200 → **22**, exactly
 the PEP 498 residue in capture expressions; body pattern call sites 62 → 25
 and the 6-definition glob matcher is no longer emitted by 15 programs
@@ -488,6 +490,15 @@ arm), which emit `fnmatch.fnmatchcase` instead of the inline matcher call.
 applications (`Render::emit`, `fstring_or_concat`) plus
 `Render::emit_import` / the `top_imports` set.
 
+**M5f (declared globals) — one shared pass + its call site:**
+`sh2perl/src/shir_passes/py_globals.rs` (`declare_globals`, 12 unit tests:
+the `global` insertion, module-level stores needing none, the
+parameter/local/`for`/`as`/`import` refusals, an existing `global` line not
+repeated, a string literal left alone, an emit chunk with embedded newlines
+split first) and, in `python_backend.rs`, its single call at the program
+assembly point (after `dead_predecl`, before the join). The census's store
+counter gained both spellings (census v6).
+
 **M5e (static gate) — three harness files, two renderer fixes:**
 `harness/py-static.sh` (mode line, prefix and
 `--quiet`/`--json`/`--strict`/`--update`/`--keep`, exit 2 on a setup
@@ -513,6 +524,7 @@ dead `import io`, and the subprocess-helper group is gated on
 | M5c | W6 first cut: literal globs → `fnmatch` | **done**: body pattern sites 62 → 25, 15 programs stop emitting the 6-definition matcher (the 9 that keep it call it inline 24 times), helper lines −1,826, lines 27,947 → 26,149, bytes 942,986 → 885,744; `idiomDebt` unchanged (a helper is a cost, not a debt) |
 | M5d | W5 hygiene: duplicate imports, `chr(N)` spelling | **done**: `dupImports` 35 → 0 (53 lines), `chrPrintable` 510 → 0, `chrCalls` 790 → 280, lines 26,149 → 26,096, bytes 885,744 → 883,201; `concatStr` 22 and `fstrings` 714 unchanged |
 | M5e | W0 gate: a static checker over every render | **done**: `harness/py-static.sh` (pyflakes when present; else `py_compile` + `py-static-check.py`); first run 25 findings in 4 classes — 2 classes fixed in the renderer (13 dead `import io`, 10 `__sh_env`), 1 baselined with its reason (9 never-written names read bare), the gate itself negative-controlled; lines 26,096 → 26,116, helperDefs 919 → 921, idiomDebt 1,288 → 1,292 |
+| M5f | W5 spelling: declared globals, no `globals()["x"] = v` | **done**: 48 subscript sites → plain names (26 in helpers with 6 new `global` lines, 22 at module level with none); `globals()` mentions 775 → 727; every other byte identical (34 files, each hunk an inserted `global` line or the same line with the subscript folded); lines 26,116 → 26,122, `rcStores` 509 → 555 = counter correction (census v6), `idiomDebt` 1,292 → 1,338 |
 | M6 | W7 → reentry ≤90, test TODOs rendered | open |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
@@ -833,6 +845,58 @@ unchanged. Gates: 556/556 compile, `py-static` 3 known / 0 new / `--strict`
 red, `fail-py` 546 pass / 3 fail / 7 skip (the same three reds), determinism
 A≠B 0 / A≠C 0, `python_backend` 25 pass / 1 pre-existing red.
 
+**M5f log (2026-12-03).** Declared globals. A helper that stores module
+state through `globals()["name"] = value` is solving a python scoping
+problem in a shell-interpreter accent: the reader's spelling is one
+`global name` line at the top of the function and a plain assignment. The
+renderer cannot decide this at an emit site (the enclosing `def` is only
+knowable over the finished lines), so the rule is a shared text pass,
+`shir_passes::py_globals::declare_globals`, applied once between
+`dead_predecl` and the join — the `char_lit` shape: the renderer prints, the
+shared pass decides.
+
+The corpus had **48** `globals()["NAME"]` sites (the 771 `globals()`
+mentions include 142 computed-name writes in `__sh_store`, 91
+`globals().get(…)` maybe-unset reads, 170 existence probes and 284
+`globals().items()` export sweeps — none of which can become a plain name
+without changing behaviour; they are the dynamic channel and stay). 26 of
+the 48 sit in functions: 20 in `def __sh_*` helpers and 6 in
+`class __sh_arrow` methods, which take the declaration at their own indent.
+The other 22 are module-level stores, where a plain assignment already
+writes the module namespace — no declaration needed.
+
+The refusals are the safety of the rule, and each has a test: a name that
+is a parameter of the function (declaring it would be a `SyntaxError`), a
+name the body binds locally (`for name in`, `as name`, `import name`,
+`del name`, a plain `name = …`, an augmented assignment) — there the dict
+form *was* the way to reach the global and unifying the two would move
+data — and a `global name` the template already emits (then the plain form
+needs no new line and none is added). Matching is on the code view of a
+line: a `globals()["x"]` inside a spawned `exec` source string is text, not
+code, and is left alone.
+
+Measured: 48 sites → 0, `globals()` mentions 775 → 727, six `global` lines
+added (five in helper bodies, one grouped with its rewrite by the diff),
+lines 26,116 → 26,122, bytes 884,296 → 883,803, helper lines 13,405 →
+13,407 and body lines 12,711 → 12,715 (four of the six insertions are
+inside `class __sh_arrow` methods, which the census's `def __sh_` split
+counts as body). Byte-identity was checked mechanically: 34 files changed
+and every hunk is either an inserted `global …` line or a line identical
+after mapping `globals()["n"]` to `n` — nothing else moved. Gates:
+556/556 compile, `fail-py` 546 pass / 3 fail / 7 skip (same three reds),
+`py-static` 3 known / 0 new, determinism A≠B 0 / A≠C 0, `py_globals` 12
+tests, `python_backend` 25 pass / 1 pre-existing red.
+
+One counter had to be corrected to keep the trend line honest: `rcStores`
+matched only `^ *__sh_rc = `, so a helper store written through the dict
+was invisible. Census v6 matches both spellings, which moves the class 509
+→ **555** (and `idiomDebt` 1,292 → **1,338**) *without* any change in the
+programs: measured with the corrected pattern, the pre-change and
+post-change trees both read the same stores (557 by grep, 444 body + 113
+helper; the census's split reads 555 in both). A spelling change that moves
+a counter through invisibility is a measurement bug, not progress, and it
+belongs in the same commit as the fix.
+
 ## 7. Rules that came out of the work
 
 - A homing claim needs BOTH an every-read-numeric fact and an
@@ -846,6 +910,11 @@ A≠B 0 / A≠C 0, `python_backend` 25 pass / 1 pre-existing red.
   renderer moved `global` lines between identical runs, which would have
   made every census delta meaningless.
 - Never bless a red example to move a counter.
+- A counter that only matches one spelling of a class will move when the
+  spelling changes and be silent about the stores it never saw. Teach the
+  counter every spelling the renderer can emit *before* the change lands,
+  and re-measure the old tree with the new pattern: if the two trees agree,
+  the delta you see is a correction; if they do not, it is progress.
 - A behavioural gate sees only the paths its fixtures execute. On its first
   run the static gate found a NameError and a missing helper on branches no
   example reaches, which is the whole argument for it existing next to

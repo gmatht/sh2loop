@@ -14800,3 +14800,41 @@ Census: lines 26,096 → 26,116, bytes 883,201 → 884,296, helperDefs 919 →
 cost of the `__sh_env` fix, in one program. Gates: 556/556 compile,
 py-static 3 known / 0 new, fail-py 546/3/7 (same three reds), determinism
 A!=B 0 / A!=C 0, python_backend 25 pass / 1 pre-existing red.
+## python: idiom mission — M5f, declared globals instead of the `globals()` dict
+
+A helper that stores module state as `globals()["name"] = value` is solving
+python's scoping problem in a shell-interpreter accent; the reader's spelling
+is one `global name` line at the top of the function plus a plain assignment.
+The enclosing `def` is only knowable over the finished lines, so the rule is a
+shared text pass — `shir_passes::py_globals::declare_globals`, 12 unit tests —
+applied once between `dead_predecl` and the join (the `char_lit` shape: the
+renderer prints, the shared pass decides).
+
+The corpus had 48 `globals()["NAME"]` sites; 26 in functions take a `global`
+line (20 in `def __sh_*` helpers, 6 in `class __sh_arrow` methods at their own
+indent) and 22 are module-level stores, where a plain assignment already
+writes the module namespace. The other 727 `globals()` mentions are the
+dynamic channel and stay: 142 computed-name writes in `__sh_store`, 91
+`globals().get(…)` maybe-unset reads, 170 existence probes, 284
+`globals().items()` export sweeps. Refusals, each tested: a parameter (a
+`SyntaxError`), a locally bound name (`for`/`as`/`import`/`del`/plain or
+augmented assignment — the dict form was the way to reach the global there),
+and a name with an existing `global` line (no new line). Matching runs on a
+code view, so a `globals()["x"]` inside a spawned `exec` source string stays
+text.
+
+Measured: 48 sites → 0, `globals()` 775 → 727, six `global` lines added, lines
+26,116 → 26,122, bytes 884,296 → 883,803, helper lines 13,405 → 13,407, body
+lines 12,711 → 12,715 (four insertions sit in `class __sh_arrow` methods,
+which the census's `def __sh_` split counts as body). Byte-identity was
+checked mechanically: 34 files changed and every hunk is an injected `global`
+line or a line identical after mapping `globals()["n"]` to `n`. Gates:
+556/556 compile, fail-py 546/3/7 (same reds), py-static 3 known / 0 new,
+determinism A!=B 0 / A!=C 0.
+
+Census v6: `rcStores` matched only `^ *__sh_rc = `, so a helper store written
+through the dict was invisible. Both spellings are now counted, which moves
+the class 509 → 555 (idiomDebt 1,292 → 1,338) with no change to the programs:
+with the corrected pattern the pre- and post-change trees measure the same
+(444 body + 113 helper). A counter that only knows one spelling turns a
+reshuffle into a fake trend; it was fixed in the same commit.
