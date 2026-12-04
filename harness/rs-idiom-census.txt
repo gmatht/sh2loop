@@ -1,0 +1,31 @@
+# emitted-idiom census for --target rs: SHRINK-ONLY.
+# Read by ./harness/rs-idiom-census.sh --gate; written by
+# --write-census, which refuses to raise any number, so the only
+# way to change it is to emit fewer idioms and record the lower
+# count. Each metric is a text pattern over the emitted program;
+# display (a literal .to_string() that is only borrowed or printed)
+# and typed (the load-bearing rest) share one walk, so a site is
+# classified once. A metric that reaches 0 stays gated at 0: that
+# is the regression guard for a landed fix. A metric the file does
+# not list is NEW; only --rebaseline may add one, and it prints the
+# receipt. The total rule covers the metrics this file already caps,
+# so adding a class (which raises any sum by construction) cannot be
+# used to hide a rise in one of them.
+# census: 556 renders, 15 metrics, 165713 idiom hits
+census 556
+total 165713
+metric 161171 longLineBytes
+metric 1151 varAccess
+metric 890 typed
+metric 621 rcStore
+metric 444 longLine
+metric 370 rcSolo
+metric 350 printClone
+metric 259 rcLoad
+metric 187 atoiInline
+metric 148 whileScaffold
+metric 120 vec_char
+metric 2 format_ident
+metric 0 display
+metric 0 match_spawn
+metric 0 mkloop

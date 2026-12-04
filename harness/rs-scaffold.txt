@@ -1,0 +1,31 @@
+# emitted-SCAFFOLDING pins for --target rs: SHRINK-ONLY.
+# Read by ./harness/rs-scaffold.sh --gate; written by --write-pins,
+# which refuses to raise any gated number, so the only way to change
+# this file is to emit less scaffolding and record the lower count.
+#
+# root     lines before the first top-level `fn ` (use lines, statics,
+#          per-name thread_local! statics)
+# helpers  that first `fn ` up to `fn main` (the __sh_* polyfills)
+# body     `fn main` to EOF
+# scaffold = root + helpers. Bytes are (line length + 1): one newline
+# per line, a WEIGHT not a file size. Shares are basis points.
+#
+# body_bytes is info, not gated: a helper call replacing a 1 KB inline
+# expansion grows the body it sits in while the scaffold around it
+# shrinks, and the mission judges an emission by the class it removes.
+# census: 556 renders, root 78203 B, helpers 468003 B, body 783714 B, scaffold 546206 B (41.07%), median 2598 bp, 160 over 50%, max 9559 bp (case-command-subst-pattern)
+width 556
+gated root_bytes 78203
+gated helper_bytes 468003
+gated scaffold_bytes 546206
+gated median_bp 2598
+gated mean_bp 3113
+gated over50 160
+gated max_bp 9559
+info body_bytes 783714
+info body_lines 13625
+info root_lines 2713
+info helper_lines 11225
+info scaffold_lines 13938
+info p90_bp 7664
+info max_render case-command-subst-pattern

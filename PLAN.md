@@ -525,16 +525,59 @@ Covers three related work items:
 >   added — a dead call-valued store is `Unstore` not `Drop`, and a two-load line is never fused), `rust_backend::` 258
 >   pass 0 fail.
 >
->   **Two gates do NOT pass, both for the same reason and both recorded rather than hidden.** (1) `rs-scaffold --gate`
->   reports `over50` 170 > 160: that counter is a RATIO, and this round shrank the BODY while the helper layer stayed
->   put, so ten small renders crossed 50% *of a smaller total* — absolute scaffolding bytes fell. (2) `rust-prelude-budget
->   --gate` reports `static:__SH_RC` 201 x 92 > 361 x 47: the cell declaration is 92 B against the atomic's 47 B, paid
->   once per render, while the sites that pay it back (−22 B x 671, −24 B x 321) live in the body, not the prelude. Both
->   pins are shrink-only by construction and refuse to be raised, so neither is re-pinned here: the numbers are stated,
->   the mechanism is named, and the decision (re-pin a ratio counter, or split the prelude budget per declaration kind)
->   is left to the user. rcStore at 671 also falls short of M1's ≤400, and the remaining 671 are exactly the stores a
->   line-level liveness cannot prove dead (a branch write, a save/restore pair around a pipeline, a loop tail). See
->   `docs/RS-SCAFFOLD-MISSION.md` §5a for the shape breakdown that M2/M3 should attack.
+>   **Two gates did NOT pass at the end of this entry** (`rs-scaffold --gate` `over50` 170 > 160, `rust-prelude-budget
+>   --gate` `static:__SH_RC` 201 x 92 > 361 x 47). v202 closed both by shrinking the thing they measure — the
+>   module-root layer — and neither pin was raised; see the v202 entry below and `docs/RS-SCAFFOLD-MISSION.md` §5a.
+>
+> - v202: **M1 closes green: the four budget/census gates pass on all 556 renders with no pin raised, `rcStore` falls
+>   671 → 621, and the module-root layer loses four classes of scaffolding that were emitted but never used** (root
+>   147,570 → 78,203 B, helpers 511,181 → 468,003 B, corpus 1,467,501 → 1,329,475 B — −16.0% against the 1,582,327 B
+>   baseline). The two red gates from v201 were red for the same reason: the cell declaration was longer per render than
+>   the atomic it replaced (92 B against the pin's 47 B allowance) and the `over50` counter is a RATIO that the round's
+>   own body shrink pushed up.
+>
+>   **The declaration.** `__SH_RC` is now one line (`static __SH_RC: Cell<i32> = Cell::new(0);`, 41 B) placed INSIDE an
+>   existing `thread_local!` block when the render has one — a second block costs its own two brace lines, 18 B, in every
+>   render that carries it — and a three-line block of its own otherwise, with `Cell` merged into the render's
+>   `use std::cell::…` import. Inside the pin's 47 B allowance at the new count (142 renders) as well as the old.
+>
+>   **The scaffolding that was never used.** Four classes were folded to their constants rather than deleted behind a
+>   dangling reference, each refusing to return text that still mentions the name: `__SH_OUTFILE_TL` (declared in 182
+>   renders, written in NONE — 161 lose it), `__SH_STDIN` / `__SH_STDIN_PATH` (written only by a here-string, a `<file`
+>   or a process substitution), `__SH_TRAPS` (a vector no `trap` filled), and the `use` lines they leave unused
+>   (`prune_unused_imports`, which also shrinks a grouped import to the members that survive). `over50` is back at its
+>   pin (160) after peaking at 170 mid-round; scaffold 658,751 → 546,206 B, median share 3,187 → 2,598 bp, mean
+>   3,509 → 3,113 bp, prelude region 122,344 → 78,203 B — every pin file rewritten DOWNWARD with `--write-pins` /
+>   `--write-census`, never up.
+>
+>   **Two more register verdicts, both proved on the corpus.** `fold_tail_register` fuses the LAST store into main's
+>   `ExitCode::from(…)` tail when the tail is the register's only other reader (`set(V); from(get() as u8)` →
+>   `from((V) as u8)`, same truncation, same command; a literal-0 reset at main's own indentation → `ExitCode::SUCCESS`),
+>   and `elide_constant_register` drops the register entirely when every write is the literal 0. Together with the
+>   tail fold they take the register out of 59 more renders (201 → 142) and `rcStore` 671 → 621, `rcLoad` 321 → 259,
+>   `rcSolo` 416 → 370.
+>
+>   **The plan fires on real text, not only in unit tests.** A new `SH2_RC_STATS=1` hook prints what `plan_stores`
+>   decided for the render being emitted; summed over the 556: `Drop` 984, `Unstore` 407, `Fuse` 126. Named and
+>   inspectable: `015_grep_advanced.rs` (line 97 `__SH_RC.set(__sh_spawn_argv(&["grep", "--color=always", "pattern"],
+>   Some(&__sh_pbuf5)));` and its reader `__SH_RC.get() == 0` on line 98 — a fused producer→reader pair) and
+>   `000__02_output_formatting_commands.rs` (`let _ = __sh_spawn(&format!("{} | {}", "'strings' 'test_binary.txt'",
+>   "'head' '-3'"), Some(&__sh_pbuf0));` — a call-valued store unstored with the command preserved).
+>
+>   **Receipt (556 renders, final binary).** `rs-idiom-census --gate` exit 0 (165,713 hits of 180,687 allowed; rcStore
+>   621, rcLoad 259, rcSolo 370, longLine 444, longLineBytes 161,171, printClone 350, atoiInline 187 — the M2/M3/M4
+>   classes untouched and unmoved). `rs-scaffold --gate` exit 0. `rust-prelude-budget --gate` exit 0 (region 78,203 of
+>   147,570; 145 gated rows, 1,841 declarations). `rust-helper-budget --gate` exit 0 (10,246 of 10,416). `rs-compile.sh`
+>   540 pass / 0 fail / 16 skip. `fail-rs` 545 / 4 / 7 — better than the 540 / 8 / 7 baseline, the same four
+>   pre-existing failures. `rs-determinism.sh` 556 programs, A==B==C==D, 0 leaked paths. Unit tests: `rust_backend::` 258
+>   pass 0 fail (six textual assertions moved to the cell spelling the previous entry introduced — their behavioural
+>   bash-vs-rust comparisons were untouched), `shir_passes::status_register` 31 pass.
+>
+>   **What is left in the 621, by shape**: 191 `set(0)` resets behind a block edge a later segment reads across, 113
+>   `set(if __sh_buf { 0 } else { 1 })` derived test statuses, 59 `set(__sh_status)` children captured into a `$?`, 46
+>   `set(__sh_spawn(…))` command results, and the arithmetic/`mktemp`/loop-tail/save-restore forms behind them; 254 sit
+>   inside longer lines. Not one is provable dead from the text, and each would risk `$?`, `set -e` or a trap path if it
+>   were dropped — they are M2/M3 CFG work, not line-level residue. M2 is untouched and its files are unstaged.
 >
 > - v200: **The rust scaffolding round opens with its measurement, because 41.63% of every emitted Rust file is runtime, not
 >   program — and nothing weighed that.** M0 of `docs/RS-SCAFFOLD-MISSION.md`, no renderer change. New
