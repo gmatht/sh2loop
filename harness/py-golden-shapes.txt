@@ -78,3 +78,11 @@ test-operator-missing	-	__sh_bash\(
 016_grep_basic	+	, __in=f"test" \+ chr\(10\)\)
 096_head_procsub	+	def __sh_env\(
 096_head_procsub	+	__sh_cap\(\["mktemp"\], __sh_env\(\)\)
+
+# M6b' (bad substitution): a sliced `!`-name listing is bash's "bad
+# substitution" — no stdout, status 1 — not a read of a variable called
+# `!prefix*` printing an empty line.
+063_04_complex_parameter_expansion	-	sh2_getVar\("!
+063_04_complex_parameter_expansion	+	__sh_rc = 1
+063_04_complex_parameter_expansion	+	sys\.exit\(__sh_rc\)
+063_hard_to_parse	-	sh2_getVar\("!

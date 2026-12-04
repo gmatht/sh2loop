@@ -356,12 +356,39 @@
 # 063_hard_to_parse), py-static --strict 0 findings / 0 syntax over 556,
 # determinism A!=B 0 / A!=C 0.
 
+# M6b' (bad substitution, 2026-12-04): `${!p*[@]:0:3}` is a BAD SUBSTITUTION
+# in bash — an expansion error, not an empty string: nothing is printed for
+# that command, its status is 1, and the script continues (`${!ref:0:2}` is
+# refused the same way: a `!`-prefixed name is a variable-NAME listing or an
+# indirect read, and bash can slice neither). The renderer read it as
+# `getVar("!p*")[0:0+3]` and printed an empty line, which is exactly where
+# the two fail-py reds came from: a stray third line in 063_hard_to_parse and
+# in 063_04, plus bash_rc=1 / py_rc=0 when the program ENDS on one. Both are
+# fixed: the word renders nothing, the command's status is a real store, and
+# the program is no longer "provably successful" (`lazy_rc = false`), so a
+# program ending on one exits 1 through `sys.exit(__sh_rc)` instead of
+# falling through to 0. Witnesses run bash and python3 on both shapes.
+# fail-py 546/3/7 -> 548/1/7: 063_04_complex_parameter_expansion and
+# 063_hard_to_parse pass. `057_case` is the only red left and it is NOT a
+# lowering bug: stdout differs solely in `$0` (`Usage: prog.sh …` vs
+# `prog.py`) because the gate runs two differently-named files. The render
+# already reads `$0` as `os.environ.get("SH2_ARGV0", sys.argv[0])`, so the
+# gate can hand the python side the bash side's `$0` through `SH2_ARGV0`; until
+# it does, that red is a naming convention question, not a compiler gap.
+# Census: lines 25,699 -> 25,690 (-9), bytes 845,242 -> 844,733 (-509),
+# rcStores 566 -> 569, sysExit 126 -> 127, todo 65 -> 63 and todoFiles 42 ->
+# 41 (the two `# TODO(unsupported)` markers the silent path left behind),
+# idiomDebt 1,258 -> 1,261. The +3 debt IS the fix: those two programs now
+# carry the real status 1 instead of claiming success.
+# Gates: py-static --strict 0 findings / 0 syntax, determinism A!=B 0 /
+# A!=C 0, shape pins green.
+
 programs 549
-lines 25699
-bytes 845242
-rcZero 291
-rcOther 283
-rcStores 566
+lines 25690
+bytes 844733
+rcZero 292
+rcOther 285
+rcStores 569
 ranFlags 22
 helperDefs 862
 helperSites 2033
@@ -377,24 +404,24 @@ predeclBinding 181
 strNumInit 9
 whileLoops 103
 rangeLoops 41
-sysExit 126
+sysExit 127
 fstrings 863
 concatStr 0
 lineComments 0
 chrCalls 285
 chrPrintable 0
 dupImports 0
-todo 65
-todoFiles 42
+todo 63
+todoFiles 41
 fnValue 0
 bashReentry 101
 shellTextArgv 23
-idiomDebt 1258
-body.lines 12610
-body.bytes 394882
-body.rcZero 251
-body.rcOther 201
-body.rcStores 444
+idiomDebt 1261
+body.lines 12601
+body.bytes 394373
+body.rcZero 252
+body.rcOther 203
+body.rcStores 447
 body.helperDefs 0
 body.helperSites 988
 body.scalar 0
@@ -406,16 +433,16 @@ body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
 body.rangeLoops 18
-body.sysExit 102
+body.sysExit 103
 body.fstrings 777
 body.concatStr 0
 body.lineComments 0
 body.chrCalls 150
-body.todo 65
+body.todo 63
 body.fnValue 0
 body.bashReentry 49
 body.shellTextArgv 23
-body.idiomDebt 982
+body.idiomDebt 985
 helper.lines 13089
 helper.bytes 450360
 helper.rcZero 40
