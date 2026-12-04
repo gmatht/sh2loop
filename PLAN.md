@@ -11781,4 +11781,36 @@ is on screen. The fix (boundary-aware substitution in
 `src/transforms/copy_propagation.rs`) and its end-to-end pin
 (`bash-o4/tools/fb_treasure_pin.sh`, which counts the board's `?` cells) are not
 in this commit.
+
+### 2026-12-04 — the fold learns where a name ends; the treasure count gets a pin the frame cannot be
+
+`TREASURE=7` and `TREASURE_TOTAL=10` are both foldable, and copy-propagation
+replaced a bare `$name` by text with no boundary. When the `HashSet` came out
+with the shorter name first, the placement guard
+`[ "$pt_t" -lt "$TREASURE_TOTAL" ]` became `"$pt_t" -lt "7_TOTAL"`, which the C
+emitter read as `atoll("7_TOTAL")` — 7 — so the board carried 7 of its 10
+treasures and the level could not be finished. Frame 1 cannot see any of it:
+no treasure cell is on screen there, so the byte-identical frame was evidence
+about a place the bug was not in.
+
+`subst_var_refs` now replaces `${name}`, and a `$name` only where it is not
+followed by another name character; `find_bare_ref` is the scan that decides
+it. The trigger is unchanged — a bare `$name` still fires the arm, so an
+interpolated heredoc body keeps its `${V}` for the backend's brace rewrite,
+which `interpolated_heredoc_body_rewrites_fish_hostile_expansions` holds down.
+Both halves of that are pinned: `prefix_name_does_not_eat_longer_read` (the
+longer name wins the guard) and `braced_read_alone_does_not_trigger_the_fold`.
+The module's 59 tests pass.
+
+`bash-o4/tools/fb_treasure_pin.sh` is the end-to-end half. The map is printed
+before the demo loop, so it builds a copy of `MIMEcroft_fb.sh` whose only
+difference is `DEMO_FRAMES=120`, runs `--view 320x240 --demo`, counts the `?`
+cells on the board lines — one `?` per treasure cell, so the board IS the
+count — and compares that with the script's own `TREASURE_TOTAL`. It answers
+`== placed 10/10 ==` on this build, and 7/10 (exit 1) on a mutant whose guard
+reads `-lt 7`, which is the shape the bug used to take on its own.
+
+Evidence for the pair: `== placed 10/10 ==` from the pin, and frame 1 at
+320x240 still PPM md5 `444f755dc66a9d8a48a0c1b9021c5d49` (230,415 bytes) —
+the fix moves no pixel, and the pin is what covers the pixels it could not.
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
