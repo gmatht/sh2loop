@@ -1,0 +1,41 @@
+# harness/py-golden-shapes.txt — must-contain / must-not-contain shape pins.
+#
+# The census counts classes; it cannot see that a line was replaced by a
+# different line of the same length, or that one program lost a `for` while
+# another gained one and the total stayed flat. These pins are the mechanical
+# form of the hand-read the mission asked for on three goldens: the shape a
+# python reader would write, asserted on the emitted text.
+#
+# Format: <program><TAB><kind><TAB><extended regex>
+#   +  the render MUST contain a matching line (an improvement that survives)
+#   -  the render MUST NOT contain a matching line (a shape that must not come back)
+#
+# A failure is a red in `harness/py-static.sh`, never a blessing: when an
+# improvement legitimately changes one of these shapes, update the pin in the
+# same commit and say which class it is.
+#
+# Scope: only rendered programs are checked, so a `py-static.sh <prefix>` run
+# skips the goldens outside the prefix and reports them as skipped.
+
+010_substring_loop	+	^for i in range\(0, 10\):$
+010_substring_loop	+	print\(ch, end=""\)
+010_substring_loop	-	__sh_atoi\(
+010_substring_loop	-	__sh_scalar\(
+010_substring_loop	-	^ *while[ ]
+010_substring_loop	-	sys\.exit\(
+010_substring_loop	-	^i = "0"$
+
+055_factorize	+	^def factorize\(\*_sh_args\):$
+055_factorize	+	print\(f"Factors of \{n\}: ", end=""\)
+055_factorize	+	factors = f"\{factors\} \* \{divisor\}"
+055_factorize	-	chr\(34\)
+055_factorize	-	__sh_scalar\(
+055_factorize	-	\+ str\(
+
+063_09_complex_function_parameter_handling	+	^def complex_function\(\*_sh_args\):$
+063_09_complex_function_parameter_handling	+	return f"Processed
+063_09_complex_function_parameter_handling	+	fnmatch\.fnmatchcase\(
+063_09_complex_function_parameter_handling	-	__sh_scalar\(
+063_09_complex_function_parameter_handling	-	chr\(34\)
+063_09_complex_function_parameter_handling	-	TODO\(unsupported\)
+063_09_complex_function_parameter_handling	-	sys\.exit\(

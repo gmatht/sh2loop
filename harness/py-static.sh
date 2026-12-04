@@ -15,6 +15,14 @@
 #   ./harness/py-static.sh --keep      leave the rendered tree in /tmp
 #   ./harness/py-static.sh <prefix>    only examples whose name starts
 #
+# Shape pins. `harness/py-golden-shapes.txt` holds must-contain /
+# must-not-contain patterns for the three goldens the mission hand-reads
+# (010_substring_loop, 055_factorize, 063_09). They run on every invocation
+# except `--update`, and a failure is a red even when every census counter is
+# flat — a `for` turned back into a `while`, a numeric home back into `atoi`,
+# an f-string back into a `+ str(…)` chain. `--update` rewrites the static
+# baseline only and deliberately does not run them.
+#
 # Checker. `python3 -m pyflakes` when it is installed: authoritative scope
 # analysis, and the gate keeps only its two classes (`undefined name`,
 # `imported but unused`). This box has no pyflakes and no pip, so the fallback
@@ -118,6 +126,31 @@ if [ "$update" = 1 ]; then
   exit 0
 fi
 
+# ── golden shape pins ──────────────────────────────────────────────
+# A pin is checked against the RENDERED file, so a prefix run skips the
+# goldens it did not render (reported as `skipped`, never as a pass).
+SHAPES="${PY_SHAPES:-$ROOT/harness/py-golden-shapes.txt}"  # PY_SHAPES is for the self-test
+shape_n=0; shape_bad=0; shape_skip=0
+: > "$work/shape.txt"
+if [ -f "$SHAPES" ]; then
+  while IFS="$(printf '\t')" read -r prog kind re; do
+    case "$prog" in ''|'#'*) continue ;; esac
+    py="$work/py/$prog.py"
+    if [ ! -f "$py" ]; then
+      shape_skip=$((shape_skip + 1))
+      continue
+    fi
+    shape_n=$((shape_n + 1))
+    case "$kind" in
+      +) command grep -qE -- "$re" "$py" \
+           || { shape_bad=$((shape_bad + 1)); printf 'MISSING\t%s\t%s\n' "$prog" "$re" >> "$work/shape.txt"; } ;;
+      -) command grep -qE -- "$re" "$py" \
+           && { shape_bad=$((shape_bad + 1)); printf 'PRESENT\t%s\t%s\n' "$prog" "$re" >> "$work/shape.txt"; } ;;
+      *) echo "py-static: bad shape pin (expected + or -): $prog $kind $re" >&2; exit 2 ;;
+    esac
+  done < "$SHAPES"
+fi
+
 new=0; more=0; improved=0; known=0
 base="$work/base.txt"
 if [ "$strict" = 1 ]; then : > "$base"; else cp "$KNOWN" "$base" 2>/dev/null || : > "$base"; fi
@@ -145,17 +178,24 @@ improved=$(printf '%s\n' "$report" | command grep -c '^IMPROVED' || true)
 gone=$(printf '%s\n' "$report" | command grep -c '^GONE' || true)
 
 if [ "$json" = 1 ]; then
-  printf '{"programs": %d, "emitFailed": %d, "checker": "%s", "findings": %d, "new": %d, "more": %d, "improved": %d, "gone": %d, "syntaxErrors": %d}\n' \
-    "$rendered" "$emit_failed" "$mode" "$(wc -l < "$work/actual.txt")" "$new" "$more" "$improved" "$gone" "$syntax"
+  printf '{"programs": %d, "emitFailed": %d, "checker": "%s", "findings": %d, "new": %d, "more": %d, "improved": %d, "gone": %d, "syntaxErrors": %d, "shapeChecks": %d, "shapeFailed": %d, "shapeSkipped": %d}\n' \
+    "$rendered" "$emit_failed" "$mode" "$(wc -l < "$work/actual.txt")" "$new" "$more" "$improved" "$gone" "$syntax" \
+    "$shape_n" "$shape_bad" "$shape_skip"
 elif [ "$quiet" = 1 ]; then
-  echo "py-static: $rendered programs, checker $mode, $(wc -l < "$work/actual.txt") findings, NEW $new, MORE $more, IMPROVED $improved, GONE $gone"
+  echo "py-static: $rendered programs, checker $mode, $(wc -l < "$work/actual.txt") findings, NEW $new, MORE $more, IMPROVED $improved, GONE $gone, shape $shape_n checks/$shape_bad failed/$shape_skip skipped"
 else
   echo "py-static: checker=$mode  rendered=$rendered  emit-failed=$emit_failed  syntax-errors=$syntax"
   echo "py-static: findings=$(wc -l < "$work/actual.txt")  new=$new  more=$more  improved=$improved  gone=$gone"
+  echo "py-static: shape checks=$shape_n  failed=$shape_bad  skipped=$shape_skip (harness/py-golden-shapes.txt)"
   [ -s "$work/actual.txt" ] && sed 's/^/  /' "$work/actual.txt"
+  [ -s "$work/shape.txt" ] && sed 's/^/  /' "$work/shape.txt"
   [ -n "$report" ] && printf '%s\n' "$report" | sed 's/^/  /'
 fi
 
+if [ "$shape_bad" -gt 0 ]; then
+  echo "py-static: FAIL — a golden shape pin moved ($SHAPES); fix the render or update the pin deliberately" >&2
+  exit 1
+fi
 if [ "$new" -gt 0 ] || [ "$more" -gt 0 ]; then
   echo "py-static: FAIL — a new undefined name or unused import (fix the cause; do not baseline it)" >&2
   exit 1

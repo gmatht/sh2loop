@@ -16397,3 +16397,28 @@ printf/interpolation chains that used to be `+` concatenations), bytes
 Gates: `fail-py` 546/3/7 of 556 (the same three reds), `py-static --strict`
 0 findings / 0 syntax errors over 556, determinism A≠B 0 / A≠C 0,
 `python_backend` 30 pass / 1 pre-existing red.
+
+### W0 gate: the goldens' hand-read is now mechanical (M5k, 2026-12-04)
+
+`harness/py-golden-shapes.txt` pins the shape of the three exemplars a reader
+was supposed to read before calling a workstream done:
+
+- 8 must-contain pins (`+`): `for i in range(0, 10):`, a native
+  `print(…, end="")`, the `f"Factors of {n}: "` / `f"{factors} * {divisor}"`
+  fields, the `*_sh_args` signatures, `fnmatch.fnmatchcase` for a literal
+  glob, and the `Processed …` f-string return.
+- 12 must-not-contain pins (`-`): `__sh_atoi`/`__sh_scalar` where the home
+  exists, `i = "0"`, a top-level `while`, `sys.exit`, `chr(34)`, `+ str(`,
+  `TODO(unsupported)`.
+
+`harness/py-static.sh` already renders all 556, so the phase adds no pass:
+one `command grep -qE` per pin, `MISSING`/`PRESENT` failures naming the
+program and the regex, exit 1 on any moved pin and 2 on a malformed one, and
+the counts in every mode (`shapeChecks` in `--json`). `--prefix` counts
+unrendered goldens as skipped (never passed), `--update` does not run the
+pins, and `PY_SHAPES` overrides the file for negative controls.
+
+Controls: `--strict` 20 checks / 0 failed; a bogus `+` and a matching `-`
+produced `MISSING`/`PRESENT` and exit 1; a malformed kind exited 2;
+`--prefix 010` reported 7 checks / 13 skipped. No renderer change, so the
+census and pins are unchanged.

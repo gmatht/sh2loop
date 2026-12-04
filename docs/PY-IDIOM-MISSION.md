@@ -3,8 +3,8 @@
 Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, M5 (W5 text), M5b (preamble
 gate), M5c (literal-glob lowering), M5d (emission spelling), M5e (static
 gate), M5f (declared globals), M5g (latent-name arms), M5h (W6
-containers), M5i (W0 census view) and M5j (W5 3.12 floor) landed; M6–M7
-open** (2026-12-04) —
+containers), M5i (W0 census view), M5j (W5 3.12 floor) and M5k (golden
+shape pins) landed; M6–M7 open** (2026-12-04) —
 `rcStores` 897 → 555 against a ≤150 target (helper-side 201 → 113, and the
 rest is W7's register; the 509 of M5e was the store counter missing the
 helper spelling, not 46 fewer stores — §2 census v6); `predecl` 777 →
@@ -33,7 +33,10 @@ floor is **Python 3.12** (§2, PEP 701), which legalises 21 of those 22
 M5i is instrumentation only: the census gains a per-program owner view
 (`--top N` / `--by-program`) and a `preambleCost` line, and that pass found
 545 renders end without a trailing newline, which had made every `lines`
-figure read 545 low (census v7, §2).
+figure read 545 low (census v7, §2). M5k turns the goldens' hand-read into a
+gate: 20 must-contain / must-not-contain pins over the three exemplars, run
+by `py-static.sh`, so a later change cannot undo their shape while every
+counter stays flat (§2, §6).
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -144,9 +147,22 @@ deliberate change and read the diff.
 - `cargo test --lib` in `sh2perl` — 27/1 for `python_backend`
   (`factor_fl0_no_stub` is pre-existing), plus the shared passes' own tests
   (`dead_predecl` 7, `glob_match` 4 as of M5c).
-- A hand-read of three goldens (010_substring_loop, 055_factorize,
-  063_09) before calling a workstream done: the counters cannot see
-  readability.
+- **Golden shape pins (census-independent, M5k).** A hand-read of three
+  goldens was the only check on readability; it is mechanical now.
+  `harness/py-golden-shapes.txt` holds
+  `<program> TAB +|- TAB <extended regex>` pins for `010_substring_loop`,
+  `055_factorize` and `063_09_complex_function_parameter_handling`, and
+  `harness/py-static.sh` renders all 556 and fails on a `+` pattern the
+  render no longer contains (`MISSING`) or a `-` pattern it contains again
+  (`PRESENT`), even when every counter is flat. A `+` pin is an improvement
+  that must survive (the `range` loop, a native `print`, the f-string
+  fields, `fnmatch` for a literal glob); a `-` pin is a shape that must not
+  come back (`__sh_atoi`/`__sh_scalar` where the home exists, `sys.exit`,
+  `chr(34)`, `i = "0"`, `TODO(unsupported)`). 20 checks over the three
+  renders; `--prefix` reports unrendered goldens as skipped (never as
+  passed), a malformed pin is a setup error (exit 2), and `--update`
+  (baseline rewrite) deliberately does not run them. `PY_SHAPES` overrides
+  the file, which is how the self-test's negative controls were run.
 
 **Output floor: Python 3.12 (decided 2026-12-03).** The emitted output
 targets **3.12**, not 3.10. 3.10 buys `match` only (0 emitted today); 3.12
@@ -612,6 +628,14 @@ require identical stdout/exit, then assert the shape (literal + append +
 extend, the helper kept for the scalar-vetoed name, the `for` line loop,
 the `cat` stream).
 
+**M5k (golden shape pins) — one data file + one gate phase:**
+`harness/py-golden-shapes.txt` (20 `+`/`-` extended-regex pins over
+`010_substring_loop`, `055_factorize` and `063_09`) and, in
+`harness/py-static.sh`, the shape phase that checks them against the rendered
+text, reports `shapeChecks`/`shapeFailed`/`shapeSkipped` in every output mode,
+and exits 1 on any moved pin (exit 2 on a malformed one). `PY_SHAPES`
+overrides the pin file for the negative controls.
+
 **M5j (W5 3.12 floor) — one renderer rule, one template:** in
 `python_backend.rs`, `fstring`'s admission rule and delimiter choice (reject
 only a newline or `#` in a field; always delimit with `"`, `fstr_lit`
@@ -652,6 +676,7 @@ dead `import io`, and the subprocess-helper group is gated on
 | M5h | W6 containers: list literals, `append`/`extend`, `while read` → `for` | **done**: `list_only_names` shared verdict + 3 renderer shapes; `__sh_arr_add` call sites 5 → 1 (4 programs → 1), `= list([` 0, `while` line scaffolds 8 → `for`, the `cat`/`ForEachLine` statement rendered instead of dropped; helperSites 2,101 → 2,096, helperDefs 921 → 919, whileLoops 112 → 104 (body 34 → 26), todo 67 → 66, lines 26,122 → 26,059, bytes 884,016 → 881,760; rcStores 555 flat; `predecl` +1 is a counter artifact (`LIST = []` now matches the pattern) |
 | M5i | W0 view: per-program owners + `preambleCost` | **done**: `--top N` / `--by-program` rows (`own` = body rcStores + predeclBinding, summed row reconciles with the body totals) and a `preambleCost` line/JSON object — 919 helper defs, 13,928 helper lines = 52.4% of 26,604 emitted lines, 15.2 lines/def; the same pass corrected line counting (545 renders end without a newline) `lines` 26,059 → 26,604 and helper 13,383 → 13,928, `body.lines` 12,676 unchanged; instrumentation only — no renderer change and every class counter identical |
 | M5j | W5: spend the 3.12 floor (PEP 701 fields) | **done**: a backslash, a brace and quote reuse inside a field admitted (delimiter fixed at `"`); only newline/`#` still keep the concat, and the one hand-written `chr(34)` template folded; `concatStr` 22 → **0** (the predicted 1 was a brace-refused printf field, not a `+ str(` chain of its own), `f"` lines 715 → 912, bytes 881,760 → 881,465, `idiomDebt` 1,339 → 1,317; lines and every other class unchanged; fail-py 546/3/7, py-static `--strict` 0 findings / 0 syntax errors, determinism 0/0 |
+| M5k | W0 gate: the goldens' hand-read, made mechanical | **done**: `harness/py-golden-shapes.txt` (20 `+`/`-` pins over 010_substring_loop, 055_factorize, 063_09) checked by `py-static.sh` against every render; a moved pin is a red (`MISSING`/`PRESENT`, exit 1) even with all counters flat, a malformed pin exits 2, and `--prefix` counts unrendered goldens as skipped; negative-controlled with `PY_SHAPES`; no renderer change and no counter moved |
 | M6 | W7 → reentry ≤90, test TODOs rendered | open |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
@@ -1179,6 +1204,35 @@ Gates: `fail-py` **546 pass / 3 fail / 7 skip of 556** (057_case,
 `py-determinism.sh` A≠B 0 / A≠C 0, `python_backend` 30 pass / 1 pre-existing
 red (`factor_fl0_no_stub`). The `--target c` renders are untouched by
 construction (python renderer only).
+
+**M5k log (2026-12-04).** The mission's last human check, made mechanical:
+the three goldens a reader was supposed to read before calling a workstream
+done are now asserted. `harness/py-golden-shapes.txt` holds 20 pins in
+`<program> TAB +|- TAB <extended regex>` form — 8 must-contain (the shapes
+the milestones bought: `for i in range(0, 10):`, a native `print(…, end="")`,
+the `f"Factors of {n}: "` and `f"{factors} * {divisor}"` fields, the
+`*_sh_args` signatures, `fnmatch.fnmatchcase` for a literal glob, the `Processed …` f-string return) and 12 must-not-contain (the shapes that must
+not come back: `__sh_atoi`/`__sh_scalar` in 010, `^i = "0"`, a top-level
+`while`, `sys.exit`, `chr(34)`, `+ str(`, `TODO(unsupported)`).
+`harness/py-static.sh` already renders all 556 for the static checks, so the
+phase adds no render pass: each pin is one `command grep -qE` against the
+rendered file, failures print `MISSING`/`PRESENT` with the program and the
+regex, and the counts ride every output mode (`shapeChecks` in `--json`,
+one extra field in `--quiet` and the full report).
+
+Why a gate and not a test: every counter in the census is an aggregate, and
+an aggregate cannot see a swap — one program losing its `for` while another
+gains one leaves `whileLoops` flat, and a rewrite that keeps the same
+characters can move a class without moving `bytes`. The pins name the
+program and the line shape, which is the part the counters were never able
+to see.
+
+Controls, all run: `--strict` 20 checks / 0 failed; a temporary pin file
+with a bogus must-contain and a must-not that matches produced `MISSING` and
+`PRESENT` and exit 1; a malformed kind exited 2; `--prefix 010` reported
+7 checks / 13 skipped. No renderer file changed, so the census and pins
+(`harness/py-idiom-pins.txt`) are byte-identical to M5j; fail-py is
+untouched by construction.
 
 ## 7. Rules that came out of the work
 
