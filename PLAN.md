@@ -23,89 +23,6 @@ Covers three related work items:
 > `examples/*.sh`; every gitlink in the last 60 workspace commits has 555; and none of the 267
 > submodule commits that touch `examples/` (out of 4,991 reachable) has 563 or 564. Treat 563 as
 > another tree state, and the v156 numbers as the ones that hold here.*
-> - v184: **The M4 observable-defaults verdict was reviewed with fresh eyes: three unreachable cuts, one measured
->   guard kept.** Review of the W3/M4 change, not a behaviour change. `decl_defaults`'s `survey_arith` is deleted: an
->   `ArithAst` holds numbers, operators and variable names, so it can carry neither a string operand nor a deferred
->   body — the two channels that walk harvests — and `Arith` is now a leaf. `Call`/`MethodCall` are two plain arms
->   instead of one arm that re-matched the node to reach its object; the deferred regions are built from `prog.subs`
->   in one expression; the `j.max(i + 1)` guard was unreachable (the scan advances by one on a non-match, so
->   `j > i`); the test-only `empty_prog` alias is gone. `python_backend::first_touch_writes` reads an expression
->   through the shared `collect_vars_expr` walker instead of cloning it into a synthetic `IrStmt::Expr` and
->   re-running the whole statement scan. **The `unconditional_writes` prologue filter is kept on a measurement**:
->   disabling it raises `predecl` 666 → 955, so the filter, not the verdict alone, holds the line.
->   **No output moves**: all 549 renders are byte-identical before and after, the census is unchanged (`predecl`
->   666, `idiomDebt` 1,712), `decl_defaults` 13 tests pass, `fail-py` 546/3/7 with the same three reds, determinism
->   A≠B 0 / A≠C 0. sh2perl `0ea4ec72` → `e7cdb632`.
-> - v196: **The python renderer stopped repeating itself: one import line per module, and a printable `chr(34)` is `'"'`.** Both decisions live where a test can reach them, not in the templates. (1) *Duplicate imports.* The preamble's demand (`need_os` for the stderr hardening) and a helper's (`os.pipe` for `__sh_fork_capture`) are computed independently, so 35 of 549 renders printed the same module-level import twice — 53 lines (`import re` 20, `import sys` 18, `import os` 13, `import io as _io, contextlib as _ctl` 2). `Render::emit_import` holds the set of column-0 lines and drops a repeat; a function-local (indented) import stays, and `import os as _sh_os` is a different binding rather than a repeat. (2) *`chr(N)` spelling.* `shir_passes::char_lit` (`py_char_literal`, `respell_chr`, `respell_chr_lines`, 8 unit tests) is the rule: a printable code prints as a literal (`chr(34)` -> `'"'`, `chr(39)` -> `"'"`, `chr(92)` -> `'\\'`, `chr(36)` -> `'$'`), applied at the renderer's text sink AND to the f-string pieces BEFORE the delimiter is chosen, because the spelling changes what a field contains. Control codes keep `chr(N)` by decision — `chr(10)` spelled `"\n"` is a backslash inside a replacement field and would resurrect concat the gate had declined — and the scan is string-literal aware, so a script that PRINTS the text `chr(34)` is program data and is not rewritten; `chr(c)`, `chr(0x22)` and `__sh_chr(34)` are left alone too.
->   **Measured** (`harness/py-idiom-census.sh --json`, new counters `chrCalls` / `chrPrintable` / `dupImports`): `dupImports` 35 -> **0**, `chrPrintable` 510 -> **0**, `chrCalls` 790 -> **280** (all control: `chr(10)` 192, `chr(9)` 24, `chr(0)` 16, 13/7/8/12/11 8 each, 27 8), lines 26,149 -> 26,096, bytes 885,744 -> 883,201. `concatStr` 22 and `fstrings` 714 do not move (no printable `chr()` reached a replacement field, so every delimiter choice is unchanged) and `idiomDebt` stays 1,288 — a spelling rule is not a debt class. All 556 renders compile (`python3 -m py_compile`), `fail-py` 546 pass / 3 fail / 7 skip with the same three reds, determinism A!=B 0 / A!=C 0, `python_backend` 25 pass / 1 pre-existing red (`factor_fl0_no_stub`), `char_lit` 8 tests. Only `src/python_backend.rs` and `src/shir_passes/{mod,char_lit}.rs` are staged — the Rust worker's `src/rust_backend.rs` and the Verus manifests stay untouched — and the committed tree was checked to compile in a throwaway worktree (`cargo check --lib`, exit 0). sh2perl `e0552aef` -> `bf085a4a`.
-> - v191: **The python preamble, glob matcher and f-string builder were each decided in shared code — and two of the
->   three remove emitted bytes (M5b + glob lowering).** One submodule commit, three changes, all gated:
->   1. **Preamble gate** (`shir_passes::dead_predecl`). The `sh2.*` state block is emitted whenever ANY `sh2.*` helper
->      ships, but the body and the filtered helper set do not exist yet at that point, so `000__03` — whose only helper
->      is `sh2_redirect` — shipped `__sh_store`, `__sh_mem`, `__sh_mem_seq` and `__sh_arrays` that nothing touches. The
->      gate is a verdict on the FINAL text (like `status_register`): a column-0 zero-value global whose name no other
->      line mentions as a whole identifier is dropped. Whole-identifier matters — `__sh_mem` is a prefix of
->      `__sh_mem_seq`, so a substring test would keep every dead `__sh_mem` forever. 209 lines go in 79 programs
->      (`__sh_mem` 47, `__sh_mem_seq` 47, `__sh_arrays` 43, `__sh_store` 36, `__sh_rc` 34 — predecls `status_reads` had
->      already proved unobservable — and `__sh_names` 2): `predecl` 664 → **455** (scaffold 484 → 275, bindings 180
->      unchanged), `rcStores` 540 → 506, `idiomDebt` 1,531 → **1,288**. `__ps*` is deliberately out of scope:
->      `__sh_env`'s globals sweep exports `__ps_tmp*` to a `bash -c` child, so a dropped predecl there would change a
->      child's environment. Program bindings are untouched too — a textual "assigned, never read" verdict is not sound
->      for a shell variable, and W3 owns that in `decl_defaults`.
->   2. **Literal globs → `fnmatch`** (`shir_passes::glob_match`). The anchored matcher is a dispatcher: it decodes
->      `$'…'`, strips NUL, rewrites bash's `[^` to fnmatch's `[!`, spells a backslash-quoted character as a
->      one-element bracket, folds case under `nocasematch`, and takes the backtracking extglob arm only when `extglob`
->      is on — otherwise it ENDS in `fnmatch.fnmatchcase`. So a literal pattern that needs none of those
->      normalisations, in a program that never runs `shopt` (both flags then provably sit at the preamble's `False`),
->      can only ever reach that last line: both pattern sites now emit `fnmatch.fnmatchcase(v, "pat")` and the
->      6-definition matcher is not emitted. Program-wide, not per-site, because the flags are read at the match site.
->      Body pattern call sites **62 → 25** (37 lowered, exactly the new `fnmatch` sites), helper defs 1,009 → **919**
->      (15 programs), helper call sites 2,410 → 2,099, helper lines 15,202 → **13,376** (−1,826 = the matcher bodies
->      and their `while`/`range` loops: helper `while` 153 → 78, `range` 53 → 23), lines 27,947 → **26,149**, bytes
->      942,986 → **885,744**; `idiomDebt` unchanged at 1,288. The four `shopt` users (010, 037, 064_hard_to_generate,
->      at-in-test — extglob/nocasematch) and the programs with backslash / `[^` / POSIX-class / variable patterns keep
->      the matcher: 9 of the 24 glob programs still need it.
->   3. **f-string builder review.** `fstring` stripped `str(...)` twice per field and carried a `Raw` arm its own first
->      pass had already rejected; it now strips once into the field list (which the delimiter choice needs) and the
->      second pass indexes it. `fstring_or_concat` matches the slice instead of `len() == 1` + `unwrap()`. Every
->      remaining arm is corpus-exercised and was checked rather than assumed: brace doubling (3 renders), escaped
->      backslash (8), the single-piece concat (68 sites, e.g. `write(str("test content\n"))`), the 22 `+ str(` residues,
->      the printf `Raw` join (2 programs) and the literal-`%s` inline (`000__02`/`000__04f`). The only unexercised arms
->      are `fstr_lit`'s `\n`/`\t`/`\r`/control escapes, kept on purpose (a raw newline inside a literal is a syntax
->      error). **No emitted byte changes**: all 556 renders are identical before and after.
->   Gated together: `fail-py` 546 pass / 3 fail / 7 skip (the same three reds), determinism A≠B 0 / A≠C 0,
->   `python_backend` 25 pass / 1 pre-existing red (`factor_fl0_no_stub`), `dead_predecl` 7 and `glob_match` 4 unit
->   tests. Only `src/python_backend.rs`, `src/shir_passes/{mod,dead_predecl,glob_match}.rs` are staged — the Rust
->   worker's `src/rust_backend.rs` and the Verus manifests stay untouched — and the commit was verified to compile in
->   a throwaway worktree of `HEAD` + those four files. sh2perl `716fcac9` → `e0552aef`.
-> - v189: **The python renderer prints interpolations as f-strings — and the `+ str(` class it could not reach went with
->   the `printf` builder (W5/M5).** `interp` used to accept an f-string only when every replacement field was a bare
->   name or an arith node, so any CALL, any quote-bearing field and any `str(...)`-rendered read fell back to
->   `("a" + str(b))`: 200 sites, each one a word bash would interpolate. One builder now renders the parts once
->   (`FPart::Lit/Expr/Raw` → `fstring_or_concat`) and emits `f"…"` when `fstring` accepts it — no backslash, newline
->   or brace in a field; a delimiter (`"`, else `'` once a field carries `"`) that no field carries; literal text
->   escaped for that delimiter with braces doubled; and a whole `str(...)` wrapper stripped, because the f-string
->   stringifies anyway. The same builder drives `printf`'s native pieces (`printf_pieces` returns `Vec<FPart>`), so a
->   literal `%s` argument is printed in place instead of concatenated — that is where the
->   `sys.stdout.write("…" + str(…))` class went.
->   The shared `transforms::cat_heredoc` fold is consumed too (in `shir_to_python`, before the `var_types` analysis so
->   the status pass sees the `Output`): a literal-body heredoc becomes one `print`, which also retires
->   079_heredoc_interpolation's background-print preamble, its `__sh_rc` and its `sys.exit`.
->   **`echo_fold` and `affix_strip_fold` were wired and MEASURED — each changes ZERO of the 549 renders** (python's echo
->   arm already prints literal words; its `param` arm already emits `removeprefix`/`removesuffix`), so both calls were
->   removed instead of shipped dead. A shared fold a renderer does not need is two dead traversals.
->   **Measured** (`harness/py-idiom-census.sh`): `concatStr` **200 → 22**, `fstrings` 706 → 714, `predecl` 666 → 664,
->   `rcStores` 541 → 540, `sysExit` 127 → 126, `helperDefs` 1010 → 1009, `idiomDebt` **1,712 → 1,531**, lines
->   28,216 → 28,203, bytes 951,466 → 948,681. The 22 are the PEP 498 residue, counted by kind: 18 fields carry a
->   backslash (`.rstrip("\n")` inside a nested capture), 3 carry both quote kinds, 1 is a `chr(34)` re-entry piece —
->   the capture expressions W7's RunSpec replaces, not something another eligibility rule can take.
->   **Gates**: `fail-py` 546 pass / 3 fail / 7 skip (the same three reds: 057_case, 063_04, 063_hard_to_parse),
->   `py-determinism.sh` A≠B 0 / A≠C 0, `python_backend` 24 pass / 1 pre-existing red (`factor_fl0_no_stub`) including
->   three new tests (delimiter choice and the concat fallback; `str(...)` unwrapping plus brace doubling; `str`-wrapper
->   stripping). Measurements were taken against a SNAPSHOT binary via `OTRANSPILERL_BIN`: a concurrent rebuild by
->   another workstream moved the byte count between two runs of the same tree. Only `sh2perl/src/python_backend.rs`
->   was staged (the review-simplified `decl_defaults` hunk had already landed); `src/rust_backend.rs` and the Verus
->   manifests stayed unstaged. sh2perl `e7cdb632` → `716fcac9`.
 > - v176: **The python prologue declared names nothing could read — the decision moved into a shared verdict (W3/M4).**
 >   The renderer emitted a zero-value line for every program-level temp (`i = "0"`, `ch = ""`, `len_ = 0`) before any
 >   statement, whether or not a reader could reach it first. The decision now comes from a new shared module,
@@ -147,6 +64,1637 @@ Covers three related work items:
 >   their new sources with the added guard rows. `check_sync.py --no-tests -m` is 0 failures for all three.
 >   Files: `src/shir_passes/{decl_defaults,arith_text,loop_range,mod}.rs`, `src/python_backend.rs`,
 >   `src/transforms/{counted_arith_forinit,counted_while_forinit,echo_return}.rs`, three Verus manifests.
+> - v162: **The dead-store collapse was DELETING commands — one root cause behind both remaining reds.**
+>   `emit()` folds a dead `__SH_RC` store into the next one ("a store with only plain lines between it
+>   and this one is unobservable"), and it decides what is "plain" with `rc_plain`, a hand-kept
+>   deny-list of spellings that run something (`__sh_run(`, `__sh_spawn(`, `__sh_rm(`, …). The
+>   argv-form commands are spelled `__SH_RC.store(__sh_run_argv(&[…]), Ordering::Relaxed);` — the
+>   store's VALUE **is** the command — and `__sh_run_argv(` / `__sh_spawn_argv(` are not on that list,
+>   so the line read as bookkeeping and was removed. That is why `ls x; echo end` rendered only the
+>   `echo`, why `stat x; echo end` lost its `stat`, and why `017_grep_context`'s
+>   `grep -r "pattern" . --include="*.txt"` printed NOTHING (not a flag-parsing gap: the statement was
+>   gone — `checkqx-qx-var-which` was worse, its whole body collapsed to a 3-line program). Diagnosed
+>   by dumping the render buffer at three points inside the renderer (statement entry, end of the
+>   body loop, end of `program()`): the line IS emitted by `stmt()` and is gone by the end of the
+>   loop, which is `emit()`'s collapse and nothing else.
+>   **Fix.** A new predicate, `Render::rc_store_is_inert`, decides collapsibility from the stored
+>   VALUE instead of from the line's spelling: the value must ask for no work — a literal (`0`, `-1`,
+>   `(0) as i32`) or a bare read of an already-computed variable. A call or a block means the line is
+>   a statement. The collapse site now requires `rc_plain(prev) && rc_store_is_inert(prev)`, so no
+>   future helper can be deleted by being added (the post-render `drop_dead_rc_stores` already used
+>   exactly this rule for its own candidates; this closes the render-time twin). Rejected: adding
+>   `__sh_run_argv`/`__sh_spawn_argv` to the deny-list — that is the list that caused the bug, and the
+>   next argv helper would repeat it.
+>   **Second-order cleanup the fix exposed.** With the command line no longer deleted, a store line can
+>   now survive to `prune_unused_statics`, keep `static __SH_RC` + `use …::Ordering`, and then be
+>   removed by `drop_dead_rc_stores` — leaving an unused static (and, in one shape, a dead import).
+>   `prune_unused_statics` is name-based and idempotent, so it now runs a second time AFTER
+>   `drop_dead_rc_stores`; six renders lose that dead prelude. Moving the original call instead was
+>   rejected: it runs before `seed_positional_argv`, which INSERTS `__SH_ARGV` uses, so pruning earlier
+>   would dangle that static.
+>   **Measured** (baseline `/tmp/dump_glob` → `/tmp/dump_fix2`): **10 of 556 renders changed, 546
+>   byte-identical**; 1,781,037 → 1,784,058 B (+3,021), 35,427 → 35,479 L (+52). Six rows GROW because
+>   a deleted command is back (`checkqx-qx-var-which` 3 → 62 lines/+2,544 B, `056_send_args` +7 L/+717 B
+>   — seven `bash examples/005_args.sh …` calls that its row's comparison never noticed because those
+>   sub-scripts print nothing to stdout, `017_grep_context` +1 L/+246 B, `015_grep_advanced` +1 L/+98 B);
+>   four rows SHRINK because the dead prelude is gone (`native_capture`, `parse-heredoc-dollar-paren`,
+>   `063_03_nested_command_substitutions`, `064_14_nested_command_substitution_arithmetic` −86 B/−2 L
+>   each; `parse-bare-quote-in-function` and `105_background_copy_semantics` −120 B/−4 L). **0 renders
+>   carry `SH2GLOB`.**
+>   **Gates.** `harness/rs-compile.sh --quiet --cargo`: **556 pass / 0 fail / 0 skip** (re-run
+>   standalone and inside the gate below). `harness/fail-rs`: **540 pass / 9 fail / 7 skip → 543 / 6 /
+>   7**, and a full `diff` of the verdict logs against `/tmp/gate_glob` is exactly **three rows, all
+>   FAIL-equiv → PASS**: `015_grep_advanced`,
+>   `017_grep_context`, `checkqx-qx-var-which`. **Zero regressions.** The six that remain are the
+>   pre-existing non-statement classes and none is this bug: `063_04_complex_parameter_expansion`,
+>   `063_hard_to_parse` (extra blank line), `heredoc-parse-error`, `parse-brace-in-heredoc`
+>   (127 vs 1), `or-continue`, `test_simple_function` (exit status only). `cargo test --lib
+>   rust_backend::` **220 pass / 0 fail**: the avoidant glob pin is GONE, replaced by
+>   `argv_glob_word_expands_and_survives_a_following_print` (the honest shape: `ls *.log` then `echo
+>   end`, both statements present, marker gone, run equals bash), plus
+>   `bare_command_before_a_print_keeps_both_statements` (`ls a.txt; echo done`, no glob anywhere — the
+>   direct pin of the dropped-statement class) and
+>   `recursive_grep_with_a_quoted_include_emits_its_command` (`grep -r … --include="*.txt"`, the 017
+>   shape, bytes intact and output/status equal to bash in a private tempdir).
+>   `harness/rs-determinism.sh --quiet`: 556 programs, **0 diffs, 0 leaks**. `cargo clippy --lib`: 0
+>   errors and **114** warning lines in `rust_backend.rs` (unchanged). Only `src/rust_backend.rs` was
+>   touched; nothing staged or committed.
+> - v184: **The M4 observable-defaults verdict was reviewed with fresh eyes: three unreachable cuts, one measured
+>   guard kept.** Review of the W3/M4 change, not a behaviour change. `decl_defaults`'s `survey_arith` is deleted: an
+>   `ArithAst` holds numbers, operators and variable names, so it can carry neither a string operand nor a deferred
+>   body — the two channels that walk harvests — and `Arith` is now a leaf. `Call`/`MethodCall` are two plain arms
+>   instead of one arm that re-matched the node to reach its object; the deferred regions are built from `prog.subs`
+>   in one expression; the `j.max(i + 1)` guard was unreachable (the scan advances by one on a non-match, so
+>   `j > i`); the test-only `empty_prog` alias is gone. `python_backend::first_touch_writes` reads an expression
+>   through the shared `collect_vars_expr` walker instead of cloning it into a synthetic `IrStmt::Expr` and
+>   re-running the whole statement scan. **The `unconditional_writes` prologue filter is kept on a measurement**:
+>   disabling it raises `predecl` 666 → 955, so the filter, not the verdict alone, holds the line.
+>   **No output moves**: all 549 renders are byte-identical before and after, the census is unchanged (`predecl`
+>   666, `idiomDebt` 1,712), `decl_defaults` 13 tests pass, `fail-py` 546/3/7 with the same three reds, determinism
+>   A≠B 0 / A≠C 0. sh2perl `0ea4ec72` → `e7cdb632`.
+> - v189: **The python renderer prints interpolations as f-strings — and the `+ str(` class it could not reach went with
+>   the `printf` builder (W5/M5).** `interp` used to accept an f-string only when every replacement field was a bare
+>   name or an arith node, so any CALL, any quote-bearing field and any `str(...)`-rendered read fell back to
+>   `("a" + str(b))`: 200 sites, each one a word bash would interpolate. One builder now renders the parts once
+>   (`FPart::Lit/Expr/Raw` → `fstring_or_concat`) and emits `f"…"` when `fstring` accepts it — no backslash, newline
+>   or brace in a field; a delimiter (`"`, else `'` once a field carries `"`) that no field carries; literal text
+>   escaped for that delimiter with braces doubled; and a whole `str(...)` wrapper stripped, because the f-string
+>   stringifies anyway. The same builder drives `printf`'s native pieces (`printf_pieces` returns `Vec<FPart>`), so a
+>   literal `%s` argument is printed in place instead of concatenated — that is where the
+>   `sys.stdout.write("…" + str(…))` class went.
+>   The shared `transforms::cat_heredoc` fold is consumed too (in `shir_to_python`, before the `var_types` analysis so
+>   the status pass sees the `Output`): a literal-body heredoc becomes one `print`, which also retires
+>   079_heredoc_interpolation's background-print preamble, its `__sh_rc` and its `sys.exit`.
+>   **`echo_fold` and `affix_strip_fold` were wired and MEASURED — each changes ZERO of the 549 renders** (python's echo
+>   arm already prints literal words; its `param` arm already emits `removeprefix`/`removesuffix`), so both calls were
+>   removed instead of shipped dead. A shared fold a renderer does not need is two dead traversals.
+>   **Measured** (`harness/py-idiom-census.sh`): `concatStr` **200 → 22**, `fstrings` 706 → 714, `predecl` 666 → 664,
+>   `rcStores` 541 → 540, `sysExit` 127 → 126, `helperDefs` 1010 → 1009, `idiomDebt` **1,712 → 1,531**, lines
+>   28,216 → 28,203, bytes 951,466 → 948,681. The 22 are the PEP 498 residue, counted by kind: 18 fields carry a
+>   backslash (`.rstrip("\n")` inside a nested capture), 3 carry both quote kinds, 1 is a `chr(34)` re-entry piece —
+>   the capture expressions W7's RunSpec replaces, not something another eligibility rule can take.
+>   **Gates**: `fail-py` 546 pass / 3 fail / 7 skip (the same three reds: 057_case, 063_04, 063_hard_to_parse),
+>   `py-determinism.sh` A≠B 0 / A≠C 0, `python_backend` 24 pass / 1 pre-existing red (`factor_fl0_no_stub`) including
+>   three new tests (delimiter choice and the concat fallback; `str(...)` unwrapping plus brace doubling; `str`-wrapper
+>   stripping). Measurements were taken against a SNAPSHOT binary via `OTRANSPILERL_BIN`: a concurrent rebuild by
+>   another workstream moved the byte count between two runs of the same tree. Only `sh2perl/src/python_backend.rs`
+>   was staged (the review-simplified `decl_defaults` hunk had already landed); `src/rust_backend.rs` and the Verus
+>   manifests stayed unstaged. sh2perl `e7cdb632` → `716fcac9`.
+> - v189: **Items 6 and 7, audited first and then finished: four of item 6's five named shapes were already at their target
+>   spelling (and two are not expressible at all), the fifth had 31 sites left in one emitter, and item 7's `{}`-argument
+>   case is genuinely 0 — so the pass landed two idiom fixes worth -511 B and shrank the idiom census 1,027 -> 1,018.**
+>   The AUDIT, one named shape at a time, with the number that settles it:
+>   - `match <expr>.spawn() { … }` (item 6's let-else): **0** in the corpus. Every child is `let Ok(mut ch) = c.spawn()
+>     else { … };` — `__sh_exec_child`, `__sh_capture_rc`, `__sh_spawn_argv`, `__sh_fn_capture`, 4 sites total.
+>   - `is_some()` + `unwrap()` (item 6's `if let`): **0** lines carrying both. The 469 emitted `is_some()` are pure
+>     predicates — `let pipe = __SH_OUT.lock().unwrap().is_some() || __SH_OUTFILE_TL…is_some();` (151), `if data.is_some()
+>     { c.stdin(Stdio::piped()); }` (151, `__sh_exec_child`) — where an `if let` would have no binding to name and be
+>     LONGER; the two adjacent `if let (None, Some(p)) = (&data, &path)` arms in the same body are already if-let.
+>   - `Command::stdout(if want_out { piped() } else { inherit() })`: **not expressible**, as v187 recorded — the non-pipe
+>     arm is a stdout FLUSH (write ordering), not a `Stdio` choice, so `if pipe { c.stdout(Stdio::piped()); } else { let
+>     _ = flush(stdout()); }` is the honest shape.
+>   - `write_all` over a mapped iterator: **not taken**, as v187 recorded — the marker scrub maps one code point to 1 or 4
+>     bytes, so a mapped iterator would emit per-byte writes; `__sh_out_bytes` keeps its single `write_all(&buf)`.
+>   - inline format args: `format!("{}{}"` is **2** corpus-wide, both the tilde arm already priced at 16 B in v187.
+>   - item 7's `.to_string()` on a literal passed as `{}`: **0**. Zero `, "lit".to_string()` inside any
+>     `format!`/`print!`/`write!` in all 556 renders, and zero `format!("{}", "`. The 329 `, "lit".to_string()` sites
+>     that DO exist are `vec![…]`/array elements and user-function `String` parameters — dropping the call is a type
+>     error (`Vec<&str>` is not `Vec<String>`), which is why that family is not debt.
+>
+>   What was actually left, and what changed (both are `if let`/borrow idiom, both behaviour-identical):
+>   1. **The local-slot restore was a `match` with an arm that exists only to be empty.** `emit_local_restores` emitted
+>      `match __sh_loc_o.take() { Some(__sh_loc) => { … } _ => {} };`; it is now `if let Some(__sh_loc) =
+>      __sh_loc_o.take() { … }` — **31 sites over 17 renders, 3,650 -> 3,247 B = -403 B** (13 B a site, 0 lines). The
+>      catch-all arm was the whole reason the line read as a `match` instead of the idiom the rest of the emitted code
+>      uses.
+>   2. **`sleep` stringified its operand and then only borrowed it.** `(sleep 1)` emitted
+>      `from_secs_f64(("1".to_string()).trim().parse::<f64>()…)`; a new `expr_str_borrowed` (literal -> `rust_str`, the
+>      `&'static str`; anything else still `expr_str`) makes it `("1")`, which `.trim()` accepts through `Deref`. **9
+>      sites over 7 renders, 1,125 -> 1,017 B = -108 B** (12 B a site, 0 lines) — and the no-argument form already
+>      emitted `("0")`, so this makes the literal case agree with it. This is also the only item-7 residue: the census's
+>      `typed` row counted those 9 stringifications, and it fell **899 -> 890** rather than staying put.
+>
+>   **Measured** (`/tmp/dump_v192` -> `/tmp/dump_v193`, all 556): **23 renders changed, 533 byte-identical, 0 grew**,
+>   **-511 B / 0 L** (1,636,137 -> 1,635,626 B; 30,023 lines unchanged) — the two deltas sum exactly (-403 + -108 = -511,
+>   and the 17 + 7 render sets overlap in one file). Cumulative for the round (`/tmp/dump_v192_base` -> `v193`): 67 renders
+>   changed, **0 grew**, **-7,511 B / -650 L**. Census re-recorded **1,027 -> 1,018** hits (`typed` 899 -> 890; display 0,
+>   mkloop 0, match_spawn 0, format_ident 2, vec_char 126 unchanged); helper budget unchanged at **10,802** (no helper body
+>   was touched).
+>   **Gates:** `cargo test --lib rust_backend::` **244 / 0** debug and **244 / 0** `--release`;
+>   `harness/fail-rs` **545 / 4 / 7** with `verdicts.log` **byte-identical** to the regenerated pre-change baseline
+>   (`/tmp/gate_v192_base`) and the same four pre-existing reds on both sides (`063_04_complex_parameter_expansion`,
+>   `063_hard_to_parse`, `heredoc-parse-error`, `parse-brace-in-heredoc`); the gate's exit **1** is its documented
+>   "known reds are present" signal (`[ "$f" = 0 ] && [ "$compile_bad" = 0 ]`), not a regression;
+>   `rs-compile.sh --quiet --cargo` **556 / 0 / 0**; `rs-determinism.sh --quiet` 556 programs, **0 diffs, 0 leaks**.
+>   **Considered and not taken** (the zero rows above, which is where the item's remaining bytes are not): the 329
+>   literal `.to_string()` calls that ARE type-bearing, `is_some()` written as `if let Some(_)` at the 151 + 151 predicate
+>   sites (longer), and a shared `#[allow]`-free rewrite of `__sh_exec_child`'s two `is_some()`/`if let` pairs into one
+>   `match (&data, &path)` — 0 B and less legible. **Next nearest:** `__sh_exec_child` (151 x 19 = 2,869 lines, a quarter
+>   of the layer) and `__sh_fnmatch` (11 x 136); for idioms, the largest single-line candidate left is
+>   `match body.rfind('/') { Some(i) => body[i + 1..].to_string(), None => body.to_string() }` in `__sh_basename_args`,
+>   where `body.rsplit('/').next().unwrap_or(body).to_string()` is ~36 B shorter — in **1** render, so it needs a
+>   behaviour argument (the two spellings do agree on a trailing separator) to move 36 B. Not worth it yet.
+> - v190: **The pattern matcher grew SLICE entry points: the substitution helpers now probe with borrowed `&[char]`
+>   slices, so 68 of the corpus's `Vec<char>` collects (the pattern and subject snapshot inside every probe) are gone and
+>   every render that changed got SMALLER.** The shape, one tier at a time: each class now has a slice core —
+>   `__sh_match_simple_ch` / `__sh_match_class_ch` / `__sh_match_esc_ch`, all `(pat: &str, t: &[char])` — built by the
+>   SAME `simple_walker!`/`bracket_walker!` macro that builds the `&str` entry (the macro gained `$head`/`$tinit`, the
+>   NUL truncation moved into the core, the pattern is collected once per CALL and the subject not at all), plus
+>   `__sh_fnmatch_ch`, a one-line adapter over the 136-line engine (`__sh_fnmatch(pat, &t.iter().collect::<String>())`)
+>   because transcribing that engine twice is the risk v186 refused. `param_matcher` hands a strip/substitute site its
+>   tier's slice entry and leaves the string entry to the direct `case` / `[[ ]]` call sites; a render that needs BOTH
+>   emits the string name as a ONE-LINE wrapper over the core (`fn __sh_match_class(pat, s) -> bool {
+>   __sh_match_class_ch(pat, &s.chars().collect::<Vec<_>>()) }`), never a second copy of the walker. The emitted-helper
+>   registry stays honest through two fixes: `route_matcher_sites` now matches a WHOLE name (it found `__sh_match_class`
+>   inside `__sh_match_class_ch` and would have renamed the slice DEFINITION mid-token), and a second routing rule sends
+>   `__sh_match_simple_ch` sites to the class core when the render already ships it — the bracket walker is exact for the
+>   simple class, and deliberately NOT for escapes (class mode compares `\` as a plain char), so the escape tier never
+>   routes.
+>   The substitution bodies took the same knife, all measured:
+>   1. `__sh_replace` scans CHARACTER indices over ONE collected subject (`let ch: Vec<char>`, `m(pat, &ch[i..e])`,
+>      `out.extend(&ch[i..])` / `out.push(ch[i])`) — the byte-offset table `b` existed only to hand the matcher a `&str`,
+>      and the pattern stayed a `&str` (`pat0.trim_start_matches('#')…`), so this body has no per-probe allocation and no
+>      second collect.
+>   2. `__sh_strippre` / `__sh_stripsuf` collapsed from 16/17 lines to 6/6: the two loops each were a
+>      `find` on `(0..=n)` (or `.rev()`), `greedy` choosing the direction, and the probe is `&ch[..l]` / `&ch[l..]`.
+>   3. The class walker lost two lines: `if neg { j += 1; }` -> `j += neg as usize;` and its tail
+>      `while p[pi] == Some(&'*') { pi += 1 } …` -> `p[pi..].iter().all(|&c| c == '*')`.
+>   The one render that needs BOTH arities is `064_hard_to_generate` (7 `case` arms on the string side, one
+>   `__sh_replace` on the slice side). Its routing is now "every site in this file through the single instance this
+>   file ships": after the tier routing (`route_simple_matches_to_the_full_engine`) moves every simple call onto the
+>   class tier's STRING name, a new pass `demote_matcher_calls` rewrites each `__sh_match_class(A, B)` CALL to
+>   `__sh_match_class_ch(A, &Vec::from_iter(B.chars()))` — the subject is collected once per call, at the call — and
+>   the now-uncalled one-line wrapper is pruned. So the file keeps ONE matcher body, ONE matcher name, and helper
+>   INSTANCES stay at the recorded cap. (Measured: `collect()` alone cannot infer `Vec<char>` through the
+>   `&Vec<char> -> &[char]` coercion — E0277, caught by `rs-compile` — and `Vec::from_iter` is both annotation-free
+>   and the shortest spelling.) The pass runs after the routing on purpose: demoting first leaves the simple-site
+>   calls behind, and the wrapper keeps a caller.
+>   `__sh_replace` also lost its anchored short-circuit: `anchored_s` allows ONE pass, so the `#` guard moved into the
+>   loop head (`while i <= n && !(anchored_s && i > 0)`) and the `None` arm's second `break` disappeared; the
+>   `find`/`filter` probe is one line now, and the class walker's `first = false; j += step;` is one line.
+>   **Measured** (`/tmp/dump_v194` -> `/tmp/dump_v195`, all 556, same tree before/after this routing): **9 renders
+>   changed, 547 byte-identical, 0 GREW**, **-241 B / -17 L**. Cumulative for the round (`/tmp/dump_v193` ->
+>   `/tmp/dump_v195`): **30 renders changed, 526 byte-identical, 0 GREW**, **-2,509 B / -121 L** (1,635,626 ->
+>   1,633,117 B; 30,023 -> 29,902 lines). Largest deltas: `param-expand-hash` -619 B / -31 L,
+>   `parse-param-pattern-match` -322 / -16, `064_hard_to_generate` -27 B / -5 L. Idiom census re-recorded
+>   **1,018 -> 1,014** (`vec_char` **126 -> 122**: `__sh_replace`'s one subject plus the class wrappers'
+>   `&s.chars().collect::<Vec<_>>()`), and the helper budget **1,105 instances (cap unchanged) / 10,802 -> 10,681
+>   emitted lines** — both `--gate` runs exit 0 with the recorded caps met, and NO render in the dump is larger than
+>   its previous counterpart.
+>   **Gates (all re-run on the final tree):** `cargo test --lib rust_backend::` **245 / 0** debug and **245 / 0**
+>   `--release` — the five tests that pinned the old spelling were updated to the new contract, and a NEW agreement
+>   battery (`the_slice_entries_agree_with_the_engine_on_their_class`) compiles each `_ch` core from its emitted text
+>   and compares it against `__sh_fnmatch` over a class-specific pattern x subject grid (8x15, 7x15, 7x15 pairs, all
+>   0 mismatches); `rs-compile.sh --quiet --cargo` **556 / 0 / 0**; `harness/fail-rs` **545 pass / 4 fail / 7 skip**
+>   with `verdicts.log` **byte-identical** to the baseline regenerated from the saved `/tmp/cli_v192_base` binary
+>   (the `/tmp/gate_v19*` dirs had been cleared) and the same four documented reds
+>   (`063_04_complex_parameter_expansion`, `063_hard_to_parse`, `heredoc-parse-error`, `parse-brace-in-heredoc`);
+>   `rs-determinism.sh --quiet` 556 programs, **0 diffs / 0 leaks / 0 repeat / 0 copytree**;
+>   `harness/rust-helper-budget.sh --gate` and `harness/rs-idiom-census.sh --gate` both **exit 0**. Only
+>   `sh2perl/src/rust_backend.rs` was touched; nothing staged or committed.
+> - v191: **The 136-line `__sh_fnmatch` engine is emitted from PIECES now: a program pays only for the arms its
+>   patterns can reach.** 11 corpus renders carried the whole engine (1,496 emitted lines) whether their patterns were
+>   `!(*.min).js`, `[[:digit:]]` or `*'|'*`. The body is seven ordered pieces — `FNMATCH_HEAD`, the POSIX
+>   `class_pred` table, `FNMATCH_M_HEAD`, the bracket arm (with a POSIX-block variant), the one-line `\c` arm, the
+>   76-line extglob arm, `FNMATCH_TAIL` — and `fnmatch_body(FnmatchNeed)` concatenates the reachable ones. The verdict
+>   is `FnmatchNeed::of_pattern`, which reads a STATIC pattern with the ENGINE's own rules: `\c` is an escape, `]`
+>   right after `[`/`[!` is a list element, `a-z` is a range, `[:name:]` is skipped whole, an unterminated list still
+>   ENTERS the bracket arm, and a leading `*`/`?` never reaches the extglob arm (the star/qmark arms are matched
+>   first, so `*(a|b)` is the star arm). It errs in one direction only: a construct it does not model counts as
+>   reached, and `use_fnmatch(None)` — a `$pat`, a `$(…)` pattern, `nocasematch` folding — keeps every arm, so a
+>   mis-read costs lines, never correctness. The union is taken at EVERY static matcher decision, not just the ones
+>   that choose the engine, because `route_simple_matches_to_the_full_engine` rewrites a narrower call onto
+>   `__sh_fnmatch` inside the same render (pinned by `a_routed_narrow_pattern_keeps_its_arm_in_the_engine`);
+>   `add_helper("fnmatch")` still means "the whole engine" (`fnmatch_opaque`), so a caller that forgets to report can
+>   only cost lines.
+>   **Measured** (`/tmp/dump_v195` -> `/tmp/dump_v196`, all 556): **3 renders changed, 553 byte-identical, 0 GREW**,
+>   **-9,774 B / -214 L**. `parse-case-quoted-pattern` 6,179 -> 1,029 B (144 -> 26 lines: its patterns are `*'|'*`,
+>   `*'\n'*`, `*'\\'*`, so only the escape arm survives); `037_pattern_matching_extglob` 7,059 -> 4,747 B and
+>   `at-in-test` 6,030 -> 3,718 B (both 136 -> 88 engine lines: extglob only, no POSIX table, no bracket arm). The
+>   other eight engine renders keep the whole body (their patterns are runtime values: `$p`, `$(…)`, `nocase`
+>   folding). Emitted helper lines **10,681 -> 10,467** with helper INSTANCES unchanged at **1,105**, so both `--gate`
+>   runs pass against the UNCHANGED pre-change caps (`total 1105 10802`; census `total 1018`, `vec_char 126`) — this
+>   round did NOT re-record them. Census **1,014 -> 1,012** hits (`vec_char` 122 -> 120: the dropped extglob arm's
+>   `Vec<Vec<char>>`).
+>   **Gates:** `cargo test --lib rust_backend::` **248 / 0** debug and **248 / 0** `--release` — three new tests,
+>   including `fnmatch_body(FnmatchNeed::ALL) == helper_source("fnmatch")` (the pieces ARE the shipped body byte for
+>   byte, so they cannot drift from what the budget records) and a render-level pair proving a static `!(*.min).js`
+>   drops the POSIX table while a `$pat` keeps everything; `rs-compile.sh --quiet --cargo` **556 / 0 / 0** (a trimmed
+>   engine leaves no unused `class_pred`: the table is emitted only WITH the bracket arm's POSIX block);
+>   `harness/fail-rs` **545 / 4 / 7** with `verdicts.log` **byte-identical** to `/tmp/gate_v194_base`, so the three
+>   trimmed renders still behave like bash; `rs-determinism.sh --quiet` 556 programs, 0 diffs / 0 leaks; budget
+>   `--gate` and census `--gate` exit 0. Only `sh2perl/src/rust_backend.rs` was touched; nothing staged or committed.
+>   **Not taken:** giving the engine a `&[char]` core shared with `fnmatch_ch`'s adapter (the adapter re-collects a
+>   `String` per call). It changes the engine's signature at every call site for ~0 bytes today: no corpus render
+>   emits `fnmatch_ch` at all, so the adapter's re-collect costs nothing measurable.
+> - v192: **The v191 win is BANKED: both gate records were re-recorded at the post-split measurement, so the engine
+>   split cannot silently regress.** `harness/rust-helper-budget.txt`: `total 1105 10802` -> `total 1105 10467`
+>   (instances unchanged; the -335 lines are v190's -121 plus v191's -214, which the pre-change record still carried
+>   because v190's `--write-budget` result had been restored to the verbatim pre-change caps) and the per-helper rows
+>   that had drifted tighten with it — `__sh_match_class` 7x34 -> 4x33, `__sh_match_simple` 10x14 -> 7x13,
+>   `__sh_strippre` 4x20 -> 4x6, `__sh_stripsuf` 2x20 -> 2x6, `__sh_replace` 2x27 -> 2x24, `__sh_match_esc`
+>   2x35 -> 2x34. The `__sh_fnmatch` row stays **11x136** on purpose: the eight runtime-pattern renders still carry
+>   the whole body, and a row records the LARGEST body any one render emits. `harness/rs-idiom-census.txt`:
+>   `total 1018` -> `1012`, `vec_char 126` -> `120`; every other metric is unchanged (`typed` 890, `format_ident` 2,
+>   display / mkloop / match_spawn 0). Both writes went through the tools' own `--write-budget` / `--write-census`,
+>   which refuse to raise any number, so every cap moved DOWN and none was loosened to pass.
+>   **The caps bite, shown three ways:** (1) the pre-split dump `/tmp/dump_v195` — the exact tree before v191 — now
+>   FAILS both gates: `10681 > 10467  TOTAL emitted helper lines`, and `122 > 120  vec_char` plus
+>   `1014 > 1012  TOTAL idiom hits`; (2) a deliberately injected regression (temporary: `use_fnmatch` ignoring its
+>   reported pattern so all 11 engine renders emit the full 136 lines) failed them identically, and was reverted
+>   byte-for-byte (file md5 unchanged, no `EXPERIMENT` marker left, worktree diff back to the round's own);
+>   (3) `--gate` on the shipped dump exits 0 at the tightened caps. **No emitted byte moved:** the re-recording
+>   touched only the two record files, and a fresh 556-render dump is **byte-identical to `/tmp/dump_v196`**
+>   (0 differing renders). Nothing staged, nothing committed.
+> - v193: **`pattern_class` is a safety boundary, so its evidence is GENERATED now, not hand-picked.** The three
+>   emitted walkers (`__sh_match_simple` / `_class` / `_esc`, string AND slice entries) were pinned by twenty patterns
+>   per tier — a widening could slip past that unnoticed. The new test builds them from a grammar with a deterministic
+>   xorshift64* PRNG (the same 40 per tier on every run and machine, because the pin is a NUMBER:
+>   `simple/bracket/escape 0/3280`): literals from `is_pattern_literal`'s alphabet, `*`/`?`, lists carrying a range, a
+>   leading `!`/`^`, an edge `-` and a literal `]` FIRST, and `\c` escapes of metacharacters AND of ordinary chars.
+>   Each generated pattern must LAND in the tier it was generated for, and then both entries of that tier are compiled
+>   from their emitted text and compared against `__sh_fnmatch` over a 41-subject pool — 2 x 40 x 41 = 3,280
+>   comparisons per tier, 9,840 per run, every mismatch printed as `entry`/`slice` with the pattern and subject.
+>   The other half is the out-of-class corpus, also generated: `[[:class:]]` lists, `@(…)`/`!(…)` groups,
+>   `+(…)`/`?(…)`/`*(…)` groups, unterminated lists, a brace, a bare `(` — each must answer `Complex`. For the two
+>   families the widest walker genuinely gets wrong (POSIX classes, `@`/`!` extglobs) the run must also show at least
+>   one engine/walker disagreement, so the verdict is pinned as load-bearing rather than caution; the caution-only
+>   cases stay classification-only, and `+(…)` is deliberately no witness (the engine's `+` arm recurses on the group
+>   itself, so a bare `+(…)` matches nothing at all).
+>   **Shown to bite** — each mutation made, run, then reverted byte-for-byte (file md5 unchanged): an off-by-one upper
+>   bound in the class walker's range test fails the generated in-class test, naming `*[A-z~]*` on `z` and `~` and
+>   `*?[^]-0][^]0$]` on `5.4.0`; removing the unterminated-list guard from `pattern_class` fails the out-of-class test
+>   with `"[," is an unterminated list  left: Bracket  right: Complex`. `cargo test --lib rust_backend::` **250 / 0**
+>   debug and **250 / 0** `--release`. Test-only: the block sits inside `#[cfg(test)] mod tests`, so no emitted byte
+>   changes (`cargo build --lib` says nothing about the file) and the gate records are untouched. Nothing staged,
+> - v194: **The generated corpus now covers TIER SELECTION — and it found four bugs.** v193 pinned the three walkers
+>   against `__sh_fnmatch`; nothing pinned the decision that PICKS one (`pattern_class` -> `glob_engine`/`param_matcher`
+>   -> tier routing). The new test renders every generated in-class pattern through a `case` arm AND a `#` strip +
+>   `/pat/repl` site in ONE script per tier, asserts the program ships that tier's walker (string or slice entry), no
+>   `__sh_fnmatch`, and no SECOND small walker (a stray walker is what an inconsistent pattern decision looks like), then
+>   runs program and bash over 16 subjects x 12 patterns per tier and compares line by line: simple 192/192/192,
+>   bracket 192/192/96, escape 192/192/176 (case flag / stripped prefix / substitution). 96 + 16 substitution pairs carry
+>   no oracle because bash's own `${v/pat/repl}` gives up on a NEGATED class whose list starts with a literal `]`
+>   (`[!]]b` and `[^]x]b` match in `case` and strip the prefix, yet `${v/[!]]b/X}` returns the value untouched —
+>   measured, so those patterns keep their case+strip oracle and still exercise the substitution render site).
+>   Pattern text is kept shell-safe and unquoted (no `$`/space/brace/quote, no leading `~`, no `A-z` range, C locale),
+>   so the script means the same thing to bash and to the renderer.
+>   Four bugs, all fixed here — the test could not go green otherwise:
+>   1. `__sh_replace` replaced the SHORTEST match at the leftmost position; bash replaces the LONGEST (`v=abcabc`,
+>      `${v/*/X}` printed `abcabc`, bash prints `X`). Now `(i..=n).rev().find(..)` plus an empty-match advance clamped
+>      to `n` (the clamp is not cosmetic: before it, the new advance panicked on `ch[1..]` of an empty subject).
+>   2. The v190 demotion emitted `&Vec::from_iter(subj.chars())`, which needs `use std::iter::FromIterator;` — never
+>      emitted by the preamble, so that call only compiled where the corpus never reached it. Now
+>      `&subj.chars().collect::<Vec<_>>()` (element type inferred from the `&[char]` parameter).
+>   3. A strip/substitution operand's `\X` is the PATTERN escape (`__sh_match_esc` matches a literal `X`), but
+>      `param_pattern_expr` consumed it: `${v/\*/X}` became the glob `*` (printed `X` where bash prints `aXb`) and picked
+>      the Simple tier, so the strip site and the `case` arm shipped different walkers. `pattern_text` now decides the
+>      text ONCE — unquoted and escape-bearing keeps `\X`, fully quoted or `$`-bearing takes the operand path — and both
+>      `param_matcher` (the walker choice) and the emitted literal use it, so a call cannot name a walker for a pattern it
+>      does not pass.
+>   4. The literal `.replace` fold read rendered TEXT, so an escape-bearing pattern could fold to a backslash search: it
+>      now decodes the Rust literal and the shell escape before testing for globs — `${v/\.txt/X}` still folds,
+>      `${v/\*/X}` stays on the walker.
+>   Corpus effect: 3 renders changed, **+180 bytes, 0 lines** (`__sh_replace`'s body in two files, the demoted call in
+>   `064_hard_to_generate`, and `parse-param-pattern-match`'s `*[/\\]` pattern now carried with its escape). 556/556
+>   type-check, determinism clean (0 diffs, 0 leaks), helper budget unchanged (1105 instances / 10467 lines), census
+>   unchanged (1012 hits; `vec_char` 120 — the demoted call is spelled `Vec<_>`, which that metric does not count, so the
+>   true number of char collections is 120 + 5 in one fixture, not 125). `fail-rs` verdicts are IDENTICAL to the
+>   pre-round baseline (545 pass / 4 known reds / 7 skip, 556 verdicts), and the five re-rendered examples were re-verdicted
+>   PASS from fresh renders rather than resumed. `cargo test --lib rust_backend::` **251 / 0**. Nothing staged, nothing
+>   committed.
+> - v195: **Review of the generated corpus: four cases the grammar never needed, one shape it did (a star subject) — and
+>   the walker bug that shape exposed.** The generators and the PRNG were rewritten smaller and the corpus is now 250/0.
+>   What went: `xorshift64*` (six lines of shifts) became a 3-line 64-bit LCG reading its HIGH bits, which is all "pick an
+>   index" needs; `gen_bracket`/`gen_escape` chased "at least one list / one `\c`" with a flag AND a fallback that appended
+>   a second construct when the loop happened not to make one — both now state the invariant once (the escape's POSITION is
+>   drawn up front, so it lands before, between or after the other pieces instead of only ever trailing); four alphabet
+>   marks that are literals and nothing else (`%`, `+`, `,`, `=`) were dropped, because one literal exercises that branch as
+>   well as five; the selection test's second subject pool (16 entries) is gone — it derives from `GEN_SUBS` minus the
+>   multi-byte entry, so it now runs 40 subjects per pattern instead of 16 (240 → 600 comparisons per tier for free); the
+>   tier table is ONE const (`GEN_TIERS`) that both tests read, which also deleted the selection test's `if tier == …`
+>   re-derivation of the class and its separate copy of the walker names (now derived from the table); `lines()` was
+>   inlined; and the two generated tests were MERGED, because they are the two halves of one property — what the verdict
+>   must admit (and be exact for) and what it must refuse — so the suite is **250/0**.
+>   The new draws found a real walker bug the hand-picked corpus could not: `__sh_match_simple`'s literal arm compared
+>   `p[pi] == t[ti]`, which fires when the PATTERN has `*` and the SUBJECT has `*`, so the star was consumed as text and
+>   `*?` against a subject `*` walked off the pattern end and answered false (bash: true; `**?` likewise). No hand-picked
+>   pair had a `*` subject — the generated pool does. Fixed by testing `*` before any comparison (same line count, so the
+>   helper-budget caps are untouched), and pinned by hand too: the walker test now carries `*?`/`**?`/`*` patterns and
+>   `*`/`?` subjects, `0/360` → `0/460`.
+>   One more found while simplifying the columns: a pattern cannot carry `/` in a `${v/pat/repl}` at all — the shell takes
+>   the FIRST `/` after the variable as the separator, so `${v/*?/0/X}` means pattern `*?` and replacement `0/X`
+>   (measured), which made the substitution column compare two different patterns. `sub_oracle` now excludes `/`-bearing
+>   patterns from that column only; `case` and `#`/`%` strip still compare every one (480/480 per tier; substitute
+>   440/360/480 — the 120 bracket gaps are bash's `[^]`/`[!]` mis-parse from v194).
+>   Gates after the walker fix: `cargo test --lib rust_backend::` **250 / 0**; dump **10 renders changed, byte totals
+>   IDENTICAL** (1,623,523 → 1,623,523, 29,688 lines both — an arm swap, nothing added); `rs-compile` 556/0;
+>   determinism A==B==C==D, 0 leaks; helper budget unchanged (1105 / 10467); census unchanged (1012, `vec_char` 120);
+>   `fail-rs` 545 pass / 4 known reds / 7 skip with all ten re-rendered examples re-verdicted PASS from fresh renders.
+>   Nothing staged, nothing committed.
+> - v197: **The generated matcher differential is now a HARNESS GATE — the gap was that it was not one at all.**
+>   v193–v195 built the strongest check in the rust path: three emitted walkers (`__sh_match_simple`/`_class`/`_esc`, string
+>   AND `&[char]` entries) compiled from their emitted text and compared pair by pair against `__sh_fnmatch` over
+>   hand-picked corpora and a GENERATED one (3,280 comparisons per tier), the renderer's tier choice rendered through
+>   `case` and `${v#pat}`/`${v/pat/rep}` and compared with bash, and the engine's own arms sized per program. **No harness
+>   gate ran any of it**: the tests lived only in `cargo test --lib rust_backend::` (a 250-test filter), and every gate
+>   that touches `--target rs` proves something ELSE — `./fail-rs` compares the corpus's behaviour (whose witnesses did
+>   not include the star-subject arm the generated pool found in v195), `rs-compile` only type-checks, `rs-determinism`
+>   only proves the render is a pure function, `rust-helper-budget`/`rs-idiom-census` only count bytes and idioms. So an
+>   edit to a walker — the one edit those tests exist for — could land green.
+>   **`harness/rs-matchers.sh`** runs exactly those tests, BY NAME, in one `cargo test --offline --lib -- <names>`
+>   invocation: **18 names in four groups** (the class/arm verdicts the walkers rest on; the walker↔engine differentials
+>   including the generated tier corpus; every rendered tier against bash; the one-matcher-per-render routing the walkers
+>   are worth having for). The VACUITY TRAP is why it asserts names and not just an exit code: `cargo test <filter>`
+>   exits 0 when the filter matches NOTHING, so a renamed or deleted test would silently stop being a gate. It requires
+>   each gated name to appear as `test rust_backend::tests::<name> ... ok` AND the passing-walker count to equal the
+>   gated count, so a rename is a red (naming the vanished test) and so is a filter that widened into a superset nobody
+>   listed. `--selftest` is 3 negative controls — a filter matching nothing through the REAL cargo pipeline, a FAILED
+>   name, an unlisted extra pass — because a check nobody has seen fail is a check nobody can trust, and the
+>   empty-filter case is precisely the silent failure a `cargo test`-in-a-gate gets wrong.
+>   **Wired into `./harness/fail-rs`**, not merely left standalone: after the compile-only sweep it runs the gate,
+>   prints the named reds plus the log tail, and its exit now requires `matcher_bad = 0` alongside the corpus and
+>   compile verdicts. That is the script a rust worker runs, so a walker edit can no longer land green by passing the
+>   corpus; the standalone script is the 21-second focused check for iterating on a walker.
+>   **Shown to bite, twice.** One character in the bracket walker's range test (`c <= p[j + step - 1]` → `c < …`) makes
+>   the gate exit 1 with four named reds (`generated_patterns_are_classified_into_exact_tiers`,
+>   `the_bracket_matcher_agrees_with_the_engine_on_its_class`, `the_slice_entries_agree_with_the_engine_on_their_class`,
+>   `the_renderer_selects_the_tier_its_pattern_generated_for`) and a concrete witness — the rendered `case` arm answered
+>   0 where bash answered 1 for pattern `[0-9a-z]*` against subject `9`; the SAME mutation through `./harness/fail-rs`
+>   over a two-example corpus exits 1 on
+>   `FAIL-RS matcher differential: FAILED` while both exemplars still PASS and the compile sweep stays clean — which is
+>   what shows the wiring is load-bearing rather than printed. The source was then restored byte-for-byte (md5
+>   `9cb8218c…`, the v196 value) and the gate re-run: **18/18**. Timing: gate **21 s**, selftest **18 s** (the crate's
+>   test build is the floor; the 18 tests themselves run in ~3 s).
+>   Files: `harness/rs-matchers.sh` (new, executable), `harness/fail-rs` (the block + the exit clause),
+>   `harness/lint-grep-alias.sh` (the gate-surface list now names the new script, so the `grep`-shadowing trap is linted
+>   there too), this entry. **No emitted byte changed** — the renderer itself was not touched and the one-character
+>   mutation was reverted, so no corpus re-dump was needed for this item. Nothing staged, nothing committed.
+> - v196: **The round's seven items are closed: five were already at their planned shape (each re-verified in THIS tree,
+>   not quoted from an earlier entry), item 6 is where the round's remaining bytes were, and item 7 is 0 by measurement.**
+>   Corpus effect of the whole still-uncommitted change: **1,623,523 -> 1,621,718 B, 29,688 lines both, 184 renders
+>   changed, 0 grew** (`/tmp/dump_base` -> `/tmp/dump_final`). Every item below ends either as implemented with its
+>   delta or as considered-not-taken with the number that decides it; none is left implicit.
+>   Baseline first, so the round's delta is the round's and nothing else's: a fresh dump of all 556 examples before any
+>   edit is **byte-identical to `/tmp/dump_v200`** (0 differing renders), **1,623,523 B / 29,688 lines**, so no other
+>   workstream was in flight in this tree. (`/tmp/dump_base` = that baseline.)
+>
+>   **THE SEVEN ITEMS — one ledger, measured.** "Renders" is how many of the 556 files emit the helper; "Δ" is that
+>   rewrite's own corpus contribution, reverse-measured where the item landed before this entry (revert THAT helper to
+>   its pre-plan shape alone, rebuild, dump all 556, `cmp` against the base dump, sign flipped) and forward-measured
+>   where it landed here.
+>
+>   | # | item | where (this tree) | shape now | renders | Δ |
+>   |---|------|-------------------|-----------|---------|---|
+>   | 1 | `__sh_replace` allocation-free scan | `helper_source` l.19347 | `Vec<char>` subject, every probe a BORROWED `&ch[i..e]` | 2 | **+26 B, 0 L** |
+>   | 2 | `__sh_q` via `str::replace` | l.18512 | `format!("'{}'", s.replace('\'', "'\\''"))` — one expression | 71 | **−8,094 B, −497 L** |
+>   | 3 | `__sh_substr` via `skip`/`take` | l.19383 | clamped `chars().skip(..).take(..)`, no `Vec<char>` | **0** | **0 B, 0 L** |
+>   | 4 | `__sh_pow` via `wrapping_pow` | l.18578 | `wrapping_pow` + explicit negative-exponent arm | 3 | **+93 B, −15 L** |
+>   | 5 | `mktemp`: one polyfill, not two | `add_helper` l.9247, body l.18934 | one `__sh_mktemp`; `__sh_mkloop` emits nowhere | 50 | **−7,000 B, −650 L** |
+>   | 6 | helper-body idiom + the same chain at the sites that render it | l.18719/19526/19531, strings l.20844/20847/20860 | `is_some_and` / `is_ok_and` | 183 + 14 sites | **−1,805 B, 0 L** |
+>   | 7 | literal `.to_string()` at render sites | — | nothing to fold: already folded | **0** | **0 B** |
+>
+>   **1 — `__sh_replace` allocates nothing per probe, and the slice it borrows is the one the matcher ABI takes.** The
+>   plan asked for `char_indices()` byte offsets (`&s[a..b]`); the body scans `&ch[i..e]` over ONE collected `Vec<char>`
+>   instead, because every matcher in this layer takes `fn(&str, &[char])` (`__sh_match_simple_ch` and the class/escape
+>   twins, v182/v190) — a byte-slice probe would have to rebuild a `String` for the matcher, which is the per-probe
+>   allocation the item exists to delete. 27 lines, nothing allocated inside the scan (`m(pat, &ch[i..e])`,
+>   `out.push_str(repl)`), bash's longest-at-leftmost rule and the empty-match advance kept. Its +26 B is the matcher
+>   argument at 2 sites; pinned by `replace_helper_matches_bash_without_a_per_probe_string` (asserts no
+>   `collect::<String>()` and round-trips substitutions through bash).
+>   **2 — `__sh_q` is one expression**: −114 B and −7 emitted lines per emission over 71 renders, pinned by
+>   `q_helper_quotes_so_bash_round_trips_every_string` (exact body + ten samples through bash).
+>   **3 — `__sh_substr` is implemented and emits in 0 of 556 renders**: every `${v:off:len}` in the corpus has constant
+>   operands, which `inline_sh_substr` folds to a native char slice, so the helper exists for the VARIABLE path the
+>   corpus cannot reach. Its Δ is 0 B by construction; it is kept on `substr_helper_keeps_the_clamped_char_walk`
+>   (clamp + `skip`/`take` + no `Vec<char>`, run against bash), never on a byte delta.
+>   **4 — `__sh_pow` is `wrapping_pow` behind an explicit negative-exponent arm** (`eprintln!` + exit 1, which is bash's
+>   own arithmetic error): +31 B per emission over 3 renders for −5 lines and no O(b) loop. Pinned twice —
+>   `pow_helper_matches_bash_on_the_non_negative_arm` (16 exponent pairs, the wrap cases `2**63`/`2**64`/`3**40`) and
+>   `pow_negative_exponent_takes_bashs_arithmetic_error_path` (bash's exit 1 and empty stdout).
+>   **5 — one `mktemp`, not two.** `add_helper("mktemp")` at l.9247, one registry body at l.18934, **`__sh_mkloop` in 0
+>   of 556 renders** and `fn __sh_mktemp(` in 50; every foldable shape (`mktemp`, `-d`, `--directory`, an explicit
+>   template, `--`) names the same helper and the call site keeps the `__SH_RC` store, so a failed `mktemp` still
+>   reports 1. Pinned by `mktemp_emits_one_helper_and_no_inline_loop` (six shapes, one helper per FILE however many
+>   call sites) and by the round's own v188 measurement, −7,000 B / −650 lines over those 50 renders (140 B / 13 L each).
+>
+>   **6 — helper-body idiom: the audit found ONE chain, and it ships in two places.** Re-read line by line rather than
+>   assumed: `match <expr>.spawn() { Ok(x) => x, … }` **0** (all four child-spawning helpers already say
+>   `let Ok(mut ch) = c.spawn() else { … }`); `is_some()` + `unwrap()` **0 pairs**; `stdout(if want_out { piped() }
+>   else { inherit() })` **not expressible** (`__sh_exec_child`'s non-pipe arm is a stdout FLUSH that orders the
+>   parent's buffered bytes before the child's inherited fd — `Stdio::inherit()` would drop it and change write
+>   ordering); `write_all` over a mapped iterator **not taken** (the marker scrub maps one code point to 1 or 4 bytes,
+>   so a mapped iterator would emit per-byte writes). What remained was the pre-`is_some_and` spelling of "present AND
+>   the predicate holds", `.map(|x| <bool>).unwrap_or(false)`, and it lives in BOTH places this layer writes code:
+>   (a) HELPER BODIES — `__sh_sink` (the highest-traffic body in the layer, 181 renders) and `__sh_fowner` /
+>   `__sh_fgroup` (1 render each) now say `is_some_and` / `is_ok_and`: **183 corpus sites, −1,651 B**;
+>   (b) the INLINE test-emitter for a non-path operand (`[[ -s/-L/-h/-p/-S/-b/-c/-u/-g/-k … ]]`), three format strings
+>   that spelled `std::fs::metadata(&{operand}).map(|__sh_mapped| …).unwrap_or(false)` now spell `is_ok_and(…)`:
+>   **14 sites in 4 renders, −154 B** (`/tmp/dump_v203` -> `/tmp/dump_final`: 4 renders changed, 0 grew).
+>   Item 6 total: **−1,805 B over 184 renders, 0 lines.**
+>   **Cut from item 6 on review, each with its measurement:** `__sh_fmode`, `__sh_fexec`, `__sh_fsym` and `__sh_fnewer`
+>   are that family's other members and **all four emit in 0 of 556 renders** — the `-p/-S/-b/-c/-u/-g/-k/-L` semantics
+>   the corpus does exercise go through (b), the inline spelling. Converting dead bodies buys 0 B and no example can
+>   test them past compilation, so they keep their old spelling and each has **Δ 0 B**: reverting exactly the three
+>   that had been converted leaves a fresh 556-render dump **byte-identical** to the pre-review dump (0 differing
+>   renders), which is the proof they were emit-DEAD rather than merely unexercised. `__sh_fnewer` is also the member
+>   the first one-line grep MISSED (its `.map(|m| { … }).unwrap_or(false)` closure spans four lines), so a future pass
+>   should walk the family list, not a one-line pattern; `regex_posix`'s `.unwrap_or(false)` is a `Result<bool>` unwrap,
+>   not this chain.
+>   Both spellings are semantically identical (`is_some_and`/`is_ok_and` run the closure iff the container holds a value
+>   and answer `false` otherwise), so no `__SH_RC` path, redirect or stdout/stderr route moved — and every changed
+>   render was re-verdicted against bash below, not assumed. **MSRV:** emitted code needs rustc **1.70** for
+>   `Option::is_some_and` / `Result::is_ok_and` (1.65 was already needed for `let … else`); the repo pins the toolchain
+>   at **1.90** (`rust-toolchain.toml`) and `rs-compile` type-checks all 556 with it, so this is one line of
+>   disclosure, not a break.
+>
+>   **7 — considered-not-taken, measured 0.** The item's shape is a literal passed as a `{}` argument. Parsing every
+>   `format!`/`print!`/`println!`/`eprint!`/`eprintln!`/`write!`/`writeln!`/`panic!`/assert call in all 556 renders
+>   (balanced-paren argument split, so a nested `vec![…]` or call argument is not miscounted) finds **0** arguments that
+>   are exactly `"lit".to_string()`, and **0** `format!("{}", "…")`. The plan's motivating example is already gone
+>   (`println!("Echo result: {}", "Hello from backticks");`). The **890** literal `.to_string()` calls that remain are
+>   all in positions that NEED a `String`: **338** call arguments (`insert()` 36, `push()` 8, the shell-function
+>   parameters whose emitted `fn` takes `String`), **184** `vec![…]`/`[…]` elements, **173** `let`/assignment bindings,
+>   **50** the return value of an `unwrap_or_else(|| …)` closure, **43** inside a `{ … }` block or struct field;
+>   dropping any is a type error, and the fold that would "save" one changes a program's data type rather than deleting
+>   a dead allocation (the 146-of-260-renders breakage `fold_lit_to_string_in_fmt_args` documents). No render-site fix
+>   exists, so the item is recorded as not taken BY MEASUREMENT, not by choice.
+>
+>   **Gates, all run on THIS tree** (nothing quoted from an earlier run): the fresh 556-render dump `/tmp/dump_final`
+>   gives **184 renders changed, 372 byte-identical, 0 grew, −1,805 B / 0 lines** against `/tmp/dump_base`;
+>   `cargo test --lib rust_backend::` **250 passed / 0 failed** (the generated tier differential, the tier-selection
+>   test and the matcher batteries included); `./harness/rs-compile.sh --quiet --cargo` **556 pass / 0 fail / 0 skip**;
+>   `./harness/rs-determinism.sh --quiet` **556 programs, ok, repeat=0, rayon1=0, copytree=0, diffs=0, leaks=0**;
+>   `./harness/rust-helper-budget.sh --gate` **exit 0** at **52 helpers / 1,105 instances / 10,467 lines** (unchanged:
+>   what was left of this round moves bytes, not lines); `./harness/rs-idiom-census.sh --gate` **exit 0** at
+>   **1,012 hits** (`typed` 890, `vec_char` 120, `format_ident` 2, `display`/`match_spawn`/`mkloop` 0 — `mkloop` at 0
+>   is item 5's standing proof); `./harness/fail-rs` **545 pass / 4 fail / 7 skip over all 556 verdicts with
+>   `resumed=0`** — a FULL fresh run (22 m 40 s, verdict log deleted first), not a resume — whose four reds are exactly
+>   the pre-existing ones (`063_04_complex_parameter_expansion`, `063_hard_to_parse`, `heredoc-parse-error`,
+>   `parse-brace-in-heredoc`) with **0 new reds and 0 `TODO(unsupported)` markers**, and whose own compile sweep is
+>   **556 / 0 / 0** and whose matcher differential is **18 / 18**. The gate exits 1 on those four, exactly as it does on
+>   every run before this round; that is the documented baseline, not a new failure.
+>   Files: `sh2perl/src/rust_backend.rs` and this `PLAN.md`. Nothing staged, nothing committed.
+
+> - v188: **`__sh_mktemp` was the layer's second-heaviest row (50 renders x 30 lines = 1,500 emitted lines) and is now 17
+>   lines (50 x 17 = 850): the five expression shapes that carried one statement each were folded to one line apiece, and
+>   nothing about what the helper DOES changed.** Six edits, all inside the body: (1) the `TMPDIR` read is hoisted to the
+>   top (`let tmpdir = … .filter(|d| !d.is_empty()).unwrap_or_else(|| "/tmp".to_string())`), so the template branch is one
+>   line — `let t = if tmpl.is_empty() { format!("{}/tmp.XXXXXXXXXX", tmpdir.trim_end_matches('/')) } else { tmpl.to_string() };`
+>   — instead of a 6-line `if`/`else` with the env chain inside it (the read is unconditional now; a caller with a
+>   template simply never reads the value, and reading `$TMPDIR` has no observable effect); (2) `base` keeps its line but
+>   `nx` collapsed from two bindings to `let nx = match t.len() - base.len() { 0 => 10, n => n };` — the same default,
+>   and deliberately NOT `max(10)`, which would rewrite a 3-X run as 10; (3) the six-line seed chain
+>   (`wrapping_mul` / `^ n.wrapping_mul` / `^ SystemTime::now()` / `.duration_since` / `.map(subsec_nanos)` / `.unwrap_or(0)`)
+>   is two lines for the clock and one for the xor, with the `| 1` forced outside explicit parentheses
+>   (`let mut x = ((…).wrapping_mul(1_000_003) ^ n.wrapping_mul(7_919) ^ ns) | 1;`) so the low-bit forcing cannot read as
+>   a term of the xor; (4) the create branch went from two 4-line `if dir { … .is_ok() } else { … .is_ok() }` arms to one
+>   line — and it KEEPS `.is_ok()` inside each arm, because `create_dir` is `Result<()>` while `create_new…open` is
+>   `Result<File>`: a plain `let r = if dir { … } else { … }` does not typecheck (caught on the drawing board, before the
+>   first build). Unchanged on purpose: O_EXCL `create_new(true)`, `create_dir`, the `TMPDIR` lookup, the 100000-attempt
+>   loop, the empty-string failure return, and the atomicity comment (helper comments are stripped from output, so it
+>   costs nothing emitted). The call site (`__sh_mktemp(dir, tmpl)` + the `__SH_RC` store) is untouched.
+>
+>   **Measured** (`/tmp/dump_v192_base` -> `/tmp/dump_v192`, all 556): **50 renders changed, 506 byte-identical, 0 grew**,
+>   **-7,000 B / -650 L** total (1,643,137 -> 1,636,137 B, 30,673 -> 30,023 L; exactly 140 B / 13 L in each of the 50).
+>   Budget **11,452 -> 10,802** lines, instances unchanged at 1,105, and the row moves from #2 to #5 on the weight table
+>   (`helper 50 17 __sh_mktemp`, so #2 is now `__sh_fnmatch` 11x136 and #1 `__sh_exec_child` 151x19 = 2,869). Census
+>   unchanged and green: 1,027 hits (display 0, typed 899, mkloop 0, match_spawn 0, format_ident 2, vec_char 126).
+>   **Gates:** `cargo test --lib rust_backend::` **244 / 0** debug and **244 / 0** `--release`;
+>   `harness/fail-rs` **545 / 4 / 7** and its `verdicts.log` **byte-identical** to a pre-change baseline gate
+>   (`/tmp/gate_v192_base`, rendered with a saved copy of the old binary through `OTRANSPILERL_BIN` — the v183 gate dir
+>   was gone with `/tmp`, so the baseline was REGENERATED rather than quoted): the same four pre-existing reds, and 49 of
+>   the 50 `__sh_mktemp` renders PASS with the 50th being the known `063_hard_to_parse` FAIL-equiv. `rs-compile.sh
+>   --quiet --cargo` **556 / 0 / 0**; `rs-determinism.sh --quiet` 556 programs, diffs 0, leaks 0. Nothing staged.
+>   **Considered and not taken:** folding the `tmpdir` binding into the `format!` argument saves one more line (16) and
+>   puts a five-call chain in a format argument — the binding is what makes the line readable; dropping `.write(true)`
+>   would save 11 characters a render on the strength of std's "create_new implies write" note, which is a behaviour
+>   assumption this round does not need to take (12 characters of the 140 a render is noise); and the 62-character
+>   alphabet literal stays inline, because a shared `const` is the same line in the same 50 renders plus one more item
+>   to emit. **Next nearest:**
+>   `__sh_exec_child` (151 x 19 = 2,869, a quarter of the whole layer) and then `__sh_fnmatch` (11 x 136).
+> - v187: **Close-out audit of the round: all SEVEN work items are in the tree, each confirmed by a count or a grep, and
+>   this pass changed no emitted byte** — the fresh dump is identical to the recorded baseline (556 renders, **0
+>   changed, 0 grew, 0 B / 0 L**; 1,643,137 B / 30,673 L total). Evidence, item by item (`helper_source` line numbers
+>   are current):
+>   1. **`__sh_replace`** (l.18796): the scan builds the boundary table ONCE — `let b: Vec<usize> =
+>      s.char_indices().map(|(k, _)| k).chain([s.len()]).collect();` — and every probe is a borrowed slice
+>      (`m(pat, &s[b[i]..b[e]])`); **0 `collect::<String>()` in the body**, 2 renders emit it. Corpus-wide the
+>      `collect::<String>()` count is 36 and all 36 are call-site stringification (the `chars().skip().take()`
+>      substr inline, `tr` maps, `uniq` keys) — none in a probe loop. Pinned by
+>      `replace_helper_matches_bash_without_a_per_probe_string`.
+>   2. **`__sh_q`** (l.17803): the body IS `format!("'{}'", s.replace('\'', "'\\''"))` — one expression, one line,
+>      **71 renders**. Pinned by `q_helper_quotes_so_bash_round_trips_every_string`, which asserts that exact line
+>      and round-trips ten samples through bash.
+>   3. **`__sh_substr`** (l.18832): `s.chars().skip(o as usize).take(l.clamp(0, n - o) as usize).collect()`, clamping
+>      kept, **0 `Vec<char>` in the body**; emitted in **0 of 556** renders because every corpus `${v:off:len}` has
+>      constant operands and folds into the inline char slice (the 36 `collect::<String>()` sites include
+>      `chars().skip(..).take(..)`). Pinned by `substr_extract_is_a_native_char_slice` (l.30093) and
+>      `substr_helper_keeps_the_clamped_char_walk` (l.30330, which runs the emitted body against bash).
+>   4. **`__sh_pow`** (l.17869): `a.wrapping_pow(b.clamp(0, u32::MAX as i64) as u32)` behind an explicit
+>      `if b < 0 { eprintln!("sh2: {} ** {}: exponent less than 0", a, b); std::process::exit(1); }`; **3 renders**.
+>      Pinned by `pow_negative_exponent_takes_bashs_arithmetic_error_path` (l.27463 — bash's exit 1 with empty
+>      stdout, not an assumption) and `pow_helper_matches_bash_on_the_non_negative_arm` (l.30937 — 16 exponent
+>      pairs including `2**63`, `2**64`, `3**40`).
+>   5. **one `mktemp`**: `add_helper("mktemp")` at l.9124, registry arm l.18225, `__sh_mktemp` emitted in **50**
+>      renders, and **`__sh_mkloop` = 0** across the whole dump. The only three source mentions of `__sh_mkloop`
+>      are two doc comments (l.30106, l.31034) and the test that forbids it (`!out.contains("__sh_mkloop")`,
+>      l.30136).
+>   6. **helper-body idiom**: `__sh_spawn` is `c.args(["-c", cmd])`; `__sh_exec_child` uses
+>      `let Ok(mut ch) = c.spawn() else { return (Vec::new(), 1) };`, `if let (Some(d), Some(mut si))`,
+>      `write_all(&mut si, d)`; `__sh_capture_rc` is the same let-else + `if let Some(mut so)`; `__sh_out_bytes`
+>      ends in one `write_all(&buf)`. `match <expr>.spawn() { … }` in the corpus: **0**. `format!("{}{}"` in the
+>      corpus: **2** (see below).
+>   7. **no droppable literal `.to_string()`**: a literal as a DIRECT format/print/write argument is **0**
+>      (`format!("{{}}", "` = 0 in the dump), and the census's string-literal-aware `display` metric — the one
+>      that caught the 41 v180 sites — is **0 / 0 allowed**. The residual `typed` 899 are load-bearing (`vec!`
+>      elements, `let`/field initialisers, String parameters): dropping one is a compile error, which is why that
+>      row is gated rather than driven to zero.
+>
+>   **Recorded as considered-not-taken** (numbers first, the way v119 recorded its rejected array fold):
+>   - `format_ident` **2** (`format!("{}", p0)` in `055_factorize` and one more): the inline spelling saves 2 B a
+>     site = **4 B** and needs an identifier-shape branch in the stringify emitter, whose other ~43 emissions take
+>     expressions that `{expr}` cannot capture. 4 B is not worth a special case.
+>   - `format!("{}{}"` **2**, both the tilde arm (l.20616): `format!("{}/Documents", __sh_env("HOME"))` would save
+>     ~8 B a site = **16 B** and match the spelling the very same emitted line already uses, but it needs
+>     brace-doubling plus quote-slicing in that emitter. 16 B does not buy the escaping code.
+>   - `Command::stdout(if want_out { piped() } else { inherit() })` — **not expressible**: the non-pipe arm is a
+>     `flush` of stdout (write ordering), not a `Stdio` choice, and `Stdio::inherit()` is the default, so the
+>     shipped `if pipe { c.stdout(Stdio::piped()); } else { let _ = flush(stdout()); }` is the honest shape.
+>   - `write_all` over a mapped iterator in `__sh_out_bytes` — the marker scrub maps a code point to 1 or 4 bytes,
+>     so a mapped iterator would give per-byte writes; the one `write_all(&buf)` over a
+>     `Vec::with_capacity(s.len())` is already the single-syscall shape.
+>   - `.chars().skip(0).collect::<String>()` **2** (a `uniq`/`cut` key with no selection): `clone()` would be 23 B
+>     shorter a site = **46 B**, but that is the constant-arg INLINE path, which this plan explicitly leaves as is;
+>     noted as headroom, not taken.
+>
+>   **Gates on the final file:** fresh 556-render dump vs the baseline — 0 changed, 0 grew; budget **11,452** and
+>   census **1,027** (display 0, typed 899, mkloop 0, match_spawn 0, format_ident 2, vec_char 126) both green with
+>   no record change (nothing shrank, so a `--write-*` would have been a no-op); `cargo test --lib rust_backend::`
+>   **244 / 0** debug and **244 / 0** `--release` (the compiled agreement batteries included); `harness/fail-rs`
+>   **545 / 4 / 7** with `verdicts.log` **byte-identical** to the v183 gate and the rs-compile sweep **556 / 0 /
+>   0**; `rs-determinism.sh --quiet` 0 diffs, 0 leaks. Nothing staged, nothing committed.
+> - v186: **The bracket tier was TWO bodies that differ by one arm — `__sh_match_class` and `__sh_match_esc` are now ONE
+>   walker (`bracket_walker!`) emitted two ways, and the three other places that spelled the same rules out (the
+>   verdict's list parse, the class→matcher dispatch, the routing matrix) each collapsed to one.** The review asked
+>   for cuts that grow no render, so the merge lives in the RENDERER SOURCE and the emitted bytes only shrank:
+>   **9 renders changed (7 bracket + 2 escape), 0 grew, −963 B / −36 L** (`/tmp/dump_v189_base` → `/tmp/dump_v190`,
+>   −107 B / −4 L each; `/tmp/dump_v190b` after the doc edits is byte-identical to `v190`, 0 diffs).
+>   - **One walker, one list parse.** The list arm was 10 lines per tier and identical in all three places (walker
+>     ×2, verdict). Now `macro_rules! bracket_walker { ($name, $escape) => concat!(…shared body…, $escape, …) }`:
+>     `__sh_match_class` is that body with `""`, `__sh_match_esc` is the same body plus the `\c` arm, and the range
+>     check subsumes the equality check — `let step = if … { 3 } else { 1 }; if p[j] <= c && c <= p[j + step - 1]
+>     { hit = true; }` (for `step == 1` that IS `p[j] == c`). Body **38 → 34** lines (class, 7 renders) and **39 →
+>     35** (esc, 2): budget **11,488 → 11,452** lines, instances unchanged at 1,105, census unchanged at 1,027 hits.
+>     The registry went 95 lines → 20 for the two arms.
+>   - **`pattern_class`'s bracket scan** now uses the WALKER's own loop condition (`while j < ch.len() && (ch[j] != ']'
+>     || first)`, then `if j >= ch.len() { return Complex }`), so "a closing `]` the verdict admits" and "a closing `]`
+>     the walker stops at" is ONE rule instead of two that happen to agree; the `closed` flag and the separate
+>     `]`-and-not-first test are gone (24 → 19 lines, host-side only).
+>   - **`class_matcher`**: the two 4-arm `match pattern_class(..)` dispatch blocks (`glob_engine` and the `[[ ]]`
+>     binary test, 15 + 18 lines, byte-for-byte the same table) are now one 5-line function taking `&mut Render`, so
+>     the `nocasematch` override folds into its class (`Complex`) instead of a second copy of the arms.
+>   - **Routing is a table**: the six hand-ordered `route_matcher_sites` calls became `const TIERS: [(&str, &str); 4]`
+>     (widest first) plus two loops that route every tier to every WIDER one — the invariant "each tier is exact for
+>     the ones beneath it" as code, so a fifth tier is a row, not six more lines in an order that must stay right.
+>   - **NOT merged, on the measurements:** class+esc into ONE emitted body would put the `\c` arm into the 7
+>     bracket-only renders (+1 line each); folding `__sh_match_simple` into the walker would cost each of the 10
+>     simple renders 20 lines. One matcher per render, at the narrowest EXACT tier, is the byte-optimal shape — the
+>     duplication worth removing was in the source, not in the output.
+>   - **Gates:** `cargo test --lib rust_backend::` **244 / 0** (debug) and **244 / 0** (`--release`), the three
+>     compiled batteries included (bracket **360 pairs**, escape **360 pairs**, simple — 0 mismatches, so the `step`
+>     rewrite is checked against the ENGINE, not against itself); `harness/fail-rs` **545 / 4 / 7** with
+>     `verdicts.log` **byte-identical** to the v183 gate and its rs-compile sweep 556 / 0 / 0;
+>     `rs-determinism.sh --quiet` 0 diffs / 0 leaks; budget re-recorded at **11,452** with the shrink-only
+>     `--write-budget` (`helper 7 34 __sh_match_class`, `helper 2 35 __sh_match_esc`), census **1,027** green.
+>   Files: `src/rust_backend.rs` only (`harness/rust-helper-budget.txt` re-recorded lower). **Next nearest:** the
+>   engine's per-call `Vec<char>` build (the walker now has ONE list parser to teach a slice entry point); then
+>   `capture*`'s `arg().arg()` spelling.
+> - v185: **Items 1–4 of the round, AUDITED instead of assumed: all four were already at the planned shape, so this pass
+>   produced no rewrite — it produced the MEASUREMENT, one item at a time, by reverting each helper to its pre-plan
+>   shape and dumping the corpus.** (Numbered v185 because the python worker's v184 — the M4 observable-defaults
+>   verdict — landed above while this pass was running; the corpus dumps below are `/tmp/dump_v189_*`, deliberately
+>   distinct from that entry's `/tmp/dump_v183`→`/tmp/dump_v185` snapshots.) Where each lives, and what it is worth (reverse measurement: revert one helper,
+>   rebuild, dump all 556, `cmp` against the base dump; the sign is flipped below, so each number is that rewrite's
+>   own contribution):
+>
+>   | # | helper | at | landed | reversed shape | renders | Δ of the rewrite |
+>   |---|--------|----|--------|----------------|---------|------------------|
+>   | 1 | `__sh_replace` | `helper_source` l.18812 | v157, refined v172 (PLAN 522/908/1194); takes its matcher since v182 | `Vec<char>` + a `String` per probe | 2 | **+26 B, 0 L** |
+>   | 2 | `__sh_q` | l.17744 | v157 (PLAN 494/613/912/1180) | 8-line manual push loop | 71 | **−8,094 B, −497 L** |
+>   | 3 | `__sh_substr` | l.18848 | v170, refined v175 (PLAN 460/480/915) | `Vec<char>` snapshot + slice | **0** | **0 B, 0 L** |
+>   | 4 | `__sh_pow` | l.17810 | v170, refined v177 (PLAN 424–442/619) | hand-rolled `while` + `wrapping_mul` | 3 | **+93 B, −15 L** |
+>
+>   The three that COST bytes are the honest ledger the plan asked for, and each buys something the corpus cannot
+>   show in bytes: item 1 pays 13 B per emission to stop allocating a `String` per probe (`replace_helper_matches_bash_without_a_per_probe_string`
+>   pins ONE `char_indices` walk and no `collect::<String>()`); item 4 pays 31 B per emission for `wrapping_pow` plus
+>   the explicit negative-exponent arm while saving 5 lines and an O(b) multiply loop (`pow_helper_matches_bash_on_the_non_negative_arm`,
+>   `pow_negative_exponent_takes_bashs_arithmetic_error_path`, both run against bash — 16 exponent pairs, the wrap
+>   cases `2**63`/`2**64`/`3**40`, and bash's exit 1 with empty stdout). Item 2 is the plain win (114 B and 7 lines
+>   per emission × 71 renders), pinned by `q_helper_quotes_so_bash_round_trips_every_string`, which asserts the exact
+>   one-expression body AND round-trips ten samples through bash. Item 3 has **zero corpus effect by construction** —
+>   `__sh_substr` is emitted in **0 of 556** renders because every `${v:off:len}` in the corpus has constant operands
+>   and folds to a native char slice — so it is kept on the strength of being the VARIABLE path's body, pinned by
+>   `substr_helper_keeps_the_clamped_char_walk` (asserts the clamp + `skip/take` + no `Vec<char>` and runs the emitted
+>   body against bash), never on a byte delta. Per the plan's rule, none of the four is a "0 bytes and no
+>   readability" candidate: dropping item 3's body would reinstate a `Vec<char>` snapshot on the path the corpus
+>   cannot reach.
+>   **Nothing is masked, and the overlap is named:** each revert was applied ALONE, rebuilt and dumped separately, so
+>   no per-item number hides another's. But item 2's 71 renders contain item 1's two (`064_24_advanced_parameter_expansion`,
+>   `064_hard_to_generate`) and item 4's three (`063_01_deeply_nested_arithmetic`, `063_hard_to_parse`,
+>   `070_gnuisms_thorough`), so a SIMULTANEOUS revert would not reproduce these numbers per file; the byte totals stay
+>   additive because each body is emitted independently.
+>   **A repair the release run found.** `cargo test --lib --release` failed **243 / 1**: `FsOlderThan` saw no
+>   `a -ot b` between two files 50 ms apart. The node is correct — the emitted `-ot` compares `m.modified()`
+>   `SystemTime`s at full precision, a 5/5 probe of the same script against bash matched, and the 50 ms gap is always
+>   visible on `/tmp` (ns mtimes, 30/30) — the CAUSE is registered-twice tests: `cargo test --lib` registers 7 tests
+>   twice (`--exact …offered_text_nodes_execute_like_bash` reports "running 2 tests"; the same duplicates exist in
+>   estree/shir/transforms), so two copies ran in PARALLEL and both keyed their fixture tree on `process::id()` — one
+>   copy's `remove_dir_all` deleted the other's operands mid-comparison. Fix: the fixture directory now carries a
+>   sequence number, so every invocation owns its tree. The assertions are unchanged (same script, same bash
+>   comparison); nothing was weakened. The crate-level duplicate registration is pre-existing and was left alone.
+>   **Gates.** `cargo test --lib rust_backend::` **244 / 0** (debug) and **244 / 0** under `--release`, the three
+>   compiled agreement batteries included (simple, bracket **360 pairs**, escape **360 pairs**, 0 mismatches each).
+>   `harness/fail-rs` **545 / 4 / 7** with `verdicts.log` **byte-identical** to `/tmp/gate_v183`; its embedded
+>   `rs-compile` sweep **556 / 0 / 0**. `rs-determinism.sh --quiet`: 556 programs, 0 diffs, 0 leaks. Helper budget
+>   **11,488** lines and idiom census **1,027** hits unchanged and green — correct, because no emitted byte moved:
+>   the base dump and the post-repair dump are byte-identical across all 556 (`/tmp/dump_v189_base` vs
+>   `/tmp/dump_v189_final`, 0 diffs), and both equal v183's `/tmp/dump_v188`.
+>   **Next nearest remaining item:** all seven plan items are now recorded done (1–4 here; 5 at v178, 6 at v179,
+>   7 at v180), so the nearest work left is the headroom the plan put out of scope, in leverage order: (a) the
+>   matcher engine still builds `Vec<char>` for pattern AND subject on every call while the strip/substitute bodies
+>   call it O(n²) times per expansion — exposing the engine's slice entry would carry v172's borrowed-probe rewrite
+>   all the way down (`__sh_strippre` 4 renders, `__sh_stripsuf` 2, `__sh_replace` 2, and every `*\$\(*\)*`-class
+>   case site); (b) `capture*`'s siblings still spell `arg("-c").arg(cmd)` instead of `args(["-c", cmd])`; (c) the
+>   `String`-binding-only-borrowed shape; (d) `__sh_puts`'s five emitted comment lines.
+>   Files: `src/rust_backend.rs` (the fixture's uniqueness only — no renderer change), this entry. Nothing staged or
+>   committed; the other worker's files in `sh2perl` were untouched (its two staged entries had been cleared by its
+>   own run before this pass ended, and this pass staged nothing).
+> - v183: **A fourth pattern class: ESCAPES get their own 39-line matcher, so bash's own spelling of "contains `$(`"
+>   (`*\$\(*\)*`) stops needing the 136-line extglob engine.** Measured first: 13 engine renders after v182, and
+>   exactly **2** of them carried patterns wholly inside a small class but kept the engine for a clause the tiers
+>   could not price — `063_11_complex_while_loop` (three escape patterns: `*\$\(*\)*`, `*\$\{[^}]*\}*`,
+>   `*\$\(\(*\)\)*`) and `063_hard_to_parse` (the same three plus a `*[0-9]*` bracket site — the bracket render
+>   that still carried the engine "for a different clause in the same program"). The other 11 are honest engine
+>   users: extglobs (`!(*.min).js`, `@(foo|bar)`), `nocasematch` folds, quote/newline literals (`*'\n'*`), or a
+>   pattern the renderer cannot see (command substitution, a variable, `format!("*{}*", …)`).
+>   **The class.** `PatternClass::Escape` = literals/`*`/`?`, well-formed bracket lists, and `\c` — the character
+>   `c` matched LITERALLY, which is the engine's own rule (`t[0] == p[1] && m(&p[2..], &t[1..])`: two pattern
+>   characters consume one subject character). A TRAILING lone `\` is admitted as well: the engine cannot match
+>   such a pattern at all (`p.len() > 1` fails) and the matcher's `None` says the same, so the two agree without
+>   the engine. Still `Complex`: an extglob group, a POSIX `[:alpha:]` class (a nested `[`), an unterminated list,
+>   a brace, and every literal outside the whitelist.
+>   **The matcher** `__sh_match_esc` is **39 emitted lines**: `__sh_match_class`'s body — the same element-at-a-time
+>   star/backtrack walk — plus ONE arm, so it is exact for the `Simple` and `Bracket` classes too. That is what
+>   keeps the one-matcher rule cheap to extend: `route_simple_matches_to_the_full_engine` now routes widest-first
+>   (`fnmatch` ⊃ `match_esc` ⊃ `match_class` ⊃ `match_simple`), so `063_hard_to_parse`'s `*[0-9]*` site is routed
+>   to `__sh_match_esc` and the bracket body is pruned. **Renders carrying 2+ matchers: 0** (3+: 0).
+>   **Measured** (`/tmp/dump_v187` → `/tmp/dump_v188`, all 556): **2 renders changed, 554 byte-identical, 0 grew**,
+>   1,652,360 → 1,644,100 B (**−8,260**) and 30,903 → 30,709 L (**−194**): `063_11_complex_while_loop` −4,131 B/
+>   −97 L, `063_hard_to_parse` −4,129 B/−97 L. Engine renders **13 → 11**; `__sh_match_esc` 2, `__sh_match_class`
+>   7, `__sh_match_simple` 10 (unchanged). Every changed byte in those two renders is inside the matcher body:
+>   after deleting both `fn` bodies and normalising the name, the rest of each render is **identical** to v182's,
+>   so no call site or argument moved.
+>   **Tests** (241 → 244): `the_escape_matcher_agrees_with_the_engine_on_its_class` — both bodies compiled from
+>   their emitted text and compared on **20 patterns × 18 subjects = 360 pairs, 0 mismatches** (escapes of
+>   metacharacters and of ordinary letters, `\\` as an escaped backslash, a pattern ending in a lone `\`, an
+>   escape beside a bracket list and inside a range, a NUL-truncated pattern, a multi-byte subject);
+>   `rendered_escape_patterns_match_bash` (063_11's own three clauses plus a literal-star clause, run against bash,
+>   shipping `__sh_match_esc` and no engine); `an_escape_render_ships_one_matcher_for_every_tier` (an
+>   escape + `[a-z]*` + `*a*b` program ships ONE body and answers as bash). `pattern_class_separates_…` moved
+>   `a\*` and `[a]\` out of `Complex` into the new `Escape` list and added the extglob-adjacent controls that must
+>   stay `Complex` (`\[[:alpha:]]`).
+>   **Gates.** `cargo test --lib rust_backend::` **244 / 0**. `harness/fail-rs` **545 / 4 / 7** with
+>   `verdicts.log` **byte-identical** to `/tmp/gate_v182`: `063_11_complex_while_loop` still **PASS** (so the new
+>   matcher compiles and prints what bash prints) and `063_hard_to_parse` keeps its pre-existing FAIL-equiv
+>   verdict (the same extra blank line as in v182). Its own `rs-compile` sweep: **556 / 0 / 0**. `rs-determinism.sh --quiet`: 556
+>   programs, 0 diffs, 0 leaks. The two converted renders both pull the external `regex` crate (`=~`), so bare
+>   `rustc` cannot build them — `fail-rs` is their build+run proof, as for the other three `SKIP-extern` rows.
+>   **Gate records.** Helper budget **11,682 → 11,488** emitted helper lines (50 helpers, 1,105 instances;
+>   `__sh_fnmatch` 13 → 11 renders, new `__sh_match_esc` 2 × 39). `--write-budget` accepted the new helper under
+>   its own rule — a new body must be paid for — because the corpus totals fell by the same 194 lines. Idiom
+>   census **1,031 → 1,027** hits (`vec_char` 130 → 126).
+>   **Considered and not taken:** `parse-case-quoted-pattern` is the nearest miss left (`*'&'*`, `*'\n'*`): its
+>   patterns need a QUOTE and a NEWLINE as literals, i.e. a "quoted character" widening of `is_pattern_literal`
+>   rather than an escape tier, and its Rust-twin matchers would then have to agree on `'` too — a separate
+>   class, not this one. Files: `src/rust_backend.rs`, both gate records, this entry. Nothing staged or committed.
+> - v182: **The strip/substitute helpers take their MATCHER as an argument, so a render whose only pattern use is
+>   `${v#…}` / `${v%…}` / `${v/…}` ships the small walker instead of the 136-line extglob engine.** v181 closed at 19
+>   engine renders and named the cohort that remained: the helper BODIES called `__sh_fnmatch` on their own `pat`
+>   argument, so `helper_deps` had to request the engine for the helper whatever class the site's pattern was.
+>   Measured before coding, and the premise needed correcting twice: of the 7 renders carrying one of those helpers,
+>   **6 kept the engine only for a helper body** (`parse-dollar-brace-hash-hash`, `param-expand-hash`,
+>   `param-expand-hash-sameline`, `parse-param-pattern-match`, `064_24_advanced_parameter_expansion`,
+>   `064_hard_to_generate` — whose own sites are all bracket/simple and which shipped the engine for the
+>   `[^a-zA-Z0-9]` substitute body alone); the 7th, `dollar-positional-arithmetic`, needs it for a real runtime
+>   `[[ == ]]` pattern and keeps it. And **`__sh_glob` was never one of them**: its body shells out through
+>   `__sh_cap_bytes` and calls no matcher at all, so "glob keeps the engine" was false on measurement (it keeps
+>   `cap_bytes`).
+>   **The change.** `__sh_strippre` / `__sh_stripsuf` / `__sh_replace` now take `m: fn(&str, &str) -> bool` and probe
+>   with `m(pat, …)`; `helper_deps` for the three is `&[]`, and the new `param_matcher(raw)` picks the pointer per
+>   SITE: `glob_engine` on the unescaped static literal — the exact bytes the matcher will see (`Simple` →
+>   `__sh_match_simple`, `Bracket` → `__sh_match_class`, `Complex` → the engine) — and the engine whenever the pattern
+>   is built from a variable, where there is no class at render time. The one-matcher rule still holds, and holding it
+>   needed a real fix: `route_simple_matches_to_the_full_engine` now routes BARE identifiers instead of `name(` calls,
+>   because the matcher also travels as an *argument* — otherwise a render that needs the engine would keep the narrow
+>   matcher for its argument and the engine for its calls, i.e. two matchers. The definition keeps its name (the
+>   `fn ` prefix is skipped), so the orphan prune still drops a body whose last caller is gone.
+>   Two text folds had to keep up, both found by measuring rather than by reading: `inline_sh_replace` demanded
+>   exactly 4 arguments, so `062_09_complex_function` and `062_hard_to_lex` GREW +6,929 B each — `${p//\"/\\\"}` fell
+>   back from the folded `p2.clone().replace("\"", "\\\"")` to the helper plus its engine. Accepting the 5-argument
+>   shape (the MATCHER is irrelevant to a glob-free pattern — `has_glob_meta` is still the gate) restores the fold,
+>   and the orphan prune then drops the helper AND the engine that site had requested.
+>   **Measured** (`/tmp/dump_v186` → `/tmp/dump_v187`, all 556): **6 renders changed, 550 byte-identical, 0 grew**,
+>   1,680,351 → 1,652,360 B (**−27,991**) and 31,563 → 30,903 L (**−660**): `parse-dollar-brace-hash-hash`
+>   −5,161/−43, `param-expand-hash` −5,137/−122, `param-expand-hash-sameline` −5,137/−122,
+>   `parse-param-pattern-match` −4,202/−98, `064_24_advanced_parameter_expansion` −4,191/−98,
+>   `064_hard_to_generate` −4,163/−98. Engine renders **19 → 13**, `__sh_match_class` 4 → 7,
+>   `__sh_match_simple` 7 → 10, and **renders carrying two matchers: 0** (three: 0) — the routing pins it.
+>   **Gates.** `cargo test --lib rust_backend::` **241 / 0**. `harness/fail-rs`: **545 / 4 / 7** with
+>   `verdicts.log` **byte-identical** to `/tmp/gate_v181` (and `/tmp/gate_v180`), i.e. the same four pre-existing
+>   reds and no new one. `harness/rs-compile.sh --quiet --cargo`: **556 / 0 / 0**. `rs-determinism.sh --quiet`: 556
+>   programs, 0 diffs, 0 leaks.
+>   **Runtime** (old render vs new render vs bash, compiled and executed, argv `""` and `5 ab AB 42`):
+>   `param-expand-hash`, `param-expand-hash-sameline`, `parse-dollar-brace-hash-hash`, `parse-param-pattern-match`,
+>   `064_24_advanced_parameter_expansion` — **old == new == bash** in stdout and status for every one.
+>   `064_hard_to_generate` cannot be built by bare `rustc` (it uses the external `regex` crate) and is covered by its
+>   PASS row in `fail-rs` and in `rs-compile --cargo`.
+>   **Tests** (238 → 241): `glob_strip_pattern_keeps_the_matcher` became `…_but_takes_the_small_one` — pinned in
+>   `test`/`[[ ]]` context, where the site really reaches the helper, since inside `echo` the same strip folds to a
+>   `find`/`rfind` slice and would have passed vacuously; `static_strip_and_replace_name_their_own_matcher` (a
+>   bracket `//` passes `__sh_match_class`, the `*` site beside it is routed to that same matcher with
+>   `__sh_match_simple` absent, a POSIX class and a `$`-pattern keep the engine);
+>   `rendered_static_strips_and_substitutes_match_bash` (both strip directions, a `*` crossing `/`, a negated class
+>   in a substitution, run against bash); `golf_shortens_a_matcher_passed_as_an_argument` (the `-Oz` text pass
+>   renames a def and its USE alike, so a `fn`-pointer argument must be renamed with the signature — the golfed
+>   render is compiled and run against bash to prove it). The replace-body pin now asserts
+>   `m(pat, &s[b[i]..b[e]])`.
+>   **Gate records.** Helper budget **12,342 → 11,682** emitted helper lines (49 helpers, 1,105 instances;
+>   `__sh_fnmatch` 19 → 13 renders, `__sh_match_class` 4 → 7, `__sh_match_simple` 7 → 10). The shrink-only row rule
+>   could not express a matcher SWAP — a row whose render count rose was an unconditional red — so
+>   `harness/rust-helper-budget.sh` now allows a row to take on renders **only while the corpus total emitted helper
+>   lines falls**, which is the same `total` row that measures the weight; a longer body is still never allowed. All
+>   three negatives were planted and still red (a longer body, a total rise, a spread with no reduction to pay for
+>   it) while a paid spread passes. Idiom census re-recorded **1,043 → 1,031** hits (`vec_char` 142 → 130). Files:
+>   `src/rust_backend.rs`, both gate records plus the budget script's rule and comment, this entry. Nothing staged or
+>   committed.
+> - v181: **A third pattern class: bracket lists get their own 38-line matcher, so `[a-z]*` / `*[0-9]*` /
+>   `-[CDFISUWXx]` no longer drag in the 136-line extglob engine.** v168's verdict knew two tiers
+>   (`simple_glob_pattern` → the 11-line walker, everything else → the engine) and its note priced the bracket
+>   tier as "a third matcher, not this prototype; the verdict is the seam to add it at". Done at that seam:
+>   `pattern_class(p) -> Simple | Bracket | Complex`, where `Bracket` is literals/`*`/`?` plus WELL-FORMED
+>   bracket lists. "Well-formed" is the matcher's own parse, not a different one: `]` right after `[`/`[!` is a
+>   literal, `a-z` is a range, a `-` at an edge is a literal, a leading `!` or `^` negates — the exact rules the
+>   engine uses, so the two cannot drift. An escape, an extglob group, a brace, an unterminated list and a POSIX
+>   `[:alpha:]` class (detected as a nested `[`) are `Complex` and keep the engine. `simple_glob_pattern` is now
+>   `pattern_class(p) == Simple`, so the existing pins still mean what they said. **The matcher** `__sh_match_class`
+>   is 38 emitted lines: a nested `fn one(p, pi, c) -> Option<usize>` for one pattern element (advancing by the
+>   element's WIDTH, which is what a bracket list needs) and the same two-pointer star/backtrack walk as
+>   `__sh_match_simple`. **Sites:** the decision moved into `glob_engine(&mut self, pat)` (adds the helper it
+>   names), and every static-pattern site now goes through it — the `caseMatch` arm, both `globMatch` arms, the
+>   native case renderer's literal branch, and the `[[ … == <literal> ]]` arm (which needs
+>   `pattern_class(rhs_lit)` before the `nocasematch` override). A DYNAMIC pattern still keeps the engine. **The
+>   one-matcher rule now has three tiers:** `route_simple_matches_to_the_full_engine` routes simple sites to the
+>   engine when one is emitted anyway, then bracket sites to it, then simple sites to the BRACKET matcher when a
+>   bracket site exists (it is exact for the simple class — the same walk with single-char sets added). So no
+>   render ever carries two matchers, and a render can still not GROW from this change. **Battery, same shape as
+>   v168's:** `the_bracket_matcher_agrees_with_the_engine_on_its_class` compiles `match_class` and `fnmatch` from
+>   their emitted text and compares **20 patterns x 18 subjects = 360 pairs** (ranges, `!` and `^` negation, `]`
+>   as first set char, `-` at an edge, two-element walks, `*` across `/`, a multi-byte subject, a NUL pattern):
+>   **0 mismatches**. Plus `pattern_class_separates_brackets_from_simple_and_complex` (all three tiers, 32
+>   patterns), `rendered_bracket_patterns_match_bash` (range + negated set + `*` across `/`, run against bash) and
+>   `a_render_with_both_small_classes_ships_one_matcher` (exactly ONE matcher, no engine, bash-equal). Unit tests
+>   **234 → 238**. **Measured** (`/tmp/dump_v185` → `/tmp/dump_v186`, `cmp` per file): **4 renders change, 0 grow,
+>   523 identical** — `063_08_complex_case_statement` 4,221 B / 98 L lighter, `parse-error-case-bracket` 4,221 / 98,
+>   `057_case` 4,209 / 98, `064_05_complex_case_statement` 4,209 / 98; corpus 1,697,145 → **1,680,285 B
+>   (-16,860)** and 31,955 → **31,563 lines (-392)**; renders carrying the engine **23 → 19**, the bracket matcher
+>   **4**, the simple matcher 7 (unchanged), TWO matchers **0**. Helper budget **12,734 → 12,342** emitted lines
+>   (`__sh_fnmatch` 23x136 → 19x136, `__sh_match_class` 4x38 recorded as a NEW helper only because the totals fell).
+>   **Runtime:** the three converted `case` renders compiled and run with argv `5 ab AB 42` give **old == new ==
+>   bash** (stdout and status; the first comparison looked red only because `$0` differs between the two binaries),
+>   `parse-error-case-bracket` likewise; the other two bracket renders cannot be built by bare `rustc` (they pull
+>   the `regex` crate) but fail-rs runs them. Gates: `fail-rs` **545 / 4 / 7** with `verdicts.log`
+>   **byte-identical** to v180's, compile sweep **556 / 0 / 0**, `rs-determinism.sh --quiet` 556 programs, 0 diffs,
+>   0 leaks; the v180 idiom census was re-recorded LOWER (1,051 → **1,043** hits, `vec_char` 150 → **142**) and
+>   still gates. **The premise was wrong by measurement, and that is the honest headline:** "the 16 renders that
+>   carry only bracket lists" is not a set of 16. Grepping every emitted matcher call site in the v185 dump finds a
+>   bracket literal in exactly **7** renders. Four converted. The other three (063_hard_to_parse, 063_11_complex_while_loop,
+>   064_hard_to_generate) keep the engine for a DIFFERENT pattern in the same program — an escape list
+>   (`*\$\{…\}*`, `[^}]*` inside an escaped pattern) or a `glob`/`replace` helper body that matches a runtime
+>   pattern — and giving those a bracket matcher as well would ship 136 + 38 lines where 136 suffice, i.e. GROW the
+>   render, which the one-engine rule exists to prevent. So the bracket tier's ceiling on this corpus is 7, and it
+>   reached 4 of 7. Files: `src/rust_backend.rs`, `harness/rust-helper-budget.txt`, `harness/rs-idiom-census.txt`
+>   (both gates re-recorded LOWER), this entry. Nothing staged or committed.
+> - v180: **Item 7 (`"lit".to_string()` at render sites): the headline shape was already gone, and the 41 genuinely
+>   redundant sites were invisible because the strip pass ran too EARLY.** Sized first, on all 556 renders: **940 sites /
+>   231 files** carry `"literal".to_string()`; **0** of them are `format!`/`print!` arguments (that is
+>   `fold_lit_to_string_in_fmt_args`'s job and it was already done — the plan's `format!("Echo result: {}",
+>   "literal".to_string())` example no longer occurs), **0** are `.arg(…)`/`.push_str(…)`, and the rest are
+>   load-bearing by construction: `vec![…]` elements (355), `let`/field initialisers (173), argument-list elements
+>   (162), `HashMap::insert` keys (36), `unwrap_or(_else)` arms (50), `String::push` (8), `if`/`else` arms (4) and
+>   **60 call arguments to shell functions whose parameters ARE `String`** (`f("hello".to_string())`). Two shapes
+>   were redundant anyway and are now gone: **`&"lit".to_string()` 26 sites / 16 files → 0** (the `=~` arm builds
+>   `&{lhs}`/`&{rhs}` for a `&str` parameter, so `[[ "file.txt" =~ ^[0-9]+$ ]]` allocated twice per evaluation) and
+>   **`"lit".to_string().as_bytes()` 15 sites / 14 files → 0** (the heredoc `Some(…)` input borrowed a `String`'s
+>   bytes where `"lit".as_bytes()` is already `&'static [u8]`). Total literal `.to_string()`: **940 → 899**.
+>   **Root cause, measured not guessed.** `strip_str_lit_refs` ran at one point in the pipeline, while the helper
+>   comments were still in the text and before the prunes; its ad-hoc byte scan is desynced by a `&"` that sits
+>   inside a comment or a literal, and on that early text it left `__sh_regex(&"file.txt".to_string(), …)` in place
+>   while the SAME function removed it on the final text (probe: `after strip still: true` early, `false` on the
+>   shipped text). Fix: run it again after `prune_unused_statics`, immediately before the `-Oz` golf step — so what
+>   is scanned is what ships — and add `.as_bytes()` to `fold_dead_string_alloc`'s chained-method list. Both passes
+>   are idempotent and cut-only, so nothing else in the text can move.
+>   **Measured** (`/tmp/dump_v183` → `/tmp/dump_v185`; `/tmp/dump_v184` was the intermediate with only the
+>   `as_bytes` half — 14 renders, −180 B): **29 renders changed, 527 byte-identical, corpus 1,697,663 →
+>   1,697,145 B (−518) and ±0 lines.** Per-render deltas: 12 × −12 B, 8 × −13 B, 6 × −26 B, 1 each of −24, −38, −52
+>   — i.e. one site is −12 (`.to_string()` dropped before `.as_bytes()`) or −13 (`&` plus `.to_string()` dropped), and
+>   the render with two sites is the sum. All **36 changed line pairs** were verified programmatically to be exactly
+>   that transformation (`0` unexplained lines): no other emission moved. **Budget** unchanged at exact parity —
+>   48 helpers, 1,105 instances, **12,734** lines (helper bodies were not touched; the strips are main-body text).
+>   **Runtime** (old render vs new render vs bash, compiled and executed, temp paths normalised):
+>   `parse-heredoc-redirect-chain`, `heredoc-with-braces`, `heredoc-singlequote-span`, `parse-heredoc-or-dangling`,
+>   `062_10_simple_pipeline`, `test_simple_function` — **old == new == bash** in stdout and exit status for all six;
+>   the `=~` renders cannot be built by bare `rustc` (the `regex` crate), and `fail-rs` reports them PASS.
+>   **Test:** `literal_arguments_do_not_build_a_string_they_only_borrow` pins the emitted spelling (`__sh_regex("file.txt",
+>   "^[0-9]+$", "")`, `Some("b\\na\\n".as_bytes())`, no `&"lit"`, no `.to_string().as_bytes()`), RUNS the heredoc
+>   render against bash (`sort <<EOF | head -1` → `a`), and pins the load-bearing case the strip must not eat
+>   (`f("hello".to_string())`, a shell function parameter). **Considered, not taken:** the `let __sh_c =
+>   "hello world\\n".to_string(); … __sh_sink(__sh_c.as_bytes())` shape (a `String` binding that is only borrowed):
+>   shrinking the binding to `&'static str` needs its later uses, which a textual peephole cannot see — left alone
+>   with that reason rather than risking a type error; and the 899 load-bearing sites stay, since dropping the call
+>   there is a compile error, not a saving. **Gates:** `cargo test --lib rust_backend::` **234/0**;
+>   `harness/fail-rs` **545/4/7** with `verdicts.log` **byte-identical** to the v179 baseline `/tmp/gate_v179`;
+>   `rs-compile.sh --quiet --cargo` **556/0/0**; `rs-determinism.sh --quiet` 556 programs, 0 diffs, 0 leaks. Files:
+>   `src/rust_backend.rs` and this entry. Nothing staged or committed. **All seven plan items are now CLOSED**, each
+>   with its recorded verdict: 1 `__sh_replace` (v168/v173), 2 `__sh_q` (v170/v174), 3 `__sh_substr` (v170/v175),
+>   4 `__sh_pow` (v170/v177), 5 `mktemp` as one polyfill (v170/v178), 6 helper-body idiom (v179 — which recorded the
+>   `piped()`/`inherit()` shape as a byte COST and did not take it), 7 render-site `to_string` (this entry). The
+>   plan's work list is complete; `__sh_fnmatch`'s per-probe `Vec<char>`, the `capture*` siblings that still spell
+>   `arg().arg()`, and the `String`-binding-only-borrowed shape are explicitly out of scope and listed for a later
+>   round. **Gate:** this round now has a shrink-only census of its own — `harness/rs-idiom-census.sh --gate`, the
+>   sibling of `rust-helper-budget.sh` (which weighs the helper layer and is blind to call-site and `main()` idioms),
+>   seeded from this entry at `harness/rs-idiom-census.txt`: `display` 0 (a literal `.to_string()` that is only
+>   borrowed or printed — the exact cohort this entry removed), `typed` 899 (the load-bearing rest), `__sh_mkloop`
+>   0, `match … .spawn() {` 0, `format!("{}", ident)` 2, `Vec<char>` 150. It fails when any metric rises, when a
+>   metric it does not list appears (a new class must be paid for by fewer hits), when the aggregate rises, or when
+>   the corpus lost renders; `--write-census` refuses to raise any number. Verified by running it over the PRE-fix
+>   `/tmp/dump_v183`: it reds with exactly `display 41 > 0` (26 `&"lit".to_string()` + 15 `as_bytes()` chains) and
+>   `1092 > 1051`, so the metric does measure the cohort above, and a planted `__sh_mkloop`/`&"x".to_string()`/
+>   `format!("{}", ident)` in a dump copy reds all three. Render-mode and `--dump` mode agree (556 renders,
+>   1,051 hits).
+> - v179: **Item 6's helper bodies were mostly already idiomatic (v117's let-else), so this pass took the three shapes
+>   that were genuinely left: `arg().arg()`, `map(…).unwrap_or(…)`, and one two-line stdout setup — and found the
+>   `piped()`/`inherit()` item COSTS bytes, so it is recorded as not taken.** Checked first, per-helper: `__sh_spawn`
+>   and `__sh_capture_rc` already used `let Ok(..) = … else`, `if let`, and **no `is_some()` + `unwrap()` pair**
+>   (zero across the whole emitted corpus), `__sh_spawn`/`__sh_capture_rc`/`__sh_exec_child` contained **no**
+>   `match … { Ok(x) => x, … }` at all (the 13 remaining corpus ones are a `__SH_STDIN.take()` match at a render
+>   site and one example's `read_to_string`, neither a helper), `__sh_puts` was already a single
+>   `__sh_sink(s.as_bytes());` call, and `__sh_outbytes`'s loop is the buffer-reusing form — a mapped iterator there
+>   would allocate a `String` per char, so it stays. **Changed (identical semantics, three helpers only):**
+>   `c.arg("-c").arg(cmd)` → `c.args(["-c", cmd])` in `__sh_spawn` (**7L/233B → 7L/232B, −1 B**); the same plus
+>   merging `c.stdout(piped())` into that call and `ch.wait().map(…).unwrap_or(…)` → `map_or(1, |s|
+>   s.code().unwrap_or(1))` in `__sh_capture_rc` (**11L/529B → 10L/514B, −15 B, −1 line**); and the same `map_or` in
+>   `__sh_exec_child` (**19L, −7 B** — it is spawn's child runner, and that branch is where the stdout decision
+>   lives). `__sh_puts` and `__sh_outbytes` are untouched with **0 B** — they carried none of the shapes.
+>   **Considered, not taken:** `c.stdout(if pipe { Stdio::piped() } else { Stdio::inherit() })` in `__sh_exec_child`.
+>   The plan lists it, but the current `else` branch is not a no-op — it flushes the parent's buffered stdout before
+>   the child shares the fd, so it must stay — and as an if-expression the pair would need a separate flush line
+>   (+1 line/helper) or one ~150-char line (+~40 B). It is a style preference at a real byte cost, so
+>   `if pipe { c.stdout(Stdio::piped()); } else { flush }` remains and is recorded here rather than smuggled in.
+>   Also left (same shape, outside the four named helpers, one-line change each when a pass takes them):
+>   `__sh_capture`, `__sh_capture_argv` and `__sh_capture_rc_argv` still spell `arg("-c").arg(…)` and
+>   `map(…).unwrap_or(…)`; and `__sh_puts` carries 5 emitted comment lines (~200 B across its 46 renders) that are
+>   documentation, not idiom.
+>   **Measured** (`/tmp/dump_v182` → `/tmp/dump_v183`, all 556): **170 renders changed, 386 byte-identical, corpus
+>   1,699,357 → 1,697,663 B (−1,694) and −1,694 B / −34 lines**, every changed line inside the three names, verified
+>   programmatically (0 changed lines outside them). The 170 decompose exactly by which helper a render emits: 19 ×
+>   `capture_rc` only (−15 B, −1 L), 24 × `exec_child` only (−7 B), 15 × all three (−23 B, −1 L), 112 ×
+>   `spawn`+`exec_child` (−8 B) — 19+24+15+112 = 170, −1,694 B and −34 L in total. **Budget:** 12,768 → **12,734**
+>   lines at exact parity (`within the 12,734 allowed`), 1,105 instances unchanged, `__sh_capture_rc` row refreshed
+>   `34 × 11 → 34 × 10`; `__sh_spawn` (127 × 7) and `__sh_exec_child` (151 × 19) keep their sizes.
+>   **Runtime proof** (old render vs new render vs bash, compiled and executed): `test_simple_function`,
+>   `utf8-non-utf8-content` (the `outbytes` site), `062_10_simple_pipeline`, `heredoc-with-braces`,
+>   `parse-complex-test-parens`, `heredoc-binary-data`, `018_grep_params` — **old == new == bash** in stdout and
+>   status for every one. A probe pinning the three behaviours directly (`x=$(false)` → `s=1`, `$(sh -c "exit 7")`
+>   → `s=7`, `echo -n hi; echo there` → `hithere`, `z=$(echo hello)` → `[hello]`) is identical to bash. Both corpus
+>   renders that use the external `regex` crate (`realpath-cmdsub`, `064_hard_to_generate`) cannot be built by bare
+>   `rustc` — they build only under the harness's cargo context, where `fail-rs` reports them PASS; that is a
+>   harness-build fact, not a divergence.
+>   **Test:** new `spawn_helpers_keep_the_idiomatic_shapes_and_report_bash_status` asserts on the EMITTED text for
+>   all four named helpers — no `match `, no `is_some()`, no `arg("-c").arg(`, `args(["-c", cmd])` present in
+>   `spawn`/`capture_rc`, `ch.wait().map_or(1, …)` present and `)).unwrap_or(1)` absent in `capture_rc` **and**
+>   `exec_child`, `puts` still the single sink call, `outbytes` still `write_all(&buf)` — and RUNS
+>   `out=$(nosuchcmd_x 2>/dev/null); echo "s=$? out=[$out]"` (a dynamic string, so it really is `__sh_capture_rc`)
+>   against bash, pinning `s=127 out=[]`. **Gates:** `cargo test --lib rust_backend::` **233/0** (the new test);
+>   `fail-rs` **545/4/7** with `verdicts.log` **byte-identical** to the v178 baseline `/tmp/gate_v178`;
+>   `rs-compile.sh --quiet --cargo` **556/0/0**; `rs-determinism.sh --quiet` 556 programs, 0 diffs, 0 leaks. Files:
+>   `src/rust_backend.rs`, the budget record, this entry. Nothing staged or committed.
+> - v178: **`mktemp` was ALREADY one polyfill (v170) — the two-form duplication is gone from the corpus — so this pass
+>   enumerated the variant set and fixed the one shape that fell between the two code paths.** Re-measured first, as
+>   the item demands: `'__sh_mkloop` appears in **0 of 556 renders** (the plan said 166), the uniqueness loop exists
+>   **once** inside the registry helper (`create_new(true)` / `create_dir`, exactly one occurrence per render), the
+>   call site is `{ let __sh_ch = __sh_mktemp(dir, tmpl); __SH_RC.store(if __sh_ch.is_empty() { 1 } else { 0 }, …); __sh_ch }`
+>   with `add_helper("mktemp")` next to it, and the helper is emitted in **50 renders with 83 call sites** — so the
+>   fold predates this pass and there is no rewrite to report, only the gap below.
+>   **The variants, and where each one goes.** Folded by the helper (all proven by running emitted programs): default
+>   (no argument: `TMPDIR` → `/tmp`, template `tmp.XXXXXXXXXX`), `-d`/`--directory`, an explicit template with a
+>   trailing `X` run (10 `X`'s when the template has none), `-d` + template, and uniqueness retry over the pool until
+>   it is exhausted — then `""`, which the call site turns into status **1**, exactly bash's failed `mktemp`. `-u`
+>   (dry run: names a file WITHOUT creating it) and `-p`/`-t`/`--suffix` are **delegated**, not dropped: the render
+>   keeps `__sh_capture_rc("'mktemp' '-u'")`, so the real mktemp(1) runs and bash's semantics are inherited rather
+>   than re-implemented — the helper always creates, so folding `-u` would be wrong, and the test asserts it stays
+>   unfolded. **The gap:** `mktemp -- T` was accepted by `mktemp_flags_ok` (which explicitly allowed `--`) but the
+>   render loop rejected every word starting with `-`, so that one shape **silently spawned the binary while the
+>   plain form folded** — one variant, two code paths, which is the drift the item exists to remove. The loop now
+>   tracks `end_opts`: `mktemp -- T` folds to `__sh_mktemp(false, "T")`, and `mktemp -- -d` folds with template
+>   `"-d"`, which is bash's own reading of the word after `--`. No corpus example uses `mktemp --`, so the fix is a
+>   consistency repair, not a size win (0 renders change).
+>   **Measured** (`/tmp/dump_v181` → `/tmp/dump_v182`, all 556): **0 renders changed, 556 byte-identical, ±0 B, ±0
+>   lines** — the correct result when the fold is already in place, reported as such. **Budget** at exact parity:
+>   48 helpers, 1,105 instances, **12,768** lines within 12,768; `__sh_mktemp` measured **50 renders × 30 lines =
+>   1,500** weight, which is the row already on record, so nothing to refresh (a helper span is 30 by the awk's
+>   measure; the helper text itself is 1,355 B). **Cost, honestly:** the plan predicted ~neutral for single-call files
+>   (+1 line) and a win for multi-call ones — that ledger was paid at v170 and is inside this pass's baseline, so
+>   item 5 adds **0 B and 0 lines** today; it is not a win to claim here.
+>   **Tests** (`mktemp_emits_one_helper_and_no_inline_loop`, extended from 1 shape to 7): default, `-d`,
+>   `--directory`, template, `-d` + template, `-- T`, `-- -d` — each asserting the helper is emitted exactly once,
+>   `create_new(true)` occurs exactly once (no inline second loop), no `__sh_mkloop`, and the exact call spelling;
+>   a three-call file yields **one definition + 3 call sites + 3 status stores**; a non-`mktemp` program carries **no
+>   helper at all** (the prune is asserted, not assumed); and `-u` is asserted to stay unfolded while still running
+>   mktemp(1). `mktemp_helper_matches_bash_for_default_dir_dir_flag_and_template` gained the `-- T` and `-d T`
+>   shapes and now checks **8** observable facts (file/dir existence, template prefix, status) against bash; the
+>   collision/exhaustion test is unchanged. **Runtime sample on real corpus renders** (compiled, executed, temp
+>   paths normalised): `012_process_substitution` (7 call sites), `000__04h_complex_examples` (3, one `-d`),
+>   `tty-cmdsub` (2 template sites), `pipeline-after-subshell` (1 `-d`) — stdout **and** exit status identical to
+>   bash in all four. **Gates:** `cargo test --lib rust_backend::` **232/0**; `fail-rs` **545/4/7** with
+>   `verdicts.log` **byte-identical** to the v177 baseline `/tmp/gate_v177`; `rs-compile.sh --quiet --cargo`
+>   **556/0/0**; `rs-determinism.sh --quiet` 556 programs, 0 diffs, 0 leaks. **Considered, not taken:** folding `-u`
+>   via a third helper argument (a code path no corpus example needs, and the delegation is exact); folding
+>   `-p`/`-t`/`--suffix` (needs the full flag grammar when mktemp(1) already answers). Files:
+>   `src/rust_backend.rs` and this entry. Nothing staged or committed.
+> - v177: **`__sh_pow` was ALREADY `wrapping_pow` (v170) — so this pass produced no rewrite, and instead found a real
+>   boundary the clamp hides and made the pin bash-driven.** Checked before touching anything, as the last three
+>   passes required: the emitted body is 4 lines / 189 B, `a.wrapping_pow(b.clamp(0, u32::MAX as i64) as u32)`
+>   behind an explicit `if b < 0 { eprintln!(…); std::process::exit(1); }` arm — no shift/multiply loop anywhere,
+>   emitted in **3 renders** (`070_gnuisms_thorough`, `063_hard_to_parse`, `063_01_deeply_nested_arithmetic`). So
+>   the item's body is byte-identical before and after this pass: **4 → 4 lines, 189 → 189 B**, and it is reported
+>   as already landed rather than dressed up as a rewrite. **bash's negative exponent, established by running it:**
+>   `$(( 2 ** -1 ))` prints `exponent less than 0` to stderr, exits **1** and yields no value — the helper's arm is
+>   that answer (message shape and status), and `pow_negative_exponent_takes_bashs_arithmetic_error_path` already
+>   compares its stdout against bash's.
+>   **What is new: the pin grew from 6 hardcoded pairs to 16 cases cross-checked by RUNNING bash, plus the one
+>   deliberate divergence.** The cases now cover the identities (`0**0`, `x**0`, `1**999999`), `2**10`, `3**5`,
+>   `10**18`, negative bases at odd and even exponents (`-2**3`, `-2**4`, `-3**3`, `-3**4`), `-1**999999999999`,
+>   and the top-of-range wraps where a plain `pow` would panic: `2**63 = -9223372036854775808`, `2**64 = 0`,
+>   `3**40 = -6289078614652622815` — every expected value produced by bash at test time (`$((({a}) ** {b}))`, with
+>   the base parenthesised because bash binds `**` tighter than unary minus, so `-2 ** 2` is `-(2 ** 2)`). Body
+>   assertions now also forbid `for `/`while `/`wrapping_mul`, so a hand-rolled loop cannot reappear next to
+>   `wrapping_pow`.
+>   **The divergence, labelled:** the exponent **saturates at `u32::MAX`** — the `wrapping_pow` API boundary — and
+>   bash does not. Measured with bash: `3 ** 4294967295 = 830436559519656619`, `3 ** 4294967296 =
+>   2491309678558969857`, `3 ** 4294967297 = 7473929035676909571`; the helper answers the first value for all three.
+>   The test pins it in both directions — `3 ** u32::MAX` IS bash's answer (so the clamp is exact right up to the
+>   edge), exponents `2^32` and `2^32 + 1` both saturate to it, and bash's own two answers are asserted to DIFFER
+>   (so a later pass cannot declare the divergence bash-exact without deleting an assertion). **Considered, not
+>   taken:** exact exponents above `u32::MAX` need a hand-rolled square-and-multiply over `u64` (5–6 lines, and the
+>   item explicitly forbids a multiply loop); `b as u32` truncation is strictly worse (`2^32` → `a ** 0 = 1`); and
+>   inline format args in the error message (`eprintln!("sh2: {a} ** {b}: …")`) belong to item 6's sweep, not here.
+>   **Measured** (`/tmp/dump_v180` → `/tmp/dump_v181`, all 556): **0 renders changed, 556 byte-identical, ±0 B, ±0
+>   lines** — correct and expected, since the helper text did not change. **Budget** at exact parity: 48 helpers,
+>   1,105 instances, **12,768** lines within 12,768; `__sh_pow` row unchanged at **3 renders × 4 lines**, so nothing
+>   to refresh. **Gates:** `cargo test --lib rust_backend::` **232/0**; `harness/fail-rs` **545/4/7** with
+>   `verdicts.log` **byte-identical** to the v175 baseline `/tmp/gate_v176`; `rs-compile.sh --quiet --cargo`
+>   **556/0/0**; `rs-determinism.sh --quiet` 556 programs, 0 diffs, 0 leaks. One test bug found and fixed on the
+>   way: the new wide-case `print!` was written through `push_str` with `{{}}` escapes (that is not a format
+>   string), so it printed the braces and dropped its arguments — caught by running the test, not by reading it.
+>   Files: `src/rust_backend.rs` and this entry. Nothing staged or committed.
+> - v175: **`__sh_substr` — item 3's `Vec<char>` removal and `skip/take` body were ALREADY in the tree (v170); what
+>   was left was a correctness defect inside the item's own "huge offsets" scope.** Checked first, as the round
+>   requires: `__sh_q` is still the one-line replace form (item 2 closed, not redone), and `__sh_substr` is already
+>   `s.chars().skip(o as usize).take(l.clamp(0, n - o) as usize).collect()` with **no** `Vec<char>`, pinned since
+>   v170. Two facts decide what this pass could honestly be: the helper is emitted in **0 of 556 renders** (the
+>   variable path is unreached — `inline_sh_substr` folds every constant use), and the item's remaining arm,
+>   `len == i64::MIN => n - o`, is wrong. **Probed against bash:** `${s: …}` with a length of `i64::MIN` makes bash
+>   refuse the expansion outright ("substring expression < 0"), so the old arm's "the rest of the string" was never
+>   bash's answer; worse, `n + len - o` underflows on the way (debug panic, release wrap → wrong take) for any
+>   length negative enough to pass `i64::MIN` after the offset subtraction. Fixed by `(n + len).saturating_sub(o)`,
+>   which makes a hugely negative length the empty substring — consistent with the item's own rule "length <= 0 →
+>   empty" — and lets the special case go. **Body: 6 → 6 lines, 319 → 301 bytes (−18)**, the length line alone
+>   86 → 68 B, one dead arm and one underflow gone; `n + off`/`n + len` were checked and cannot overflow for a
+>   negative operand, so no other saturation is needed. **Test** (`substr_helper_keeps_the_clamped_char_walk`,
+>   extended): 14 cases over ASCII `abcdef` and multi-byte `abädef` (6 chars, 7 bytes — every split must land on a
+>   char boundary) covering zero, positive, negative, overlong, past-the-end and `i64::MAX` offsets/lengths, all
+>   **cross-checked against bash** `${s:off:len}` in one bash process; the script emits `${s: -2:2}` with the space
+>   because bash reads `:-` as the default-value operator (found by the probe — without the space `${s:-2:2}`
+>   silently returns the whole string), and the test says so. Three clamps bash will not answer for are pinned
+>   separately: `-9 → "ab"`, `i64::MIN` offset → `"ab"`, `i64::MIN` length → `""`. Body assertions keep the
+>   skip/take tail, forbid `Vec<char>` AND `len == i64::MIN`, and require the `saturating_sub`. **Measured**
+>   (`/tmp/dump_v179` → `/tmp/dump_v180`, all 556): **0 renders changed, 556 byte-identical, ±0 B, ±0 lines** — the
+>   exact consequence of 0 renders carrying the helper, reported rather than dressed up. **Budget** re-measured at
+>   parity: 48 helpers, 1,105 instances, **12,768** lines within 12,768; `__sh_substr` has 0 instances, so no row to
+>   refresh. **Gates:** `cargo test --lib rust_backend::` **232/0**; `harness/fail-rs` **545/4/7** with
+>   `verdicts.log` **byte-identical** to the v174 baseline `/tmp/gate_v175`; `rs-compile.sh --quiet --cargo`
+>   **556/0/0**; `rs-determinism.sh --quiet` 556 programs, 0 diffs, 0 leaks. **Considered, not taken:** folding the
+>   length binding into the `take(...)` call would save one line by making a ~140-char expression — rejected, the
+>   named clamp reads and the line count is not worth it. **Known, deliberate divergence, now pinned instead of
+>   assumed:** an offset below `-n` (`${s: -9:2}` on 6 chars) is **empty in bash** while the helper clamps to 0 and
+>   returns `ab`, per the item's explicit "negative → 0" contract; whichever way a later pass goes, the test fails
+>   first. Files: `src/rust_backend.rs` and this entry. Nothing staged or committed.
+> - v174: **`__sh_q` is a ONE-LINE expression — and collapsing it exposed two line-based assumptions that treated a
+>   helper definition as "header, then lines until a `}` at column 0".** As with item 1, the substantive half was
+>   already in the tree (v170): the body was `format!("'{}'", s.replace('\'', "'\\''"))`, 3 lines, with
+>   `q_helper_quotes_so_bash_round_trips_every_string` round-tripping 9 samples through bash. This pass made it a
+>   single line (`fn __sh_q(s: &str) -> String { format!(…) }`) and hardened what that shape broke:
+>   **1. `prune_unused_helpers` swallowed the NEXT function.** Its delete span was "header +1 … the next line that is
+>   exactly `}`", so a one-line definition ran past its own closing brace and took the following helper with it —
+>   measured BEFORE the fix: 149 renders changed, **−48,845 B**, with `fn __sh_exec_child` and `static
+>   __SH_STDIN`/`__SH_STDIN_PATH` deleted from 78 renders (a broken emit, caught by the corpus diff before any gate).
+>   The span now stops on a header whose own line ends with `}`.
+>   **2. `drop_dead_rc_stores`'s function-body scan** (v171) had the same forward scan: a one-line helper made it
+>   mark the FOLLOWING function (or `main`) as that body's range, so its stores would have been classed as
+>   "inside a fn" (kept instead of collapsed). Same one-line arm added there.
+>   **3. The budget's census measured a one-line helper as ZERO lines** (it needed a `}` line to close a span), so
+>   `__sh_q` vanished from the census and the total "fell" 1,105 → 1,034 instances — a measurement hole, not a win.
+>   `harness/rust-helper-budget.sh` now counts a self-closing header as 1 line.
+>   **Measured** (`/tmp/dump_v177` → `/tmp/dump_v179`, all 556, after the hardening): **71 renders changed, 485
+>   byte-identical**, every changed render exactly **−4 B / −2 lines** (the two lines the one-expression form gives
+>   back); corpus 1,699,641 → **1,699,357 B (−284)** and **−142 lines**. **Budget:** `__sh_q 73×3 → 71×1`, total
+>   **12,910 → 12,768** (1,105 instances unchanged — the counter fix is what makes the 1,105 agree); gate green at
+>   exact parity (`12,768 … within the 12,768 allowed`). **Gates.** `cargo test --lib rust_backend::` **232/0** — the
+>   q test now asserts the emitted body EQUALS the one-line replace form and contains no `push`/`for `/`chars()`,
+>   and the sample set gained an all-quote `'''` case alongside empty, plain, mixed-quote, embedded-newline,
+>   backslash/`$`/backtick and multi-byte inputs, every quoted form re-read by bash (`x=<quoted>; printf '%s\x01'`)
+>   and compared byte for byte; `harness/fail-rs` **545/4/7** with `verdicts.log` **byte-identical** to
+>   `/tmp/gate_v173`; `rs-compile.sh --quiet --cargo` **556/0/0**; `rs-determinism.sh --quiet` 556 programs,
+>   0 diffs, 0 leaks. Files: `src/rust_backend.rs`, the budget counter and its record, this entry. Nothing staged
+>   or committed.
+> - v173: **`__sh_replace`'s body is allocation-free per probe and 34 → 27 lines — and the item's headline was
+>   already landed in v170.** Checked before editing: every probe is `__sh_fnmatch(pat, &s[b[i]..b[e]])` over a
+>   `Vec<usize>` of `char_indices` boundaries built ONCE per call, so no probe collects a `String` (the pinning test
+>   `replace_helper_matches_bash_without_a_per_probe_string` already asserted the borrowed probe and the absence of
+>   `.iter().collect::<String>()`). This pass took the concision half the item still asks for and made the
+>   no-allocation property a BODY-level pin instead of a text search over the whole render: `anchored_s`/`anchored_e`
+>   are one `let (a, b) = (…, …)`; the boundary table is one line (`…chain([s.len()]).collect()`); `out`/`i`/`done`
+>   are one `let` tuple; the `if !all { … }` arm is one line; and the no-match fallback is `s.into()` instead of
+>   `s.to_string()` (the last `String` hop in the body). **Measured** (`/tmp/dump_v176` → `/tmp/dump_v177`, all 556):
+>   **2 renders changed, 554 byte-identical**; 1,699,807 → **1,699,641 B (−166)** and **−14 lines** (−83 B / −7 lines
+>   each in `064_24_advanced_parameter_expansion` and `064_hard_to_generate`, the only two renders that carry the
+>   helper). Emitted body **34 → 27 lines**. **Budget:** `__sh_replace 2×34 → 2×27`, total **12,924 → 12,910**
+>   (1,105 instances unchanged); gate green at exact parity (`12,910 … within the 12,910 allowed`). **Gates.**
+>   `cargo test --lib rust_backend::` **232/0** — the replace test now asserts ONE `char_indices()` walk, no
+>   `to_string()` / `Vec<char>` / `collect::<String>()` in the emitted body, `< 34` body lines, and three new edge
+>   shapes end-to-end against bash (no match, `#`-anchored miss, `${v//??/Q}` = `QQQQY`) on top of the existing all
+>   vs first, `#`/`%`, empty replacement, literal-dot class and multi-byte cases; `harness/fail-rs` **545/4/7** with
+>   `verdicts.log` **byte-identical** to `/tmp/gate_v172`; `rs-compile.sh --quiet --cargo` **556/0/0**;
+>   `rs-determinism.sh --quiet` 556 programs, 0 diffs, 0 leaks.
+>   **Open, recorded for the next pass:** the probes are borrows, but the CALLEE still allocates — `__sh_fnmatch`
+>   begins `let p: Vec<char> = pat.chars().collect(); let t: Vec<char> = s.chars().collect();`, i.e. two `Vec<char>`
+>   per probe (and the pattern re-collected even though it is constant across a scan). That is `__sh_fnmatch`'s
+>   item (the 3,128-weight helper), not this one, and was left untouched per scope. Only `src/rust_backend.rs` (+ the
+>   budget record) changed; nothing staged or committed.
+> - v172: **`__sh_wq` takes `&[&str]` — the last owned argv slice — so a shell-out word list is a literal array with
+>   its runtime words borrowed, not a `vec![…to_string()]`.** Three of the four argv helpers
+>   (`__sh_spawn_argv`, `__sh_run_argv`, `__sh_capture_rc_argv`) already took `&[&str]` via `argv_slice`; `__sh_wq`
+>   was the outlier (`ws: &[String]`), and it is what every non-static command line goes through: `cmd_text` rendered
+>   each word as a one-element `vec![…]` and joined them with the flattening `__sh_cat`, which `cat_peephole` then
+>   collapsed to `__sh_wq(&vec![…])` — one `.to_string()` per literal word and a `Vec` per command.
+>   **Fix.** `cmd_text` now asks each word for its ONE borrowed value (`one_word_borrowed`): a string literal renders
+>   as itself, anything else as `&*(…)`, giving `__sh_wq(&["diff", &*(__SHV___ps_tmp0.with(|v| v.borrow().clone()))])`.
+>   `&*` rather than `.as_str()` is deliberate: `str` has no `as_str` method and a word CAN already be `&str` (a
+>   `StrRef` function parameter), while `&*` is `&str` for a `String` place, a `String` temporary and an `&str` word
+>   alike. A word that expands to MANY values (glob, `$@`, `${arr[@]}`) has no single `&str` to name, so those keep
+>   `__sh_cat` and borrow its result; `__sh_cat` is now added only on that path. The helper body is unchanged in
+>   line count; `inline_static_shell_quotes`' phase-2 fold now matches `__sh_wq(&[LIT, …])` (and `&[]`) and refuses a
+>   mixed array whose element is a borrow.
+>   **Measured** (`/tmp/dump_v175` → `/tmp/dump_v176`, all 556): **42 renders changed, 514 byte-identical**;
+>   1,700,891 → **1,699,807 B (−1,084)** and **−16 lines**. `__sh_wq(&vec![` **50 → 0**; `__sh_wq(&[` 50 sites in 40
+>   files; 5 sites keep the `__sh_cat` path at **+45 B** each (the `.iter().map(String::as_str).collect::<Vec<_>>()`
+>   borrow), which is the whole growth side. Literal `.to_string()` inside `vec!` elements **543 → 453**, `vec!`
+>   sites overall **419 → 369**. **Budget:** 1,109 → **1,105 instances / 12,924 lines** (`__sh_wq` 42 → 40 files — two
+>   renders' all-literal word lists fold to a quoted literal now), gate green at exact parity
+>   (`12,924 … within the 12,924 allowed`). **Gates.** `cargo test --lib rust_backend::` **232/0**, including
+>   `a_shell_out_word_list_is_a_borrowed_str_slice` (signature, the `&["diff", &*(…)]` shape, no `__sh_wq(&vec![`,
+>   and output+status equal to bash); `harness/fail-rs` **545/4/7** with `verdicts.log` **byte-identical** to
+>   `/tmp/gate_v171`; `rs-compile.sh --quiet --cargo` **556/0/0**; `rs-determinism.sh --quiet` 556 programs,
+>   0 diffs, 0 leaks. Only `src/rust_backend.rs` (+ the budget record) touched; nothing staged or committed.
+> - v171: **The two last exit-status equivalence-reds were ONE bug in `drop_dead_rc_stores` — the post-render pass
+>   deleted stores that bash's status still reaches — and both rows now PASS.** The reds were status-only
+>   (`or-continue` and `test_simple_function` printed bash's bytes and exited 1 where bash exits 0), which pointed
+>   at the register rather than the emitter: both renders are missing exactly one
+>   `__SH_RC.store(0, Ordering::Relaxed);` line that the renderer had emitted. The pass's contract was "with a
+>   single `__SH_RC.load`, the value it observes is the LAST store before it; every other store is dead, before or
+>   after it", and two of its three assumptions are false in rendered text:
+>   **(a) control flow.** `[ "$i" = "2" ] || continue` renders the `continue` arm as a store of 0 followed by the
+>   jump; the next store (after `echo`) is textually later but only reached on the iterations that do NOT jump, so
+>   the arm's 0 is the value the loop leaves on the `continue` iteration (bash: `continue` is a status-0 builtin).
+>   Deleting it left the failed test's 1 in the register and the program exited 1.
+>   **(b) function bodies.** The renderer emits user functions and helpers BELOW `main`, so "after the read" means
+>   nothing about execution order — a body runs at its call site, before the caller's next statement. That is why
+>   `get_file_size` (whose last command is a successful `echo` after a failed `wc` capture) lost its tail store and
+>   returned the capture's 1; the same rule was silently deleting 9 literal stores inside `__sh_fn_capture` in 3
+>   renders (real helper truncation, not just cosmetic).
+>   **Fix** (only `src/rust_backend.rs`): the pass drops a store only inside a *straight-line run* whose observed
+>   value is a later store. Stores are grouped into regions whose last store is observable — `main`'s stores before
+>   its single read, and EACH non-`main` function body (its last store is bash's function status) — and within a
+>   region a store is dropped only when the lines up to the next kept store contain no barrier: a brace, or
+>   `if`/`else`/`for`/`while`/`loop`/`match`, or `continue`/`break`/`return`. Braces inside string literals are
+>   masked with the shared `string_literal_mask`, so `println!("{}", x)` is not a barrier. `main` stores AFTER the
+>   single read stay dropped (the pinned `late` case) and a program with no read still drops every `main` store.
+>   **Measured** (`/tmp/dump_v173` → `/tmp/dump_v175`, all 556): **62 renders changed, 494 byte-identical**;
+>   1,695,447 → 1,700,891 B (**+5,444**) and +128 lines. Every changed line is a `__SH_RC.store` line except one
+>   render that regains the `use …Ordering` + `static __SH_RC` prelude its restored store keeps alive, and one
+>   whitespace-only `} else {` reflow; 6 renders are 41 B SMALLER (a mid-body store the old rule kept and the run
+>   rule folds). The growth is the stores the statement-level liveness (`status_store`) had deliberately kept and
+>   this pass then deleted — the pass was fighting the renderer, so the output now says what the renderer meant.
+>   **Gates.** `harness/fail-rs`: **543/6/7 → 545/4/7**, and a `diff` of `verdicts.log` against `/tmp/gate_v170` is
+>   exactly **two rows, both FAIL-equiv → PASS** (`or-continue`, `test_simple_function`); the compile-only sweep is
+>   **556/0/0**. The four reds left are the pre-existing non-status classes (`063_04_complex_parameter_expansion`,
+>   `063_hard_to_parse`, `heredoc-parse-error`, `parse-brace-in-heredoc`). `cargo test --lib rust_backend::` **231/0**
+>   — the pinned contract test is unchanged and green, plus `a_continue_and_a_function_tail_keep_bashs_exit_status`
+>   (both shapes end to end: byte stdout and exit status equal to bash, and the jump's store present).
+>   `rs-determinism.sh --quiet`: 556 programs, 0 diffs, 0 leaks. **Budget:** the gate caught the helper truncation —
+>   `__sh_fn_capture 3×66 → 3×75`, total **12,909 → 12,936**, census line updated from a fresh weigh (48 helpers,
+>   1,109 instances); the gate is green at exact parity (`12,936 … within the 12,936 allowed`). Nothing staged or
+>   committed; other workers' dirty files untouched.
+> - v170: **The idiom round is CLOSED — all seven plan items dispositioned, five verified as already-landed
+>   and two measured not-taken — and the helper budget now records what the renderer emits.** Each item was
+>   checked against this tree rather than assumed: **(1) `__sh_replace`** builds the char-boundary offsets
+>   once (`Vec<usize>`) and every probe is the borrowed slice `&s[b[i]..b[e]]`, so the O(n²) allocation is
+>   gone (2 renders x 34 lines), pinned by `replace_helper_matches_bash_without_a_per_probe_string`.
+>   **(2) `__sh_q`** is the one-expression `format!("'{}'", s.replace('\'', "'\\''"))` — 3 lines, 73
+>   renders — pinned by `q_helper_quotes_so_bash_round_trips_every_string`. **(3) `__sh_substr`** is
+>   `s.chars().skip(o as usize).take(l.clamp(0, n - o) as usize).collect()` with the clamping kept (5 lines),
+>   pinned by `substr_helper_keeps_the_clamped_char_walk`; its VARIABLE path has **0** corpus renders — the
+>   census lists no `__sh_substr` at all, because `inline_sh_substr` covers every constant-argument use — so
+>   that helper exists for the variable case the corpus does not reach. **(4) `__sh_pow`** is
+>   `a.wrapping_pow(b.clamp(0, u32::MAX as i64) as u32)` with the negative exponent kept as bash's explicit
+>   message + `exit(1)` (3 renders x 4 lines), pinned by `pow_helper_matches_bash_on_the_non_negative_arm`
+>   and `pow_negative_exponent_takes_bashs_arithmetic_error_path`. **(5) `mktemp` is ONE polyfill:** the
+>   registry `__sh_mktemp` (50 renders x 30 lines) is added at the call site and the ~30-line inline
+>   uniqueness loop is gone — `__sh_mkloop` appears in **0** of 556 renders — pinned by
+>   `mktemp_emits_one_helper_and_no_inline_loop`.
+>   **Item 6 (remaining helper-body idiom): closed as measured not-taken, shape by shape.** What it asks for
+>   is already in the emitted bodies — `let Ok(mut ch) = c.spawn() else { … }`,
+>   `if let (Some(d), Some(mut si)) = (&data, ch.stdin.take())`, `if let Some(mut so) = ch.stdout.take()` —
+>   and the shapes it hoped to find are at **0** sites in 556 renders: `match …spawn() { Ok(x) => x, … }` 0,
+>   `is_some()` + `unwrap()` on one line 0, `Command::stdout(if want_out { … })` 0 (the pipe decision is
+>   `__sh_exec_child`'s one-line `if pipe`). Inline format args are at **2** sites corpus-wide
+>   (`format!("{}", p0)` in 1 render, `format!("{}", __e)` in 1 render, 8 B each = 16 B) while the corpus
+>   already uses the inline spelling in 135 places (`format!("{__e}")` 109, `format!("(?i){pat}")` 16,
+>   `format!("printf '%s\\n' {pat}")` 8, `{e}` 2), so a renderer change for 16 B is the round's "~0 bytes"
+>   case. The duplicated 5-line read in `capture_rc`/`capture_rc_argv` stays too: sharing it needs a new
+>   helper, which this round forbids and which would cost more emitted weight than it saves; and
+>   `__sh_out_bytes` (10 lines, 1 render) keeps its char loop, where a `flat_map` closure is neither
+>   shorter nor clearer.
+>   **Item 7 (render-site `.to_string()` on a literal `{}` argument): closed at zero left.** A scan of all
+>   556 renders for a literal `.to_string()` on any line naming a formatting macro or an `AsRef` callee
+>   returns **0** — `fold_lit_to_string_in_fmt_args` plus this round's `fold_dead_string_alloc` cover every
+>   one. Of the 1,796 `.to_string()` calls that remain, **963** sit on literals in positions that NEED the
+>   owned `String`: 594 `vec![…]` elements, 144 bindings, 42 branch arms and 183 others
+>   (`unwrap_or_else(|| "/tmp".to_string())` x50, `Duration::from_secs_f64(("1".to_string()).trim()…)`), and
+>   folding those is the 146-of-260-renders type change both passes document. The only type-preserving
+>   residue is **25** receiver chains (`("1".to_string()).trim()`, `"hello".to_string().chars()`), about
+>   **300 B**; a fold there needs a per-method allowlist (`"x".to_string().into_bytes()` needs the owned
+>   `String`), so it is not taken for 300 B.
+>   **Round-close review of v169's two landed pieces** (`/tmp/dump_v170` → `/tmp/dump_v172`, per-file
+>   `cmp`). The pass was instrumented over the whole corpus: its third rule — a doubled `.to_string()` on a
+>   NON-literal receiver — fires **0** times, so it is deleted with its test case (the literal case survives
+>   through the chained-method rule); the dead `n == 0` guard and the splice-overlap guard are gone (the
+>   scan is monotone), the two terminator predicates are one `ends` closure and the two scan paths are one
+>   literal-start cut site (`compared` looks back for `==` / `!=`, `ends` looks forward) — an 86-line body
+>   with two rules. `__sh_exec_child`'s stdin branch folded into one `if let (None, None) = (&data, &path)`,
+>   body 21 → **19** lines. **Measured:** the pass output is byte-identical (`.to_string()` 1,796 in both
+>   dumps; 151 renders change at exactly −37 B apiece, the child runner, and 3 further files differ only by
+>   the loop-range hoist another worker landed mid-round), corpus **32,344 → 32,039 lines / 1,701,331 →
+>   1,695,703 B**, of which **−302 lines / −5,587 B is this round's**. **Budget:** the row is re-recorded as
+>   `helper 151 19 __sh_exec_child` and the totals/census are taken from a fresh render of this tree — not
+>   `--write-budget`, which would have snapshotted the loop-range work in flight. Gates: unit tests
+>   **230 / 0**, `fail-rs` **543 / 6 / 7** with `verdicts.log` byte-identical to v168's, `rs-compile.sh
+>   --quiet --cargo` **556 / 0 / 0**, `rs-determinism.sh --quiet` 556 programs, 0 diffs, 0 leaks, and
+>   `rust-helper-budget.sh --gate` green against the live render.
+> - v169: **The idiom round's remaining two items: the child runner reads stdin without a throwaway
+>   vector, and a new pass deletes the dead `.to_string()` on string literals — 147 of them, in three
+>   shapes that provably cannot change a type.** The round opened by auditing its own list: items 1–4
+>   (`__sh_replace`'s borrowed-slice probe, `__sh_q`'s `str::replace` one-liner, `__sh_substr`'s
+>   `skip/take` without the `Vec<char>` snapshot, `__sh_pow`'s `wrapping_pow`) and its `mktemp`
+>   consolidation are **already landed** in earlier rounds, each with the test that pins it
+>   (`replace_helper_matches_bash_without_a_per_probe_string`,
+>   `q_helper_quotes_so_bash_round_trips_every_string`,
+>   `substr_helper_keeps_the_clamped_char_walk`, `pow_helper_matches_bash_on_the_non_negative_arm` +
+>   `pow_negative_exponent_takes_bashs_arithmetic_error_path`, `mktemp_emits_one_helper_and_no_inline_loop`
+>   — the dump carries `__sh_mkloop` in **0** renders and `fn __sh_mktemp(` in 50), so re-doing them
+>   would have been churn. **What was actually left, and is done here:**
+>   **(a) `__sh_exec_child`'s stdin read** (it was `let mut d = Vec::new(); let _ = read_to_end(&mut r,
+>   &mut d); data = Some(d);` in the branch every piped child takes) is now
+>   `data = Some(std::io::Read::bytes(r).map_while(Result::ok).collect())` — one expression, same bytes
+>   (both hand back what was read up to an error), and because this helper is in 151 renders it is the
+>   whole line count of the round: body **23 → 21 lines, 1,234 → 1,184 B per render**. **Examined and
+>   left alone, with the reason:** `capture_rc`/`capture_rc_argv`'s 5-line read duplicated in both
+>   (factoring it needs a new helper, which the round forbids and which would cost more emitted weight
+>   than it saves), `__sh_out_bytes`'s char loop (a `flat_map` closure is neither shorter nor clearer),
+>   exec_child's `pipe` one-liner (one 160-char line is not a readability gain), and folding the
+>   stdin-`File::open` into the `if let` tuple (that would OPEN the stdin path even when the caller
+>   passed explicit input — a real behaviour change on a FIFO).
+>   **(b) `fold_dead_string_alloc`, a new post-render pass** for the three `.to_string()` shapes on a
+>   literal that are pure allocation, each measured in the corpus: `x == "lit".to_string()` /
+>   `x != …` → `x == "lit"` (**117** sites; `String: PartialEq<&str>` and `&str: PartialEq<&str>`
+>   both hold, and `[[ -z $v ]]` / `[[ $v = "" ]]` over a `String` home is where they come from),
+>   `"lit".to_string().to_lowercase()` / `to_uppercase()` → the `str` method that already returns a
+>   `String` (**4** sites, one of them the parenthesised `("lit".to_string())` spelling), and
+>   `.to_string().to_string()` → one call (**26** sites, idempotent re-allocation). Everything else a
+>   fold could reach is a BINDING / `vec!` element / `RefCell<String>` store, i.e. a data-type change
+>   — the 146-of-260-renders breakage `fold_lit_to_string_in_fmt_args` documents — so the pass touches
+>   nothing else. Three guards, each one a trap it could walk into: a byte-level **string-literal
+>   mask** (a literal that CONTAINS `x == "".to_string()` as text is never read as code), a
+>   **terminator** requirement on the comparison shape (a further method call, `== "a".to_string().len()`,
+>   keeps its call), and **paren adjacency** for the case-fold form (`f("lit".to_string()).to_lowercase()`
+>   belongs to a callee whose parameter type is not ours to change; only `("lit".to_string())` folds).
+>   It runs after `strip_helper_comments`, so a quote in prose cannot unbalance the mask. **Tests:**
+>   `only_type_preserving_string_literal_allocs_are_folded` pins all seven folding shapes AND six
+>   keep-cases (binding, `vec!` elements, `RefCell` store, chained call, call-parenthesised form,
+>   shape-inside-a-literal); `an_empty_string_comparison_renders_without_an_alloc` renders
+>   `unset v; [ "$v" = "" ]` and a non-empty case, asserts the folded text, and compares output and
+>   status with bash. **Measured** (dump `/tmp/dump_v169` vs `/tmp/dump_v169_pre` from the same tree,
+>   `cmp` per file): corpus **32,640 → 32,338 lines (−302)** and **1,710,538 → 1,701,140 B (−9,398)**;
+>   **198** renders change and **0 grow** — 151 lose exactly 2 lines each (the child runner) and 47 are
+>   byte-only (the fold, −12 B per site); `.to_string()` calls in the corpus 1,951 → 1,797 (**−154**);
+>   the three folded shapes are at **0** occurrences afterwards. Helper census **13,513 → 13,211**
+>   (−302, exactly the child-runner lines), `--write-budget` accepted the lower number and `--gate` is
+>   green. Gates: unit tests **230 passed / 0 failed** (was 228), `fail-rs` **543 / 6 / 7** with
+>   `verdicts.log` **byte-identical** to v168's, `rs-compile.sh --quiet --cargo` **556 / 0 / 0**,
+>   `rs-determinism.sh --quiet` 556 programs, 0 diffs, 0 leaks. **Also recorded as not-taken:** the
+>   mirror shape `"lit".to_string() == x` (literal on the left) has **0** sites in the corpus, so the
+>   pass does not carry a rule nothing exercises. Only `src/rust_backend.rs` was touched (plus the
+>   re-recorded helper budget and this entry); nothing staged or committed.
+> - v168: **`__sh_fnmatch` split by pattern class: a static pattern-complexity verdict gives `*`/`?`/literal
+>   patterns a 14-line matcher, and the 136-line extglob engine is emitted only where something actually
+>   needs it.** The engine was the heaviest thing in the helper layer — 30 renders, 11% of every emitted
+>   line — and most of those call sites hand it a pattern the engine's bracket lists, escapes, POSIX
+>   classes and extglob groups never get to see. **The verdict** is `simple_glob_pattern(p)`: every char
+>   must be `*`, `?` or a literal (`is_alphanumeric` or one of `/ . _ - : , = + @ % ~ ^ space $`). `(`
+>   is deliberately absent, which is what rejects every extglob leader (`?(…)`, `@(…)`, `!(…)`, `+(…)`)
+>   in one clause; `[`, `]`, `\`, `{`, `}`, `|`, `!` are out for the same reason. **The matcher**
+>   `__sh_match_simple` is 14 emitted lines: the two-pointer star/backtrack walk over `chars()`, which
+>   is exact for that class (a NUL truncates the pattern like bash's C-string view, `*` matches any
+>   sequence including `/` and the empty one, `?` is exactly one char) at 122 lines less per render.
+>   **Where it is decided:** `glob_match_engine(pat)` adds the helper it names and returns its name, and
+>   both `globMatch` arms (condition and string form) go through it — that is the site the corpus
+>   actually uses, because `src/transforms/case_lowering.rs` lowers a `case` clause to
+>   `strHasSuffix`/`strHasPrefix`/`globMatch` — so `globMatch` is the live site for a corpus `case`
+>   clause, while the native case renderer's literal branch and the `caseMatch` arm were confirmed
+>   silent for these shapes by instrumentation rather than assumed (they still take the same verdict,
+>   since the class of a static pattern is the class of a static pattern wherever it is rendered). The
+>   second live site is the `[[ … == <literal> ]]` arm, whose `rhs_lit` decides the class — it is what
+>   the three `test-expr-*` renders came through. A DYNAMIC pattern keeps the engine everywhere, since
+>   the class is not decidable at render time. **The mixed-render guard** `route_simple_matches_to_the_full_engine` runs before
+>   `prune_unused_helpers`: when the render contains `fn __sh_fnmatch(` after all, the simple call sites
+>   are renamed to it (the DEFINITION keeps its name so the orphan prune drops the body) — so a render
+>   never carries two engines and no render can GROW from this change. **Correctness is a compiled
+>   comparison, not an argument:** `the_small_matcher_agrees_with_the_engine_on_its_class` emits both
+>   bodies and checks 20 patterns x 18 subjects = **360 pairs** for disagreement (star backtracking,
+>   `*ab*ab`, NUL, `dir/file`, unicode, empty pattern and subject); `rendered_simple_patterns_match_bash`
+>   runs a rendered `case` against bash (`*.txt`, `dir*file`, `?`, `??`, `a*`);
+>   `a_complex_pattern_keeps_the_engine_and_routes_the_simple_sites` proves `[0-9]*` keeps the engine
+>   and a mixed program ships exactly ONE `fn __sh_fnmatch`; `simple_glob_pattern_admits_only_stars_questions_and_literals`
+>   pins the verdict in both directions, so widening it later is a deliberate edit. **Measured** (dump
+>   → `/tmp/dump_v168`, `cmp` against `/tmp/dump_v167`): **7** renders change, all losing the engine —
+>   `test-expr-float` 155→33 L, `test-expr-dollar-paren` 155→33, `test-expr-long-option` 150→28,
+>   `case-pattern-paren` 148→26, `case-pattern-pipe-paren` 145→23, `case-pattern-star-pipe` 145→23,
+>   `lex-unexpected-qmark` 143→21; **0** renders grow; corpus 33,494 → **32,640 lines** (−854) and
+>   1,746,793 → **1,710,538 B** (−36,255); renders carrying the engine 30 → **23**, carrying the small
+>   matcher **7**, carrying BOTH **0**. Helper census **14,367 → 13,513** emitted helper lines
+>   (`__sh_fnmatch` 30x136 → 23x136, `__sh_match_simple` 7x14). **The budget tool grew one honest
+>   rule** instead of being forced: an unlisted helper is NEW, `--gate` still fails on it (control: exit
+>   1, "record new helpers with --write-budget"), and `--write-budget` records it only while the corpus
+>   totals do not rise (control: refused with `13513 > 13415 TOTAL`; accepted at parity) — so a new
+>   polyfill must be paid for by a reduction in the same change. Gates: `fail-rs` **543 / 6 / 7** with
+>   `verdicts.log` **byte-identical** to v167's (the six pre-existing FAIL-equiv rows), `rs-compile.sh
+>   --quiet --cargo` **556 / 0 / 0**, `rs-determinism.sh --quiet` 556 programs, 0 diffs, 0 leaks, unit
+>   tests **228 passed / 0 failed** (was 224). **Not taken, with the measured headroom:** the remaining
+>   23 engine renders are 7 whose `glob`/`strippre`/`stripsuf`/`replace`/`glob_like` BODIES call the
+>   engine on a runtime pattern (a dispatch helper would save nothing — the engine is still emitted) and
+>   16 that carry bracket lists (`[a-z]*`, `*[0-9]*`, `-[CDFISUWXx]`) or escapes (`*\$\{…\}*`). A
+>   bracket-class tier would be a third matcher, not this prototype; the verdict is the seam to add it
+>   at. Only `src/rust_backend.rs` was touched; nothing staged or committed.
+> - v167: **The dead-store walk now sees a read carried in ANY call's Str argument — one audited rule
+>   instead of a hand-maintained func list plus a `test`-only text scan.** The ordered read/write walk
+>   (`scan_stmts`/`scan_expr` → `dead_store_scan`) only ever saw reads spelled as `Var` children, plus —
+>   since v159 — `$`-refs inside a **`test`** operand's raw text. Two holes remained: a call that hands
+>   over a variable NAME as a string (`getVar("x")`, `param("", "x", …)`, `arrayIndex("a", "i")`)
+>   was honoured only for the funcs on a hand-written list, and `arith`'s SOURCE TEXT was scanned for
+>   nothing at all — so a store read only through such a call looked dead, was folded into `let _ = …`,
+>   and the read had no binding (exactly the v159 E0425 class, one func list away from recurring).
+>   **The rule** is now one predicate, `str_arg_reads_var(func, s, var)`, applied to EVERY `Call`'s Str
+>   args: (a) the whole argument IS the name; (b) `text_mentions_var` — `$x`, `${x…}`, `${#x}` — in the
+>   text; (c) for the ARITHMETIC-text funcs only (`arith`, `testArith`), a bare identifier, because
+>   `$(( x + 1 ))` lowers to `arith("x + 1")` where `x` is the variable. `test` text deliberately keeps
+>   the `$`-only rule: there a bare word is a string operand (`[[ x -gt 1 ]]` compares the literal). The
+>   separate `test` arm is deleted — the generic rule covers it — and the old list is gone, so nothing
+>   has to be remembered when a new name-carrying func appears. Over-counting a read only keeps a store
+>   alive; missing one is an E0425 in the output.
+>   **The audit** (every func whose Str args can hold a variable reference): name arguments —
+>   `getVar`, `param`, `join`, `arrayIndex`, `arrayLen`, `arrayItems`, `arrayKeys`, `listVar`, `split`,
+>   `assocGet`, `assocSet`, `capture`, `captureWords`, `setArray`, `setArrayAppend`, `arrayStore`,
+>   **`idxassign`** (this one was NOT on the old list); source text — `test`, `arith`, `testArith` (the
+>   renderer has an arm for it at the condition site even though the current pipeline constructs none).
+>   `func: "arith"` has **11** construction sites in `src/` (4 in `c_backend.rs`, the rest in
+>   `src/transforms/`), all of which the `--target rs` renderer consumes as text through
+>   `arith_text`/`arith_text_bool`/`arith_text_unparsed`; `arith_tokens` resolves both `$x` and a bare
+>   `x` to a variable, which is what makes the bare-identifier rule right for arith and wrong for `test`.
+>   **Tests — one per func, and they bite.** `a_store_read_by_a_call_argument_is_not_dead` walks **21**
+>   constructed `Call` shapes (one per func above, `arith` three ways: `$v + 1`, `v + 1`, plus the
+>   `testArith` form) and requires a READ event for each, naming the func in the failure;
+>   `str_arg_reads_var_sees_names_text_and_arithmetic_idents` pins the predicate in both directions
+>   (incl. `[[ x -gt 1 ]]` NOT being a read, `${vv}` not matching `v`, and a positional never matching);
+>   `a_param_name_argument_keeps_the_store_it_reads` is end-to-end (`v=$(printf abcdef); echo "${v:0:2}"`
+>   compiles, runs, and matches bash). **Proof they are regression tests, not decoration:** with the OLD
+>   rule temporarily restored, both unit tests fail — ``idxassign lost its name-argument read`` and
+>   ``capture lost the read of `v` `` — and green again with the new rule (224 passed / 0 failed, was 221).
+>   **Measured:** the corpus is unchanged — 1,746,793 B and 33,494 lines, **0 renders differ by a byte**
+>   from the v166 dump (no corpus program currently hides a read this way, so the hardening costs
+>   nothing and buys the class); the helper census is still **14,367** lines and
+>   `./harness/rust-helper-budget.sh --gate` exits 0 (with `--write-budget` re-recording the same
+>   numbers, accepted). `fail-rs` **543 / 6 / 7** with `verdicts.log` **byte-identical** to v166's,
+>   `rs-compile.sh` **556 / 0 / 0**, `rs-determinism.sh --quiet` 0 diffs / 0 leaks.
+>   **Found while writing the end-to-end case, NOT fixed here (different work item):** a bare-name array
+>   index is wrong in the rs output — `a=(x y); i=1; echo "${a[i]}"` renders `a[0].clone()` (bash:
+>   `y`), and `${a[i+0]}` renders an `std::env::var("i")` lookup, i.e. the index text's bare identifier
+>   is treated as an ENVIRONMENT name instead of an arithmetic variable (`${a[$i]}` and `${a[1]}` are
+>   both correct). Recorded with its reproducing source rather than smuggled into this round.
+> - v166: **The plan's seven items are all in the tree; this round took the one thing still measurable —
+>   the polyfill bodies themselves — for −1,130 emitted lines and −12,787 bytes, with no render grown.**
+>   Status first, measured against the current source and the current census, not assumed:
+>   **(1) `__sh_replace`** — char-index boundaries with borrowed `&s[b[i]..b[e]]` probes, no
+>   `collect::<String>()` per probe (v157), **2 renders / 4 calls**;
+>   **(2) `__sh_q`** — `format!("'{}'", s.replace('\'', "'\\''"))` (v157), **73 renders**;
+>   **(3) `__sh_substr`** — `chars().skip(o).take(l)` with the clamping kept, no `Vec<char>` (v157),
+>   **0 renders** (constants go through `inline_sh_substr`, so v157's differential harness is its
+>   coverage);
+>   **(4) `__sh_pow`** — `wrapping_pow` + the `b < 0` error arm (v157), behaviourally pinned against
+>   bash by `pow_negative_exponent_takes_bashs_arithmetic_error_path` (compiles and runs the render,
+>   compares stdout and status), **3 renders**;
+>   **(5) `mktemp`** — the inline loop is gone (`'__sh_mkloop` **0**, was 166), sites emit
+>   `__sh_mktemp` + the same `__SH_RC` store + `add_helper("mktemp")`, **50 renders / 133 calls**;
+>   **(6) helper-body idiom** — let-else in cap_bytes/capture_rc/spawn, `err_text` `.into()`,
+>   out_bytes binding folded, the v163 shared child runner;
+>   **(7) `.to_string()` on literals in format args** — folded by `fold_lit_to_string_in_fmt_args`
+>   (v158); re-measured now by parsing every depth-0 argument of the format family and the four
+>   allowlisted callees over all 556 renders: **0** bare literal `.to_string()` arguments remain.
+>   **What was left to take, and taken:** the emitted bodies still spelled the same two shapes one
+>   block per line — `if let Some(x) = … { if let Some(y) = … { … } }` and a three-line
+>   `if let Some(mut so) = ch.stdout.take() { <read> }` — in the four capture/spawn helpers, and
+>   `__sh_sink` carried a `mut used` sentinel flag just to escape a closure. Merged into one line each
+>   (`if let (Some(d), Some(mut si)) = (&data, ch.stdin.take())`, one-line read blocks, and
+>   `map(|f| { …; true }).unwrap_or(false)` in place of `used`, which keeps the write's result
+>   semantics exactly: the flag was set whether or not the write succeeded). Per helper, in emitted
+>   lines: `__sh_exec_child` 151x27 → **151x23** (−604), `__sh_sink` 181x7 → **181x5** (−362),
+>   `__sh_capture_rc` 34x13 → **34x11** (−68), `__sh_capture_rc_argv` 30x14 → **30x12** (−60),
+>   `__sh_cap_bytes` 9x16 → **9x12** (−36). Census: 15,497 → **14,367 emitted helper lines**, instances
+>   unchanged at **1,109** and helpers at **47**.
+>   **Corpus, against `/tmp/dump_v164` (the previous census tree):** 1,759,580 → 1,746,793 B
+>   (**−12,787, −0.73%**), 34,624 → 33,494 lines (**−1,130, −3.26%**), **218 renders changed, 0 grew**;
+>   against the pre-v163 baseline `/tmp/dump_fix2`: 1,784,058 → 1,746,793 B (**−37,265, −2.09%**) and
+>   35,479 → 33,494 lines (**−1,985, −5.59%**). The corpus line delta equals the sum of the five
+>   per-helper drops exactly (−1,130), which is the check that no other line moved.
+>   **Behaviour, not just a render pass:** `harness/fail-rs` **pass=543 fail=6 skip=7** with
+>   `verdicts.log` **byte-identical** to the previous gate's (it builds and RUNS every render against
+>   bash; the six reds are the known pre-existing ones); `rs-compile.sh` **556 / 0 / 0**;
+>   `rs-determinism.sh --quiet` 556 programs, **0 diffs, 0 leaks**; `cargo test --lib rust_backend::`
+>   **221 passed / 0 failed**, the spawn, spawn_argv, both pow and shared-runner pins among them.
+>   **Budget re-recorded, not forced:** `./harness/rust-helper-budget.sh --gate` exited 0 against the
+>   old file *before* the write (the emission only fell), `--write-budget` **accepted** the new numbers
+>   (15,497 → 14,367 helper lines), and `--gate` then exited 0 against the rewritten file — from a
+>   dump and from a fresh render, same numbers.
+>   **Considered-not-taken, with the number that decided it:** golfing `__sh_replace`'s boundary `Vec`
+>   into a single `chain` expression — **1 line x 2 renders ≈ 0 bytes**, no readability gain;
+>   `__sh_substr`'s body — **0 renders**, unmeasurable in the corpus (already rewritten in v157);
+>   the residual typed `.to_string()` sites (1,158 in the output) — blind-folding them breaks
+>   **146 of 260** changed renders at compile time (v158's measurement), so they stay;
+>   `Command::stdout(if want_out { piped() } else { inherit() })` — 99 characters against the guard's
+>   59, **+40 B x 151 ≈ +6 KB**; inline format args in a helper whose file never uses that spelling —
+>   **0 renders**. Nothing outside `src/rust_backend.rs` changed; nothing staged, committed or pushed.
+> - v165: **A shrink-only weight budget for the emitted `__sh_*` polyfills, seeded with today's census.**
+>   `fail-rs` and `rs-compile` check that a render RUNS; nothing checked what the polyfill layer COSTS,
+>   so a helper body could grow two lines and quietly pay that cost in every program that emits it.
+>   `harness/rust-helper-budget.sh` + `harness/rust-helper-budget.txt` close that, on
+>   `rust-warning-census.sh`'s model: the census renders the corpus (`--target rs`), parses every
+>   emitted `fn __sh_*` definition (a body opens at `fn __sh_…` and closes at the first line that is
+>   exactly `}`, so an inner brace can never end it early), and weighs each helper as **renders that
+>   emit it x its body lines**. Budget rows are `helper <files> <body-lines> <name>` (body-lines = the
+>   LARGEST body that helper has in any one render, so a helper with variant shapes is judged by its
+>   worst emission) plus `total <instances> <helper-lines>` (Σ definitions, Σ each render's own body
+>   size — exact even with variants). `--gate` fails when a helper emits in more renders, gets longer,
+>   appears at all without a row (a helper the file does not list is capped at 0), or when either total
+>   rises; `--write-budget` records a measurement and **refuses (exit 2) to raise any number**, so the
+>   only way to change the file is to make an emission smaller. Flags mirror the warning census:
+>   `--quiet`, `--json`, `<prefix>` (refused with `--gate`), `--budget=FILE`, and `--dump=DIR` to weigh
+>   an existing render dump without re-rendering. Full corpus run: **21 s**, one render pass.
+>   **Seeded from today's tree: 556 renders, 47 helpers, 1,109 emitted definitions, 15,497 emitted
+>   helper lines.** Heaviest rows: `__sh_fnmatch` 30x136 = 4,080, `__sh_exec_child` 151x27 = 4,077,
+>   `__sh_mktemp` 50x30 = 1,500, `__sh_sink` 181x7 = 1,267, `__sh_spawn` 127x7 = 889,
+>   `__sh_capture_rc` 34x13 = 442, `__sh_capture_rc_argv` 30x14 = 420, `__sh_spawn_argv` 50x8 = 400,
+>   `__sh_print_words` 45x8 = 360, `__sh_q` 73x3 = 219.
+>   **Two of the four seed numbers the request carried were stale, and the budget records the measured
+>   ones:** `__sh_spawn` is **127x7**, not 127x36 (v163 moved the stdin/want-out/piped-read/sink
+>   plumbing into the shared `__sh_exec_child`, which is the 151x27 row), and `__sh_spawn_argv` is
+>   **50x8**, not 49x36 (same reason; the 50th render is in the census, not a miscount).
+>   `__sh_fnmatch` 30x136 and `__sh_mktemp` 50x30 match the request exactly. Seeding the true smaller
+>   numbers is the stricter choice — a budget seeded at 36 would let the shared runner inflate and still
+>   pass.
+>   **Negative controls run, because a gate nobody has seen fail is not a gate:** a budget with the
+>   corpus total lowered (15,497 → 15,000) exits **1** naming `TOTAL emitted helper lines`; a budget
+>   with the `__sh_q` row deleted exits **1** with `73x3 > 0x0 __sh_q (helper not in the budget)`; a
+>   budget with a helper's render count (126) or body lines (6) below reality exits **1** naming that
+>   helper; and `--write-budget` against a budget below the census exits **2** with `refusing to raise`,
+>   while a loose budget row is rewritten to the measured (lower) numbers — so the file can only fall.
+>   Standalone like the warning census (no gate script invokes it yet); run `./harness/rust-helper-budget.sh
+>   --gate` after changing a helper body, and `--write-budget` to record a genuine shrink.
+>   Nothing else changed: `sh2perl/src/rust_backend.rs` was not touched by this round, and nothing is
+>   staged, committed or pushed.
+> - v164: **The seven-item Rust idiom/concision round, audited on today's tree: all seven are in the tree,
+>   and every number below is re-measured on the current renderer rather than quoted from the entry that
+>   landed the item.** Baseline for every comparison is `/tmp/dump_fix2` (the post-v162 tree, 556
+>   renders); "live" is a census over the current dump. **No code changed in this round: the audit
+>   found nothing left of the seven items to implement.**
+>   (1) **`__sh_replace` — landed (v157).** The scan walks `char_indices` boundaries and probes borrowed
+>   `&s[b[i]..b[e]]` slices: no `String` (and no throwaway `Vec<char>`) per probe, same fnmatch
+>   matching. Live: **2 renders / 4 calls** — v157 measured 0 renders, so the corpus could not see this
+>   body then and `fail-rs` exercises it now.
+>   (2) **`__sh_q` — landed (v157).** `format!("'{}'", s.replace('\'', "'\\''"))`, char-for-char the
+>   old loop's output. Live: **73 renders / 205 calls**.
+>   (3) **`__sh_substr` — landed (v157).** Clamping kept, `Vec<char>` dropped:
+>   `s.chars().skip(o as usize).take(l.clamp(0, n - o) as usize).collect()`. Live: **0 renders** — the
+>   constant-offset call sites go through `inline_sh_substr`, so this body is covered by v157's
+>   differential harness, not by the corpus.
+>   (4) **`__sh_pow` — landed (v157), negative arm pinned (v159).** `a.wrapping_pow(b.clamp(0,
+>   u32::MAX as i64) as u32)` plus an explicit `b < 0` arm.
+>   `pow_negative_exponent_takes_bashs_arithmetic_error_path` compiles AND runs the render and compares
+>   stdout and status with bash's (empty, 1); `pow_helper_matches_bash_on_the_non_negative_arm` does the
+>   same over six exponents. Live: **3 renders / 6 calls**.
+>   (5) **`mktemp` — landed (v157).** The inline uniqueness loop is gone (`'__sh_mkloop` **0** blocks,
+>   was 166): the sites emit `__sh_mktemp(dir, tmpl)` + the same `__SH_RC` store and request the
+>   helper. Live: `__sh_mktemp` in **50 renders**, **133** call sites, every one with the helper emitted
+>   (a missing one is an `rs-compile` failure).
+>   (6) **Helper-body idiom — landed across v157/v158/v163; three sub-items rejected on measurement.**
+>   let-else in `__sh_cap_bytes`/`__sh_capture_rc`/`__sh_spawn` (and in v163's child runner);
+>   `err_text`'s five `ErrorKind` arms `.into()`; `__sh_out_bytes`'s buffer binding folded (−19 B);
+>   `__sh_spawn`/`__sh_spawn_argv` share `__sh_exec_child` (v163, −24,478 B / −855 L corpus-wide).
+>   Rejected, with the numbers: `Command::stdout(if want_out { Stdio::piped() } else {
+>   Stdio::inherit() })` is **99** characters against the guard's **59** (+40 B × 151 ≈ **+6 KB**);
+>   `__sh_puts` is already one call (**0 B**); "`write_all` over a mapped iterator" does not exist
+>   (`write_all` takes `&[u8]`, so the bytes are one buffer); inline format args in `__sh_brace` —
+>   **0 renders**. Live check: **0** `match …spawn()` shapes left, and the surviving `is_some()` calls
+>   are the pipe/stdin decisions the runner needs.
+>   (7) **`"lit".to_string()` in format arguments — landed (v158), and complete for that class.**
+>   `fold_lit_to_string_in_fmt_args` folded 180 formatting-macro args (76 renders, −2,160 B) and 113
+>   allowlisted-callee args (28 renders, −1,356 B). Live, measured by parsing every argument at paren
+>   depth 0 of `format!`/`print!`/`println!`/`eprint(ln)!`/`write!(ln)!`/`panic!`/`assert*!` plus
+>   `std::fs::write`/`File::create`/`set_var`/`String::from` over all 556 renders: **0** bare literal
+>   `.to_string()` arguments remain. The 1,158 literal `.to_string()` sites that do remain are in typed
+>   positions — `vec!["w".to_string(), …]`, `if empty { "NONE".to_string() } else { <String> }`, a
+>   nested `format!` — where the owned `String` is required; v158 proved that by blind-folding every
+>   site and compiling the result (**146** of 260 changed renders stop compiling). Considered-not-taken,
+>   with that number, not carried into the output.
+>   **Re-verification on this tree.** The fresh 556-render dump is **byte-identical in every render** to
+>   the v163 gated dump, and against `/tmp/dump_fix2` the totals are still 1,784,058 → 1,759,580 B
+>   (**−24,478 B**) and 35,479 → 34,624 lines (**−855 L**), with **0 renders grown a line**.
+>   `cargo test --lib rust_backend::` **221 passed / 0 failed** — `spawn_helper_captures_and_inherits_
+>   stdout_like_bash`, `spawn_argv_helper_inherits_pipes_and_redirects_stdin_like_bash`, both `pow_…`
+>   pins and v163's `the_child_runner_is_shared_by_every_spawn_entry_point` are green (`__sh_cap_bytes`
+>   has no pin of its own by name; the capture family and `fail-rs` are what exercise it);
+>   `fail-rs` **pass=543 fail=6 skip=7** with `verdicts.log`
+>   **byte-identical** to v163's; `rs-compile.sh` **556 pass / 0 fail / 0 skip**; `rs-determinism.sh
+>   --quiet` 556 programs, **0 diffs, 0 leaks**. Only `src/rust_backend.rs` (submodule) and this file
+>   are modified by this work — `harness/verus-gate.sh` is another worker's change and was not touched;
+>   nothing staged, committed, pushed or merged.
+> - v163: **One child runner behind the two spawn entry points — the duplicated plumbing is gone, and so
+>   is 855 lines.** `__sh_spawn` (`bash -c`) and `__sh_spawn_argv` (direct exec) each carried the whole
+>   stdin/want-out/piped-read/sink sequence verbatim, and 26 corpus renders emitted both: 72 lines of
+>   the same block, twice. `__sh_exec_child(c, input) -> (Vec<u8>, i32)` now owns it once — slot drain,
+>   `__SH_STDIN_PATH` hand-over, the sink-driven pipe decision, the flush-before-inherit, the child's
+>   stdout read and the status — and `__sh_spawn` (7 lines) / `__sh_spawn_argv` (8) are thin wrappers
+>   that build their `Command`, call it, sink the bytes and return. Registry: `HELPER_ORDER` gained
+>   `exec_child` and both spawn variants list it in `helper_deps`, so it is emitted exactly when one of
+>   them is and pruned when neither survives.
+>   **`__sh_cap_bytes` was deliberately NOT folded in, after measuring.** The premise was that it
+>   duplicates the same plumbing; it does not — it always pipes, reads no stdin slot (a capture that
+>   drained the enclosing pipeline's stage input would be wrong) and touches no sink. Routing it
+>   through a `shell: bool` core was built and measured first: the core grew to 32 lines, which cost
+>   the 151 spawn-using renders ~2 lines each and took the one cap-bytes-only render (`065_yes_head_while`)
+>   from 58 to 78 lines and dragged two statics it never uses into it, for a net −923 lines. Shared-only
+>   -what-is-actually-shared with a 27-line core: **−855 lines with no render growing a single line**,
+>   and that is the shape that shipped.
+>   **Measured** (dump all 556 renders, `/tmp/dump_fix2` = the post-v162 tree → after):
+>   1,784,058 B → 1,759,580 B (**−24,478 B, −1.37%**), 35,479 → 34,624 lines (**−855, −2.41%**);
+>   151 renders changed, **405 byte-identical**. By class: the 26 dual-spawn renders **−29 L / −1,165 B
+>   each** (every one the same delta); the 101 spawn-only renders **−1 L / +44 B**; the 24 argv-only
+>   renders **0 L / +57 B** (the wrapper's tuple plumbing is a few bytes wider than returning `i32`;
+>   one extra emitted function also costs one separating blank line — that is the whole +44/+57).
+>   Every render that has the runner has exactly one (`fn __sh_exec_child(` occurs once in all 151;
+>   the extra `__SH_STDIN_PATH.lock()` hits in 8 files are `__sh_sink`'s own reads, 27 of them in
+>   `tty-cmdsub`, not a second copy of the block).
+>   **Pin:** `the_child_runner_is_shared_by_every_spawn_entry_point` (`ls /nonexistent_sh2` + `eval`
+>   → both wrappers emitted, one `__sh_exec_child`, one `__SH_STDIN_PATH.lock()`, output and status
+>   equal to bash). The existing `spawn_helper_captures_and_inherits_stdout_like_bash` and
+>   `spawn_argv_helper_inherits_pipes_and_redirects_stdin_like_bash` stay green, as do all 221 unit
+>   tests (`cargo test --lib rust_backend::`: 221 passed, 0 failed — 220 before, the new pin).
+>   **Gates:** `rs-compile.sh --quiet --cargo` **556 pass / 0 fail / 0 skip**; `fail-rs`
+>   **pass=543 fail=6 skip=7** with `/tmp/gate_child2/verdicts.log` **byte-identical** to v162's
+>   (zero regressions — the six reds are the known pre-existing ones); `rs-determinism.sh --quiet`
+>   556 programs, **0 diffs, 0 leaks**; `cargo clippy --lib` on `rust_backend.rs`: **0 errors, 114
+>   warning lines** (unchanged). Only `src/rust_backend.rs` was touched; nothing staged or committed.
+> - v161: **A glob word's `\x01SH2GLOB\x01` marker reached four children as literal text — the ARGV
+>   spawn path never expanded it.** The string-command path (`words_expr`) has always turned a tagged
+>   word into `__sh_glob(pattern)`; `static_argv_words` (the `--target rs` fast path that spawns a
+>   command directly, with no `bash -c`) copied the word verbatim, so `ls file_*.txt` spawned
+>   `ls $'\x01SH2GLOB\x01file_*.txt'` and printed `ls: cannot access ...` (`011_brace_expansion`,
+>   `035_brace_expansion_practical`, `050_test_ls_star_dot_sh`, and stderr on one line of
+>   `017_grep_context`). The word list is now `Vec<ArgWord>` (`Lit` / `Glob`) and one new renderer
+>   method, `argv_slice`, spells the argv: with no glob word the literal array is byte-identical to
+>   before (`&["ls", "x"]`), and with one it becomes
+>   `&__sh_cat(&[vec!["ls".to_string()], __sh_glob("file_*.txt")]).iter().map(String::as_str).collect::<Vec<_>>()`
+>   — expanded at run time, the `&str`s borrowed from the flattened `Vec<String>`. The same method
+>   fixes the other three consumers of `stage_argv` (`__sh_spawn_argv` in a pipeline's last stage and
+>   `__sh_capture_rc_argv` in both capture arms), so `$(ls *.txt)` cannot leak the marker either.
+>   **Measured** (baseline `/tmp/dump_final2` → `/tmp/dump_glob`): **4 of 556 renders changed, 552
+>   byte-identical**; 1,779,698 → 1,781,037 B (+1,339), 35,398 → 35,427 L (+29). Each of the four is
+>   one rewritten line plus, in `050`, the `__sh_glob`/`__sh_cat`/`__sh_cap_bytes` helpers it had
+>   never needed; renders carrying `SH2GLOB` as text **4 → 0**.
+>   **Gates.** `harness/rs-compile.sh --quiet --cargo`: **556 pass / 0 fail / 0 skip**. `harness/fail-rs`:
+>   **537 pass / 12 fail / 7 skip → 540 / 9 / 7**, and a full `diff` of the two verdict logs is exactly
+>   three `FAIL-equiv → PASS` rows (`011_brace_expansion`, `035_brace_expansion_practical`,
+>   `050_test_ls_star_dot_sh`), nothing else moving. **`017_grep_context` stays red on a different
+>   residual**: `grep -r "pattern" . --include="*.txt"` prints nothing in the render, and that row's
+>   stdout is byte-identical before and after this fix (the marker was on its `grep -L *.txt` line,
+>   which only reached stderr). `cargo test --lib rust_backend::` **218 pass / 0 fail** (217 + the pin
+>   `argv_glob_word_expands_and_never_reaches_the_child_as_a_marker`: no `SH2GLOB` in the render,
+>   `__sh_glob("*.log")` present, and stdout plus status equal to bash in a private tempdir).
+>   `harness/rs-determinism.sh --quiet`: 556 programs, **0 diffs, 0 leaks**. `cargo clippy --lib`: 0
+>   errors and **114** warning lines in `rust_backend.rs` (unchanged; the crate's 12 errors are the
+>   pre-existing ones in other files). Nothing staged or committed.
+>   Found while writing the pin, and NOT this fix's: a bare `ls x` immediately followed by a print
+>   (`ls x; echo end`, `ls x; printf 'z\n'`, `stat x; echo end`) is dropped from the `--target rs`
+>   render — reproducible with words that carry no glob, so it predates this change (`--target sh`
+>   still prints both statements). The pin's source avoids that shape; the bug is recorded here and
+>   not papered over in the renderer.
+> - v160: **Re-verification of the v157/v158 helper-body round on today's tree — every item re-measured
+>   from a fresh baseline dump, nothing re-implemented.** Baseline is `0aefc316` (the pre-round
+>   `rust_backend.rs`), re-rendered into `/tmp/dump_base`; the after is a fresh 556-render dump of the
+>   current binary. **1,873,586 B / 36,432 L → 1,779,698 B / 35,398 L (−93,888 B, −1,034 L); 419 of
+>   556 renders changed, 137 byte-identical.** (The helper round alone is −93,955/−1,034 over 415
+>   changed files; the +67 B / 15-file difference is v159's four-render fix.)
+>   **Per item, by differential render** (revert exactly that item in a scratch copy, rebuild, re-render,
+>   diff): (1) `__sh_replace` char-boundary slice scan — 2 examples, **−200 B/−6 L**, 0 `String` per
+>   probe (the probe is `&s[b[i]..b[e]]`). (2) `__sh_q` one-liner — 74 examples, **−10,585 B/−438 L**;
+>   `s.replace('\'', "'\\''")` now appears in 73 renders (the 74th, `050_test_ls_star_dot_sh`,
+>   switched to the argv command form and orphaned `q`/`wq`/`cat`). (3) `__sh_substr` skip/take —
+>   **0 examples, 0 B**: the renderer never calls `add_helper("substr")` (the inline
+>   `chars().skip(…).take(…)` covers every site), so it is pinned by a direct body test instead. (4)
+>   `__sh_pow` `wrapping_pow` — 3 examples, **+153 B/−6 L** (the explicit negative-exponent arm is the
+>   +153; it is behaviour bash has and the old loop got wrong). (5) one `__sh_mktemp` — 50 examples,
+>   **−64,493 B/−442 L**; `'__sh_mkloop` blocks **166 → 0**, `fn __sh_mktemp(` **0 → 50**. (6) helper
+>   idioms — `spawn` 151 examples **−4,953 B/−127 L**, `capture_rc` 63 examples **−2,924 B/−68 L**;
+>   `match c.spawn()` **223 → 0**, `let Ok(mut ch) = c.spawn() else` **0 → 248**. `puts` and `out_bytes`
+>   are **0 B** (already one call each — recorded, not asserted); `stdout(if want_out {{…}})` is taken
+>   in `__sh_spawn` and still rejected in `__sh_spawn_argv` (+40 B × 151, v158's measurement). (7) the
+>   literal `.to_string()` fold — 94 examples, **−4,272 B, 0 L**; the coarse `"lit".to_string()` count
+>   falls **2,178 → 1,147** sites (294 → 266 files). Per-item sum **−87,274 B/−1,087 L**; the residual
+>   (−6,681 B/+41 L) is the argv-form command emission and the anchored/naming work that landed in the
+>   same round, not one of the seven items.
+>   **Gates, re-run from the rebuilt binary.** `harness/rs-compile.sh --quiet --cargo`: **556 pass / 0
+>   fail / 0 skip**, no allowlist entry (the only skip arm is the extern-crate one, and `--cargo`
+>   checks those). `harness/fail-rs`: **537 pass / 12 fail / 7 skip**, and the verdict log is
+>   byte-identical to the immediately preceding run; against the pre-round log
+>   (`fail_rs_normal`, 540/4/4/7) it diffs **FAIL → PASS only**, eight rows. `cargo test --lib
+>   rust_backend::` **217 pass / 0 fail**, including the pins this round needs: `__sh_pow`'s negative
+>   exponent against bash's arithmetic-error path and its non-negative arm, `__sh_mktemp`'s collision
+>   retry plus the exhaustive-template arm, `__sh_replace` over multibyte UTF-8 and char classes, and
+>   the q/substr bodies. `harness/rs-determinism.sh --quiet`: 556 programs, **0 diffs, 0 leaks**.
+>   `cargo clippy --lib`: **0 errors in `rust_backend.rs`** (the crate's 12 clippy errors are all in
+>   files this round did not touch: `ast_words`, `parser/*`, `transforms/shir_native_stmt`, `c_backend`,
+>   `java_backend`); the file's warning lines go **115 → 114** (a `map_or` the new text scan introduced
+>   is written as `is_none_or`). The `is_none_or` rewrite leaves all **556 renders byte-identical**.
+>   Nothing committed or staged.
 > - v159: **The four `FAIL-rustc` renders are fixed, and the same dead-store bug was silently wrong on
 >   four more examples.** `harness/rs-compile.sh` existed because the corpus gate types a render only
 >   on the way to running it; the four rows it named were two bugs, neither of them `rustc`-specific.
@@ -14761,80 +16309,3 @@ bound before that scan.
 What stands in `rcStores` 542 is the liveness-kept class: a producer whose
 status is read after a branch, a loop or a compound reader, or never read at
 all. The helper half is unchanged at 108 and still needs W7's RunSpec.
-## python: idiom mission — M5e, the static gate over every render
-
-`fail-py` compares stdout on the paths a fixture takes, so a name the
-renderer never declares on an unexecuted branch stays invisible. M5e adds
-`harness/py-static.sh`: it renders all 556 examples and asks a scope checker
-about every line — `python3 -m pyflakes` when installed (filtered to
-`undefined name` and `imported but unused`; this box has neither pyflakes nor
-pip), else `python3 -m py_compile` for the syntax layer plus
-`harness/py-static-check.py`, an AST checker for the same two classes that
-knows the generated dialect's three dynamic channels (`globals()["x"] = …`
-defines x, `"x" in dir()` guards a maybe-set probe, an import named only
-inside a spawned `exec` source string is a real use; the silences are its
-module docstring). Findings compare against `harness/py-static-known.txt` as
-`count<TAB>basename<TAB>message` with no line numbers — those would churn on
-any unrelated emission change: a NEW finding or a HIGHER count fails the gate,
-an improved/gone entry is reported for pruning, `--update` rewrites the
-baseline deliberately, and `--strict` runs with no baseline at all.
-
-First run: 25 findings in four classes. Fixed in the renderer: 13 dead
-`import io` lines (the `need_io` block's buffer is a plain list and its flush
-goes through `sys.stdout`) and 10 `undefined name '__sh_env'` sites in
-`parse-error-block-in-pipeline` (the subprocess-helper group was gated on
-`need_subprocess`, but a `sh2` RUNTIME body — the arrow lambda's capture —
-reaches `__sh_env` without setting it; the group is now gated on `used`
-alone). Baselined as one class with its written reason: 9 reads of a
-never-written name emitted BARE — `len(array)` for `${#a[@]}`, plus the arith
-legs of `[[ … =~ … && (( … )) ]]` and `[ -n "$line" ] && (( … ))` — each a
-latent NameError that needs a semantics decision first (an unset array's
-`${#a[@]}` is 0, an env scalar's is 1; the fold and the store read must
-agree). The gate was negative-controlled: a wrapper appending
-`print(undefined_xyz)` to every render makes it red (1112 NEW), and
-`--strict` is red on the three known.
-
-Census: lines 26,096 → 26,116, bytes 883,201 → 884,296, helperDefs 919 →
-921, helperSites 2,099 → 2,101, helper lines 13,376 → 13,405, predecl 455 →
-456, rcStores 506 → 509, fstrings 714 → 715, idiomDebt 1,288 → 1,292 — the
-cost of the `__sh_env` fix, in one program. Gates: 556/556 compile,
-py-static 3 known / 0 new, fail-py 546/3/7 (same three reds), determinism
-A!=B 0 / A!=C 0, python_backend 25 pass / 1 pre-existing red.
-## python: idiom mission — M5f, declared globals instead of the `globals()` dict
-
-A helper that stores module state as `globals()["name"] = value` is solving
-python's scoping problem in a shell-interpreter accent; the reader's spelling
-is one `global name` line at the top of the function plus a plain assignment.
-The enclosing `def` is only knowable over the finished lines, so the rule is a
-shared text pass — `shir_passes::py_globals::declare_globals`, 12 unit tests —
-applied once between `dead_predecl` and the join (the `char_lit` shape: the
-renderer prints, the shared pass decides).
-
-The corpus had 48 `globals()["NAME"]` sites; 26 in functions take a `global`
-line (20 in `def __sh_*` helpers, 6 in `class __sh_arrow` methods at their own
-indent) and 22 are module-level stores, where a plain assignment already
-writes the module namespace. The other 727 `globals()` mentions are the
-dynamic channel and stay: 142 computed-name writes in `__sh_store`, 91
-`globals().get(…)` maybe-unset reads, 170 existence probes, 284
-`globals().items()` export sweeps. Refusals, each tested: a parameter (a
-`SyntaxError`), a locally bound name (`for`/`as`/`import`/`del`/plain or
-augmented assignment — the dict form was the way to reach the global there),
-and a name with an existing `global` line (no new line). Matching runs on a
-code view, so a `globals()["x"]` inside a spawned `exec` source string stays
-text.
-
-Measured: 48 sites → 0, `globals()` 775 → 727, six `global` lines added, lines
-26,116 → 26,122, bytes 884,296 → 883,803, helper lines 13,405 → 13,407, body
-lines 12,711 → 12,715 (four insertions sit in `class __sh_arrow` methods,
-which the census's `def __sh_` split counts as body). Byte-identity was
-checked mechanically: 34 files changed and every hunk is an injected `global`
-line or a line identical after mapping `globals()["n"]` to `n`. Gates:
-556/556 compile, fail-py 546/3/7 (same reds), py-static 3 known / 0 new,
-determinism A!=B 0 / A!=C 0.
-
-Census v6: `rcStores` matched only `^ *__sh_rc = `, so a helper store written
-through the dict was invisible. Both spellings are now counted, which moves
-the class 509 → 555 (idiomDebt 1,292 → 1,338) with no change to the programs:
-with the corrected pattern the pre- and post-change trees measure the same
-(444 body + 113 helper). A counter that only knows one spelling turns a
-reshuffle into a fake trend; it was fixed in the same commit.
