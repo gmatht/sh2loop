@@ -51,3 +51,13 @@ test-operator-missing	+	os\.path\.getmtime\("a"\)
 test-operator-missing	-	\[ a -nt b \]
 test-operator-missing	-	\[ a -ot b \]
 test-operator-missing	-	__sh_bash\(
+
+# M6c (W7 capture-side run_spec): a capture whose shell text was one static
+# command is an argv capture now; the fork/here helpers a redirect-shaped
+# capture needed are gone with it.
+016_grep_basic	+	^matched = __sh_cap\(\["grep", "-c", 
+016_grep_basic	-	"bash", "-c"
+064_07_complex_array_operations	+	^sorted_ = \[\*\(__sh_cap\(\["sort"\], 
+064_07_complex_array_operations	-	__sh_fork_capture\(
+064_07_complex_array_operations	-	TODO\(unsupported\)
+064_07_complex_array_operations	-	"bash", "-c"

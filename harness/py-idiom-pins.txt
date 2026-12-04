@@ -284,18 +284,49 @@
 # what W7's RunSpec rewrite retires; the number is now visible beside
 # `bashReentry` instead of hiding in `helperSites`.
 #
+# M6c (W7 capture-side run_spec, 2026-12-04): a capture whose shell text was
+# ONE static command is that command's argv now, not a deparsed line handed to
+# bash (`__sh_cap(["bash", "-c", "'pwd'"])`). The same shared
+# `shir_passes::run_spec` verdict M6a uses decides it, at the three capture
+# sites: the Arrow/`captureWords` arm, the assignment `capture` arm, and
+# `capture_redirect` (a herestring payload rides the argv as `input=`, so
+# `$(sort <<< "${a[*]}")` is one run and needs no fork helper).
+# shellTextArgv 36 -> 23 lines (body 36 -> 23). The 13 that stay are the
+# heads the verdict must refuse — bash builtins that are not programs
+# (`pwd` 3, `command -v` 5, `echo` 1, `printf` 2) plus one program literally
+# named `cmd`; the 12 external commands (ls/rm/wc/ps/aa-exec) and that `cmd`
+# converted. bashReentry 109 -> 101 (body 54 -> 49, helper 55 -> 52): five
+# body `__sh_bash(` lines removed and THREE `def __sh_bash` bodies retired
+# outright (016/017/019_grep, ps-system-call, check-qx-aa-exec,
+# parse-redirect-in-case-body, 000__03, 000__04e). 064_07 loses
+# `__sh_fork_capture` and `__sh_here` with it: the redirect-shaped capture
+# those helpers existed for is now an argv plus a payload value.
+# rcStores 557 -> 566 is the capture's own status being recorded where it is
+# observable (helper 113 -> 122; body 444 unchanged — the text path threw the
+# status away). That is also all of helper.idiomDebt's +6, while body.idiomDebt
+# 1040 -> 1035 follows the five removed body reentry lines: the flat
+# 1310 -> 1311 is -5 body reentry, +9 correctness stores, -3 helper reentry,
+# not a new debt class. helper.bytes 478,158 -> 484,164 is the scope that
+# gained work: `__sh_cap` gains its `input=` clause and `__sh_env` now reaches
+# programs that had used the fork/here helpers instead.
+# todo 66 -> 65 (064_07's `sort <<< …` stub retires with its fork seam),
+# helperDefs 917 -> 916, helperSites 2,088 -> 2,087, whileLoops 104 -> 103,
+# fstrings 909 -> 917, chrCalls 280 -> 285 (the herestring payloads' chr(10),
+# the spelling M6a already chose), lines 26,537 -> 26,509. Gates: fail-py
+# 546/3/7 (the same three reds), py-static --strict 0 findings / 0 syntax
+# errors over 556, determinism A!=B 0 / A!=C 0.
 programs 549
-lines 26537
-bytes 877574
-rcZero 288
-rcOther 277
-rcStores 557
+lines 26509
+bytes 883062
+rcZero 291
+rcOther 283
+rcStores 566
 ranFlags 22
-helperDefs 917
-helperSites 2088
+helperDefs 916
+helperSites 2087
 unusedHelpers 3
-preambleCost.helperDefs 917
-preambleCost.helperLines 13866
+preambleCost.helperDefs 916
+preambleCost.helperLines 13845
 scalar 0
 atoi 180
 atoiInt 0
@@ -303,23 +334,23 @@ predecl 455
 predeclScaffold 274
 predeclBinding 181
 strNumInit 9
-whileLoops 104
+whileLoops 103
 rangeLoops 41
 sysExit 126
-fstrings 909
+fstrings 917
 concatStr 0
 lineComments 0
-chrCalls 280
+chrCalls 285
 chrPrintable 0
 dupImports 0
-todo 66
-todoFiles 43
+todo 65
+todoFiles 42
 fnValue 0
-bashReentry 109
-shellTextArgv 36
-idiomDebt 1310
-body.lines 12671
-body.bytes 399416
+bashReentry 101
+shellTextArgv 23
+idiomDebt 1311
+body.lines 12664
+body.bytes 398898
 body.rcZero 251
 body.rcOther 201
 body.rcStores 444
@@ -335,22 +366,22 @@ body.strNumInit 9
 body.whileLoops 26
 body.rangeLoops 18
 body.sysExit 102
-body.fstrings 770
+body.fstrings 777
 body.concatStr 0
 body.lineComments 0
-body.chrCalls 145
-body.todo 66
+body.chrCalls 150
+body.todo 65
 body.fnValue 0
-body.bashReentry 54
-body.shellTextArgv 36
-body.idiomDebt 1040
-helper.lines 13866
-helper.bytes 478158
-helper.rcZero 37
-helper.rcOther 76
-helper.rcStores 113
-helper.helperDefs 917
-helper.helperSites 1100
+body.bashReentry 49
+body.shellTextArgv 23
+body.idiomDebt 1035
+helper.lines 13845
+helper.bytes 484164
+helper.rcZero 40
+helper.rcOther 82
+helper.rcStores 122
+helper.helperDefs 916
+helper.helperSites 1099
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -358,15 +389,15 @@ helper.predecl 0
 helper.predeclScaffold 0
 helper.predeclBinding 0
 helper.strNumInit 0
-helper.whileLoops 78
+helper.whileLoops 77
 helper.rangeLoops 23
 helper.sysExit 24
-helper.fstrings 139
+helper.fstrings 140
 helper.concatStr 0
 helper.lineComments 0
 helper.chrCalls 135
 helper.todo 0
 helper.fnValue 0
-helper.bashReentry 55
+helper.bashReentry 52
 helper.shellTextArgv 0
-helper.idiomDebt 270
+helper.idiomDebt 276
