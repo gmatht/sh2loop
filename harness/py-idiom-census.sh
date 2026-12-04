@@ -211,6 +211,19 @@ tally todo 'TODO\(unsupported\)'
 todo_files=$(files_with 'TODO\(unsupported\)')
 tally fnvalue 'sh2_fnValue'
 tally bash_reentry '__sh_bash\('
+# A second reentry spelling, invisible to `bashReentry` (M6a found the first:
+# `__sh_bash_in(`). A static argv spelled as shell TEXT --
+# `__sh_cap(["bash", "-c", "…"])` -- hands a deparsed shell line to bash as
+# an argv WORD, so bash is re-entered with no `__sh_bash(` call and no counter
+# sees it. Counted as LINES, like bashReentry, so the two are comparable. The
+# `[^#]*` anchor keeps the helper template's explanatory comment
+# (`# a captured argv (…)`) out: prose is not a seam, and counting it would
+# report one extra site per program that emits `__sh_cap`'s preamble.
+# Measured alongside bashReentry, NOT summed into `idiomDebt`: folding a new
+# class into the debt total would move a recorded trend line without a class
+# being removed (docs/PY-IDIOM-MISSION.md §2).
+SHELLTEXT_ARGV='^[^#]*__sh_cap\(\["bash", "-c",'
+tally shell_text_argv "$SHELLTEXT_ARGV"
 tally fstrings 'f"'
 tally concat '\+ str\('
 tally ran '__sh_ran[0-9]'
@@ -284,6 +297,7 @@ if [ "$json" = 1 ]; then
  "fstrings": $fstrings, "concatStr": $concat, "lineComments": $line_comments,
  "chrCalls": $chr_calls, "chrPrintable": $chr_printable, "dupImports": $dup_imports,
  "todo": $todo, "todoFiles": $todo_files, "fnValue": $fnvalue, "bashReentry": $bash_reentry,
+ "shellTextArgv": $shell_text_argv,
  "idiomDebt": $debt,
  "body": {"lines": $lines_body, "bytes": $bytes_body,
   "rcZero": $rc_zero_body, "rcOther": $rc_other_body, "rcStores": $rc_stores_body, "ranFlags": $ran_body,
@@ -295,6 +309,7 @@ if [ "$json" = 1 ]; then
   "fstrings": $fstrings_body, "concatStr": $concat_body, "lineComments": $line_comments_body,
   "chrCalls": $chr_calls_body,
   "todo": $todo_body, "fnValue": $fnvalue_body, "bashReentry": $bash_reentry_body,
+  "shellTextArgv": $shell_text_argv_body,
   "idiomDebt": $debt_body},
  "helper": {"lines": $lines_helper, "bytes": $bytes_helper,
   "rcZero": $rc_zero_helper, "rcOther": $rc_other_helper, "rcStores": $rc_stores_helper, "ranFlags": $ran_helper,
@@ -306,6 +321,7 @@ if [ "$json" = 1 ]; then
   "fstrings": $fstrings_helper, "concatStr": $concat_helper, "lineComments": $line_comments_helper,
   "chrCalls": $chr_calls_helper,
   "todo": $todo_helper, "fnValue": $fnvalue_helper, "bashReentry": $bash_reentry_helper,
+  "shellTextArgv": $shell_text_argv_helper,
   "idiomDebt": $debt_helper}}
 EOF
   exit 0
@@ -321,7 +337,7 @@ if [ "$quiet" = 0 ]; then
   echo "shape: $(pf predecl "$predecl" "$predecl_body" "$predecl_helper") = $(pf scaffold "$predecl_scaffold" "$predecl_scaffold_body" "$predecl_scaffold_helper") + $(pf bindings "$predecl_binding" "$predecl_binding_body" "$predecl_binding_helper")  $(pf strNumInit "$strnum" "$strnum_body" "$strnum_helper")  $(pf while "$while_loops" "$while_loops_body" "$while_loops_helper")  $(pf range "$range_loops" "$range_loops_body" "$range_loops_helper")  $(pf sys.exit "$sys_exit" "$sys_exit_body" "$sys_exit_helper")"
   echo "string: $(pf f-strings "$fstrings" "$fstrings_body" "$fstrings_helper")  $(pf concat-+-str "$concat" "$concat_body" "$concat_helper")  $(pf 'line comments' "$line_comments" "$line_comments_body" "$line_comments_helper")"
   echo "spelling: $(pf 'chr() calls' "$chr_calls" "$chr_calls_body" "$chr_calls_helper")  printable chr() $chr_printable  duplicate import lines in $dup_imports programs"
-  echo "gaps: $(pf 'TODO markers' "$todo" "$todo_body" "$todo_helper") in $todo_files programs  $(pf fnValue "$fnvalue" "$fnvalue_body" "$fnvalue_helper")  $(pf bash-reentry "$bash_reentry" "$bash_reentry_body" "$bash_reentry_helper")"
+  echo "gaps: $(pf 'TODO markers' "$todo" "$todo_body" "$todo_helper") in $todo_files programs  $(pf fnValue "$fnvalue" "$fnvalue_body" "$fnvalue_helper")  $(pf bash-reentry "$bash_reentry" "$bash_reentry_body" "$bash_reentry_helper")  $(pf shell-text-argv "$shell_text_argv" "$shell_text_argv_body" "$shell_text_argv_helper")"
   echo "idiom debt: $debt (b$debt_body/h$debt_helper) (predecl+strNumInit+rcStores+scalar+atoi+concat+reentry)"
   preamble_pct=$(awk -v l="$lines_helper" -v t="$lines" 'BEGIN { printf "%.1f", (t ? 100 * l / t : 0) }')
   preamble_per=$(awk -v d="$helper_defs" -v l="$lines_helper" 'BEGIN { printf "%.1f", (d ? l / d : 0) }')
@@ -330,7 +346,7 @@ if [ "$quiet" = 0 ]; then
     print_program_table
   fi
 fi
-echo "py idiom census: $rendered programs, $lines lines, rc0 $rc_zero, rcOther $rc_other, scalar $scalar, atoi $atoi, helperDefs $helper_defs, todo $todo/$todo_files, lineComments $line_comments, bashReentry $bash_reentry, predecl $predecl, strNumInit $strnum, rcStores $rc_stores, concatStr $concat, chrCalls $chr_calls (printable $chr_printable), dupImports $dup_imports, debt $debt"
+echo "py idiom census: $rendered programs, $lines lines, rc0 $rc_zero, rcOther $rc_other, scalar $scalar, atoi $atoi, helperDefs $helper_defs, todo $todo/$todo_files, lineComments $line_comments, bashReentry $bash_reentry, shellTextArgv $shell_text_argv, predecl $predecl, strNumInit $strnum, rcStores $rc_stores, concatStr $concat, chrCalls $chr_calls (printable $chr_printable), dupImports $dup_imports, debt $debt"
 if [ "$quiet" = 1 ]; then
   echo "  body/helper: rcStores $rc_stores_body/$rc_stores_helper, while $while_loops_body/$while_loops_helper, range $range_loops_body/$range_loops_helper, predecl $predecl_body/$predecl_helper (scaffold $predecl_scaffold, bindings $predecl_binding), debt $debt_body/$debt_helper, preamble $helper_defs defs/$lines_helper lines"
   if [ "$by_program" = 1 ] || [ "$top" -gt 0 ]; then

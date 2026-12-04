@@ -266,6 +266,23 @@
 # fstrings 912 -> 909. rcStores 555 -> 557 is the herestring's own status now
 # being recorded (`__sh_rc = __sh_here(...)`: the text path printed the
 # capture and lost `$?`), so it is a correctness store, not a new artifact.
+# census v9 (a second reentry spelling made visible, 2026-12-04): M6a found
+# that `bashReentry` never matched `__sh_bash_in(`; this is the next blind
+# spot in the same surface. A static argv spelled as SHELL TEXT --
+# `__sh_cap(["bash", "-c", "…"])` -- hands bash a deparsed shell line as an
+# argv WORD, so bash is re-entered with no `__sh_bash(` call and every
+# existing counter missed it. It is now `shellTextArgv`, counted as LINES
+# (like bashReentry, so the two are comparable), `--json` carries it flat and
+# scope-split, and `--quiet`'s gaps line prints it. Measured on this tree: 36
+# lines / 37 occurrences of a real call site in 26 of the 549 renders, all in
+# body (helper 0). A naive occurrence scan reads 53 because each of the 16
+# programs that emits `__sh_cap`'s preamble also emits its explanatory
+# comment `# a captured argv (`__sh_cap(["bash", "-c", …])`)`; that is prose,
+# not a seam, and the counter's `[^#]*` anchor excludes it. NOT summed into
+# `idiomDebt` (still 1,310): folding a new class into the debt total would
+# move a recorded trend line without a class being removed. The class is
+# what W7's RunSpec rewrite retires; the number is now visible beside
+# `bashReentry` instead of hiding in `helperSites`.
 #
 programs 549
 lines 26537
@@ -299,6 +316,7 @@ todo 66
 todoFiles 43
 fnValue 0
 bashReentry 109
+shellTextArgv 36
 idiomDebt 1310
 body.lines 12671
 body.bytes 399416
@@ -324,6 +342,7 @@ body.chrCalls 145
 body.todo 66
 body.fnValue 0
 body.bashReentry 54
+body.shellTextArgv 36
 body.idiomDebt 1040
 helper.lines 13866
 helper.bytes 478158
@@ -349,4 +368,5 @@ helper.chrCalls 135
 helper.todo 0
 helper.fnValue 0
 helper.bashReentry 55
+helper.shellTextArgv 0
 helper.idiomDebt 270
