@@ -16309,3 +16309,26 @@ bound before that scan.
 What stands in `rcStores` 542 is the liveness-kept class: a producer whose
 status is read after a branch, a loop or a compound reader, or never read at
 all. The helper half is unchanged at 108 and still needs W7's RunSpec.
+
+## M5g — the static gate's baselined class (2026-12-04)
+
+`harness/py-static-known.txt` recorded 9 findings of one class: a
+never-written name read BARE in an arithmetic arm whose sibling reads in the
+same expression fold. Fixed at the source in `python_backend.rs`:
+
+- `${#array[@]}` in arithmetic of a name the program never writes →
+  `len(globals().get("array", []))` (bash's unset array has length 0); a
+  written or typed binding keeps `len(name)`, so every other site is
+  byte-identical.
+- `num_operand` — the `let`-text reader behind `(( … ))` inside `[[ … ]]`
+  and `&&` chains — folds a never-written operand to
+  `__sh_atoi(os.environ.get(…))`, mirroring the Arith walker, instead of
+  `__sh_atoi(name)`.
+Two unit tests added next to `arith_index_reads_element`. The baseline file
+is now empty (header only): `--strict` is the ordinary reading.
+
+Measured: lines 26,122 unchanged; every census counter unchanged; bytes
+883,803 → 884,016 (+213, body only). Gates: 556/556 compile,
+`py-static --strict` 0 findings, `fail-py` 546 pass / 3 fail / 7 skip (same
+three reds), determinism A!=B 0 / A!=C 0, `python_backend` 27 pass / 1
+pre-existing red (`factor_fl0_no_stub`).

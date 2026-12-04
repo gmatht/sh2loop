@@ -2,7 +2,8 @@
 
 Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, M5 (W5 text), M5b (preamble
 gate), M5c (literal-glob lowering), M5d (emission spelling), M5e (static
-gate) and M5f (declared globals) landed; M6–M7 open** (2026-12-03) —
+gate), M5f (declared globals) and M5g (latent-name arms) landed; M6–M7
+open** (2026-12-04) —
 `rcStores` 897 → 555 against a ≤150 target (helper-side 201 → 113, and the
 rest is W7's register; the 509 of M5e was the store counter missing the
 helper spelling, not 46 fewer stores — §2 census v6); `predecl` 777 →
@@ -14,8 +15,9 @@ and the 6-definition glob matcher is no longer emitted by 15 programs
 510 → **0** (M5d). M5e adds the one gate a behavioural corpus cannot be:
 `harness/py-static.sh` reads every rendered program for undefined names and
 unused imports, and its first run found four classes of latent defect that
-the 546-passing corpus could not see (§6 M5e log). §3 W2/W3/W5/W6 count what
-stands. The output
+the 546-passing corpus could not see (§6 M5e log). The one class it
+baselined is fixed at the source in M5g: the baseline is **empty** and
+`--strict` is green over all 556 renders. §3 W2/W3/W5/W6 count what stands. The output
 floor is **Python 3.12** (§2, PEP 701), which legalises 21 of those 22
 `concatStr` lines; the gate change it permits is W5's next measured step.
 
@@ -102,8 +104,10 @@ The rendered `010_substring_loop` was the exemplar: `i = "0"`,
   numbers, which would churn on any unrelated emission change: a NEW finding
   or a HIGHER count fails the gate, an improved/gone entry is reported for
   pruning, and `--strict` (no baseline) is what a zero-debt day runs. The
-  baseline is 3, one class, and can only shrink (§6 M5e).
-- `cargo test --lib` in `sh2perl` — 25/1 for `python_backend`
+  baseline is **empty** since M5g (its one class, 9 findings, is fixed at
+  the source), so `--strict` is the ordinary reading and any finding is a
+  red (§6 M5e/M5g).
+- `cargo test --lib` in `sh2perl` — 27/1 for `python_backend`
   (`factor_fl0_no_stub` is pre-existing), plus the shared passes' own tests
   (`dead_predecl` 7, `glob_match` 4 as of M5c).
 - A hand-read of three goldens (010_substring_loop, 055_factorize,
@@ -499,6 +503,15 @@ split first) and, in `python_backend.rs`, its single call at the program
 assembly point (after `dead_predecl`, before the join). The census's store
 counter gained both spellings (census v6).
 
+**M5g (latent-name arms) — two renderer readers + two tests:**
+in `python_backend.rs`, the `ArithAst::Var` `__sh_len_` arm folds a name the
+program never writes to `len(globals().get("name", []))` (a written or typed
+binding keeps `len(name)`), and `num_operand` — the `let`-condition reader
+behind `(( … ))` inside `[[ … ]]` and `&&` chains — folds a never-written
+name to `__sh_atoi(os.environ.get(…))` instead of emitting a bare
+identifier. Two unit tests next to `arith_index_reads_element`.
+`harness/py-static-known.txt` is emptied: only its rule header remains.
+
 **M5e (static gate) — three harness files, two renderer fixes:**
 `harness/py-static.sh` (mode line, prefix and
 `--quiet`/`--json`/`--strict`/`--update`/`--keep`, exit 2 on a setup
@@ -525,6 +538,7 @@ dead `import io`, and the subprocess-helper group is gated on
 | M5d | W5 hygiene: duplicate imports, `chr(N)` spelling | **done**: `dupImports` 35 → 0 (53 lines), `chrPrintable` 510 → 0, `chrCalls` 790 → 280, lines 26,149 → 26,096, bytes 885,744 → 883,201; `concatStr` 22 and `fstrings` 714 unchanged |
 | M5e | W0 gate: a static checker over every render | **done**: `harness/py-static.sh` (pyflakes when present; else `py_compile` + `py-static-check.py`); first run 25 findings in 4 classes — 2 classes fixed in the renderer (13 dead `import io`, 10 `__sh_env`), 1 baselined with its reason (9 never-written names read bare), the gate itself negative-controlled; lines 26,096 → 26,116, helperDefs 919 → 921, idiomDebt 1,288 → 1,292 |
 | M5f | W5 spelling: declared globals, no `globals()["x"] = v` | **done**: 48 subscript sites → plain names (26 in helpers with 6 new `global` lines, 22 at module level with none); `globals()` mentions 775 → 727; every other byte identical (34 files, each hunk an inserted `global` line or the same line with the subscript folded); lines 26,116 → 26,122, `rcStores` 509 → 555 = counter correction (census v6), `idiomDebt` 1,292 → 1,338 |
+| M5g | W3/W4 latent-name arms: `${#a[@]}` + `let` operands | **done**: the static gate's one class (9 findings in 3 programs) fixed at the source; `--strict` green with an **empty** baseline; 3 files changed, lines 26,122 unchanged, bytes 883,803 → 884,016 (body only, +213), every census counter unchanged |
 | M6 | W7 → reentry ≤90, test TODOs rendered | open |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
@@ -897,6 +911,45 @@ helper; the census's split reads 555 in both). A spelling change that moves
 a counter through invisibility is a measurement bug, not progress, and it
 belongs in the same commit as the fix.
 
+**M5g log (2026-12-04).** The static gate's one baselined class. All 9
+findings were the same missing decision: an arithmetic reader that folds a
+never-written name to the environment on the paths it was built for, but
+emits the bare python name on a neighbouring arm. The gate had recorded them
+as one class with the reason and left them to W3/W4; they are fixed here
+because each is a two-line rule, not a dataflow project.
+
+Three arms, three spellings:
+1. `${#array[@]}` → `len(array)` (`063_20`). The shared `${#…}` rewrite makes
+the length an identifier (`__sh_len_array`), and the Arith walker printed
+`len(py_ident)`. Bash's unset array has length 0, so an unwritten name now
+reads `len(globals().get("array", []))` — the same empty store its sibling
+`${array[i]}` read already uses in that loop. A name the program writes or
+types keeps `len(name)`: the binding exists, so every other `${#…}` site is
+byte-identical.
+2. `[[ $var =~ … && (( var > 0 )) ]]` → `__sh_atoi(var)` (`063_07`). The
+regex leg already folded. The arith leg of a compound condition does not go
+through the Arith walker: it arrives as a `let` text and goes through
+`render_let_cond` → `num_operand`, which emitted `__sh_atoi(py_ident)` for
+every plain name. It now mirrors the walker's binding test:
+`written`/`store_written` keep the binding, anything else folds to
+`__sh_atoi(os.environ.get("var", ""))` (so a value inherited from the
+environment is still visible, which a `0` literal would lose).
+3. `[ -n "$line" ] && (( counter < max_lines ))` → `__sh_atoi(max_lines)`
+(`063_hard_to_parse`). Same reader; `counter` was already right because the
+program writes it. This is the shape the M5e log called out as "the
+compound condition", not the plain `while (( … ))`, which was folding both
+operands already.
+
+Nothing else moved: the three affected renders differ only in those
+expressions (`fail-py`'s `063_hard_to_parse` verdict is the same pre-existing
+blank-line delta, not a new one), and the census is flat — lines 26,122 and
+every counter unchanged, bytes 883,803 → 884,016 = +213 of longer names,
+all in body text (helper bytes identical). Gates: 556/556 compile and
+`py-static --strict` findings 0, new 0, syntax 0; `fail-py` 546 pass / 3
+fail / 7 skip (same three reds); determinism A≠B 0 / A≠C 0;
+`python_backend` 27 pass / 1 pre-existing red (`factor_fl0_no_stub`), the
+two new tests included.
+
 ## 7. Rules that came out of the work
 
 - A homing claim needs BOTH an every-read-numeric fact and an
@@ -922,4 +975,6 @@ belongs in the same commit as the fix.
   that dialect's dynamic channels (`globals()` writes, `dir()` probes,
   spawned source strings): that knowledge belongs in the checker's docstring,
   and a finding it cannot decide belongs in a baseline with a written reason,
-  never in a silence.
+  never in a silence. Empty that baseline by fixing the class: all three
+  entries here traced to one folding decision missing from a neighbouring
+  arm, and `--update` would have hidden exactly that.

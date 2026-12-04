@@ -190,9 +190,16 @@
 # 883201. concatStr 22 and fstrings 714 DO NOT MOVE: no printable chr() reached
 # a replacement field, so every delimiter choice is unchanged. All 556 renders
 # compile; fail-py 546/3/7 (same three reds); determinism A!=B 0 / A!=C 0.
+# M5g (latent-name arms, 2026-12-04): the static gate's emptied baseline —
+# `${#array[@]}` of a never-written array reads
+# `len(globals().get("array", []))`, and the `let`-condition reader folds a
+# never-written operand to `__sh_atoi(os.environ.get(…))` (it used to emit
+# the bare name). No class moved: lines 26122 and every counter are
+# unchanged; bytes 883803 -> 884016 (+213, body only) is the longer
+# spelling in the three fixed renders. py-static --strict 0 findings.
 programs 549
 lines 26122
-bytes 883803
+bytes 884016
 rcZero 288
 rcOther 275
 rcStores 555
@@ -223,7 +230,7 @@ bashReentry 116
 idiomDebt 1338
 # ── scope split (flat key above = body + helper) ───────────────────
 body.lines 12715
-body.bytes 401150
+body.bytes 401363
 body.rcZero 251
 body.rcOther 199
 body.rcStores 442
