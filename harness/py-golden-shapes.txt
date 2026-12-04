@@ -48,8 +48,15 @@
 parse-herestring	+	__sh_here\(\["grep", "-q", "hello"\]
 parse-herestring	-	__sh_bash_in\(
 test-operator-missing	+	os\.path\.getmtime\("a"\)
+test-operator-missing	+	os\.path\.samefile\("a", "b"\)
+test-operator-missing	+	os\.stat\("/dev/null"\)\.st_uid == os\.geteuid\(\)
+test-operator-missing	+	os\.stat\("/dev/null"\)\.st_gid == os\.getegid\(\)
+test-operator-missing	+	os\.stat\("/dev/null"\)\.st_mtime > os\.stat\("/dev/null"\)\.st_atime
 test-operator-missing	-	\[ a -nt b \]
 test-operator-missing	-	\[ a -ot b \]
+test-operator-missing	-	\s\[ -O 
+test-operator-missing	-	\s\[ -G 
+test-operator-missing	-	\s\[ -N 
 test-operator-missing	-	__sh_bash\(
 
 # M6c (W7 capture-side run_spec): a capture whose shell text was one static
