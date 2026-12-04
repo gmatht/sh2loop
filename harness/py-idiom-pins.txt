@@ -234,10 +234,24 @@
 # every earlier `lines` figure above reads 545 low by the same constant, so
 # its deltas are unaffected. No renderer change: every class counter is
 # identical to M5h.
+# M5j (W5: the 3.12 floor is spent, 2026-12-04): `fstring` admits a field with
+# a backslash, a brace or the delimiter's own quote (PEP 701) and always
+# delimits with `"`; only a newline and `#` still force the `+ str(...)`
+# chain (one statement is one line, and `#` would open a comment needing the
+# next one). concatStr 22 -> 0 (the predicted 1 did not survive: the printf
+# pieces that kept it were fields the brace/quote rule refused, not `+ str(`
+# chains of their own), fstrings 715 -> 912 (body 573 -> 770: 197 more lines
+# print as f-strings, most of them printf literals that used to be `+`
+# chains), bytes 881,760 -> 881,465, idiomDebt 1,339 -> 1,317 (body 1,068 ->
+# 1,046). lines, rcStores, predecl, sysExit and every helper counter are
+# unchanged. The one hand-written chr(34) template (typeset -p) is now
+# print(f'declare -ir x="{globals().get("x", "")}"').
+# Gates: fail-py 546/3/7 (the same three reds), py-static --strict 0
+# findings / 0 syntax errors over 556, determinism A!=B 0 / A!=C 0.
 #
 programs 549
 lines 26604
-bytes 881760
+bytes 881465
 rcZero 288
 rcOther 275
 rcStores 555
@@ -257,8 +271,8 @@ strNumInit 9
 whileLoops 104
 rangeLoops 41
 sysExit 126
-fstrings 715
-concatStr 22
+fstrings 912
+concatStr 0
 lineComments 0
 chrCalls 280
 chrPrintable 0
@@ -267,10 +281,10 @@ todo 66
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 1339
+idiomDebt 1317
 # ── scope split (flat key above = body + helper) ───────────────────
 body.lines 12676
-body.bytes 399857
+body.bytes 399562
 body.rcZero 251
 body.rcOther 199
 body.rcStores 442
@@ -286,14 +300,14 @@ body.strNumInit 9
 body.whileLoops 26
 body.rangeLoops 18
 body.sysExit 102
-body.fstrings 573
-body.concatStr 22
+body.fstrings 770
+body.concatStr 0
 body.lineComments 0
 body.chrCalls 145
 body.todo 66
 body.fnValue 0
 body.bashReentry 60
-body.idiomDebt 1068
+body.idiomDebt 1046
 helper.lines 13928
 helper.bytes 481903
 helper.rcZero 37

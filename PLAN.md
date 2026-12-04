@@ -16376,3 +16376,24 @@ helper lines with `idiomDebt` flat).
   realpath-cmdsub 250, 063_11_complex_while_loop 249 helper lines.
 - Instrumentation only: no renderer file changed, every class counter
   identical to M5h.
+
+### W5: the 3.12 f-string floor is spent (M5j, 2026-12-04)
+
+`fstring` now admits every field PEP 701 legalises — a backslash, a brace or
+the delimiter's own quote — and always delimits with `"` (the literal parts
+are escaped by `fstr_lit`). Only a newline and `#` still keep the
+`+ str(...)` chain: one statement is one emitted line, and `#` would open a
+comment that needs the next one. The hand-written `typeset -p` template lost
+its last `chr(34)` concatenation and prints as
+`f'declare -ir x="{globals().get("x", "")}"'`.
+
+Measured: `concatStr` 22 → **0** (the expected 1 did not survive — the
+printf pieces that kept it were brace-refused fields, not `+ str(` chains),
+`f"` lines 715 → 912 (body 573 → 770; the 21 capture fields plus 176
+printf/interpolation chains that used to be `+` concatenations), bytes
+881,760 → 881,465, `idiomDebt` 1,339 → 1,317. `lines`, `rcStores`,
+`predecl`, `sysExit` and every helper counter are unchanged.
+
+Gates: `fail-py` 546/3/7 of 556 (the same three reds), `py-static --strict`
+0 findings / 0 syntax errors over 556, determinism A≠B 0 / A≠C 0,
+`python_backend` 30 pass / 1 pre-existing red.

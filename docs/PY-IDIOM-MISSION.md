@@ -3,14 +3,17 @@
 Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, M5 (W5 text), M5b (preamble
 gate), M5c (literal-glob lowering), M5d (emission spelling), M5e (static
 gate), M5f (declared globals), M5g (latent-name arms), M5h (W6
-containers) and M5i (W0 census view) landed; M6–M7 open** (2026-12-04) —
+containers), M5i (W0 census view) and M5j (W5 3.12 floor) landed; M6–M7
+open** (2026-12-04) —
 `rcStores` 897 → 555 against a ≤150 target (helper-side 201 → 113, and the
 rest is W7's register; the 509 of M5e was the store counter missing the
 helper spelling, not 46 fewer stores — §2 census v6); `predecl` 777 →
 **457** = 276 W7 scaffolding + 181
 bindings (W3's whole reachable target; the last binding is a counter
-artifact — the same `LIST = []` init the pattern now matches, §6 M5h); `concatStr` 200 → **22**, exactly
-the PEP 498 residue in capture expressions; body pattern call sites 62 → 25
+artifact — the same `LIST = []` init the pattern now matches, §6 M5h);
+`concatStr` 200 → **0** (M5j spent the 3.12 floor on the last 22, and the
+brace/quote rule it dropped turned 197 more `+` chains into f-strings:
+`f"` lines 715 → 912); body pattern call sites 62 → 25
 and the 6-definition glob matcher is no longer emitted by 15 programs
 (helper lines 15,202 → 13,405); `dupImports` 35 → **0** and `chrPrintable`
 510 → **0** (M5d). M5e adds the one gate a behavioural corpus cannot be:
@@ -159,15 +162,20 @@ legalises **21 of the 22**: 15 by backslash-in-field and 6 by quote reuse,
 neither of which a delimiter-based gate can accept before 3.12. The 22nd is
 a template: drop the `chr(34)` concatenation for
 `f'…{globals().get("x", "")}…'`, no floor involved.
-The gate change this permits is W5's own measured step, not taken here —
-and it is deliberately not *all* of the gate: `fstring` would drop the
-`\`, `{`, `}` rejections and the delimiter choice, always delimiting with
-`"` and keeping `fstr_lit`'s escaping of the literal parts, while it keeps
-rejecting `#` and a newline in a field (both legal at 3.12, but a `#` opens
-a comment that needs a following newline and one statement is one emitted
-line). The `+ str(…)` fallback survives for the `printf` `Raw` pieces
-(`''.join(…)`). Expected: `concatStr` 22 → 1; the f-string counter is the
-change's own measurement (one line already carries an inner `f"`).
+The gate change this permits was W5's own measured step, **taken in M5j** —
+and it is deliberately not *all* of the gate: `fstring` drops the `\`, `{`,
+`}` rejections and the delimiter choice, always delimiting with `"` and
+keeping `fstr_lit`'s escaping of the literal parts, while it keeps rejecting
+`#` and a newline in a field (both legal at 3.12, but a `#` opens a comment
+that needs a following newline and one statement is one emitted line).
+Measured: `concatStr` 22 → **0**, not the predicted 1 — the `printf` pieces
+that were expected to keep a `+ str(…)` chain were themselves fields the
+brace/quote rule had refused (no `''.join(…) + str(…)` site exists), so
+they became f-strings too. `f"` lines 715 → **912** (body 573 → 770): 21
+capture-expression fields plus 176 printf/interpolation chains that used to
+print as `+` concatenations. The f-string counter is the change's own
+measurement and it moved 197, which is why the floor decision records the
+class removed (`+ str(` 22 → 0) rather than the line count.
 The decision alone moves no gate in this repo: `docs/PY_BENCH.md`
 benchmarks on 3.12.3 and `harness/fail-py` runs the local `python3`
 (3.14.4 here), and nothing emitted today needs more than 3.9's
@@ -604,6 +612,16 @@ require identical stdout/exit, then assert the shape (literal + append +
 extend, the helper kept for the scalar-vetoed name, the `for` line loop,
 the `cat` stream).
 
+**M5j (W5 3.12 floor) — one renderer rule, one template:** in
+`python_backend.rs`, `fstring`'s admission rule and delimiter choice (reject
+only a newline or `#` in a field; always delimit with `"`, `fstr_lit`
+escaping the literal parts), and the `typeset -p` emitter, whose `chr(34)`
+concatenation is now `print(f'declare -ir x="{globals().get("x", "")}"')`.
+The W5 unit test is renamed and extended
+(`interpolation_is_an_fstring_under_pep701`): quote reuse, a backslash field
+and both quote kinds in one field are f-strings now, while `#` and a newline
+keep the concat.
+
 **M5e (static gate) — three harness files, two renderer fixes:**
 `harness/py-static.sh` (mode line, prefix and
 `--quiet`/`--json`/`--strict`/`--update`/`--keep`, exit 2 on a setup
@@ -633,6 +651,7 @@ dead `import io`, and the subprocess-helper group is gated on
 | M5g | W3/W4 latent-name arms: `${#a[@]}` + `let` operands | **done**: the static gate's one class (9 findings in 3 programs) fixed at the source; `--strict` green with an **empty** baseline; 3 files changed, lines 26,122 unchanged, bytes 883,803 → 884,016 (body only, +213), every census counter unchanged |
 | M5h | W6 containers: list literals, `append`/`extend`, `while read` → `for` | **done**: `list_only_names` shared verdict + 3 renderer shapes; `__sh_arr_add` call sites 5 → 1 (4 programs → 1), `= list([` 0, `while` line scaffolds 8 → `for`, the `cat`/`ForEachLine` statement rendered instead of dropped; helperSites 2,101 → 2,096, helperDefs 921 → 919, whileLoops 112 → 104 (body 34 → 26), todo 67 → 66, lines 26,122 → 26,059, bytes 884,016 → 881,760; rcStores 555 flat; `predecl` +1 is a counter artifact (`LIST = []` now matches the pattern) |
 | M5i | W0 view: per-program owners + `preambleCost` | **done**: `--top N` / `--by-program` rows (`own` = body rcStores + predeclBinding, summed row reconciles with the body totals) and a `preambleCost` line/JSON object — 919 helper defs, 13,928 helper lines = 52.4% of 26,604 emitted lines, 15.2 lines/def; the same pass corrected line counting (545 renders end without a newline) `lines` 26,059 → 26,604 and helper 13,383 → 13,928, `body.lines` 12,676 unchanged; instrumentation only — no renderer change and every class counter identical |
+| M5j | W5: spend the 3.12 floor (PEP 701 fields) | **done**: a backslash, a brace and quote reuse inside a field admitted (delimiter fixed at `"`); only newline/`#` still keep the concat, and the one hand-written `chr(34)` template folded; `concatStr` 22 → **0** (the predicted 1 was a brace-refused printf field, not a `+ str(` chain of its own), `f"` lines 715 → 912, bytes 881,760 → 881,465, `idiomDebt` 1,339 → 1,317; lines and every other class unchanged; fail-py 546/3/7, py-static `--strict` 0 findings / 0 syntax errors, determinism 0/0 |
 | M6 | W7 → reentry ≤90, test TODOs rendered | open |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
@@ -1131,6 +1150,35 @@ realpath-cmdsub 250, 063_11 249 and 070_gnuisms_thorough 204 helper lines —
 so a W6/W7 helper retirement should show up on named programs, not only in
 the total. No renderer file changed; `fail-py` is untouched by construction
 and was last green at M5h (546/3/7).
+
+**M5j log (2026-12-04).** W5's floor step, exactly the shape §2 designed and
+with one measured correction to its own prediction. `fstring` now admits
+what PEP 701 legalises: a backslash, a brace or the delimiter's own quote
+inside a field, with the delimiter always `"` (quote reuse is a token rule
+now, not a delimiter choice). What stays refused is what one line cannot
+carry — a newline, and `#`, which opens a comment that needs the next line.
+The `typeset -p` template at the `declare -ir`/`-p` arm was the last
+hand-written `chr(34)` chain and is now
+`print(f'declare -ir x="{globals().get("x", "")}"')` (a `'`-delimited
+f-string so the quotes bash prints stay literal text).
+
+Measured: `concatStr` 22 → **0**. The floor decision expected 1 to survive
+as a `printf` `Raw` piece; measured, those pieces were fields the brace/quote
+rule refused, not `+ str(…)` chains, so they converted too. The visible
+consequence is `f"` lines 715 → **912** — the 21 capture fields plus 176
+printf/interpolation lines that had been `+` concatenations, all body (573 →
+770; helper 142 unchanged). bytes 881,760 → 881,465, `idiomDebt` 1,339 →
+1,317 (body 1,068 → 1,046). `lines`, `rcStores`, `predecl`, `sysExit`,
+`whileLoops`, `helperDefs` and every helper counter are unchanged: this
+class is a spelling, not a structure.
+
+Gates: `fail-py` **546 pass / 3 fail / 7 skip of 556** (057_case,
+063_04_complex_parameter_expansion, 063_hard_to_parse — the same three),
+`py-static.sh --strict` 0 findings / 0 new / 0 syntax errors over 556
+(the syntax layer is what matters here: every new field shape compiles),
+`py-determinism.sh` A≠B 0 / A≠C 0, `python_backend` 30 pass / 1 pre-existing
+red (`factor_fl0_no_stub`). The `--target c` renders are untouched by
+construction (python renderer only).
 
 ## 7. Rules that came out of the work
 
