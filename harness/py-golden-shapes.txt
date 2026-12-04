@@ -61,3 +61,13 @@ test-operator-missing	-	__sh_bash\(
 064_07_complex_array_operations	-	__sh_fork_capture\(
 064_07_complex_array_operations	-	TODO\(unsupported\)
 064_07_complex_array_operations	-	"bash", "-c"
+
+# M6d (W7 child environment): an export-free program hands its argv children
+# the inherited environment and drops the `__sh_env()`/`__sh_names` builder;
+# a program that hands a process-substitution temp through the environment
+# keeps it (the verdict's handoff veto), and its argv capture still passes it.
+016_grep_basic	-	def __sh_env\(
+016_grep_basic	-	__sh_names
+016_grep_basic	+	, __in=f"test" \+ chr\(10\)\)
+096_head_procsub	+	def __sh_env\(
+096_head_procsub	+	__sh_cap\(\["mktemp"\], __sh_env\(\)\)

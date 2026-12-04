@@ -315,29 +315,60 @@
 # the spelling M6a already chose), lines 26,537 -> 26,509. Gates: fail-py
 # 546/3/7 (the same three reds), py-static --strict 0 findings / 0 syntax
 # errors over 556, determinism A!=B 0 / A!=C 0.
+# M6d (W7 child environment): the renderer stops building an environment for
+# an ARGV child when the shared `child_env` verdict says the program marks
+# nothing for its children (`export`/`declare -x`/`local -x`), reads no name
+# dynamically (`${!…}`, `keys`/`indirect`), and hands nothing over the
+# env-only channels (`___tN`/`__ps_tmpN` names, array writes, `$$`).
+# `export X=1` already writes `os.environ`, so an inheriting child sees what
+# bash's fork+exec gives it; the sweep of every shell scalar was a superset
+# no argv program asked for. An `__sh_env()` inside a TEXT seam (`bash -c`,
+# the original shell line) is untouched: that text resolves the shell's own
+# scalars, and 74 of the 86 programs that still emit the helper do so for
+# exactly that seam. The remaining 12 have no seam at all and are held by
+# the verdict itself (process-substitution temps, arrays) — the handoff
+# channels working as named.
+# `__sh_env()` sites 462 -> 289, `def __sh_env` 140 -> 86 programs,
+# `__sh_names` 140 -> 86: 54 programs drop both. Every rendered line diff in
+# the corpus attributes to that removal (18 residual lines: 12 in-function
+# `dict(__sh_env(), **locals())` drops and 6 herestring captures that now
+# pass `__in=` because they inherit) — no other text moved.
+# lines 26,509 -> 25,699, bytes 883,062 -> 845,242; helper.lines 13,845 ->
+# 13,089, helper.bytes 484,164 -> 450,360, helperDefs 916 -> 862,
+# helperSites 2,087 -> 2,033; preambleCost.helperLines 13,845 -> 13,089.
+# predecl 455 -> 402 (scaffold 274 -> 221, the `__sh_names` line) and
+# idiomDebt 1,311 -> 1,258 is that class leaving — a removed class, not a
+# spelling change.
+# NOT a win: fstrings 917 -> 863 and helper.fstrings 140 -> 86 are a counter
+# artifact. The census tallies the substring `f"`, which `"\x1f".join(…)`
+# inside the removed helper also matches; body.fstrings is unchanged (770).
+# Gates: fail-py 546/3/7 (the same three reds: 057_case, 063_04,
+# 063_hard_to_parse), py-static --strict 0 findings / 0 syntax over 556,
+# determinism A!=B 0 / A!=C 0.
+
 programs 549
-lines 26509
-bytes 883062
+lines 25699
+bytes 845242
 rcZero 291
 rcOther 283
 rcStores 566
 ranFlags 22
-helperDefs 916
-helperSites 2087
+helperDefs 862
+helperSites 2033
 unusedHelpers 3
-preambleCost.helperDefs 916
-preambleCost.helperLines 13845
+preambleCost.helperDefs 862
+preambleCost.helperLines 13089
 scalar 0
 atoi 180
 atoiInt 0
-predecl 455
-predeclScaffold 274
+predecl 402
+predeclScaffold 221
 predeclBinding 181
 strNumInit 9
 whileLoops 103
 rangeLoops 41
 sysExit 126
-fstrings 917
+fstrings 863
 concatStr 0
 lineComments 0
 chrCalls 285
@@ -348,9 +379,9 @@ todoFiles 42
 fnValue 0
 bashReentry 101
 shellTextArgv 23
-idiomDebt 1311
-body.lines 12664
-body.bytes 398898
+idiomDebt 1258
+body.lines 12610
+body.bytes 394882
 body.rcZero 251
 body.rcOther 201
 body.rcStores 444
@@ -359,8 +390,8 @@ body.helperSites 988
 body.scalar 0
 body.atoi 78
 body.atoiInt 0
-body.predecl 455
-body.predeclScaffold 274
+body.predecl 402
+body.predeclScaffold 221
 body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
@@ -374,14 +405,14 @@ body.todo 65
 body.fnValue 0
 body.bashReentry 49
 body.shellTextArgv 23
-body.idiomDebt 1035
-helper.lines 13845
-helper.bytes 484164
+body.idiomDebt 982
+helper.lines 13089
+helper.bytes 450360
 helper.rcZero 40
 helper.rcOther 82
 helper.rcStores 122
-helper.helperDefs 916
-helper.helperSites 1099
+helper.helperDefs 862
+helper.helperSites 1045
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -392,7 +423,7 @@ helper.strNumInit 0
 helper.whileLoops 77
 helper.rangeLoops 23
 helper.sysExit 24
-helper.fstrings 140
+helper.fstrings 86
 helper.concatStr 0
 helper.lineComments 0
 helper.chrCalls 135
