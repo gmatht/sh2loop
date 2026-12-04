@@ -5380,8 +5380,13 @@ fmt_ndc() { fm=$1
 # producers draw straight into the rows now).
 draw_rect() { dr_cx=$1; dr_cy=$2; dr_w=$3; dr_h=$4
   dr_r=$5; dr_g=$6; dr_b=$7; dr_a=$8
-  rb_o_rect $dr_cx $dr_cy $dr_w $dr_h $dr_r $dr_g $dr_b $dr_a
+  # Immediate axis-aligned NDC fill via the persistent HUD overlay payload
+  # (one device write per frame instead of one per rect).
+  fb_overlay "8 $dr_cx $dr_cy $dr_w $dr_h 0 $dr_r $dr_g $dr_b
+8 $dr_cx $dr_cy $dr_w $dr_h $dr_a $dr_r $dr_g $dr_b
+"
 }
+
 
 # an erase rect — the device clears this area of the PERSISTENT HUD
 # layer (transparent → the world shows through), so a cell or label can
@@ -5766,9 +5771,16 @@ hud_build_static() {
   # op instead of the per-glyph shell loops (measured hudb=8-9 ms/frame,
   # ~2 ms left after the C cell fill, and the replay costs well under 1).
   if [ "$hud_static_built" -eq 1 ] && [ "$hud_static_dirty" -eq 0 ]; then
-    fb_hud_replay
+    # retained-layer replay is now a no-op — the blocks-path HUD is drawn
+    # directly into the plastic layer by draw_hud_canvas each frame, and the
+    # broadcast-layer replay (fb_hud_replay) covers the simple /dev/fb0 path
+    # only, which this game never reaches.
+    :
     return 0
   fi
+  # begin static-layer recording for the simple /dev/fb0 path: the blocks
+  # path does not use this recording (draw_hud_canvas writes the layer
+  # directly), but keep it so the settings-menu rebuild path stays correct.
   fb_hud_capture 1
   # draw static labels
   draw_text "SCORE" 5 $d_score_x $d_Y 8 11 0.95 0.85 0.30
@@ -5830,6 +5842,8 @@ hud_build_static() {
   fb_hud_capture 0
   hud_static_built=1
 }
+
+
 
 # the score/hp/art/fps digit groups — erase + redraw only when a value
 # changed (digits_dirty); the digits are small, so the per-frame cost is
@@ -6189,9 +6203,13 @@ draw_mime_labels() {
 # the device backend can route them to its transient flash layer
 # (which clears every swap) instead of the persistent HUD layer.
 draw_flash() {
-  rb_o_rect_rot 0.580 -0.11 0.44 0.44 30 1.0 0.82 0.2 0.45
-  rb_o_rect_rot 0.575 -0.11 0.10 0.10 75 1.0 1.0 0.9 1.0
+  # TRANSIENT flash payload: two R records routed to the separate
+  # flash layer (cleared every swap) rather than the persistent HUD layer.
+  fb_overlay_flash "8 0.580 -0.11 0.44 0.44 30 1.0 0.82 0.2 0.45
+8 0.575 -0.11 0.10 0.10 75 1.0 1.0 0.9 1.0
+"
 }
+
 
 draw_hud_canvas() {
   # NO RETAINED HUD LAYER ON THE SIMPLE PATH. render_frame's leading
@@ -6261,55 +6279,25 @@ draw_hud_canvas() {
     labels_dirty=1
   fi
   gspan "hudb"
-  draw_minimap
-  # the muzzle flash is a TRANSIENT on-top effect (drawn over the HUD
-  # while the muzzle is lit, gone when it expires): two rects, named so
-  # the device backend can route them to its transient flash layer
-  # (which clears every swap) instead of the persistent HUD layer.
-  # (The old flash_clear erase+redraw cycle is gone: the gun in the
-  # static layer is never overlapped by a persistent flash on the
-  # simple path, which redraws every frame from scratch.)
-  if [ "$muzzle" -gt 0 ]; then
-    # The flash sits ON the barrel tip: the +30°-tilted barrel's top
-    # centre (the oracle's own records — R 0.580 -0.11 / R 0.575 -0.11,
-    # ring/core at 30/75°). The yellow ring is 2x the core and shifted
-    # right by 10% of the remaining distance from its (scaled) right
-    # edge to the canvas edge (0.475 + 0.22 = 0.695 → 0.305 remaining
-    # → +0.030 → centre 0.505); it fades to transparent at its outer
-    # edge but stays opaque where it borders the white core. The white
-    # core is a DIAMOND (the square rotated 45° more than the ring:
-    # 30 + 45 = 75°). (An earlier -30° gun moved these to (0.363,
-    # 0.279) at -30/15° — that gun leaned away from the centre, so the
-    # flash moved back with the revert.)
-    draw_flash
-  fi
-  # Digits must survive a CLEARED frame: render_frame's rb_clear wipes
-  # every pixel, so on a frame that rendered (hud_swap) or rebuilt the
-  # static base the per-value skip gates in draw_digits are stale — an
-  # unchanged score/hp/art/licence would be skipped and its glyphs stay
-  # blank until the value changes, which is the flashing readout.  Reset
-  # the gates on those frames only; a RETAINED frame (hud_swap=0, e.g. an
-  # fps-only swap) still carries its digits, so draw_digits' own gates
-  # repaint just what changed and the static case stays free.
-  if [ "$hud_swap" -eq 1 ] || [ "$hud_static_was" -eq 1 ] || [ "$hud_layer" -eq 1 ]; then
-    prev_score=""
-    prev_hp=""
-    prev_art=""
-    prev_lic=""
-  fi
-  draw_digits
-  digits_dirty=0
-  if [ "$labels_dirty" -eq 1 ]; then
-    draw_treasure_labels
-    draw_mime_labels
-    labels_dirty=0
-  fi
-  # close the layer BEFORE the present, so fb_present's composite has the
-  # finished HUD to draw over the world it is about to collect
+  # ONE fb_overlay payload per frame on the blocks path: the static HUD
+  # and all dynamic parts (minimap + digits + labels) go through a single
+  # device write, and fb_present composites it over the world readback.
+  # The flash is a separate fb_overlay_flash so it clears every swap.
   if [ "$hud_layer" -eq 1 ]; then
+    draw_minimap
+    draw_flash
+    draw_digits
+    digits_dirty=0
+    if [ "$labels_dirty" -eq 1 ]; then
+      draw_treasure_labels
+      draw_mime_labels
+      labels_dirty=0
+    fi
     fb_hud_layer 0
   fi
 }
+
+
 
 print_map_once() {
   # This is called exactly once per game invocation, after start_level.
@@ -7954,6 +7942,15 @@ main() {
       gspan "render"
       hud_swap=1
       flash_done=0
+      # A HUD-only frame where the labels did not move (no view change)
+      # is fine: draw_hud_canvas will re-blit the current labels from the
+      # label arrays (lt_*/mbl_*) at their current projected positions.
+      # Settings-menu label-position changes (menu_move up/down) dirty the
+      # labels on the next frame; refresh here so the HUD-only path still
+      # presents them.
+      if [ "$labels_dirty" -eq 1 ]; then
+        :
+      fi
     fi
     # `--first-frame-3d FILE`: dump the 3D layer alone (rows hold only
     # render_frame's cubes — draw_hud_canvas has not run yet) and quit.

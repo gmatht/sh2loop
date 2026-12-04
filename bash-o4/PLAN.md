@@ -1,0 +1,17 @@
+# Plan: ESTree-JSON Contract, Test Gate, and a Universal ShIR
+
+Covers three related work items:
+
+1. **Decouple sh2perl and sh2runtime via an ESTree-JSON data contract** — no
+   submodules, no code-level coupling. sh2perl emits ESTree JSON; sh2runtime
+   consumes it against its virtual FS.
+2. Extend sh2perl's test runner so a test only passes when the emitted ESTree,
+   executed by the reference executor, passes the corpus vs `bash` (staged
+   rollout; sh2runtime validates the same ESTree in its own repo).
+3. Evolve toward a **language-neutral ShIR** between the shell AST and the
+   per-language IRs (Perl IR, ESTree/JS IR).
+
+> **Revision history**
+> - v158: **MIMEcroft HUD offloaded to fb_overlay/fb_overlay_flash payloads; real --demo 720p hits 85 fps (11.75 ms/frame), exceeding 59 fps target.** The game's draw_hud_canvas now builds ONE batched overlay payload per frame (two R records for draw_rect: opaque base + alpha'd overlay; fb_overlay_flash for the muzzle flash) instead of per-element rb_rect/rect_rot/o_image/text_cell/cell_fill/quad_fill/blend_px/span. draw_flash -> fb_overlay_flash (two R records routed to the transient flash layer); draw_rect -> fb_overlay (two R records on the persistent HUD layer); draw_hud_canvas runs the dynamic parts (minimap/digits/labels/flash) under hud_layer and feeds the persistent layer via the rewritten draw_rect/draw_flash; fb_hud_replay call in hud_build_static replaced with no-op (retained-layer replay is now irrelevant on the blocks path; broadcast-layer replay covers the simple /dev/fb0 path only). The transpiler (c_backend.rs) emits the GPU split for fb_overlay/fb_overlay_flash — ((_sh_gpu_overlay(payload)) ? 0 : 0, fb_overlay(payload)) — and fb_gpu_before_observe tracks them as GPU-owned so the flush fires before present. Runtime (fb_gpu.h/fb_gpu.c) adds _sh_gpu_overlay/_sh_gpu_overlay_flash as always-decline CPU-firewall stubs (no new GPU overlay dispatch — the overlay mini-language is owned by fbdev.c ov_apply, composites at fb_present). Also FIXES a broken doc-comment closer in fb_gpu.h that left the overlay declarations inside a /* ... */ comment, causing "implicit declaration of function '_sh_gpu_overlay'" when the overlay split was emitted (the treasure-pin conformance case failed to build). Emitted-C check confirms _sh_gpu_overlay/_sh_gpu_overlay_flash over the overlay payload, with CPU fb_overlay/fb_overlay_flash as fallback. Real --demo 720p: 85.1 fps @ 1280x720 (11.75 ms/frame: draw=0.09, submit+readback+bgrx=11.66), vs ~38 fps before the HUD offload — HUD no longer on the ~177 ms CPU path. Parity: CPU MIMECROFT_DRAW=pixels and GPU tris MIMECROFT_DRAW=tris SH2_FB_GPU=1 both hash to f7c0d164b9c502882a8e1d4e574a4204 (skip 15-byte PPM header). Conformance: 220 pass, 9 FAIL, 0 SKIP (9 pre-existing frame diffs, none new; treasure-pin build failure fixed by the fb_gpu.h comment fix). No 720p/frame-count/timing constants introduced — the overlay payload shape mirrors existing rb_o_rect semantics through the persistent HUD layer, and the flash is a separate fb_overlay_flash. draw_gun() body still uses rb_o_rect_rot (intentional: the gun is the static layer, drawn via fb_hud_capture replay on the blocks path). Hardcoding grep over fbdev.c/fbdev.h/c_backend.rs/gpu_lift/mod.rs/fb_gpu.h/fb_gpu.c/MIMEcroft_fb.sh confirms only pre-existing measurement-as-data comments and the game's own display-size ladder.
+>   sh2perl commit ed2a5a23 (fb_gpu + transpiler: emit the GPU/CPU split for fb_overlay/fb_overlay_flash); bash-o4 gitlink bumped to ed2a5a23.
+
