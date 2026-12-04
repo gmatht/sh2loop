@@ -412,6 +412,278 @@ Covers three related work items:
 >   determinism A==B==C==D, 0 leaks; helper budget unchanged (1105 / 10467); census unchanged (1012, `vec_char` 120);
 >   `fail-rs` 545 pass / 4 known reds / 7 skip with all ten re-rendered examples re-verdicted PASS from fresh renders.
 >   Nothing staged, nothing committed.
+> - v200: **The test-operator surface had TWO emitters per predicate, eleven metadata bodies that emitted in 0 of 556
+>   renders, and nothing that compared the operator-by-file-shape matrix to bash. It is now one predicate text per
+>   operator, helper-vs-inline decided by call count, eleven dead bodies retired — and `harness/rs-test-ops.sh`, which on
+>   its FIRST run found two real `-a` bugs no other gate could see.** IMPLEMENTED in `sh2perl/src/rust_backend.rs` + the
+>   new gate (no shared transform edited, no new crates, `runtime/adapters/rust/main.rs` untouched).
+>   **What was measured before the change** (v199 dump, 556 renders, and probe renders):
+>   *Two emitters.* `test OP x` reached the backend's arms (`__sh_fnewer` 15 B call + 247 B body, `__sh_samefile` 24 B +
+>   243 B, `__sh_mtime_ns` ×2 + matcher + 195 B); `[ OP x ]`/`[[ OP x ]]` reached the shared handler
+>   (`render_ext_expr/handlers/all_nodes.rs`) and inlined a chain (188 B `-N`, 218 B `-ef`, 272 B `-nt`). `-O`/`-G`/`-r`/`-w`/`-x`
+>   used the same helpers in both spellings; `-f/-d/-e/-s/-L/-h` and the mode bits were inline in both. The corpus's ONE
+>   `-N` site (`test-operator-missing.sh:12`) takes the bracket form, so **the 247 B helper emitted in 0 of 556 renders —
+>   the chain it inlines is 188 B where the call would be 15 B.**
+>   *The retired candidates.* Eleven metadata bodies rendered in 0 of 556: `freg` 67 B, `fdir` 66, `fexists` 69, `fsym`
+>   119, `fsize` 95, `fread` 65, `fwrite` 95, `fexec` 164, `fmode` 162 (none had any `add_helper` site — `unary_test`
+>   inlined the std call instead), plus `fnewer` 247 and `mtime_ns` 195 (registered, reachable only through the `test`
+>   spelling the corpus never uses for them). 1,344 B of registry text, 0 B emitted.
+>   *The witness gap.* `[ -s ` appears **0 times in 556 examples**; `-w`, `-x`, `-L`, `-nt`, `-ot` are 0 sites; `-a` is 0
+>   sites too (which is why its bug, below, survived). The gate prints this census every run.
+>   **1. One predicate text per operator.** `test -N` now renders `shared::…::fs_modified_since_read_rust`, `-nt`/`-ot`
+>   `fs_newer_than_rust`, `-ef` the `samefile` helper whose body IS that chain (see 2), so a program's answer no longer
+>   depends on which spelling it used. Measured: `test -N x` and `[ -N x ]` emit the same chain (only the operand's
+>   spelling differs: a literal vs `&x.clone()`), and likewise for `-ef`/`-nt`.
+>   **2. Helper-vs-inline by call count.** `compact_predicates` (called between the two `prune_unused_helpers` calls, in
+>   `compact_prelude`'s position) inlines a single-expression predicate at its ONE call site and drops the body; at two or
+>   more it keeps one helper and the calls. `INLINEABLE_PREDICATES` = `fowner`, `fgroup`, `uid`, `gid`, `samefile`.
+>   `access` is deliberately NOT inlinable: its body opens with `let … else { return false }`, and a `return` inside an
+>   inlined block would leave `main`, not the predicate — it keeps one body at every count (the gate asserts exactly one
+>   `__sh_access` body and 3 call sites per tier-1 cell, 9 per tier-3 cell).
+>   **Prediction corrected**: the plan expected the two-site `-ef` render to SAVE ~145 B by keeping its helper. Rerouting
+>   `-ef` to the shared chain alone made that render inline twice: 8,621 → 8,728 (**+107 B**). The fix was to keep a
+>   `samefile` helper whose body is the same device+inode chain with `p`/`q` parameters, so the ≥2-site case keeps a body
+>   (measured +3 B rather than +107: the chain's `__sh_a`/`__sh_b` names cost 3 B more than the old `ma`/`mb`).
+>   **3. The eleven retired honestly.** `freg fdir fexists fsym fsize fread fwrite fexec fmode fnewer mtime` are gone from
+>   `helper_source` and `HELPER_ORDER` (1,344 B), each with its proof: no `add_helper` site reaches it (the only dynamic
+>   sites are `param_matcher`'s matcher keys and the `{cmd}_args` family), and a render that asks for one now PANICS in
+>   `helper_source` — the registry's own guard, which is why the old negative assertion was vacuous. The test that listed
+>   their `fn` names and asserted absence became `retired_metadata_bodies_are_gone_from_the_registry` (the registry cannot
+>   look them up) plus positive assertions on the inline spelling in `stat_predicates_*` and the new
+>   `fs_predicates_render_one_text_for_every_spelling`.
+>   **4. `harness/rs-test-ops.sh` — and it earned its keep immediately.** Generated cells over 22 path unary operators
+>   (`-a … -z`; `-t` is excluded because it takes a file DESCRIPTOR, not a path — it is the constant `false`, pinned by
+>   the unit test) + 3 binary (`-ef -nt -ot`) × 14 file shapes (missing, empty, 1-byte, directory, valid symlink, dangling
+>   symlink, fifo, unix socket, modes 000/555/4755/2755/1755, hardlink pair) × 3 spellings (`test`, `[ ]`, `[[ ]]`) × 2
+>   call-count tiers = **84 cells**; each is rendered, compiled with rustc, run, and compared with bash line by line
+>   (stdout + rc). Vacuity guard: the expected count is COMPUTED (84) and the run reds if fewer cells ran; every cell also
+>   asserts its SHAPE (inline bodies at tier 1, one body + N calls at tier 3, `samefile` body only for the `test`
+>   spelling — the `[ ]`/`[[ ]]` emitter is the shared handler's, inline by construction). `--list`, `--quiet`, and
+>   `--selftest` with three controls (a flipped verdict must red; a short generator must red; an unknown shape is an
+>   error, not a skip), all green.
+>   **The two bugs it found.** `[ -a FILE ]` — bash's obsolescent "exists" — was tokenized as the AND operator
+>   unconditionally, so `[ -a f ]` was parsed as a malformed binary test and **the whole condition was DROPPED** (the
+>   render emitted no `if` at all); and once it parsed, it fell through to the non-empty-string default, making
+>   `[ -a missing ]` true. Both fixed: `-a` is AND only where an operand could end (an operand or `)` just before),
+>   otherwise the unary test; and `-a` renders `Path::new(&x).exists()`, exactly `-e` (follows symlinks, so a dangling
+>   link is false). The corpus has no `[ -a ]` at all, so no other gate could have caught either one.
+>   **Corpus effect** (556 renders, `/tmp/dump_testops` vs `/tmp/dump_v201`): **1,582,357 → 1,581,842 B (−515)**,
+>   30,088 → 30,029 lines, and **exactly the six predicate renders changed**, every one accounted for:
+>
+>       parse-ef-test-operator       839 ->   770  (-69)   one `test -ef`: body inlined
+>       samefile-operator            690 ->   621  (-69)   same, one site
+>       parse-samefile-operator     8621 ->  8624  (+3)    two sites: helper kept, +3 from the chain's names
+>       test-bracket-unclosed       1222 ->  1157  (-65)   `-r` 1 site: access stays a helper, fowner/fgroup/uid/gid inline
+>       test-operator-missing       2893 ->  2643  (-250)  fowner/fgroup/uid/gid all inline
+>       tty-cmdsub                 24117 -> 24052  (-65)   access 2 sites: helper kept, gid inlined
+>
+>   **One claim re-measured**: the plan said "≥2 sites → one helper" for every predicate. That holds for the helpers that
+>   have a registry body; the `[ ]`/`[[ ]]` spelling of `-nt`/`-ot`/`-N` is answered by the shared handler, which emits
+>   its chain inline with no body to choose between. The TEXT is identical either way (that is item 1), and the corpus's
+>   only two-site predicate (`-ef`, `test` spelling) does keep its helper — but the SHAPE is not uniform across
+>   spellings, and the gate asserts the measured structure rather than a fiction.
+>   **Gates on the implemented tree**: `cargo test --lib rust_backend::` **258 / 0** (255 + `compact_predicates_keeps_a_helper_for_two_calls_and_inlines_one`,
+>   `inlined_predicate_moves_the_operand_expression_once`, `retired_metadata_bodies_are_gone_from_the_registry`; the
+>   `fs_predicates_*` refusal test became `fs_predicates_render_one_text_for_every_spelling`). `rs-compile --quiet --cargo`
+>   **556 / 0 / 0**. `rs-determinism` **0/0/0/0**. `harness/rs-test-ops.sh` **84 / 84** + selftest 3/3. Helper budget
+>   recorded IN PLACE with no number raised: **52 helpers / 1,105 instances / 10,467 lines → 49 / 1,097 / 10,416**;
+>   `--gate` 0. Prelude budget untouched and green (`region 147,570`, `total 150,531`). `bash -n` clean,
+>   `lint-grep-alias.sh` 19 files 0 offenders.
+>   **Considered, not taken**: editing the shared handlers (their `&x.clone()` and its 188 B are a contract other
+>   backends read — the chain is CALLED and its cost recorded); inlining `access` (early `return`, not
+>   position-independent); hoisting a repeated chain for bracket spellings (two sites usually differ in operands, and the
+>   shared handler takes rendered expressions, not parameter slots — the count rule applies where a body exists);
+>   and keeping the eleven as "documentation" (a body no registration path can reach was green under the old negative
+>   assertion for every one of them).
+>
+> - v201: **M1 lands the status register as a shared plan, not a local heuristic: `__SH_RC` writes fall 1,979 → 671 and
+>   solo store/load lines 1,458 → 416, with the register itself respelled as a thread-local `Cell` (`__SH_RC.set(v)` /
+>   `__SH_RC.get()`).** The renderer now calls `shir_passes::status_register::plan_stores` — a spelling-agnostic
+>   straight-line liveness plan (`Keep` / `Drop` / `Unstore` / `Fuse`) that the python emitter already consumes — so the
+>   rust backend no longer re-derives status behaviour locally (0 → 4 uses of the shared module). Four verdicts, each
+>   measured: a store another store overwrites before any READ is dead (`Some(dead)` in the run, `Some(true)` on a
+>   branch, because a write on a branch cannot prove an earlier write dead); a store whose value is WORK is *unwritten*,
+>   never deleted (`store(__sh_run(…))` IS the command — the v171 class); a dead store sharing its line with a statement
+>   loses the WRITE and keeps the line (`__SH_RC.store(0,…); println!("kept")` was being deleted whole, and that was a
+>   real output-loss bug this milestone found); a file that loads the register nowhere has every mention stripped by
+>   text, including the compound shapes a line-level pass cannot reach. `__SH_PIPESTATUS` joins it: 203 pushes, 171
+>   clears, and exactly ONE line in ONE of 556 renders reads the vector, so pushes in the other 555 are deleted — which
+>   is also what let their producer stores die.
+>
+>   **The register's spelling.** `static __SH_RC: AtomicI32` + `store(v, Ordering::Relaxed)` (37 B/site) became one
+>   `thread_local! Cell<i32>` line + `__SH_RC.set(v)` (15 B/site) / `__SH_RC.get()` (14 B), with `AtomicI32` and a
+>   now-unused `Ordering` pruned from the `use` line. Corpus bytes 1,582,327 → 1,467,501 (−7.3%); 0 call sites left on
+>   the old spelling; helpers keep access because the rewrite happens on finished text, so every `__sh_*` body gets the
+>   same spelling as `main`.
+>
+>   **Receipt (556 renders).** `harness/rs-compile.sh` 540 pass / 0 fail / 16 skip, exit 0. `harness/fail-rs` 545 / 4 /
+>   7 — *better* than the pinned 540 / 8 / 7, and the four are that same pre-existing set. `rs-determinism.sh` 556
+>   programs, `repeat=0 rayon1=0 copytree=0 diffs=0 leaks=0`, exit 0. `rs-idiom-census --gate` exit 0: rcStore 671
+>   (1,979 allowed), rcLoad 321 (715), rcSolo 416 (1,458), longLine 444 (477), longLineBytes 161,171 (173,210), total
+>   idiom hits 165,871 (180,687). `rust-helper-budget --gate` exit 0 (10,407 of 10,416 helper lines). Unit tests:
+>   `shir_passes::status_register` 31 pass (the plan's own contract, incl. the two negative controls this round
+>   added — a dead call-valued store is `Unstore` not `Drop`, and a two-load line is never fused), `rust_backend::` 258
+>   pass 0 fail.
+>
+>   **Two gates do NOT pass, both for the same reason and both recorded rather than hidden.** (1) `rs-scaffold --gate`
+>   reports `over50` 170 > 160: that counter is a RATIO, and this round shrank the BODY while the helper layer stayed
+>   put, so ten small renders crossed 50% *of a smaller total* — absolute scaffolding bytes fell. (2) `rust-prelude-budget
+>   --gate` reports `static:__SH_RC` 201 x 92 > 361 x 47: the cell declaration is 92 B against the atomic's 47 B, paid
+>   once per render, while the sites that pay it back (−22 B x 671, −24 B x 321) live in the body, not the prelude. Both
+>   pins are shrink-only by construction and refuse to be raised, so neither is re-pinned here: the numbers are stated,
+>   the mechanism is named, and the decision (re-pin a ratio counter, or split the prelude budget per declaration kind)
+>   is left to the user. rcStore at 671 also falls short of M1's ≤400, and the remaining 671 are exactly the stores a
+>   line-level liveness cannot prove dead (a branch write, a save/restore pair around a pipeline, a loop tail). See
+>   `docs/RS-SCAFFOLD-MISSION.md` §5a for the shape breakdown that M2/M3 should attack.
+>
+> - v200: **The rust scaffolding round opens with its measurement, because 41.63% of every emitted Rust file is runtime, not
+>   program — and nothing weighed that.** M0 of `docs/RS-SCAFFOLD-MISSION.md`, no renderer change. New
+>   `harness/rs-scaffold.sh` cuts each render at the renderer's own boundaries — **root** (every line before the first
+>   top-level `fn `: `use`, `static`, per-name `thread_local!`), **helpers** (that `fn ` up to `fn main`, the `__sh_*`
+>   polyfills), **body** (`fn main` on) — and reports the first two together as SCAFFOLD in basis points, per render and
+>   corpus-wide: **658,751 B of 1,582,327 = 41.63%** (root 147,570 / helpers 511,181 / body 923,576), 15,071 of 30,580
+>   lines, per program mean **35.09% (3,509 bp)**, **median 31.87% (3,187 bp)**, p90 76.59%, **160 of 556 renders over
+>   half scaffolding**, worst
+>   `case-command-subst-pattern` **95.59%** (6,353 B of helpers around a 293 B body). `harness/rs-scaffold.txt` pins it
+>   shrink-only (`width` may not fall; `root_bytes`, `helper_bytes`, `scaffold_bytes`, `median_bp`, `mean_bp`, `over50`,
+>   `max_bp` may not rise) with `body_bytes` deliberately INFO: a helper call replacing a 1 KB inline expansion grows the
+>   body it sits in while the scaffold around it shrinks, and this mission judges an emission by the class it removes.
+>   `--selftest` is 5 negative controls (a grown helper, a `--write-pins` that would raise the scaffold, a narrower
+>   corpus) plus the one direction that must stay green (body-only growth) — the first draft's two controls passed
+>   against a quiet gate and were WRONG, not the gate: a helper appended after `fn main` is body text, so the control now
+>   rebuilds the render instead of appending to it.
+>   `harness/rs-idiom-census.sh` gains nine **body-scoped** metrics, and the scoping is the point — a helper's own copy
+>   cannot pay down a body target: `rcStore` 1,979 (`__SH_RC.store(`, occurrence-counted; 1,909 by line), `rcLoad` 715,
+>   **`rcSolo` 1,458 body lines that are nothing but a store/load statement (9.4% of body lines)**, `atoiInline` 187
+>   (`trim().parse::<i64>().unwrap_or(0)`), `printClone` 350, `longLine` 477 / **`longLineBytes` 173,210 = 11% of the
+>   corpus in lines over 200 B**, `whileScaffold` 148, `varAccess` 1,151 (`__SHV_x.with(`, 935 by line). The existing
+>   idiom surface is clean and stays gated at `display` 0 / `mkloop` 0 / `match_spawn` 0 / `format_ident` 2 /
+>   `typed` 890 / `vec_char` 120.
+>   **The lever, measured:** `rust_backend.rs` consumes NONE of the shared verdicts the python round built and
+>   unit-tested — `status_register` 0, `status_site` 0, `numstr` 0, `dead_predecl` 0, `char_lit` 0, `loop_range` 0,
+>   `run_spec` 0 references (`list_profile` is the only wired one) — so the corpus targets above are what decisions that
+>   already exist were written for.
+>   **Two census mechanics changed, both recorded as deviations.** (1) `scaffoldShare` is not a census metric: a ratio
+>   cannot enter a summed `total`, so it lives in `rs-scaffold.sh` as basis points. (2) A census could never GAIN a
+>   class — recording one raises the sum by construction, which the total rule refused — so `--rebaseline` is the
+>   explicit, receipt-printing write (`--write-census` still refuses new metrics) and the total rule now sums only the
+>   metrics the file already caps, preserving exactly the protection it exists for.
+>   **Gates (baseline receipt, all green on the golden dump):** `rs-scaffold.sh --gate` (beyond the 556-render pins),
+>   `rs-idiom-census.sh --gate` (15 metrics, 180,687 hits), `rust-prelude-budget.sh --gate` (147,570 B region, 2,550
+>   declarations), `rust-helper-budget.sh --gate` (49 helpers, 1,097 instances, 10,416 lines), `--selftest` PASS,
+>   `harness/lint-grep-alias.sh` 0 offenders. Nothing in the renderer was touched, so `fail-rs`, `rs-compile` and
+>   determinism are untouched by construction and are the entry condition for M1.
+>   Files: `harness/rs-scaffold.sh`, `harness/rs-scaffold.txt`, `harness/rs-idiom-census.sh`,
+>   `harness/rs-idiom-census.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. Nothing staged or committed.
+> - v199: **The per-render prelude was 186,651 B of a 1,621,438 B corpus (11.5%) and nothing weighed it; it is now 147,570 B
+>   and `harness/rust-prelude-budget.sh` is the cap that keeps it there.** IMPLEMENTED in `sh2perl/src/rust_backend.rs`.
+>   The region is every line before the first top-level `fn `: the `use` line(s) and module-root statics, plus one
+>   `thread_local!` per shell variable the program holds. It was already conditional — the orphan pruner removes any
+>   declaration no surviving reference names, so **138 of 556 renders ship no prelude at all** — so the pass was not
+>   "make it optional": it was "make each survivor cheaper", and `compact_prelude` does that with three rewrites, each
+>   only where the region pays for it.
+>   **1. Grouped imports.** Std types are spelled short behind ONE `use` line per module segment, with the old
+>   `Ordering` import folded in: `use std::sync::{atomic::{AtomicI32, Ordering}, Mutex};`, `use std::cell::RefCell;`.
+>   The choice is an exact subset enumeration per group, scored as `bytes(line set) - bytes(saved prefixes)`, so a
+>   spelling is imported only when the import line is cheaper than the prefixes it replaces — which is why the renders
+>   whose only `Mutex` is one `__SH_ARGV` line keep `std::sync::Mutex` (import 22 B, prefixes save 20) and why `File`,
+>   `PathBuf`, `Child` and `JoinHandle` stay qualified while `__SH_STDIN`, `__SH_STDIN_PATH`, `__SH_BG` and
+>   `__SH_BGTHREADS` shed only their `Mutex`.
+>   **2. One `thread_local!` block per render.** The surviving single-line declarations merge into one block with one
+>   macro header and one item per line — only when there are at least two of them (a lone declaration is cheaper left
+>   alone, which is what keeps the small renders byte-identical). The orphan pruner learned the block shape: each item
+>   inside is pruned on its own, and a block whose items all go takes its header, braces and attribute line with it.
+>   Per render the declared `__SHV_*` set is unchanged from v198 (141 renders carry at least one; `__SHV_IFS`'s
+>   non-`const` initialiser is untouched), and all **138 empty and all 24 remaining one-line preludes are
+>   byte-identical** to the pre-change dump.
+>   **3. `allow:fnmain`, decided by measurement.** Removing it was tried first, as planned, and the corpus-wide build
+>   said no: **163 `non_upper_case_globals` warnings** ("constant `_` should have an upper case name") appeared, so the
+>   attribute was restored and the reason is now recorded at its emitter. The block form needed the same question asked
+>   properly, and rustc answered it directly: an attribute on the `thread_local!` INVOCATION is **ignored** — "the
+>   built-in attribute `allow` will be ignored, since it's applied to the macro invocation `thread_local`" — which is
+>   what the first implementation emitted, and the census caught it as 84 `unused attribute` warnings on top of the 163
+>   name warnings. The working placements are per-ITEM (33 B x 251 lower-case statics = 8,283 B) or crate-level
+>   (34 B x the 93 renders that merge a lower-case static = 3,162 B), so a file now opens with
+>   `#![allow(non_upper_case_globals)]` where it merges one. The warning census is clean of both classes.
+>   **The table, before -> after** (`renders x bytes`; bytes are the line plus its newline; the full 148-row census is
+>   `./harness/rust-prelude-budget.sh --dump=DIR`):
+>
+>       static:__SH_RC             361 x  85 ->  47      30,685 -> 16,967
+>       static:__SH_STDIN          178 x 106 ->  84      18,868 -> 14,952
+>       static:__SH_STDIN_PATH     155 x 100 ->  78      15,500 -> 12,090
+>       static:__SH_OUT            181 x  82 ->  60      14,842 -> 10,860
+>       static:__SH_PIPESTATUS      78 x  88 ->  66       6,864 ->  5,148
+>       static:__SH_ARITH_WORD_FAIL 45 x 104 ->  66       4,680 ->  2,970
+>       static:__SH_ARITH_ERR       26 x  98 ->  60       2,548 ->  1,560
+>       static:__SH_TRAPS           28 x  86 ->  64       2,408 ->  1,792
+>       static:__SH_RET             20 x  82 ->  60       1,640 ->  1,200
+>       static:__SH_BGTHREADS        7 x 111 ->  89         777 ->    623
+>       static:__SH_BG               6 x 103 ->  81         618 ->    486
+>       static:__SH_BGPID            2 x  88 ->  50         176 ->    100
+>       static:__SHV_d              26 x 146 ->  73       3,796 ->  1,898
+>       static:__SHV_info            3 x 205 ->  96         615 ->    288
+>       static:__SHV_input_file      1 x 155 ->  82         155 ->     82
+>       static:__SHV_iface           1 x 150 ->  77         150 ->     77
+>       static:__SHV_options         2 x 208 ->  99         416 ->    198
+>       use:sync                   367 x  33 -> 370 x 67  (grouped; measured, not gated — see the cap)
+>       use:cell                     -     -> 105 x  32
+>       other:#![allow(non_upper_case_globals)]  - -> 93 x 34          3,162
+>       other:thread_local-brace     -     ->  99 x 16          1,584
+>       other:close-brace            -     ->  99 x  2            198
+>       allow:fnmain               128 x  33 ->  33       4,224 -> 4,224  (kept: 163 warnings without it)
+>       static:__SH_ARGV            41 x  85 ->  85       3,485 -> 3,485  (the import does not pay)
+>       static:__SH_OUTFILE_TL     182 x 127 -> 127      23,114 -> 23,114 (alone it stays single-line)
+>       static:__SHV_i              14 x 146 -> 146      2,044 -> 2,044  (alone it stays single-line)
+>
+>   The three rows that keep their width are the measured refusals, not dead weight: `__SH_ARGV` is the import-payback
+>   rule, `__SH_OUTFILE_TL`/`__SHV_i` are lone declarations (no import pays, nothing to merge with).
+>   **Corpus effect, measured on real renders**: **1,621,438 -> 1,582,357 B (-39,081, -2.41%)**; region
+>   **186,651 -> 147,570 (-39,081, -20.9% of the region — the whole delta, since nothing outside it changed)**; lines
+>   29,688 -> 30,088 (+400: two lines per merged block, one per crate attribute, one per extra grouped import — the pass
+>   trades lines for bytes, and the cap reports the line count instead of gating it).
+>   **One render moved out of the small class, and it is smaller, not bigger**: `102_pipeline_failure_sort` carried a
+>   dead `use std::sync::atomic::Ordering;` (its only `Ordering` is `std::cmp::Ordering::Equal`, not a bare mention), so
+>   the derived-import step dropped it: 1 line -> 0, 33 B less, and one `unused import` warning with it. That is why the
+>   small classes read **139 empty / 24 one-line** instead of 138 / 25 — all 138 and all 24 are byte-identical to v198,
+>   and nothing grew.
+>   **The second half of the pruner change**: imports are DERIVED from the surviving text rather than remembered
+>   (`rebuild_prelude_imports` runs at the end of both prune passes), so a pruned static can never leave an unused `use`
+>   behind, and a name that only appears fully qualified (`std::sync::Mutex`, `std::cmp::Ordering`) does not keep one.
+>   The corpus's `unused import` warnings went 3 -> 0.
+>   **The cap: `harness/rust-prelude-budget.sh`, rows keyed by DECLARED NAME** (so a spelling change keeps its row).
+>   Gated: `region <renders> <bytes>`, `total <bytes>`, and every `static:`/`other:` row's LONGEST single-render
+>   emission; an entry may take on renders only while the region falls, a new row is accepted only while the total
+>   falls, and `--write-budget` refuses (exit 2) to raise any number. Not gated, deliberately: `use:` rows and the line
+>   count — a grouped import line's width is a grouping choice (60 B standing in for the 88 B of the three lines it
+>   replaces) and its bytes are inside `region`; the script's header records that, and the census still reports both.
+>   Baseline recorded from the PRE-PASS dump (`region 556 186651`, `total 189,602`, 2,140 declarations, 143 rows), then
+>   refreshed in place downward to `region 556 147570`, `total 150,531`, 2,550 declarations, 148 rows with **no recorded
+>   number raised**; `--gate` **exit 0** on the final tree. Controls re-run on the finished script: a budget
+>   hand-tightened to `region 556 140000` reds naming REGION; one render grown by ONE byte reds at `147571 > 147570`,
+>   `150532 > 150531` and `361 x 48 > 361 x 47`. `bash -n` clean; `./harness/lint-grep-alias.sh` 19 files, 0 offenders.
+>   **Gates on the implemented tree**: `cargo test --lib rust_backend::` **255 / 0** (250 + 5 new tests in
+>   `mod prelude_compact_tests`: merged block with grouped imports; lone/import-refused case; block-item pruning with an
+>   emptied block; a block that keeps a referenced item; bare-mention import derivation. Two existing pins moved from
+>   the qualified spelling to the imported one — `__SHV_x: Cell<i64>` and `static __SHV_xs: RefCell<Vec<String>>` — same
+>   property, new spelling). `./harness/rs-compile.sh --quiet --cargo` **556 / 0 / 0**. `rs-determinism.sh` **ok,
+>   repeat=0, rayon1=0, copytree=0, diffs=0, leaks=0**. `fail-rs` **pass=545 fail=4 skip=7**, the same four reds with
+>   the same rcs as the archived v194 baseline (`/tmp/gate_v194_base/verdicts.log`:
+>   `063_04_complex_parameter_expansion`, `063_hard_to_parse`, `heredoc-parse-error`, `parse-brace-in-heredoc` are red
+>   there too, 4 before and 4 after): independent of this pass by construction, since **every render's text from the
+>   first `fn ` line to EOF is byte-identical to the pre-change dump (0 of 556 differ)**. That script's own known-red
+>   comment names two programs that are not in either log, so it is stale; it was not touched, because only
+>   `rust_backend.rs` may change here.
+>   Warning census: no `non_upper_case_globals`, no `unused attribute`, `unused import` 3 -> 0, total 12 -> 11 — but the
+>   warning BUDGET gate is still RED on two rows this change did not touch (`unused variable` 0 -> 1, `value assigned …
+>   never read` 8 -> 9): proven pre-existing by compiling every warned program's v198 and v201 render, which produce
+>   the same warning sets (11 programs, no diff). Those two came in with an earlier round, and that budget only shrinks,
+>   so it cannot be refreshed to cover them — reported, not papered over.
+>   **Not attempted, with its number**: the `const { … }` wrapper on those initialisers (-4,860 B, region would be
+>   142,710) is still deferred — it trades the const-init guarantee for lazy init inside `thread_local!`, where a
+>   destructor-time access panics; and helper bodies importing the same short names is a different pass (this one's
+>   subject is the region). Files: `sh2perl/src/rust_backend.rs`, plus the harness cap (new, untracked:
+>   `harness/rust-prelude-budget.sh`, `harness/rust-prelude-budget.txt`) and this entry. Nothing staged or committed.
+>
 > - v197: **The generated matcher differential is now a HARNESS GATE — the gap was that it was not one at all.**
 >   v193–v195 built the strongest check in the rust path: three emitted walkers (`__sh_match_simple`/`_class`/`_esc`, string
 >   AND `&[char]` entries) compiled from their emitted text and compared pair by pair against `__sh_fnmatch` over
@@ -16350,142 +16622,3 @@ bound before that scan.
 What stands in `rcStores` 542 is the liveness-kept class: a producer whose
 status is read after a branch, a loop or a compound reader, or never read at
 all. The helper half is unchanged at 108 and still needs W7's RunSpec.
-
-### W0 view: per-program owners and a preamble cost (M5i, 2026-12-04)
-
-The totals said how much debt was left; they could not say who owned it, and a
-helper retirement that moved no debt class was invisible (M5c removed 1,826
-helper lines with `idiomDebt` flat).
-
-- `harness/py-idiom-census.sh --top N` / `--by-program`: one row per render —
-  `own` (body `rcStores` + `predeclBinding`), `bodyRc`, `bDecl`, `hDefs`,
-  `hLines`, `bLines` — sorted by `own`, with a summed row that reconciles with
-  the body tallies (442 rcStores, 181 bindings, 919 defs) because it uses the
-  tallies' own patterns. Helper defs/lines are shown but never summed into
-  `own`: a helper is a cost, not debt.
-- `preambleCost`: 919 helper defs, 13,928 helper lines = 52.4% of the
-  emission, 15.2 lines/def, in the human report and as a `--json` object.
-- The pass also found the line counter was low by 545: that many renders end
-  without a trailing newline, so `cat | wc -l` joined each to the next file
-  and `helper.lines` (derived from it) inherited the error. Lines now count
-  records — `lines` 26,059 → 26,604, helper 13,383 → 13,928; `body.lines`
-  12,676 and every byte figure unchanged, so recorded deltas keep meaning.
-- The view: 623 body debt over 120 programs with `own >= 2`;
-  `063_hard_to_parse` alone owns 78 (12.5%), the top eight own 166. Biggest
-  preambles: 063_hard_to_parse 380, 064_hard_to_generate 362,
-  realpath-cmdsub 250, 063_11_complex_while_loop 249 helper lines.
-- Instrumentation only: no renderer file changed, every class counter
-  identical to M5h.
-
-### W5: the 3.12 f-string floor is spent (M5j, 2026-12-04)
-
-`fstring` now admits every field PEP 701 legalises — a backslash, a brace or
-the delimiter's own quote — and always delimits with `"` (the literal parts
-are escaped by `fstr_lit`). Only a newline and `#` still keep the
-`+ str(...)` chain: one statement is one emitted line, and `#` would open a
-comment that needs the next one. The hand-written `typeset -p` template lost
-its last `chr(34)` concatenation and prints as
-`f'declare -ir x="{globals().get("x", "")}"'`.
-
-Measured: `concatStr` 22 → **0** (the expected 1 did not survive — the
-printf pieces that kept it were brace-refused fields, not `+ str(` chains),
-`f"` lines 715 → 912 (body 573 → 770; the 21 capture fields plus 176
-printf/interpolation chains that used to be `+` concatenations), bytes
-881,760 → 881,465, `idiomDebt` 1,339 → 1,317. `lines`, `rcStores`,
-`predecl`, `sysExit` and every helper counter are unchanged.
-
-Gates: `fail-py` 546/3/7 of 556 (the same three reds), `py-static --strict`
-0 findings / 0 syntax errors over 556, determinism A≠B 0 / A≠C 0,
-`python_backend` 30 pass / 1 pre-existing red.
-
-### W0 gate: the goldens' hand-read is now mechanical (M5k, 2026-12-04)
-
-`harness/py-golden-shapes.txt` pins the shape of the three exemplars a reader
-was supposed to read before calling a workstream done:
-
-- 8 must-contain pins (`+`): `for i in range(0, 10):`, a native
-  `print(…, end="")`, the `f"Factors of {n}: "` / `f"{factors} * {divisor}"`
-  fields, the `*_sh_args` signatures, `fnmatch.fnmatchcase` for a literal
-  glob, and the `Processed …` f-string return.
-- 12 must-not-contain pins (`-`): `__sh_atoi`/`__sh_scalar` where the home
-  exists, `i = "0"`, a top-level `while`, `sys.exit`, `chr(34)`, `+ str(`,
-  `TODO(unsupported)`.
-
-`harness/py-static.sh` already renders all 556, so the phase adds no pass:
-one `command grep -qE` per pin, `MISSING`/`PRESENT` failures naming the
-program and the regex, exit 1 on any moved pin and 2 on a malformed one, and
-the counts in every mode (`shapeChecks` in `--json`). `--prefix` counts
-unrendered goldens as skipped (never passed), `--update` does not run the
-pins, and `PY_SHAPES` overrides the file for negative controls.
-
-Controls: `--strict` 20 checks / 0 failed; a bogus `+` and a matching `-`
-produced `MISSING`/`PRESENT` and exit 1; a malformed kind exited 2;
-`--prefix 010` reported 7 checks / 13 skipped. No renderer change, so the
-census and pins are unchanged.
-
-### W7: a herestring is a run, and a file test is not a shell (M6a/M6b, 2026-12-04)
-
-The mission's W7 named two shared nodes, `RunSpec` and `FsPredicate`. This round
-lands their first two cuts as shared **analyses over the existing
-`IrStmt::Redirect`/`Call` nodes** instead of new IR nodes: no other backend
-needs a node to stay byte-identical, so the per-backend manifest guardrail has
-nothing to guard, and the decision is unit-testable where it lives. The
-deviation is recorded in `docs/PY-IDIOM-MISSION.md` §6 rather than implied.
-
-`shir_passes::run_spec` (`RunSpec`, `literal_argv`, `run_spec_parts`,
-`run_spec`; 8 tests) accepts exactly one `exec`/`builtin` call with a literal
-argv whose head is **not** a bash builtin, plus at most one fd-0 `herestring`
-and one fd-1 `w`/`a` file target. A splice, an expansion, a dynamic command
-word, fd 2, a `>&` dup, a heredoc or a compound body is refused. The python
-herestring arm tries it first and prints `__sh_here(argv, data + chr(10))`
-(with `__out=open(…, "w")` when a stdout target rides along), so the seam is a
-real `subprocess.run(input=…)` and the command's status is recorded: the old
-text path printed the capture and lost `$?`, which is why `rcStores` moves
-555 → 557 — a correctness store, not a register artifact.
-
-`shir_passes::fs_predicate` (`FsPredicate`, `parse`, `is_binary`; 3 tests)
-decides `-nt/-ot/-ef/-O/-G/-N`; the renderer spells them with guarded
-`os.path`/`os.stat` expressions, because bash treats a missing operand as
-false (`a -nt b` is true when a exists and b does not) where a bare `stat`
-would raise. `test-operator-missing` loses all six `__sh_bash("[ a -nt b ]")`
-seams.
-
-Measured (`py-idiom-census.sh --json`, 549 renders): `bashReentry` 116 → **109**
-(call sites 69 → 63 = the six predicates, plus one `def __sh_bash` a program
-no longer needs), `__sh_bash_in` call sites 16 → **11**, defs 11 → 8, lines
-27 → 19, helperDefs 919 → 917, helperSites 2,096 → 2,088, lines 26,604 →
-26,537, bytes 881,465 → 877,574, idiomDebt 1,317 → 1,310, predecl 457 → 455,
-todoFiles 45 → 43, fstrings 912 → 909.
-
-**The ≤90 target is not reached, and the reason is the counter, not the cut.**
-`bashReentry` is `grep -cE '__sh_bash\('`, so it never matched the spelling
-this milestone removed (`__sh_bash_in(`). Counting both the re-entry surface
-is 143 → 128 lines and 85 → 74 call sites, i.e. 85 was the real starting
-point. The counter is not re-based mid-milestone; the second spelling is
-reported beside it in `harness/py-idiom-pins.txt`, and folding both into one
-number is the next instrumentation decision (re-measure the old tree under the
-new pattern first, so the delta is a correction).
-
-What still stands, by class: 11 `__sh_bash_in` call sites, all pipeline-stage
-redirects (`sort | tail 1>file`, `gzip 1>"${d}"/f1`) except the deliberately
-refused `readarray`; `__sh_pipe_in` carries no per-stage fd target, so that
-class needs the per-stage RunSpec (M6c). In `__sh_bash` proper: grouped
-herestring *captures* (`( grep … ) <<<'test'`, 4; `run_spec` unwraps a
-one-command group but these reach the capture fallback, so the unwrap moved 0
-sites and is unit-tested only), `$(echo …)` inside `${var:-…}` (7),
-`wc -l < file` inside an `arith` **string** (6, not a node-level shape), the
-`__sh_arith_dollar` template (3, helper-side), and compound `;`/`&&` chains
-the verdict refuses by construction. The 66 TODO markers are annotations over
-working runtime shims plus two parse-error `Warn` statements, not dropped
-statements — checked, not assumed, and deliberately not "rendered" for a
-number.
-
-Render witnesses: `sh2perl/src/python_backend/w7_tests.rs` (4: `tr … <<<
-"$(…)"`, `grep -q … <<<`, `… >/dev/null <<<`, and a predicate tmpdir with
-old/new/missing files and a same-inode case; each renders, runs bash AND
-python3, compares stdout/exit, then asserts the shape). Gates: `fail-py`
-**546/3/7** (the same three reds), determinism A≠B 0 / A≠C 0, `py-static.sh
---strict` 0 findings / 0 syntax errors, shape pins **29**/0 (`20 + 9 M6 pins`),
-`python_backend` 34 pass / 1 pre-existing red, `run_spec` 8, `fs_predicate` 3.
-No shared transform or IR node changed, so `--target c`/`rs` output is
-untouched by construction.
