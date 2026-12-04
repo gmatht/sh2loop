@@ -12,6 +12,28 @@ Covers three related work items:
    per-language IRs (Perl IR, ESTree/JS IR).
 
 > **Revision history**
+> - v156: **MIMEcroft's 720p world is a device triangle fill, byte-exact, 593 ms -> 27 ms a frame.**
+>   `fb_tris` (a new device verb: the game hands the device the CLIPPED triangles `rb_tri` already
+>   produces, 28 integer fields each, and the device fills them with `rb_frag`'s fragment rules in
+>   64-bit integers — inclusive `>=0` edges at `x*1000+500`, truncating divides, the 0..127 bridge,
+>   CRT -> crack -> corrupt -> vignette, the flat path's `v*255/128` with none of those passes) replaces
+>   the per-pixel shell loop. Registered in `fb_sig` — without it the call lowered to a shell-out site and
+>   drew nothing. Measured at 1280x720: pixels 593 ms/f -> tris 40 ms/f, and band-splitting the fill across
+>   cores (each row belongs to one band, triangles still apply in payload order inside a band, so the pixels
+>   are identical by construction) 40 -> 13 ms/f, frame 27 ms/f (37 fps). Byte-exact at 320x240 and 1280x720:
+>   the tris frame and the bash pixels frame are the same 230400/2764800 bytes.
+>   Two real defects fell out of the parity hunt. (1) `analyze_string_lengths` never walked `IrStmt::Case`,
+>   so a variable whose only visible write was a short literal in a clamp arm (`rbx_rv=255`) got a 4-byte
+>   buffer and every `${plane%% *}` write was truncated to three characters — the floor's texture red read
+>   13 where the plane says 130. (2) The device parsed texture planes with `strtol`, reading every number,
+>   while the shell splits a plane on SPACES only (a token may contain a newline and its leading integer
+>   wins, and an empty field is a zero token that consumes its space); `tex_tok` is that split, so both
+>   sides read the same texel. A dump-header "fix" (compact `P6 W H 255`) was REVERTED: it broke the
+>   multi-frame PPM reader the damage fixture uses. Gate unchanged from its own baseline: `== fb0
+>   conformance: 220 pass, 9 FAIL, 0 SKIP ==`, the same nine pre-existing frame diffs.
+>   59 fps is not reached yet: 13 ms is the world fill and 11 ms the dynamic HUD, both still per-pixel work.
+>   The remaining lift is the GPU fragment stage of `docs/MIMECROFT-GPU-PLAN.md` phase 3 plus the HUD's
+>   span generation.
 > - v155: **The `test_lowering` statement proof takes the SHIPPED guard as its hypothesis — 63 verified, same gate.**
 >   `sh2perl/proofs/verus/test_lowering_stmt.rs` (the statement-level "same run?" companion to the leaf model)
 >   had stated `cond_status_observable` as the strictly stronger "no `$?` read anywhere in the arms", so its
@@ -11803,9 +11825,9 @@ longer name wins the guard) and `braced_read_alone_does_not_trigger_the_fold`.
 The module's 59 tests pass.
 
 `bash-o4/tools/fb_treasure_pin.sh` is the end-to-end half. The map is printed
-before the demo loop, so it builds a copy of `MIMEcroft_fb.sh` whose only
-difference is `DEMO_FRAMES=120`, runs `--view 320x240 --demo`, counts the `?`
-cells on the board lines — one `?` per treasure cell, so the board IS the
+before the demo loop, so it builds `MIMEcroft_fb.sh` exactly as it ships and
+runs `--view 320x240 --demo` (which quits on its own 10 s wall clock;
+`DEMO_FRAMES` is only the safety cap), counts the `?` cells on the board lines — one `?` per treasure cell, so the board IS the
 count — and compares that with the script's own `TREASURE_TOTAL`. It answers
 `== placed 10/10 ==` on this build, and 7/10 (exit 1) on a mutant whose guard
 reads `-lt 7`, which is the shape the bug used to take on its own.
@@ -11813,4 +11835,58 @@ reads `-lt 7`, which is the shape the bug used to take on its own.
 Evidence for the pair: `== placed 10/10 ==` from the pin, and frame 1 at
 320x240 still PPM md5 `444f755dc66a9d8a48a0c1b9021c5d49` (230,415 bytes) —
 the fix moves no pixel, and the pin is what covers the pixels it could not.
+
+### 2026-12-04 — the treasure count joins the device gate, so a fold that places 7 cannot land green
+
+`tools/fb0_conformance/run.sh` gets a `run_treasure_pin` section between the
+tiling matrix and the damage parity, in both `core` branches: it runs
+`bash-o4/tools/fb_treasure_pin.sh` with `BASH_O4_BIN=$BIN`, so the fold that
+produces the board is the compiler cargo just built. The pin's positional
+argument is a finished GAME binary, which is why it is the env that carries the
+compiler — handing it `$BIN` positionally made it run the compiler as a game,
+print `--help` and exit 2, which the gate reported as `no board printed`
+(loudly, as a FAIL, which is the behaviour a wrong wiring should have). One
+check, and `EXPECTED_CORE_CHECKS` moves 228 → 229 (`tests/fb0_conformance.rs`,
+with the skip-form sum 177 → 178), so the section disappearing is itself a
+failure. `bash-o4/CHANGELOG.md` carries the new count.
+
+The gate's two arms were exercised against the section's own text (extracted
+from `run.sh`, not a paraphrase): a stub of the game printing ten `?` cells
+yields `ok treasure pin: == placed 10/10 ==`; one printing seven yields
+`FAIL treasure pin: FAIL: placed 7 treasures, expected 10`; one printing no
+board yields `FAIL treasure pin: FATAL: no board printed`. The pin itself was
+already proven to answer 7/10 (exit 1) on a mutant game whose guard reads
+`-lt 7`, so a front-end roll that rewrites `$TREASURE_TOTAL` through
+`$TREASURE` is now a red corpus, not a green one with a broken level.
+
+Wiring it exposed a second, unrelated red: `tools/fb_wide_pin.sh` demanded
+`int wide_uv = fb_wide_box(sx);` verbatim, but the perspective-uv work caches
+the verdict in `wide_box` and uses it on both the near and clipped paths, so
+the gate had been failing since that commit while all 11 sizes still agreed.
+The pin now pins the two halves of the current shape — draw_cube asks
+`fb_wide_box(sx)`, and `wide_uv` is decided from that verdict — and answers
+`11 sizes agree` again; nothing was blessed.
+
+Evidence: `cargo test --offline --test fb0_conformance` reports `== fb0
+conformance: 220 pass, 9 FAIL, 0 SKIP ==` with
+`ok   treasure pin: == placed 10/10 ==`. The nine are pre-existing frame diffs
+in this working tree and are NOT blessed: `11/12-frame-beats-world` and the
+`18..21` damage pixel goldens, byte-identical to the case list and first
+differing bytes of a core run started before these edits (they track the
+uncommitted GPU work in `src/fb_frag.rs`, the `.spv` files and
+`src/sh/rb-raster.sh`, not this change). Cost: the corpus goes from ~49 s to
+~292 s under `cargo test`, nearly all of it the pin compiling the game with
+the debug compiler; standalone with the release binary the pin is 52 s
+(compile plus one short demo run).
+
+A review of the pair then cut what did not earn its place. The pin compiles
+`MIMEcroft_fb.sh` as it ships: `--demo` already quits on a 10 s wall clock, so
+the `DEMO_FRAMES=120` copy only made the run a few seconds shorter and gave
+the check a second artifact that could drift from the game. In the fold, the
+three helpers are now `bare_ref_len` (the boundary rule, used by both
+callers), `find_bare_ref` (the trigger) and `subst_var_refs` (one left-to-right
+pass): `has_bare_var_ref` and `is_name_char` are gone, neither `format!` call
+survives, and no pass rescans text it has already substituted. Re-measured
+after the cut: 59 module tests, and the pin answers `== placed 10/10 ==`
+against a compiler rebuilt from the simplified source.
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       

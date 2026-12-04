@@ -7,6 +7,36 @@ sharing one flag surface (`bash-o4/src/flags.rs`) and one dispatch vehicle
 
 ## Unreleased — the fb0 channel has a contract, and the compiler refuses what it cannot prove
 
+### `fb_tris`: the world is a device triangle fill, and the 720p frame is 22x faster
+
+The game's world is now handed to the device as CLIPPED triangles (the 28-field
+record `rb_tri` already builds) and filled by `fb_tris` with the bash rasterizer's
+own fragment rules in 64-bit integers — inclusive `>=0` edges at `x*1000+500`,
+truncating divides, the 0..127 bridge, CRT -> crack -> corrupt -> vignette, and the
+flat path's `v*255/128` with none of those passes. `MIMECROFT_DRAW=tris` selects it;
+`pixels` stays the oracle. Registering the verb in `fb_sig` matters: without it the
+call lowered to a shell-out site and drew nothing at all.
+
+Measured at 1280x720, `--demo`: **593 ms/frame (pixels) -> 40 ms (tris) -> 27 ms**
+with the fill split into row bands across the cores (a row belongs to exactly one
+band and triangles keep payload order inside a band, so the pixels are identical by
+construction). At 320x240 and 1280x720 the tris frame is the same bytes as the bash
+pixels frame — 230400 and 2764800, no differing byte.
+
+Two defects the parity hunt exposed, both fixed at the source:
+
+- `analyze_string_lengths` (sh2perl) never walked `IrStmt::Case`, so a variable whose
+  only visible write was a short literal in a clamp arm (`rbx_rv=255`) got a 4-byte
+  buffer and every `${plane%% *}` write was silently truncated to three characters.
+  The floor's texture read red 13 where the plane says 130.
+- The device walked texture planes with `strtol` (every number in order) while the
+  shell splits a plane on SPACES only — a token may contain a newline and only its
+  leading integer counts, and an empty field is a zero token that consumes its space.
+  `tex_tok` reproduces the shell's split, so both sides sample the same texel.
+
+Gate: `== fb0 conformance: 220 pass, 9 FAIL, 0 SKIP ==` — the same nine pre-existing
+frame diffs as before this change, none blessed.
+
 `/dev/fb0` is now the whole device surface, so it gets a corpus instead of
 ad-hoc probes: `tools/fb0_conformance/` runs **21 tiny programs** (clear,
 `printf '%b'` and `%s` frames, every escape spelling through the lift, the
@@ -25,14 +55,15 @@ destination and reason clause, so the `printf -v` and argument-form wording is
 pinned too) and write NO output — no `open("/dev/fb0")`, no shell-out
 redirect — plus **the CLI verb vocabulary** (one case per real draw call, the
 retired spellings refused, and `--check` naming the `fb_*` draw sites).
-**228/228
+**229/229
 pass**, the count now including both layers of the differential, the
-tiling matrix below and the ten raw-frame goldens. The whole
+tiling matrix and the treasure-placement pin below, and the ten raw-frame
+goldens. The whole
 corpus is one command — `bash bash-o4/tools/fb0_conformance/run.sh` — documented
 in `tools/fb0_conformance/README.md`, with `run.sh escapes` for the
 `%b` differential alone and `run.sh core` for everything that needs only the
-binary (**228 checks**, the non-C refusal and CLI-vocabulary sections
-included). `cargo test --offline --test fb0_conformance` runs
+binary (**229 checks**, the non-C refusal, the treasure-placement pin and
+the CLI-vocabulary sections included). `cargo test --offline --test fb0_conformance` runs
 that `core` section from the project's own test command, handing it
 `$CARGO_BIN_EXE_bash-O4`, so a regression fails `cargo test` instead of
 waiting for someone to run the script. The `%b` grammar is

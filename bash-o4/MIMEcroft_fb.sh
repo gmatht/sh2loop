@@ -2015,6 +2015,12 @@ rb_sincos() {
 RBD_MODE=${MIMECROFT_DRAW:-pixels}
 RBD_BLOCKS=0
 if [ "$RBD_MODE" = "blocks" ]; then RBD_BLOCKS=1; fi
+# tris: the bash rasterizer's OWN triangles, filled by the device's integer
+# rasterizer (fb_tris) instead of by per-pixel row-string splices. rb_face
+# and the clip produce the same corners; rb_tri hands them over instead of
+# looping. Same picture by construction, no per-pixel shell work.
+RBD_TRI=0
+if [ "$RBD_MODE" = "tris" ]; then RBD_TRI=1; fi
 # BLOCKS MODE IS THE DEVICE PATH. The runtime reads SH2_FB_GPU from the
 # PROCESS environment at init, and a transpiled `export` only assigns this
 # program's variable store, so the launcher is what asks for the device —
@@ -2023,12 +2029,13 @@ if [ "$RBD_MODE" = "blocks" ]; then RBD_BLOCKS=1; fi
 # 24ms/frame at 1280x720 (41 fps) instead of 10ms (95 fps), same picture.
 # SH2_FB_GPU=0 or SH2_FB_CPU_ONLY=1 force the CPU even under play.sh.
 blk_p=""
+tri_p=""
 
 rb_open() {
   rbo_p=$1
   if [ "$rbo_p" = "" ]; then rbo_p=${FB0_DEV:-/dev/fb0}; fi
   RFB_PATH=$rbo_p
-  if [ "$RBD_BLOCKS" -eq 1 ]; then
+  if [ "$RBD_BLOCKS" -eq 1 ] || [ "$RBD_TRI" -eq 1 ]; then
     fb_open $RFBW $RFBH
     return 0
   fi
@@ -2070,9 +2077,10 @@ rb_resize() {
 # every row. Alpha is dropped — the node holds BGRX (X=00), the word
 # the device's own put_px stores.
 rb_clear() {
-  if [ "$RBD_BLOCKS" -eq 1 ]; then
+  if [ "$RBD_BLOCKS" -eq 1 ] || [ "$RBD_TRI" -eq 1 ]; then
     fb_clear_black
     blk_p=""
+    tri_p=""
     return 0
   fi
   rbc_a=$1
@@ -2143,7 +2151,7 @@ rb_putrun() {
   if [ "$rbp_x0" -ge "$RFBW" ]; then return; fi
   if [ $((rbp_x0 + rbp_n)) -gt "$RFBW" ]; then rbp_n=$((RFBW - rbp_x0)); fi
   if [ "$rbp_n" -le 0 ]; then return; fi
-  if [ "$RBD_BLOCKS" -eq 1 ]; then
+  if [ "$RBD_BLOCKS" -eq 1 ] || [ "$RBD_TRI" -eq 1 ]; then
     fb_span $rbp_y $rbp_x0 $rbp_n $rb_px_r $rb_px_g $rb_px_b
     return 0
   fi
@@ -2183,7 +2191,7 @@ rb_rect() {
 # replace a function named `rb_present` with its own (2026-12-03 removal),
 # which is why the loop used to present through a wrapper instead.
 rb_present() {
-  if [ "$RBD_BLOCKS" -eq 1 ]; then
+  if [ "$RBD_BLOCKS" -eq 1 ] || [ "$RBD_TRI" -eq 1 ]; then
     fb_present
     return 0
   fi
@@ -2220,7 +2228,7 @@ rb_present() {
 # Rows are BGRX hex; the body needs RGB bytes, so each pixel is
 # reordered (byte-swapped, still hex text) and decoded in one xxd run.
 rb_dump_ppm() {
-  if [ "$RBD_BLOCKS" -eq 1 ]; then
+  if [ "$RBD_BLOCKS" -eq 1 ] || [ "$RBD_TRI" -eq 1 ]; then
     fb_dump_ppm "$1"
     return 0
   fi
@@ -2280,7 +2288,7 @@ rb_camera() {
   rbv_s=$5
   rb_vdec
   RBC_SHIFT=$rbv_v
-  if [ "$RBD_BLOCKS" -eq 1 ]; then
+  if [ "$RBD_BLOCKS" -eq 1 ] || [ "$RBD_TRI" -eq 1 ]; then
     fb_set_camera_milli $RBC_X $RBC_Y $RBC_Z $((rbt_deg * 1000)) $RBC_SHIFT
   fi
 }
@@ -2290,6 +2298,8 @@ rb_camera() {
 rb_frag_flags() {
   RBF_CRT=$1
   RBF_CORRUPT=$2
+  # the device rasterizer follows the same switches (harmless elsewhere)
+  fb_frag_flags $1 $2
 }
 rb_frag_view() {
   RBF_VW=$1
@@ -2998,6 +3008,15 @@ rb_tri() {
   rbt_bh=$((RFBH - 1))
   if [ "$rbt_maxx" -gt "$rbt_bw" ]; then rbt_maxx=$rbt_bw; fi
   if [ "$rbt_maxy" -gt "$rbt_bh" ]; then rbt_maxy=$rbt_bh; fi
+  # TRIS MODE: hand the clipped triangle to the device's integer
+  # rasterizer. Same corners, same area, same box, same face state — the
+  # per-pixel loop below is the only thing that moves, and it is the same
+  # arithmetic (fb_tris is a transcription of this loop and rb_frag).
+  if [ "$RBD_TRI" -eq 1 ]; then
+    tri_p="${tri_p}$rbt_x0 $rbt_y0 $rbt_s0 $rbt_u0 $rbt_v0 $rbt_w0 $rbt_x1 $rbt_y1 $rbt_s1 $rbt_u1 $rbt_v1 $rbt_w1 $rbt_x2 $rbt_y2 $rbt_s2 $rbt_u2 $rbt_v2 $rbt_w2 $rbt_area $rbt_minx $rbt_miny $rbt_maxx $rbt_maxy $rbc_ur $rbc_ug $rbc_ub $rbc_tex $rbc_dam
+"
+    return 0
+  fi
   rbt_texd=0
   if [ "$rbc_tex" -ge 0 ]; then
     rbt_tsz=${RBTEX_SZ[$rbc_tex]}
@@ -5271,6 +5290,10 @@ render_frame() {
   # draws directly into the same surface afterwards (blocks mode only).
   if [ "$RBD_BLOCKS" -eq 1 ]; then
     if [ "$blk_p" != "" ]; then fb_world "$blk_p"; blk_p=""; fi
+  fi
+  # tris mode: one rasterizer call for the whole frame's clipped triangles
+  if [ "$RBD_TRI" -eq 1 ]; then
+    if [ "$tri_p" != "" ]; then fb_tris "$tri_p"; tri_p=""; fi
   fi
 }
 
