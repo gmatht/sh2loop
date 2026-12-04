@@ -249,29 +249,47 @@
 # Gates: fail-py 546/3/7 (the same three reds), py-static --strict 0
 # findings / 0 syntax errors over 556, determinism A!=B 0 / A!=C 0.
 #
+# M6a/M6b (W7 process seams, 2026-12-04): a herestring into a literal argv
+# is one `__sh_here(argv, data)` run (the payload IS fd 0) instead of a
+# deparsed line handed to bash, and the six file predicates python could not
+# spell (`-nt/-ot/-ef/-O/-G/-N`) are native `os.path`/`os.stat` tests with
+# bash's missing-file rule. bashReentry (lines matching `__sh_bash(`) 116 ->
+# 109: the six predicate seams plus one `def __sh_bash` a program no longer
+# needs (call sites 69 -> 63, defs 47 -> 46). The other class the milestone
+# removed is spelled `__sh_bash_in(`, which `bashReentry` NEVER MATCHED: call
+# sites 16 -> 11, defs 11 -> 8, lines 27 -> 19 (all eight programs that keep
+# it are pipeline-stage redirects and one refused builtin). Counting both
+# spellings the reentry surface is 143 lines -> 128, 85 call sites -> 74.
+# helperDefs 919 -> 917, helperSites 2,096 -> 2,088, lines 26,604 -> 26,537,
+# bytes 881,465 -> 877,574, idiomDebt 1,317 -> 1,310, predecl 457 -> 455,
+# todoFiles 45 -> 43 (two programs no longer need the shell seam at all),
+# fstrings 912 -> 909. rcStores 555 -> 557 is the herestring's own status now
+# being recorded (`__sh_rc = __sh_here(...)`: the text path printed the
+# capture and lost `$?`), so it is a correctness store, not a new artifact.
+#
 programs 549
-lines 26604
-bytes 881465
+lines 26537
+bytes 877574
 rcZero 288
-rcOther 275
-rcStores 555
+rcOther 277
+rcStores 557
 ranFlags 22
-helperDefs 919
-helperSites 2096
+helperDefs 917
+helperSites 2088
 unusedHelpers 3
-preambleCost.helperDefs 919
-preambleCost.helperLines 13928
+preambleCost.helperDefs 917
+preambleCost.helperLines 13866
 scalar 0
 atoi 180
 atoiInt 0
-predecl 457
-predeclScaffold 276
+predecl 455
+predeclScaffold 274
 predeclBinding 181
 strNumInit 9
 whileLoops 104
 rangeLoops 41
 sysExit 126
-fstrings 912
+fstrings 909
 concatStr 0
 lineComments 0
 chrCalls 280
@@ -280,21 +298,20 @@ dupImports 0
 todo 66
 todoFiles 43
 fnValue 0
-bashReentry 116
-idiomDebt 1317
-# ── scope split (flat key above = body + helper) ───────────────────
-body.lines 12676
-body.bytes 399562
+bashReentry 109
+idiomDebt 1310
+body.lines 12671
+body.bytes 399416
 body.rcZero 251
-body.rcOther 199
-body.rcStores 442
+body.rcOther 201
+body.rcStores 444
 body.helperDefs 0
-body.helperSites 994
+body.helperSites 988
 body.scalar 0
 body.atoi 78
 body.atoiInt 0
-body.predecl 457
-body.predeclScaffold 276
+body.predecl 455
+body.predeclScaffold 274
 body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
@@ -306,15 +323,15 @@ body.lineComments 0
 body.chrCalls 145
 body.todo 66
 body.fnValue 0
-body.bashReentry 60
-body.idiomDebt 1046
-helper.lines 13928
-helper.bytes 481903
+body.bashReentry 54
+body.idiomDebt 1040
+helper.lines 13866
+helper.bytes 478158
 helper.rcZero 37
 helper.rcOther 76
 helper.rcStores 113
-helper.helperDefs 919
-helper.helperSites 1102
+helper.helperDefs 917
+helper.helperSites 1100
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -325,11 +342,11 @@ helper.strNumInit 0
 helper.whileLoops 78
 helper.rangeLoops 23
 helper.sysExit 24
-helper.fstrings 142
+helper.fstrings 139
 helper.concatStr 0
 helper.lineComments 0
 helper.chrCalls 135
 helper.todo 0
 helper.fnValue 0
-helper.bashReentry 56
-helper.idiomDebt 271
+helper.bashReentry 55
+helper.idiomDebt 270

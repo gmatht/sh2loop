@@ -3,8 +3,9 @@
 Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, M5 (W5 text), M5b (preamble
 gate), M5c (literal-glob lowering), M5d (emission spelling), M5e (static
 gate), M5f (declared globals), M5g (latent-name arms), M5h (W6
-containers), M5i (W0 census view), M5j (W5 3.12 floor) and M5k (golden
-shape pins) landed; M6–M7 open** (2026-12-04) —
+containers), M5i (W0 census view), M5j (W5 3.12 floor), M5k (golden
+shape pins), M6a (W7 herestrings) and M6b (W7 file predicates) landed;
+M6c is the measured residue and M7 open** (2026-12-04) —
 `rcStores` 897 → 555 against a ≤150 target (helper-side 201 → 113, and the
 rest is W7's register; the 509 of M5e was the store counter missing the
 helper spelling, not 46 fewer stores — §2 census v6); `predecl` 777 →
@@ -36,7 +37,14 @@ M5i is instrumentation only: the census gains a per-program owner view
 figure read 545 low (census v7, §2). M5k turns the goldens' hand-read into a
 gate: 20 must-contain / must-not-contain pins over the three exemplars, run
 by `py-static.sh`, so a later change cannot undo their shape while every
-counter stays flat (§2, §6).
+counter stays flat (§2, §6). M6a then removes the herestring seam — a literal
+argv with `<<<` is one `__sh_here` run, not a deparsed line handed to `bash
+-c` — and M6b spells the six file predicates python had no arm for
+(`-nt/-ot/-ef/-O/-G/-N`). Measured: `bashReentry` 116 → **109**, `__sh_bash_in`
+call sites 16 → **11**, combined re-entry surface 85 → **74** call sites.
+M6's stated ≤90 target is **not** reached, and the reason is the counter:
+`bashReentry` matches `__sh_bash(` only, so the whole `__sh_bash_in` class it
+was meant to measure was never in the number (§6 M6 log).
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -125,6 +133,16 @@ deliberate change and read the diff.
   source: A != B (repeat) and A != C (`RAYON_NUM_THREADS=1`) are red. **It
   paid for itself immediately**: 7 examples rendered `global` lines in hash
   order (fixed; now A!=B 0, A!=C 0).
+- **Re-entry counter coverage (M6 finding).** `bashReentry` is
+  `grep -cE '__sh_bash\('`, so it counts **lines** (definitions included) of
+  one spelling only: the herestring seam the mission set out to remove is
+  emitted as `__sh_bash_in(`, which that pattern does not match. Measured on
+  the same renders: `__sh_bash(` lines 116 → 109 (call sites 69 → 63, defs
+  47 → 46) while `__sh_bash_in(` lines went 27 → 19 (call sites 16 → 11, defs
+  11 → 8); both spellings together are 143 → 128 lines and 85 → 74 call
+  sites. The counter is left as-is for trend continuity and the second
+  spelling is reported beside it; folding both into one number is the next
+  instrumentation decision, not a silent re-definition of a target.
 - `harness/fail-py` — correctness. No new failures against the recorded base
   **546 pass / 3 fail / 7 skip of 556** (057_case, 063_04 and
   `063_hard_to_parse` are red at this base; they are not idiom work).
@@ -533,10 +551,33 @@ Each is a shared technique first, then a renderer consumer.
   binding: `LIST = LIST = list([])` never matched the predecl pattern and
   the same init as `LIST = []` does.
 - **W7 process + predicate nodes** — one shared `RunSpec` (argv, fd0/1/2,
-  capture) to replace the per-shape helpers and the 116 `__sh_bash` seams
-  with a `subprocess.run([...])` idiom; one shared `FsPredicate` for
-  `-f/-d/-r/-w/-x/-nt` (today `type_query` + a TODO). Both are new IR
-  nodes with per-backend manifests (c/rust/estree accept or reject).
+  capture) to replace the per-shape helpers and the `__sh_bash*` seams with a
+  `subprocess.run([...])` idiom; one shared `FsPredicate` for the file tests.
+  **M6 landed the first two cuts, as shared ANALYSES over the existing
+  `IrStmt::Redirect`/`Call` nodes rather than new IR nodes** (a deliberate
+  deviation: no other backend needs a node to stay byte-identical, so the
+  cross-backend guardrail is trivially satisfied — see the M6 log).
+  1. `shir_passes::run_spec` — a literal argv (no splice/expansion, head not
+     a bash builtin) plus one `<<<` payload and/or one fd-1 `w`/`a` target is
+     a run. The herestring arm prints `__sh_here(argv, data + chr(10))`, so
+     the seam is a real `subprocess.run(input=…)` and the command's status
+     is recorded (the text path printed the capture and lost `$?`).
+     Rejected on purpose: fd 2 and fds >2, a heredoc, a compound body, a
+     builtin head (`readarray` is not a program). Measured: `__sh_bash_in`
+     call sites 16 → 11.
+  2. `shir_passes::fs_predicate` — `-nt/-ot/-ef/-O/-G/-N` decided in one
+     place (bash's missing-file rules are NOT `stat`'s: `a -nt b` is true
+     when a exists and b does not), spelled by the renderer as guarded
+     `os.path`/`os.stat` expressions. Measured: the six `__sh_bash("[ a -nt
+     b ]")` seams are gone; two new pins hold the shape.
+  What still stands, by class (measured, §6 M6): 11 `__sh_bash_in` call
+  sites, all pipeline-stage redirects (`sort | tail 1>file`, `gzip 1>"$d"/f`)
+  except one refused builtin (`readarray`); a `__sh_pipe_in` stage can carry
+  no fd target, so that class needs the per-stage `RunSpec`; the capture path
+  still shells a grouped herestring (`( grep … ) <<<'test'`, 4 sites) and
+  `$(echo …)`-inside-`${var:-…}` (7); `wc -l < file` (6) rides an `arith`
+  STRING, not a capture, so no node-level fix reaches it. `FsPredicate` is
+  complete for the six flags the corpus uses.
 - **W8 naming/format** — shared rename verdicts (`MEANINGFUL_NAMES.md`) for
   `len_`-style collision names; PEP8 emission.
 
@@ -656,6 +697,22 @@ the reason). In `python_backend.rs`: the `need_io` block stops emitting the
 dead `import io`, and the subprocess-helper group is gated on
 `!used.is_empty()` rather than `need_subprocess && !used.is_empty()`.
 
+**M6a/M6b (W7 process seams) — two shared analyses, two renderer arms:**
+`sh2perl/src/shir_passes/run_spec.rs` (`RunSpec`, `literal_argv`,
+`run_spec_parts`, `run_spec`; 8 unit tests: literal argv + herestring, the
+stdout mode, a builtin head, a dynamic word, fd 2 and `>&` dups, a compound
+body, the one-command group) and `sh2perl/src/shir_passes/fs_predicate.rs`
+(`FsPredicate`, `parse`, `is_binary`; 3 unit tests); both exported from
+`shir_passes/mod.rs`. In `python_backend.rs`: the herestring arm tries
+`run_spec` first and emits `__sh_here([argv…], (data) + chr(10)[, __out=open(…)])
+through `rc_effect`, with the old `__sh_bash_in` text path as the fallback;
+the `[a op b]` test arm gains a `fs_predicate::parse` early return and the
+unary arm gains `-O/-G/-N`. New `sh2perl/src/python_backend/w7_tests.rs`
+(4 witnesses: `tr … <<< "$(…)"`, `grep -q … <<<`, `… >/dev/null <<<`, and a
+file-predicate tmpdir with old/new/missing files and a same-inode case; each
+renders, runs bash AND python3, compares stdout/exit, then asserts the shape).
+`harness/py-golden-shapes.txt` gains 9 pins (3 programs).
+
 ## 6. Milestones
 
 | | scope | state |
@@ -677,7 +734,9 @@ dead `import io`, and the subprocess-helper group is gated on
 | M5i | W0 view: per-program owners + `preambleCost` | **done**: `--top N` / `--by-program` rows (`own` = body rcStores + predeclBinding, summed row reconciles with the body totals) and a `preambleCost` line/JSON object — 919 helper defs, 13,928 helper lines = 52.4% of 26,604 emitted lines, 15.2 lines/def; the same pass corrected line counting (545 renders end without a newline) `lines` 26,059 → 26,604 and helper 13,383 → 13,928, `body.lines` 12,676 unchanged; instrumentation only — no renderer change and every class counter identical |
 | M5j | W5: spend the 3.12 floor (PEP 701 fields) | **done**: a backslash, a brace and quote reuse inside a field admitted (delimiter fixed at `"`); only newline/`#` still keep the concat, and the one hand-written `chr(34)` template folded; `concatStr` 22 → **0** (the predicted 1 was a brace-refused printf field, not a `+ str(` chain of its own), `f"` lines 715 → 912, bytes 881,760 → 881,465, `idiomDebt` 1,339 → 1,317; lines and every other class unchanged; fail-py 546/3/7, py-static `--strict` 0 findings / 0 syntax errors, determinism 0/0 |
 | M5k | W0 gate: the goldens' hand-read, made mechanical | **done**: `harness/py-golden-shapes.txt` (20 `+`/`-` pins over 010_substring_loop, 055_factorize, 063_09) checked by `py-static.sh` against every render; a moved pin is a red (`MISSING`/`PRESENT`, exit 1) even with all counters flat, a malformed pin exits 2, and `--prefix` counts unrendered goldens as skipped; negative-controlled with `PY_SHAPES`; no renderer change and no counter moved |
-| M6 | W7 → reentry ≤90, test TODOs rendered | open |
+| M6a | W7: a herestring into a literal argv is one `__sh_here` run | **done**: `run_spec` shared verdict + herestring arm; `__sh_bash_in` call sites 16 → **11**, helperDefs 919 → 917, helperSites 2,096 → 2,088, lines 26,604 → 26,537, bytes 881,465 → 877,574; the command's status is now recorded (`rcStores` 555 → 557); 4 witnesses (render + bash-vs-python3 + shape) |
+| M6b | W7: `-nt/-ot/-ef/-O/-G/-N` natively | **done**: `fs_predicate` shared verdict + guarded `os.path`/`os.stat` spellings; the six `__sh_bash("[ a -nt b ]")` seams are gone, `bashReentry` 116 → **109**, idiomDebt 1,317 → 1,310; 4 new shape pins, one bash-vs-python witness (missing file, same inode, mtime order) |
+| M6c | W7 residue: pipeline-stage fds, grouped-herestring captures | open — measured in the M6 log, **not** started: `bashReentry` ≤90 is unreachable by this route because the counter never matched `__sh_bash_in` |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
 † `rcStores` in the M5b–M5e rows is pre-census-v6: the counter matched only `__sh_rc = ` and so misses the 46 helper stores written `globals()["__sh_rc"] = …`; add 46 to compare with M5f's 555 (M5b's 506 reads 552, M5e's 509 reads 555).
@@ -1280,3 +1339,73 @@ untouched by construction.
   never in a silence. Empty that baseline by fixing the class: all three
   entries here traced to one folding decision missing from a neighbouring
   arm, and `--update` would have hidden exactly that.
+
+**M6 log (2026-12-04).** W7's first two cuts, and one measurement that
+changes what the target means. Two shared analyses, no new IR nodes: the
+mission's §3 wording ("both are new IR nodes with per-backend manifests") was
+not followed literally, because the decisions are expressible over the
+existing `IrStmt::Redirect`/`Call` nodes and no other backend needs a node to
+stay byte-identical — which is what the manifest guardrail exists to protect.
+That deviation is recorded here rather than hidden.
+
+1. **`run_spec` (herestring).** `cmd <<< value` arrives as
+   `Redirect{inner:[Expr(Call)], redirects:[herestring]}`; for a literal argv
+   whose head is not a bash builtin, the payload is fd 0 and the whole
+   statement is `__sh_here(argv, data + chr(10))`. The old path deparsed the
+   command into shell text and ran `bash -c`, and — worse — printed the
+   capture with `sys.stdout.write(…)`, so the command's status was LOST. The
+   new path records it (`rc_effect`), which is why `rcStores` moves 555 → 557
+   — a correctness store the text path was missing, not a new register
+   artifact. `063_18_complex_here_string` now emits
+   `__sh_rc = __sh_here(["tr", "[:upper:]", "[:lower:]"], ((__sh_cap(…)) + chr(10)))`.
+   Refusal is the interesting half: a builtin head (`readarray -t files`) is
+   not a program and keeps the shell path; a dynamic argv word, fd 2, `>&`
+   dups and a compound body are all refused by the shared verdict, with tests.
+2. **`fs_predicate`.** The six flags python had no arm for are decided
+   once, and spelled by the renderer: `-nt/-ot` with explicit existence
+   guards (bash says "true when a exists and b does not"; bare `getmtime`
+   would raise), `-ef` via guarded `samefile`, `-O/-G` via `st_uid`/`st_gid`
+   against `geteuid`/`getegid`, `-N` via `st_mtime > st_atime`.
+   `test-operator-missing` loses all six `__sh_bash("[ a -nt b ]")` seams.
+3. **Measured.** `bashReentry` 116 → **109**; the six predicate call sites
+   plus one `def __sh_bash` a program no longer needs (call sites 69 → 63,
+   defs 47 → 46). `__sh_bash_in` call sites 16 → **11**, defs 11 → 8, lines
+   27 → 19. helperDefs 919 → 917, helperSites 2,096 → 2,088, lines 26,604 →
+   26,537, bytes 881,465 → 877,574, idiomDebt 1,317 → 1,310, predecl 457 →
+   455, todoFiles 45 → 43, fstrings 912 → 909. `rcStores` 555 → 557 (see 1).
+4. **The target.** M6 was "reentry ≤90". It is not reached (109), and the
+   resulting analysis is more useful than the number: **`bashReentry` never
+   matched the class this milestone removed.** Its pattern is
+   `__sh_bash\(`, so the herestring seam (`__sh_bash_in(`) was invisible to
+   it from the day it was added — the "116" was 116 lines of one spelling,
+   not the re-entry surface. Counted together the surface is 143 → 128 lines
+   and 85 → 74 call sites, and 85 was the real starting point, not 116. The
+   counter is not redefined mid-milestone (a target silently re-based on the
+   day it is measured is not a target); the second spelling is reported
+   beside it in the pins, and folding both into `bashReentry` is the next
+   instrumentation decision, with the old tree re-measured under the new
+   pattern so the delta is a correction rather than progress.
+5. **What stands, by class.** 11 `__sh_bash_in` call sites: eight programs,
+   all pipeline-stage redirects (`sort | tail 1>file`, `gzip 1>"${d}"/f1`)
+   except `readarray`, which the verdict correctly refuses. `__sh_pipe_in`
+   takes argv lists with no fd targets, so that class needs the per-stage
+   RunSpec (M6c). In `__sh_bash` proper: the grouped-herestring *captures*
+   (`( 'grep' -c '.*' ) <<<'test'`, 4 sites — `run_spec` now unwraps a
+   one-command group, but these reach the capture fallback, not the
+   statement arm, so the unwrap moved **0** sites and is unit-tested only);
+   `$(echo …)` inside `${var:-…}` (7); `wc -l < file` (6) which rides an
+   `arith` STRING, not a capture node, so no node-level fix reaches it; the
+   `__sh_arith_dollar` template (3, helper-side); and compound `;`/`&&`
+   chains the verdict refuses by construction.
+6. **TODOs, checked not assumed.** `todo` is 66 (flat) in 43 programs, down
+   from 45: the 66 are annotations over WORKING runtime shims (`sh2_shopt`,
+   `sh2_int`, `sh2_getVar`, `sh2_redirect`) plus two parse-error `Warn`
+   statements, not dropped statements. Rendering them is not an idiom cut,
+   and the milestone records that instead of reducing the number by deleting
+   the markers.
+7. **Gates.** `fail-py` **546/3/7** (the same three reds), determinism A≠B 0
+   / A≠C 0, `py-static.sh --strict` 0 findings / 0 syntax errors, shape pins
+   **29** checks / 0 failed (20 + the 9 M6 pins), `run_spec` 8 tests and
+   `fs_predicate` 3, `w7_tests` 4, `python_backend` unchanged elsewhere. No
+   shared transform or IR node changed, so `--target c`/`rs` output is
+   untouched by construction.

@@ -39,3 +39,15 @@
 063_09_complex_function_parameter_handling	-	chr\(34\)
 063_09_complex_function_parameter_handling	-	TODO\(unsupported\)
 063_09_complex_function_parameter_handling	-	sys\.exit\(
+
+# M6 (W7 process seams): a herestring into a literal argv is one run, not a
+# deparsed line handed to bash; the six file predicates are native.
+063_18_complex_here_string	+	__sh_here\(\["tr"
+063_18_complex_here_string	-	__sh_bash_in\(
+063_18_complex_here_string	-	"bash", "-c"
+parse-herestring	+	__sh_here\(\["grep", "-q", "hello"\]
+parse-herestring	-	__sh_bash_in\(
+test-operator-missing	+	os\.path\.getmtime\("a"\)
+test-operator-missing	-	\[ a -nt b \]
+test-operator-missing	-	\[ a -ot b \]
+test-operator-missing	-	__sh_bash\(

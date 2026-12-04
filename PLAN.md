@@ -16422,3 +16422,70 @@ Controls: `--strict` 20 checks / 0 failed; a bogus `+` and a matching `-`
 produced `MISSING`/`PRESENT` and exit 1; a malformed kind exited 2;
 `--prefix 010` reported 7 checks / 13 skipped. No renderer change, so the
 census and pins are unchanged.
+
+### W7: a herestring is a run, and a file test is not a shell (M6a/M6b, 2026-12-04)
+
+The mission's W7 named two shared nodes, `RunSpec` and `FsPredicate`. This round
+lands their first two cuts as shared **analyses over the existing
+`IrStmt::Redirect`/`Call` nodes** instead of new IR nodes: no other backend
+needs a node to stay byte-identical, so the per-backend manifest guardrail has
+nothing to guard, and the decision is unit-testable where it lives. The
+deviation is recorded in `docs/PY-IDIOM-MISSION.md` §6 rather than implied.
+
+`shir_passes::run_spec` (`RunSpec`, `literal_argv`, `run_spec_parts`,
+`run_spec`; 8 tests) accepts exactly one `exec`/`builtin` call with a literal
+argv whose head is **not** a bash builtin, plus at most one fd-0 `herestring`
+and one fd-1 `w`/`a` file target. A splice, an expansion, a dynamic command
+word, fd 2, a `>&` dup, a heredoc or a compound body is refused. The python
+herestring arm tries it first and prints `__sh_here(argv, data + chr(10))`
+(with `__out=open(…, "w")` when a stdout target rides along), so the seam is a
+real `subprocess.run(input=…)` and the command's status is recorded: the old
+text path printed the capture and lost `$?`, which is why `rcStores` moves
+555 → 557 — a correctness store, not a register artifact.
+
+`shir_passes::fs_predicate` (`FsPredicate`, `parse`, `is_binary`; 3 tests)
+decides `-nt/-ot/-ef/-O/-G/-N`; the renderer spells them with guarded
+`os.path`/`os.stat` expressions, because bash treats a missing operand as
+false (`a -nt b` is true when a exists and b does not) where a bare `stat`
+would raise. `test-operator-missing` loses all six `__sh_bash("[ a -nt b ]")`
+seams.
+
+Measured (`py-idiom-census.sh --json`, 549 renders): `bashReentry` 116 → **109**
+(call sites 69 → 63 = the six predicates, plus one `def __sh_bash` a program
+no longer needs), `__sh_bash_in` call sites 16 → **11**, defs 11 → 8, lines
+27 → 19, helperDefs 919 → 917, helperSites 2,096 → 2,088, lines 26,604 →
+26,537, bytes 881,465 → 877,574, idiomDebt 1,317 → 1,310, predecl 457 → 455,
+todoFiles 45 → 43, fstrings 912 → 909.
+
+**The ≤90 target is not reached, and the reason is the counter, not the cut.**
+`bashReentry` is `grep -cE '__sh_bash\('`, so it never matched the spelling
+this milestone removed (`__sh_bash_in(`). Counting both the re-entry surface
+is 143 → 128 lines and 85 → 74 call sites, i.e. 85 was the real starting
+point. The counter is not re-based mid-milestone; the second spelling is
+reported beside it in `harness/py-idiom-pins.txt`, and folding both into one
+number is the next instrumentation decision (re-measure the old tree under the
+new pattern first, so the delta is a correction).
+
+What still stands, by class: 11 `__sh_bash_in` call sites, all pipeline-stage
+redirects (`sort | tail 1>file`, `gzip 1>"${d}"/f1`) except the deliberately
+refused `readarray`; `__sh_pipe_in` carries no per-stage fd target, so that
+class needs the per-stage RunSpec (M6c). In `__sh_bash` proper: grouped
+herestring *captures* (`( grep … ) <<<'test'`, 4; `run_spec` unwraps a
+one-command group but these reach the capture fallback, so the unwrap moved 0
+sites and is unit-tested only), `$(echo …)` inside `${var:-…}` (7),
+`wc -l < file` inside an `arith` **string** (6, not a node-level shape), the
+`__sh_arith_dollar` template (3, helper-side), and compound `;`/`&&` chains
+the verdict refuses by construction. The 66 TODO markers are annotations over
+working runtime shims plus two parse-error `Warn` statements, not dropped
+statements — checked, not assumed, and deliberately not "rendered" for a
+number.
+
+Render witnesses: `sh2perl/src/python_backend/w7_tests.rs` (4: `tr … <<<
+"$(…)"`, `grep -q … <<<`, `… >/dev/null <<<`, and a predicate tmpdir with
+old/new/missing files and a same-inode case; each renders, runs bash AND
+python3, compares stdout/exit, then asserts the shape). Gates: `fail-py`
+**546/3/7** (the same three reds), determinism A≠B 0 / A≠C 0, `py-static.sh
+--strict` 0 findings / 0 syntax errors, shape pins **29**/0 (`20 + 9 M6 pins`),
+`python_backend` 34 pass / 1 pre-existing red, `run_spec` 8, `fs_predicate` 3.
+No shared transform or IR node changed, so `--target c`/`rs` output is
+untouched by construction.
