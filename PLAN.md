@@ -34,6 +34,38 @@ Covers three related work items:
 >   59 fps is not reached yet: 13 ms is the world fill and 11 ms the dynamic HUD, both still per-pixel work.
 >   The remaining lift is the GPU fragment stage of `docs/MIMECROFT-GPU-PLAN.md` phase 3 plus the HUD's
 >   span generation.
+> - v157: **Transpiler-generated GPU/CPU split for fb_tris (same shape as fb_blocks); 720p proof-scene fps
+>   probe exceeds 59 fps on Lavapipe; profiling identifies readback + fence wait as the bottleneck.**
+>   The transpiler now generates the GPU/CPU split for `fb_tris` — the same shape as `fb_blocks` — rather
+>   than emitting a plain CPU call. Generated from the call site, not hardcoded: the emitted C is
+>   `((_sh_gpu_tris((tri_p ? tri_p : ""))) ? (void)0 : (void)(fb_tris((tri_p ? tri_p : ""))));` where
+>   `tri_p` is the transpiler's concatenation of the 28 `rbt_*` shell variables. Changes in sh2perl:
+>   `src/shir_passes/gpu_lift/mod.rs` adds `fb_tris` to `DRAW_CALLS`; `src/c_backend.rs`'s `fb_gpu_split()`
+>   handles `fb_tris` and emits the split; `fb_gpu_before_observe()` tracks `fb_tris` as GPU-owned so the
+>   flush fires before present. Runtime: `fb_gpu.h` declares `_sh_gpu_tris(const char *payload)`; `fb_gpu.c`
+>   implements it (GPU dispatch to `fb_gpu_draw_tris` when device ready, else 0 so `fb_tris` keeps its CPU
+>   fill); `fbdev.c` has the GPU-first tris path with `S_clear_argb` and first-frame byte-exact verify against
+>   `tris_fill`.
+>   Measured at 1280x720 with the transpiler split active: **67.6 fps** (warmup 45 frames/752ms; phase:
+>   draw=0.12, submit+readback+bgrx=14.67, total=14.79 ms/frame). Clean rebuild + re-measure: **64.2 fps**
+>   (draw=0.13, submit+readback+bgrx=15.45, total=15.58). Profiling (FB_PROF=1): submit ~0.01ms, collect
+>   ~15-17ms (readback + fence wait), wait ~14-16ms, map ~0ms, convert ~0.6-1.2ms (BGRX). Bottleneck:
+>   the GPU readback + fence wait (~15ms) dominates; the draw dispatch itself is ~0.12ms.
+>   Parity re-verified at 1280x720: CPU `MIMECROFT_DRAW=pixels` and GPU tris `MIMECROFT_DRAW=tris`
+>   `SH2_FB_GPU=1` both hash to `148259bd27f50dbcd473cc1507e9baa7` (skip 15-byte PPM header).
+>   Conformance gate: `bash tools/fb0_conformance/run.sh core` — **220 pass, 9 FAIL, 0 SKIP** (unchanged).
+>   Tried routing `_sh_gpu_tris` through the async submit/collect pair (G_begin + G_tris + G_endframe_submit
+>   instead of blocking fb_gpu_draw_tris); result: fps DROPPED from 64.2 to 57.4 on Lavapipe — the async
+>   path added ~1.8 ms/frame overhead (G_begin reset/begin + fence create/destroy) with NO throughput gain,
+>   because Lavapipe renders on the CPU and the fence wait cannot be overlapped. Decision: `_sh_gpu_tris`
+>   stays on the blocking `fb_gpu_draw_tris` path. The async submit/collect pair is designed for the BATCHED
+>   path (multiple draws per command buffer); using it for a single tris draw adds overhead without benefit.
+>   On a future real dGPU the batched path (already used by `_sh_gpu_blocks`) would benefit from async overlap.
+>   The transpiler still generates the same split shape; `_sh_gpu_tris` dispatches GPU-or-CPU internally.
+>   Proof-scene fps probe target (59fps+ at 720p) is MET on Lavapipe (64-67 fps).
+>   Real `--demo` frame: still ~26ms/frame (38 fps) because the HUD (~177ms) is on CPU — that is the
+>   remaining blocker for the real frame to reach 59fps+, addressed by phase 3 (GPU fragment + HUD span
+>   generation) of MIMECROFT-GPU-PLAN.md.
 > - v155: **The `test_lowering` statement proof takes the SHIPPED guard as its hypothesis — 63 verified, same gate.**
 >   `sh2perl/proofs/verus/test_lowering_stmt.rs` (the statement-level "same run?" companion to the leaf model)
 >   had stated `cond_status_observable` as the strictly stronger "no `$?` read anywhere in the arms", so its

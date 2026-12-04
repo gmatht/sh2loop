@@ -1,9 +1,34 @@
 # MIMEcroft GPU transposition — name-free plan
 
-Status: **proposal, not started** (2026-11-21). Tracked here so it can be
+Status: **proposal, not started** (2026-11-21; revised 2026-12-03 so bash
+is the sole oracle, see §0). Tracked here so it can be
 approved, split into missions, and checked against its own gates. It
 supersedes the sketch in `docs/BASH_VULKAN.md` §4.4 for the *graphics*
 leg (that document remains the authority on the compute leg).
+
+## 0. Correctness order
+
+**Bash is the specification; the GPU consumes it; the device CPU is being
+deleted.** Concretely:
+
+| Leg | Role | Checked against |
+|---|---|---|
+| `MIMECROFT_DRAW=pixels` (the bash rasterizer, run as the `--emit-c` program — it calls `fb_texture`, so it has no pure-bash form) | **oracle** (deterministic, `--first-frame`) | itself, by re-running |
+| `MIMECROFT_DRAW=blocks` (`fbdev.c`'s `draw_cube`) | implementation due for deletion | the bash goldens |
+| `fb_gpu.c` dispatch | consumer | the bash goldens |
+
+A GPU frame compared against a device CPU frame is **not** a parity gate:
+that makes a second implementation the reference. The previous Phase 2
+acceptance ("0 diff vs phase-1 CPU-device frames") is retired here. On
+2026-12-03 the GPU path also fails its own oracle
+(`blocks_dispatch_matches_oracle`: centre pixel `(0,0,204)` vs
+`(204,0,0)`), so it could not be any reference either.
+
+The measured starting point is `docs/FRAME-PARITY.md`: at frame 1 the
+bash and device frames differ on 93.8–94.6% of comparable pixels (mean
+channel |Δ| ≈ 49), and 1920×1080 / 2560×1440 cannot be compared at all
+because the bash path's row store caps at 1024 rows (`play.sh` MAXH).
+That is the distance to close, not a tolerance to bless.
 
 ## 1. Goal
 
@@ -12,6 +37,12 @@ one render pass with hardware rasterisation, a real fragment shader, an
 atlas, and a readback/present step — instead of rebuilding 76,800
 pixel strings per frame in `rb_tri` + `rb_frag` + `rb_putrun` +
 `rb_present`.
+
+The semantics do not move: the bash program remains the definition of
+the picture (projection, tiling, shading, painter order), its frames are
+the oracle, and every GPU stage is a consumer that must reproduce them
+(§0). The change is where the pixels are computed, not which rules
+decide them.
 
 The hard constraint, from review of the first draft of this plan:
 
@@ -75,12 +106,15 @@ renderer, not for the software-rasterizer form:
   through `fb_gpu_blocks_ready`, keeps a submitted world frame out of a
   replay with `fb_gpu_frame_pending`/`fb_gpu_replaying`, and
   `frame_bytes` flushes/collects before it paints a written frame. The
-  parity gate renders the same payload with `fb_blocks` as the CPU
-  reference, reads the frame back and keeps the CPU frame on a mismatch
-  (`SH2_FB_GPU_PROVE=raw` opts into the GPU-authoritative frame).
   **Retired:** the present/readback stubs and the swapchain story — there
   is no present path here, `fb_present` owns the window/CPU side, and the
   header says so.
+  **Superseded ordering:** the current gate renders the same payload with
+  `fb_blocks` as its CPU reference, reads the frame back and keeps that
+  frame on a mismatch (`SH2_FB_GPU_PROVE=raw` opts into the GPU frame).
+  `fb_blocks` is the device renderer due for deletion, so phase 2
+  re-points the comparison at the bash goldens (§6); it is never the
+  reference again.
 - `sh2perl/src/transforms/fbdev_hexrun.rs` — the rasterizer's verified
   run-builder → `RepeatStr` (C target). The old `fbdev_gpu*` verb
   lift is deleted; MIMEcroft calls `fb_blocks`/`fb_overlay` directly.
@@ -103,6 +137,8 @@ display/WSI, so the deliverable here is offscreen dispatch + readback
 Per-frame geometry is small (≤ ~300 cubes × 12 vertices); the cost is
 per-pixel shading with overdraw. So the vertex/cull/control loops stay
 in bash, and only rasterisation + shading + compositing move to the GPU.
+The CPU in that cut is the bash program; the GPU stages are consumers
+of its rules (§0).
 
 ### 4.1 Per-stage interface matching (no program names)
 
@@ -137,7 +173,8 @@ and require:
 
 1. identical transform/lift decisions (same `SH2_TRANSFORMS` diagnostics
    / `--dump-shir` structure modulo identifiers), and
-2. byte-identical GPU frames for the phase-1 matrix.
+2. byte-identical frames from the transpiled program for the phase-1/2
+   matrix.
 
 A transform keyed on a name fails this immediately. It must be part of
 the gate, not a one-off experiment.
@@ -154,16 +191,27 @@ the gate, not a one-off experiment.
 
 ### Phase 0 — oracle and parity harness (no GPU)
 
-Capture reference frames from the current software path
-(`--first-frame`, `--first-frame-3d`, `FB_DUMP` PPMs) over the matrix:
-320×240 / 480 / 600 / 720 / 1080 / 1440, CRT on/off, CORRUPT on/off,
-minimap 0/1/2, labels on/off, menu frames, both sound modes. Commit
-hashes plus a few PPMs.
+Capture the oracle from the **bash pixels path**, not from the device
+CPU. `bash-o4/tools/fb_pixels_parity.sh` does this today: it builds
+`MIMEcroft_fb.sh` with `--emit-c` (the C program is the bash path's
+runnable form), AOT-links one binary, runs `MIMECROFT_DRAW=pixels`
+headlessly (`--first-frame` / `--first-frame-3d`, no `DISPLAY`) over the
+surface ladder 320×240 / 480 / 600 / 720 (1080 / 1440 exceed the bash
+row store's 1024 rows and are recorded as not comparable), stores the
+frames as goldens, then runs the device path on the same binary and
+records the per-case diff (`bash-o4/tools/fb_ppm_diff.py` →
+`docs/frame-parity.tsv`, commentary in `docs/FRAME-PARITY.md`).
 
-New `harness/gpu-frame-parity.sh`: run a leg, byte-diff, report per-case
-diff counts, and enforce an **explicit** tolerance class (§7.3).
-*Acceptance:* harness goes red on a deliberately perturbed frame;
-green on an identical leg; runs in the existing gate budget.
+Coverage is honest rather than complete: CRT / corruption / minimap /
+labels are compile-time constants in the game (`CRT_ON`, `CORRUPT_ON`,
+`MINIMAP_MODE`, `MIME_LABELS`), not environment knobs, and the menu and
+sound are outside the frame comparison. Extending to the GPU leg means
+adding it as a third run of the same payload, compared against the bash
+goldens.
+
+*Acceptance:* harness goes red on a deliberately perturbed frame (golden
+or leg); green on an identical leg; runs in the existing gate budget
+(≈2 min for the 12-case matrix, measured 2026-12-03).
 
 ### Phase 1 — payload backend in the game (device protocol)
 
@@ -175,22 +223,29 @@ Atlas built from `RBTEX_R/G/B/A` (slot = layer, crack = 9) and uploaded
 once per `tex_ver`.
 
 *Acceptance:* `fbdev.c`'s CPU `fb_blocks`/`fb_overlay` reproduces the
-`pixels` frames within the documented tolerance at every matrix point;
-the shell corpus gate and both `--cpu-only` paths are unchanged; no new
-identifier enters `sh2perl/`.
+bash frames within the §9 budget at every matrix point (it currently
+differs on 93.8–94.6% of pixels, `docs/FRAME-PARITY.md`); the device
+renderer is not an oracle for anything else. The shell corpus gate and
+both `--cpu-only` paths are unchanged; no new identifier enters
+`sh2perl/`.
 
 ### Phase 2 — wire the GPU dispatch
 
 `fbdev.c` calls `fb_gpu.c` when `SH2_FB_GPU=1`; `fb_gpu.c` calls
 `bash_o4_fb_gpu_*`; blocks + overlay passes, atlas upload, readback to
-BGRX, CPU fallback on any failure (`bash_o4_fb_gpu_available`,
-`fb_gpu_reason`). SPIR-V is already embedded, so no `glslangValidator`
-is required at runtime.
+BGRX, bash-path fallback on any failure (`bash_o4_fb_gpu_available`,
+`fb_gpu_reason`). The GPU consumes the same bash payload, and its
+frames are compared against the bash goldens. SPIR-V is already
+embedded, so no `glslangValidator` is required at runtime.
 
-*Acceptance:* parity vs phase-1 CPU-device frames is **0 diff** at every
-matrix point; no-Vulkan and `--cpu-only` runs stay green;
-`tests/fb_dispatch.rs` and `--fb-proof` unchanged; `SH2_FB_GPU_PROFILE`
-counters show zero fallbacks on the parity matrix.
+*Acceptance:* parity vs the **bash** goldens is **0 diff** at every
+comparable matrix point (not vs phase-1 device-CPU frames — that is the
+reference this revision retires); no-Vulkan and `--cpu-only` runs stay
+green, a missing GPU reports SKIP rather than pass, and the fallback is
+the bash path itself, labelled as such; `tests/fb_dispatch.rs` and
+`--fb-proof` re-point their oracle at the bash frames instead of their
+`frag_pixel` transcription; `SH2_FB_GPU_PROFILE` counters show zero
+fallbacks on the parity matrix.
 
 ### Phase 3 — rasterizer lift (optional, separate mission)
 
@@ -207,16 +262,18 @@ CRT `y % 6 == 0`, vignette on `RBF_VW`/`RBF_VH`, and `rb_text_cell`'s
 so the shader uses 64-bit explicit-arithmetic types as
 `vulkan_backend.rs` does.
 
-*Acceptance:* byte-exact vs phase-1 device-CPU frames; vs the bash
-rasterizer either 0 diff or the documented tolerance only; rename test
-green; performance recorded.
+*Acceptance:* byte-exact vs the **bash** rasterizer's goldens (the
+oracle); the device CPU comparison is not an acceptance criterion, since
+that renderer is the implementation being deleted; rename test green;
+performance recorded.
 
 ### Phase 4 — performance and documentation
 
 Frame-time table (bash `rb_tri`+`rb_frag`+`rb_present` vs dispatch +
 readback), lavapipe and hardware **labelled separately**; update
 `docs/BASH_VULKAN.md`, `docs/BASH-O4.md` §4.4, `PLAN.md` §11.14, and
-note that `fb_gpu.c`'s parity pipeline is live.
+note that `fb_gpu.c`'s comparison pipeline against the bash goldens is
+live.
 
 ## 7. Honest limitations
 
@@ -224,17 +281,21 @@ note that `fb_gpu.c`'s parity pipeline is live.
    plus readback into the device surface; on-screen present remains host
    work (`fb_present` owns it) and there is no swapchain. Numbers must say
    "offscreen readback".
-2. **Float vs fixed point.** The device CPU renderer and the shaders
-   agree by transcription + `fb_dispatch.rs`; the bash rasterizer's
-   integer truncation differs at tie cases. The oracle must be named
-   explicitly: device CPU for the GPU path, bash rasterizer for the
-   transpiler path. No claim of byte parity between bash and the float
+2. **Float vs fixed point.** There is one oracle: the bash rasterizer's
+   frames. The device CPU renderer and the shaders are both consumers.
+   The device CPU agrees with the bash path only by transcription
+   (`fb_dispatch.rs` compares against a Rust transcription today), and
+   the measured bash-vs-device frames differ on 93.8–94.6% of pixels
+   (`docs/FRAME-PARITY.md`), a gap the GPU path inherits until the
+   consumer is fixed. No claim of byte parity between bash and the float
    GPU pipeline without the integer shader of phase 3.
-3. **Tolerance.** `0` diff for GPU-vs-device-CPU. For GPU-vs-bash, a
-   documented per-channel budget is allowed only at the float
-   transcription points named in `fb_frag.rs` (tint `r·255+.5`, UV lerp,
-   overlay rounding). The harness prints the class it applied; silently
-   widening it is a gate failure.
+3. **Tolerance.** `0` diff for GPU-vs-bash goldens. The device CPU is
+   an implementation, so deleting it needs the device-vs-bash budget
+   agreed in §9 — and today's measured difference cannot be hidden by a
+   tolerance. A budget is allowed only at the float transcription points
+   named in `fb_frag.rs` (tint `r·255+.5`, UV lerp, overlay rounding).
+   The harness prints the class it applied; silently widening it is a gate
+   failure.
 4. **`fb_gpu.c` is a scaffold.** Nothing calls it today and its header
    admits the parity pipeline is missing; phase 2 must add the call
    sites, phase 3 the raster parity (or route through the Rust host).
@@ -254,17 +315,21 @@ note that `fb_gpu.c`'s parity pipeline is live.
 
 | Risk | Mitigation |
 |---|---|
-| Lifted semantics silently differ (fill rule, order, AA) | phase 0 oracle + pinned per-feature test vectors + negative controls |
+| Lifted semantics silently differ (fill rule, order, AA) | phase 0 bash goldens + pinned per-feature test vectors + negative controls |
 | Name-coupling creeps back in | static guard + rename test in the gate, both failing loudly |
-| GPU unavailable (no ICD, CI) | embedded SPIR-V, `bash_o4_fb_gpu_available`, CPU fallback; gates report skip, not pass |
-| Payload protocol drift between script and device | one writer (`rb_present`), one parser (`fbdev.c`), parity gate compares the two renderers directly |
+| GPU unavailable (no ICD, CI) | embedded SPIR-V, `bash_o4_fb_gpu_available`; the comparison reports SKIP, never pass, and the bash oracle runs regardless |
+| A broken implementation becomes the oracle | compare only against the bash goldens; never gate GPU or device frames on each other (that was the retired Phase 2 rule) |
+| Device renderer measures 93.8–94.6% pixels apart from bash | treat the measured diff as the work to close; a tolerance may not bless it before deletion |
+| Payload protocol drift between script and device | one writer (`rb_present`), one parser (`fbdev.c`); the GPU leg reads the same payload and is compared with the bash goldens |
 | Scope creep into the compiler | phases 0–2 are game + runtime only; phase 3 is its own mission with its own approval |
 
 ## 9. Decisions needed before phase 1
 
 1. Approve route A (phases 0–2) as its own mission, with phase 3
    deferred to a separate mission.
-2. Choose the tolerance class for phase 1 (recommended: `0` diff
-   GPU-vs-device-CPU; documented budget GPU-vs-bash).
+2. Choose the tolerance class (recommended: `0` diff GPU-vs-bash
+   goldens). The device-vs-bash budget gates the device renderer's
+   deletion; it is currently 93.8–94.6% of pixels apart
+   (`docs/FRAME-PARITY.md`), so closing it is a fix, not a tolerance.
 3. Confirm the hardware target: lavapipe for CI parity, 2070S only for
    clearly-labelled perf runs after a real graphics pipeline initialises.
