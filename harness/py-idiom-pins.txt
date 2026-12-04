@@ -197,24 +197,64 @@
 # the bare name). No class moved: lines 26122 and every counter are
 # unchanged; bytes 883803 -> 884016 (+213, body only) is the longer
 # spelling in the three fixed renders. py-static --strict 0 findings.
+# M5h (W6 containers, 2026-12-04): the four shared list/reader verdicts
+# are wired into the python renderer. `list_profile::list_only_names` (new,
+# unit-tested in shir_passes::list_profile::list_only) is the whole-program
+# fact "every write of this name is a list write"; `a=(x y)` prints as a list
+# LITERAL (no `list([...])`, no `a = a = ...` double store), and `a+=(v)` on a
+# name that verdict covers AND this render already bound prints
+# `a.append(v)` / `a.extend([...])` instead of `__sh_arr_add`. A name the
+# shell also uses as a string keeps the helper (051_primes' z:
+# `z+=(a b); z+=2`), which is the shape the verdict exists to separate.
+# `while read ... done < F` prints as `for __sh_line in __sh_read_lines(F)`
+# (the while/next/StopIteration scaffold is gone), and the shared
+# `cat_read` lowering's ForEachLine node -- which the renderer used to DROP
+# as a `# TODO(unsupported): stmt` marker, losing `cat`'s output -- streams
+# as `for __cat_line1 in __sh_read_lines(path)`.
+# helperSites 2101 -> 2096 (2 helpers retired outright), helperDefs 921 ->
+# 919, whileLoops 112 -> 104 (body 34 -> 26), todo 67 -> 66, lines
+# 26122 -> 26059, bytes 884016 -> 881760. rcStores 555 is unchanged: the four
+# per-iteration `__sh_rc = 0` stores a read loop carried stay (that is W2's
+# register, not the loop form). predecl 456 -> 457 is a counter artifact, not
+# a new binding: `LIST = LIST = list([])` did not match the predecl pattern,
+# the same init as `LIST = []` does; predeclBinding 180 -> 181 and idiomDebt
+# 1338 -> 1339 move with it, and no line was added.
+# M5i (W0 view, 2026-12-04): the totals say how much debt, not whose, and a
+# helper retirement that moves no debt class was invisible (M5c retires 1,826
+# helper lines with idiomDebt flat). `--top N` / `--by-program` print one row
+# per render: `own` = body rcStores + predeclBinding, then bodyRc, bDecl,
+# hDefs, hLines, bLines, sorted by own with a summed row that reconciles with
+# the body tallies (442 / 181 / 919). `preambleCost` prices the helper scope
+# as a unit: 919 defs, 13,928 lines = 52.4% of the emission, 15.2 lines/def.
+# The same pass found the line counter was low by 545: that many renders end
+# without a trailing newline, so `cat | wc -l` joined each to the next file
+# and `helper.lines` (derived as lines - lines_body) inherited the error.
+# Lines are now records (`awk END{NR}`): `lines` 26,059 -> 26,604 and helper
+# 13,383 -> 13,928; body.lines 12,676 is unchanged, bytes are exact, and
+# every earlier `lines` figure above reads 545 low by the same constant, so
+# its deltas are unaffected. No renderer change: every class counter is
+# identical to M5h.
+#
 programs 549
-lines 26122
-bytes 884016
+lines 26604
+bytes 881760
 rcZero 288
 rcOther 275
 rcStores 555
 ranFlags 22
-helperDefs 921
-helperSites 2101
+helperDefs 919
+helperSites 2096
 unusedHelpers 3
+preambleCost.helperDefs 919
+preambleCost.helperLines 13928
 scalar 0
 atoi 180
 atoiInt 0
-predecl 456
+predecl 457
 predeclScaffold 276
-predeclBinding 180
+predeclBinding 181
 strNumInit 9
-whileLoops 112
+whileLoops 104
 rangeLoops 41
 sysExit 126
 fstrings 715
@@ -223,44 +263,44 @@ lineComments 0
 chrCalls 280
 chrPrintable 0
 dupImports 0
-todo 67
+todo 66
 todoFiles 43
 fnValue 0
 bashReentry 116
-idiomDebt 1338
+idiomDebt 1339
 # ── scope split (flat key above = body + helper) ───────────────────
-body.lines 12715
-body.bytes 401363
+body.lines 12676
+body.bytes 399857
 body.rcZero 251
 body.rcOther 199
 body.rcStores 442
 body.helperDefs 0
-body.helperSites 997
+body.helperSites 994
 body.scalar 0
 body.atoi 78
 body.atoiInt 0
-body.predecl 456
+body.predecl 457
 body.predeclScaffold 276
-body.predeclBinding 180
+body.predeclBinding 181
 body.strNumInit 9
-body.whileLoops 34
+body.whileLoops 26
 body.rangeLoops 18
 body.sysExit 102
 body.fstrings 573
 body.concatStr 22
 body.lineComments 0
 body.chrCalls 145
-body.todo 67
+body.todo 66
 body.fnValue 0
 body.bashReentry 60
-body.idiomDebt 1067
-helper.lines 13407
-helper.bytes 482653
+body.idiomDebt 1068
+helper.lines 13928
+helper.bytes 481903
 helper.rcZero 37
 helper.rcOther 76
 helper.rcStores 113
-helper.helperDefs 921
-helper.helperSites 1104
+helper.helperDefs 919
+helper.helperSites 1102
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0

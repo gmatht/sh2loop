@@ -37,7 +37,22 @@
 #   ./harness/py-idiom-census.sh --quiet    one summary line
 #   ./harness/py-idiom-census.sh --json     machine-readable counters
 #                                           (flat totals + body/helper)
+#   ./harness/py-idiom-census.sh --top N    also list the N programs that own
+#                                           the most body rcStores + predecl
+#                                           bindings, with their helper cost
+#   ./harness/py-idiom-census.sh --by-program
+#                                           the same table for every program
 #   ./harness/py-idiom-census.sh <prefix>   only examples whose name starts
+#
+# Two readings the flat totals cannot give. `preambleCost` prices the helper
+# scope as a unit (its defs and lines and their share of the emission): a
+# helper removal that moves no debt class is still a real cost reduction and
+# has to be visible (M5c retired 1,826 helper lines with `idiomDebt` flat).
+# The per-program table says WHO owns the remaining body `rcStores` and
+# `predeclBinding`, so a milestone can name the programs it moved instead of
+# only the total. `own` is the sum of those two classes because they are the
+# two the targets are about; helper defs/lines are shown, never summed into
+# it — a helper is a cost, not debt (§2 census v7).
 #
 # The COUNTS are trend lines, not a verdict: a change is judged by which
 # class it removes without fail-py regressing. `# line` is opt-in now
@@ -50,15 +65,22 @@ CLI="${OTRANSPILERL_BIN:-$ROOT/otranspilerl/target/debug/otranspilerl-cli}"
 EX="$ROOT/sh2perl/examples"
 [ -x "$CLI" ] || { echo "py-idiom-census: CLI missing: $CLI" >&2; exit 2; }
 
-quiet=0; json=0; prefix=""
-for a in "$@"; do
-  case "$a" in
+quiet=0; json=0; by_program=0; top=0; prefix=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --quiet) quiet=1 ;;
     --json) json=1 ;;
-    -*) echo "py-idiom-census: unknown argument $a" >&2; exit 2 ;;
-    *) prefix="$a" ;;
+    --by-program) by_program=1 ;;
+    --top) shift; top="${1:-}" ;;
+    --top=*) top="${1#--top=}" ;;
+    -*) echo "py-idiom-census: unknown argument $1" >&2; exit 2 ;;
+    *) prefix="$1" ;;
   esac
+  shift
 done
+case "$top" in
+  ''|*[!0-9]*) echo "py-idiom-census: --top needs a count (got '$top')" >&2; exit 2 ;;
+esac
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 
@@ -102,11 +124,68 @@ tally() {
 }
 files_with() { command grep -lE "$1" "${ALL[@]}" 2>/dev/null | wc -l; }
 
-# totals come from the unsplit stream (the split rewrites a final line that
-# lacks its newline); the helper side is the remainder, so they partition
-lines=$(cat "${ALL[@]}" 2>/dev/null | wc -l)
+# ── per-program owners (--top N / --by-program) ─────────────────────
+# The scope split above already decided which lines are helper code; this
+# reproduces the same boundary in one pass per render and counts the two
+# body classes the W2/W3 targets are about, plus the helper cost a
+# W6-style removal would actually save. The patterns are the tallies'
+# patterns, so the summed table reconciles with `body.rcStores` /
+# `body.predeclBinding` — a disagreement is a bug in one of them, not a
+# rounding difference.
+program_table() {
+  local py
+  for py in "${ALL[@]}"; do
+    [ -f "$py" ] || continue
+    awk -v n="$(basename "$py" .py)" '
+      /^def __sh_/ { inh = 1; hdefs++; hlines++; next }
+      { if (inh) {
+          if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]/) { hlines++; next }
+          inh = 0
+        }
+        blines++
+        if ($0 ~ /^ *(globals\(\)\["__sh_rc"\] = |__sh_rc = )/) brc++
+        if ($0 ~ /^[A-Za-z_][A-Za-z0-9_]* = (""|0|\[\]|\{\})$/) {
+          if ($1 ~ /^(__sh|__SH|__ps)/) bscaf++; else bb++
+        }
+      }
+      END { printf "%s\t%d\t%d\t%d\t%d\t%d\n", n, brc + 0, bb + 0, hdefs + 0, hlines + 0, blines + 0 }
+    ' "$py"
+  done
+}
+
+print_program_table() {
+  local rows total limit
+  [ "$rendered" -gt 0 ] || return 0
+  rows=$(program_table)
+  total=$(printf '%s\n' "$rows" | wc -l)
+  limit=$total
+  [ "$top" -gt 0 ] && [ "$top" -lt "$limit" ] && limit=$top
+  echo "per-program owners: 'own' = body rcStores + predecl bindings (W2/W3's remaining debt);"
+  echo "                    hDefs/hLines/bLines are the helper cost such a removal saves (not debt)"
+  printf '%s\n' "$rows" \
+    | awk -F'\t' -v OFS='\t' '{ print $2 + $3, $1, $2, $3, $4, $5, $6 }' \
+    | sort -t"$(printf '\t')" -k1,1nr -k3,3nr -k2,2 \
+    | head -n "$limit" \
+    | awk -F'\t' 'BEGIN { printf "  %-30s %5s %7s %6s %6s %7s %7s\n", "program", "own", "bodyRc", "bDecl", "hDefs", "hLines", "bLines" }
+                   { printf "  %-30s %5d %7d %6d %6d %7d %7d\n", $2, $1, $3, $4, $5, $6, $7 }'
+  printf '%s\n' "$rows" \
+    | awk -F'\t' '{ rc += $2; bb += $3; d += $4; hl += $5; bl += $6 }
+                   END { printf "  %-30s %5d %7d %6d %6d %7d %7d\n", "all " NR " programs", rc + bb, rc, bb, d, hl, bl }'
+  if [ "$limit" -lt "$total" ]; then
+    echo "  (top $limit of $total by own; --by-program lists every render)"
+  fi
+}
+
+# totals come from the unsplit stream; the helper side is the remainder, so
+# they partition. Lines are RECORDS (`awk END{NR}`), not newlines: 545 of the
+# 549 renders end without a trailing newline, and `cat | wc -l` joins each
+# such last line to the next file's first line, so every `lines` figure — and
+# `helper.lines`, which is derived — read 545 low until census v7 found it.
+# Bytes are exact (concatenation preserves them), so only the line numbers
+# move; the deltas in the recorded trend line are unaffected.
+lines=$(awk 'END { print NR + 0 }' "${ALL[@]}" 2>/dev/null)
 bytes=$(cat "${ALL[@]}" 2>/dev/null | wc -c)
-lines_body=$(cat "${BODY[@]}" 2>/dev/null | wc -l); lines_helper=$((lines - lines_body))
+lines_body=$(awk 'END { print NR + 0 }' "${BODY[@]}" 2>/dev/null); lines_helper=$((lines - lines_body))
 bytes_body=$(cat "${BODY[@]}" 2>/dev/null | wc -c); bytes_helper=$((bytes - bytes_body))
 
 # The status register is stored two ways in the emitted text: `__sh_rc = v`
@@ -197,6 +276,7 @@ if [ "$json" = 1 ]; then
  "lines": $lines, "bytes": $bytes,
  "rcZero": $rc_zero, "rcOther": $rc_other, "rcStores": $rc_stores, "ranFlags": $ran,
  "helperDefs": $helper_defs, "helperSites": $helper_sites, "unusedHelpers": $unused_helpers,
+ "preambleCost": {"helperDefs": $helper_defs, "helperLines": $lines_helper},
  "scalar": $scalar, "atoi": $atoi, "atoiInt": $atoi_int,
  "predecl": $predecl, "predeclScaffold": $predecl_scaffold, "predeclBinding": $predecl_binding,
  "strNumInit": $strnum,
@@ -243,9 +323,18 @@ if [ "$quiet" = 0 ]; then
   echo "spelling: $(pf 'chr() calls' "$chr_calls" "$chr_calls_body" "$chr_calls_helper")  printable chr() $chr_printable  duplicate import lines in $dup_imports programs"
   echo "gaps: $(pf 'TODO markers' "$todo" "$todo_body" "$todo_helper") in $todo_files programs  $(pf fnValue "$fnvalue" "$fnvalue_body" "$fnvalue_helper")  $(pf bash-reentry "$bash_reentry" "$bash_reentry_body" "$bash_reentry_helper")"
   echo "idiom debt: $debt (b$debt_body/h$debt_helper) (predecl+strNumInit+rcStores+scalar+atoi+concat+reentry)"
+  preamble_pct=$(awk -v l="$lines_helper" -v t="$lines" 'BEGIN { printf "%.1f", (t ? 100 * l / t : 0) }')
+  preamble_per=$(awk -v d="$helper_defs" -v l="$lines_helper" 'BEGIN { printf "%.1f", (d ? l / d : 0) }')
+  echo "preamble cost: $helper_defs helper defs, $lines_helper helper lines ($preamble_pct% of $lines emitted lines, $preamble_per lines/def) — a cost, not debt"
+  if [ "$by_program" = 1 ] || [ "$top" -gt 0 ]; then
+    print_program_table
+  fi
 fi
 echo "py idiom census: $rendered programs, $lines lines, rc0 $rc_zero, rcOther $rc_other, scalar $scalar, atoi $atoi, helperDefs $helper_defs, todo $todo/$todo_files, lineComments $line_comments, bashReentry $bash_reentry, predecl $predecl, strNumInit $strnum, rcStores $rc_stores, concatStr $concat, chrCalls $chr_calls (printable $chr_printable), dupImports $dup_imports, debt $debt"
 if [ "$quiet" = 1 ]; then
-  echo "  body/helper: rcStores $rc_stores_body/$rc_stores_helper, while $while_loops_body/$while_loops_helper, range $range_loops_body/$range_loops_helper, predecl $predecl_body/$predecl_helper (scaffold $predecl_scaffold, bindings $predecl_binding), debt $debt_body/$debt_helper"
+  echo "  body/helper: rcStores $rc_stores_body/$rc_stores_helper, while $while_loops_body/$while_loops_helper, range $range_loops_body/$range_loops_helper, predecl $predecl_body/$predecl_helper (scaffold $predecl_scaffold, bindings $predecl_binding), debt $debt_body/$debt_helper, preamble $helper_defs defs/$lines_helper lines"
+  if [ "$by_program" = 1 ] || [ "$top" -gt 0 ]; then
+    print_program_table
+  fi
 fi
 exit 0

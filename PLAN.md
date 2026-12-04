@@ -16350,3 +16350,29 @@ bound before that scan.
 What stands in `rcStores` 542 is the liveness-kept class: a producer whose
 status is read after a branch, a loop or a compound reader, or never read at
 all. The helper half is unchanged at 108 and still needs W7's RunSpec.
+
+### W0 view: per-program owners and a preamble cost (M5i, 2026-12-04)
+
+The totals said how much debt was left; they could not say who owned it, and a
+helper retirement that moved no debt class was invisible (M5c removed 1,826
+helper lines with `idiomDebt` flat).
+
+- `harness/py-idiom-census.sh --top N` / `--by-program`: one row per render —
+  `own` (body `rcStores` + `predeclBinding`), `bodyRc`, `bDecl`, `hDefs`,
+  `hLines`, `bLines` — sorted by `own`, with a summed row that reconciles with
+  the body tallies (442 rcStores, 181 bindings, 919 defs) because it uses the
+  tallies' own patterns. Helper defs/lines are shown but never summed into
+  `own`: a helper is a cost, not debt.
+- `preambleCost`: 919 helper defs, 13,928 helper lines = 52.4% of the
+  emission, 15.2 lines/def, in the human report and as a `--json` object.
+- The pass also found the line counter was low by 545: that many renders end
+  without a trailing newline, so `cat | wc -l` joined each to the next file
+  and `helper.lines` (derived from it) inherited the error. Lines now count
+  records — `lines` 26,059 → 26,604, helper 13,383 → 13,928; `body.lines`
+  12,676 and every byte figure unchanged, so recorded deltas keep meaning.
+- The view: 623 body debt over 120 programs with `own >= 2`;
+  `063_hard_to_parse` alone owns 78 (12.5%), the top eight own 166. Biggest
+  preambles: 063_hard_to_parse 380, 064_hard_to_generate 362,
+  realpath-cmdsub 250, 063_11_complex_while_loop 249 helper lines.
+- Instrumentation only: no renderer file changed, every class counter
+  identical to M5h.

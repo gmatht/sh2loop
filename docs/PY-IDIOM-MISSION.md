@@ -2,13 +2,14 @@
 
 Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, M5 (W5 text), M5b (preamble
 gate), M5c (literal-glob lowering), M5d (emission spelling), M5e (static
-gate), M5f (declared globals) and M5g (latent-name arms) landed; M6–M7
-open** (2026-12-04) —
+gate), M5f (declared globals), M5g (latent-name arms), M5h (W6
+containers) and M5i (W0 census view) landed; M6–M7 open** (2026-12-04) —
 `rcStores` 897 → 555 against a ≤150 target (helper-side 201 → 113, and the
 rest is W7's register; the 509 of M5e was the store counter missing the
 helper spelling, not 46 fewer stores — §2 census v6); `predecl` 777 →
-**456** = 276 W7 scaffolding + 180
-bindings (W3's whole reachable target); `concatStr` 200 → **22**, exactly
+**457** = 276 W7 scaffolding + 181
+bindings (W3's whole reachable target; the last binding is a counter
+artifact — the same `LIST = []` init the pattern now matches, §6 M5h); `concatStr` 200 → **22**, exactly
 the PEP 498 residue in capture expressions; body pattern call sites 62 → 25
 and the 6-definition glob matcher is no longer emitted by 15 programs
 (helper lines 15,202 → 13,405); `dupImports` 35 → **0** and `chrPrintable`
@@ -17,9 +18,19 @@ and the 6-definition glob matcher is no longer emitted by 15 programs
 unused imports, and its first run found four classes of latent defect that
 the 546-passing corpus could not see (§6 M5e log). The one class it
 baselined is fixed at the source in M5g: the baseline is **empty** and
-`--strict` is green over all 556 renders. §3 W2/W3/W5/W6 count what stands. The output
+`--strict` is green over all 556 renders. M5h then spends W6's shared
+verdicts on the list idioms: `helperSites` 2,101 → 2,096 (the 4 native grows
+retire 3 `__sh_arr_add` definitions), `whileLoops` 112 → 104 (body 34 → 26 —
+eight `while read` scaffolds become `for`), lines 26,122 → 26,059, bytes
+884,016 → 881,760. W6's ≤1,600 helper-site target is **not** reached and is
+not a container count: the remaining sites are W7's process seams. §3
+W2/W3/W5/W6 count what stands. The output
 floor is **Python 3.12** (§2, PEP 701), which legalises 21 of those 22
 `concatStr` lines; the gate change it permits is W5's next measured step.
+M5i is instrumentation only: the census gains a per-program owner view
+(`--top N` / `--by-program`) and a `preambleCost` line, and that pass found
+545 renders end without a trailing newline, which had made every `lines`
+figure read 545 low (census v7, §2).
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -75,6 +86,10 @@ The rendered `010_substring_loop` was the exemplar: `i = "0"`,
   binding**, unchanged as a split. Post-M5b: **455 = 275 scaffold + 180
   binding** — the preamble gate removes runtime globals only, so the W3
   target is still the 180 and W7's own slice shrank 484 → 275.
+  Post-M5h: **457 = 276 scaffold + 181 binding** — the binding half moved by
+  one as an artifact, not a new line: `LIST = LIST = list([])` never matched
+  the predecl pattern and the same init as `LIST = []` does, so `predecl`
+  (and `idiomDebt` 1,338 → 1,339) moved with it (§6 M5h).
 - **Emission-spelling counters (census v5).** `chrCalls` counts occurrences,
   not lines: one `pre += … chr(36) … chr(39)` line carries six. `chrPrintable`
   is the residual printable `chr(N)` calls (target 0) and `dupImports` the
@@ -82,8 +97,24 @@ The rendered `010_substring_loop` was the exemplar: `i = "0"`,
   shared code — `shir_passes::char_lit` owns the spelling table,
   `Render::emit_import` the import set — so a second emitter inherits the
   record instead of re-deriving it.
+- **Per-program ownership (census v7).** The flat totals answer "how much
+  debt", not "whose". `--top N` / `--by-program` print one row per render —
+  `own` (body `rcStores` + `predeclBinding`), its two columns, and the helper
+  cost beside them (`hDefs`, `hLines`, `bLines`) — sorted by `own`, with a
+  summed row that reconciles with `body.rcStores` and
+  `body.predeclBinding` because it uses the tallies' own patterns.
+  `preambleCost` (human line + `--json` object) prices the helper scope as a
+  unit: defs, lines, share of the emission and lines/def, because a helper
+  removal that moves no debt class is still a cost reduction (M5c retired
+  1,826 helper lines with `idiomDebt` flat). The same pass found a counting
+  bug: 545 of the 549 renders end without a trailing newline, so `cat |
+  wc -l` joined each to the next file's first line and every `lines` figure
+  — and `helper.lines`, derived from it — read 545 low. Lines are now
+  records (`awk END{NR}`): `lines` 26,059 → 26,604, helper 13,383 → 13,928,
+  `body.lines` 12,676 unchanged; bytes were always exact and every recorded
+  delta keeps its meaning (§6 M5i).
 - `harness/py-idiom-pins.txt` — the recorded baseline. Regenerate after a
-  deliberate change and read the diff.
+deliberate change and read the diff.
 - `harness/py-determinism.sh` — the render must be a pure function of the
   source: A != B (repeat) and A != C (`RAYON_NUM_THREADS=1`) are red. **It
   paid for itself immediately**: 7 examples rendered `global` lines in hash
@@ -433,6 +464,50 @@ Each is a shared technique first, then a renderer consumer.
   with backslash, `[^`, POSIX-class or variable patterns
   (`parse-param-pattern-match` 4, `063_11` 3, `063_hard_to_parse` 3,
   `parse-case-quoted-pattern` 1, `realpath-cmdsub` 1).
+  **M5h — containers and line loops (the second W6 cut).** Four shared
+  facts, one consumer each, no renderer-side guess:
+  1. **`list_profile::list_only_names(prog)`** (new, in
+     `shir_passes::list_profile::list_only`, 5 unit tests) — the whole-program
+     verdict "every write of this name is a list write". Every write form is
+     classified (array literal / `setArray` / `setArrayAppend` / `declare -a`
+     are list writes; a plain assign, a `Declare`, a `for` binding, an arith
+     store, a capture, a `read`/`setVar`/`assign` target are not), because
+     MISSING a scalar write is the unsound direction. This is the fact that
+     separates `primes+=(x)` (native) from 051_primes' `z+=(a b); z+=2`
+     (helper), which two `grep`s would not.
+  2. `setArray` in an Assign **statement** is a list LITERAL: `a = [...]`,
+     not `a = a = list([...])` (the expression path already returned a full
+     statement, which the wrapper then prefixed with the target again) and
+     not `list([...])` around a fresh template. `list(...)` survives only for
+     a non-literal operand (`_sh_args`, `sys.argv[1:]`), where it is bash's
+     by-value array copy; a one-element `Splice` stays a splice — rebuilding
+     the literal item by item turned `[*words]` into `[words]` and cost two
+     examples before the splice arm was added.
+  3. `setArrayAppend` on a name that is (a) in that verdict and (b) already
+     bound by this render is `a.append(v)` / `a.extend([...])`. Every other
+     shape keeps `__sh_arr_add`: it is the form that copes with an unset
+     name (bash starts from `""`), a scalar RHS that must stay ONE word, and
+     an expansion bash splits.
+  4. **The loop form.** `while read … done < F` was emitted as a manual
+     iterator (`__sh_stdin_iter = iter(…)` + `while True:` + `next()` +
+     `except StopIteration: break`); it is a `for __sh_line in …` now. The
+     source expression is unchanged, and `break`/`continue`/the `&&`-chain
+     guard bind the same way in both forms. The shared `cat_read` lowering
+     emits the `ForEachLine` node, which this renderer had NO arm for: it
+     fell through to `# TODO(unsupported): stmt …` and **dropped the whole
+     statement, `cat`'s output included** (`070_gnuisms_thorough`). It now
+     streams as `for __cat_line1 in __sh_read_lines(path)`, with the limit
+     counted by `enumerate` (a body `continue` cannot desynchronise it).
+  Measured: `__sh_arr_add` call sites 5 → 1 and its definition 4 programs →
+  **1** (051's `z`); `= list([` and `X = X = ` are 0 in all 556 renders;
+  `for __sh_line in` in 8 programs; `helperDefs` 921 → 919 (3 retired, 1
+  `__sh_read_lines` added by the newly-rendered `cat`), `helperSites` 2,101
+  → 2,096, `whileLoops` 112 → 104, `todo` 67 → 66 (a dropped statement is
+  not a TODO), lines 26,122 → 26,059, bytes 884,016 → 881,760. `rcStores`
+  555 is flat: the per-iteration `__sh_rc = 0` a read loop carried is W2's
+  register, not the loop form. `predecl` 456 → 457 is the counter, not a
+  binding: `LIST = LIST = list([])` never matched the predecl pattern and
+  the same init as `LIST = []` does.
 - **W7 process + predicate nodes** — one shared `RunSpec` (argv, fd0/1/2,
   capture) to replace the per-shape helpers and the 116 `__sh_bash` seams
   with a `subprocess.run([...])` idiom; one shared `FsPredicate` for
@@ -453,7 +528,9 @@ explicitly rejects the node.
 
 ## 5. What landed (files, by milestone)
 
-- `harness/py-idiom-census.sh` — class counters, `idiomDebt`, `--json`.
+- `harness/py-idiom-census.sh` — class counters, `idiomDebt`, `--json`,
+  the scope split, the per-program owner view (`--top N` / `--by-program`)
+  and `preambleCost` (census v7).
 - `harness/py-idiom-pins.txt` — the recorded baseline above.
 - `harness/py-determinism.sh` — A/B/C render comparison (new).
 - `sh2perl/src/python_backend.rs` — `Render::homed` (fed by the shared
@@ -512,6 +589,21 @@ name to `__sh_atoi(os.environ.get(…))` instead of emitting a bare
 identifier. Two unit tests next to `arith_index_reads_element`.
 `harness/py-static-known.txt` is emptied: only its rule header remains.
 
+**M5h (W6 containers) — one shared analysis, three renderer shapes, one
+missing Ext arm:** `sh2perl/src/shir_passes/list_profile/list_only.rs`
+(`list_only_names`, 5 unit tests) exported from `list_profile/mod.rs`; in
+`python_backend.rs`, the `list_only` / `list_init` fields (the verdict, and
+the names this render has already bound to a list), the `setArray`
+statement arm (list literal, dict for `declare -A m=()`, the splice rule),
+the `setArrayAppend` arm (`.append`/`.extend` vs the helper),
+`array_init_expr` (`list()` only for a non-literal operand), the line loop
+(`for __sh_line in …`), and the `ForEachLine` Ext arm. New
+`sh2perl/src/python_backend/w6_tests.rs` (`mod w6_tests;` at EOF): three
+tests that render through `shir_to_python`, run bash AND python3, and
+require identical stdout/exit, then assert the shape (literal + append +
+extend, the helper kept for the scalar-vetoed name, the `for` line loop,
+the `cat` stream).
+
 **M5e (static gate) — three harness files, two renderer fixes:**
 `harness/py-static.sh` (mode line, prefix and
 `--quiet`/`--json`/`--strict`/`--update`/`--keep`, exit 2 on a setup
@@ -539,6 +631,8 @@ dead `import io`, and the subprocess-helper group is gated on
 | M5e† | W0 gate: a static checker over every render | **done**: `harness/py-static.sh` (pyflakes when present; else `py_compile` + `py-static-check.py`); first run 25 findings in 4 classes — 2 classes fixed in the renderer (13 dead `import io`, 10 `__sh_env`), 1 baselined with its reason (9 never-written names read bare), the gate itself negative-controlled; lines 26,096 → 26,116, helperDefs 919 → 921, idiomDebt 1,288 → 1,292 |
 | M5f | W5 spelling: declared globals, no `globals()["x"] = v` | **done**: 48 subscript sites → plain names (26 in helpers with 6 new `global` lines, 22 at module level with none); `globals()` mentions 775 → 727; every other byte identical (34 files, each hunk an inserted `global` line or the same line with the subscript folded); lines 26,116 → 26,122, `rcStores` 509 → 555 = counter correction (census v6), `idiomDebt` 1,292 → 1,338 |
 | M5g | W3/W4 latent-name arms: `${#a[@]}` + `let` operands | **done**: the static gate's one class (9 findings in 3 programs) fixed at the source; `--strict` green with an **empty** baseline; 3 files changed, lines 26,122 unchanged, bytes 883,803 → 884,016 (body only, +213), every census counter unchanged |
+| M5h | W6 containers: list literals, `append`/`extend`, `while read` → `for` | **done**: `list_only_names` shared verdict + 3 renderer shapes; `__sh_arr_add` call sites 5 → 1 (4 programs → 1), `= list([` 0, `while` line scaffolds 8 → `for`, the `cat`/`ForEachLine` statement rendered instead of dropped; helperSites 2,101 → 2,096, helperDefs 921 → 919, whileLoops 112 → 104 (body 34 → 26), todo 67 → 66, lines 26,122 → 26,059, bytes 884,016 → 881,760; rcStores 555 flat; `predecl` +1 is a counter artifact (`LIST = []` now matches the pattern) |
+| M5i | W0 view: per-program owners + `preambleCost` | **done**: `--top N` / `--by-program` rows (`own` = body rcStores + predeclBinding, summed row reconciles with the body totals) and a `preambleCost` line/JSON object — 919 helper defs, 13,928 helper lines = 52.4% of 26,604 emitted lines, 15.2 lines/def; the same pass corrected line counting (545 renders end without a newline) `lines` 26,059 → 26,604 and helper 13,383 → 13,928, `body.lines` 12,676 unchanged; instrumentation only — no renderer change and every class counter identical |
 | M6 | W7 → reentry ≤90, test TODOs rendered | open |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
@@ -952,6 +1046,92 @@ fail / 7 skip (same three reds); determinism A≠B 0 / A≠C 0;
 `python_backend` 27 pass / 1 pre-existing red (`factor_fl0_no_stub`), the
 two new tests included.
 
+**M5h log (2026-12-04).** W6's containers, wired to the four shared verdicts
+the plan named (`list_profile`, `append_to_store`'s shape, `split_fold`,
+`cat_read`). What the investigation found first: python consumed **none** of
+them (`grep` over `python_backend.rs`: no `list_profile`, no `cat_read`, no
+`ForEachLine` arm at all), and `split_fold` already runs in the shared
+pipeline (`shir.rs` `fold_trivial_splits`), so its contribution is inherited,
+not newly wired. `append_to_store` rewrites the counted-loop append to an
+indexed store, which python already printed; the shape python actually met
+was the `setArrayAppend` CALL, and that is what the new verdict gates.
+
+Five shapes, five decisions:
+1. `a = a = list([...])` — the expression path spelled `setArray` as a full
+   statement, the Assign wrapper prefixed the target again. 25 renders
+   carried the double store and the redundant `list()`.
+2. `a = [...]` — the same bulk define as a literal. `declare -A m=()` stays
+   `{}`, and a one-element `Splice` stays `[*words]` (the first build spliced
+   item by item and nested a list: `000__04h_complex_examples` and
+   `064_07_complex_array_operations` went red in `fail-py`, which is why the
+   splice arm exists).
+3. `a.append(v)` / `a.extend([...])` — only for a name
+   `list_only_names` covers AND this render already bound. The verdict is
+   what keeps 051_primes' `z` (also a string: `z+=(a b); z+=2`) on the
+   helper, and the `list_init` half is what keeps `a+=(x)` before any
+   `a=(…)` from becoming a `NameError`.
+4. `for __sh_line in __sh_read_lines(F):` — the `while read` scaffolding
+   (8 programs). `while True` still appears 23 times for other reasons;
+   `whileLoops` fell by exactly the 8 read loops.
+5. `for __cat_line1 in __sh_read_lines(path):` — `IrStmt::Ext(ForEachLine)`
+   had no arm, so `070_gnuisms_thorough` emitted `# TODO(unsupported): stmt
+   Ext(ForEachLine …)` and lost the `cat` (invisible to `fail-py`: that
+   example redirects STDERR into the file, so `cat` printed nothing). Its
+   `# 3 construct(s)` trailer is `# 2` now, and the census `todo` count is
+   66 (it was 67).
+
+Gates: `fail-py` **546 pass / 3 fail / 7 skip of 556** (the same three
+pre-existing reds; the first run's 544/5/7 was the splice bug above, fixed
+and re-run from an empty verdict log), determinism A≠B 0 / A≠C 0,
+`py-static.sh --strict` findings 0 / new 0 / syntax 0 over 556 renders,
+`python_backend` 30 pass / 1 pre-existing red (`factor_fl0_no_stub`),
+`list_profile::list_only` 5 pass. The 556 renders are 30 files different
+from M5g's and every hunk is one of the five shapes; `--target c` is
+untouched by construction (no transform or pass changed — the only shared
+addition is a new analysis function nothing else calls).
+
+What W6 still owns: `helperSites` 2,096 against the ≤1,600 target. The
+remaining body sites (994) are dominated by process seams (`__sh_bash`,
+`__sh_pipe_in`, `__sh_cap*`) and the glob/param helpers — W7's RunSpec, not a
+container fold. Comprehensions were not attempted: the corpus has no
+`for`-loop that only appends (`append_to_store` already rewrote those to
+indexed stores), so a comprehension emitter would have had no witness.
+
+**M5i log (2026-12-04).** W0 view: totals say how much debt is left, not who
+owns it, and a helper removal that moves no debt class was invisible. Two
+additions and one correction, all in `harness/py-idiom-census.sh`:
+
+1. `--top N` / `--by-program` run one pass per render reproducing the scope
+   boundary and print `own` (body `rcStores` + `predeclBinding`), `bodyRc`,
+   `bDecl`, `hDefs`, `hLines`, `bLines`, sorted by `own` with a summed row.
+   The summed row reconciles exactly with the body tallies (442 rcStores,
+   181 bindings, 919 defs) — that is the check that the new pass agrees with
+   the old counters. The helper columns are never added into `own`: a helper
+   is a cost, not debt.
+2. `preambleCost`, a human line and a `--json` object: 919 helper defs,
+   13,928 helper lines = 52.4% of the emission, 15.2 lines/def. This is the
+   number that moves when a helper is retired even if `idiomDebt` does not.
+3. **The line counter was wrong.** 545 of the 549 renders end without a
+   trailing newline; `cat` therefore joins each final line to the next
+   file's first, and `wc -l` under-counted by exactly 545. `helper.lines` was
+   derived (`lines - lines_body`), so it inherited the whole error. Lines are
+   now records per file (`awk END{NR}`): 26,059 → **26,604**, helper 13,383 →
+   **13,928**, `body.lines` 12,676 unchanged. Byte counts were always exact,
+   so no byte figure or recorded delta changes meaning; the trend line's
+   `lines` values all shift by the same constant, recorded in the pins.
+
+What the view says about the remaining work: 623 body debt across 120
+programs with `own >= 2`. `063_hard_to_parse` alone owns 78 (56 `rcStores` +
+22 bindings — 12.5% of the total), and the top eight own 166:
+070_gnuisms_thorough 19, 070_cmp_basic 17, 058_advanced_bash_idioms 12,
+063_11_complex_while_loop 11, 063_20_final_complex_construct 10,
+parse-error-block-in-pipeline 10, 064_20_nested_subshells 9. The biggest
+preambles are 063_hard_to_parse 380, 064_hard_to_generate 362,
+realpath-cmdsub 250, 063_11 249 and 070_gnuisms_thorough 204 helper lines —
+so a W6/W7 helper retirement should show up on named programs, not only in
+the total. No renderer file changed; `fail-py` is untouched by construction
+and was last green at M5h (546/3/7).
+
 ## 7. Rules that came out of the work
 
 - A homing claim needs BOTH an every-read-numeric fact and an
@@ -965,6 +1145,24 @@ two new tests included.
   renderer moved `global` lines between identical runs, which would have
   made every census delta meaningless.
 - Never bless a red example to move a counter.
+- A renderer may print a native container/loop idiom only when a SHARED
+  whole-program verdict says the shape is safe, and the verdict must carry
+  the veto as carefully as the licence: `list_only_names` earns `.append` by
+  proving every write of the name is a list write, so 051_primes' `z`
+  (an array that later becomes a string) keeps the runtime helper. A local
+  "it was assigned an array above" test would have printed
+  `z.append("2")` and raised `AttributeError` — and a render-time order test
+  alone would print `.append` on a name bash has not initialised yet. The
+  two halves (the verdict, and this render's own `list_init`) are separate
+  facts; keep them separate.
+- A lowered shared node must be rendered, not defaulted. `cat_read`'s
+  `ForEachLine` had no python arm, so the fallback `mark_todo` DROPPED a
+  whole statement — and `fail-py` still passed 546, because in the one
+  example that reaches it the file is EMPTY (`echo "both" 2>file` redirects
+  stderr, not stdout), so the dropped statement printed nothing and no
+  reference byte could disagree. A backend that does not know a node should refuse
+  loudly or be absent from that node's manifest; a silent `# TODO` line is
+  the one option that removes code while claiming to describe it.
 - A counter that only matches one spelling of a class will move when the
   spelling changes and be silent about the stores it never saw. Teach the
   counter every spelling the renderer can emit *before* the change lands,
