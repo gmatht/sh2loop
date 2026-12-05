@@ -585,6 +585,33 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v207: **The helper region, first cut: `__sh_exec_child` loses 66 B a render and the share pins move for the
+>   first time from the scaffold side — median 2,638 → 2,609 bp, `over50` 161 → 159.** IMPLEMENTED in `sh2perl` `6a015480`
+>   (`src/rust_backend.rs`). The lever was chosen by measurement, not size: `__sh_exec_child` is
+>   emitted into 136 renders at ~1,140 B, and a per-helper simulation said each 100 B off it buys ~2 renders under
+>   50 % and ~30 bp of median; `__sh_fnmatch` is 4.9 KB but in 11 renders (`__sh_mktemp` 1,069 B in 50), so their
+>   ceiling is a tenth of that.
+>
+>   **The cut is ceremony, not work:** one `use std::io::{Read, Write};` instead of four fully-qualified
+>   `std::io::Read::read_to_end`-style calls (−52 B), the pipe test and the stdin-file open on one line each, same
+>   expressions everywhere else. **Trap found:** `strip_unwritten_prelude_cells` folds the stdin read by exact string
+>   match, so the shorter `r.bytes()` silently disabled the pruning — the first build emitted `static __SH_STDIN` and
+>   its read in every render, root +11,760 B, body +9,152 B, scaffold *up* 19 KB. The cell table now carries the new
+>   expression. The A/B also had to be re-run at a fixed tree state: other workers' dirty files moved root/body by
+>   19 KB between rounds, which made the old dump useless as a baseline.
+>
+>   **Measured (same tree, only the helper changed).** helpers 468,003 → **458,034 B**, scaffold 543,437 → **533,468 B**
+>   (41.13 % → **40.69 %**, 4,068 bp), median 2,638 → **2,609 bp**, mean 3,109 → **3,093 bp**, p90 7,664 → 7,609 bp,
+>   over50 161 → **159**, helper lines 10,219 → **9,917**; `rcStore` 358, `rcLoad` 133, `rcSolo` 163 and census
+>   164,368 unchanged. **Receipt.** census/scaffold/prelude/helper `--gate` all 0 (all three scaffold share rows
+>   lowered, pins re-written and the approval record kept in `harness/rs-scaffold.txt`), `rs-compile` 540/0/16,
+>   `fail-rs` **545/4/7** (the same four), `rs-determinism` A==B==C==D with 0 leaks, unit tests 259 + 47.
+>
+>   **Next lever, measured not guessed:** the pruned helper still carries ~240 B of dead structure per render —
+>   `let path = None::<std::path::PathBuf>;` (37 B), the no-op `if data.is_none() && path.is_none() { data = None; }`
+>   (~87 B), `|| false` (8 B) and the `if let (None, Some(p)) = (&data, &path) {{ … }}` whose `p` is provably absent
+>   (110 B). Teaching the pruner to drop those statements is ~36 KB of scaffold, three to four times this round.
+>
 > - v206: **A store that shares its line can be un-written and its value repeated at every reader the brace scan
 >   dominates — `rcStore` 358, `rcLoad` 133.** IMPLEMENTED in `sh2perl` `6afb75e1`
 >   (`src/shir_passes/status_register.rs`, `src/rust_backend.rs`). The dominated scan refused any line that was not

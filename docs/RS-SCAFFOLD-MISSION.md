@@ -308,11 +308,11 @@ and a command underneath a removed write still runs, exactly once.
 | `rcSolo` (body lines that are only a store/load) | 370 | **163** |
 | renders carrying the register | 142 | **100** |
 | root region | 78,203 B | **75,434 B** |
-| helper region | 468,003 B | 468,003 B |
-| scaffold (root + helpers) | 546,206 B (41.07%) | **543,437 B (41.13%, 4,113 bp)** |
+| helper region | 468,003 B | **458,034 B** |
+| scaffold (root + helpers) | 546,206 B (41.07%) | **533,468 B (40.69%, 4,068 bp)** |
 | body | 783,714 B | **777,716 B** |
-| per-render share, median / mean | 2,598 / 3,113 bp | 2,638 / **3,109 bp** |
-| renders over 50% | 160 | 161 — re-pinned on approval; arithmetic below |
+| per-render share, median / mean | 2,598 / 3,113 bp | 2,609 / **3,093 bp** |
+| renders over 50% | 160 | **159** — re-pinned on approval; arithmetic below |
 | idiom hits (census total) | 165,713 | **164,368** |
 
 **The four verdicts that made the difference, each narrow by construction.**
@@ -539,13 +539,54 @@ new) and `rust_backend::` 259 — the worktree's own `cargo test --lib` reports 
 pre-existing failures in other backends (estree 20, c 12, fish 6, …), which
 reproduce unchanged at `HEAD` in a clean crate.
 
+**The helper region, first cut: `__sh_exec_child` (median 2,638 → 2,609 bp).**
+Only the scaffold can pull a share back down, so the lever was chosen by
+measurement rather than by size: `__sh_exec_child` is emitted into 136 renders
+at ~1,140 B each, and a per-helper simulation said every 100 B off it buys ~2
+renders under 50 % and ~30 bp of median. `__sh_fnmatch` is 4.9 KB but in 11
+renders (`__sh_mktemp` 1,069 B in 50), so its ceiling is a tenth of that.
+
+The cut is formatting that removes ceremony, not work: one
+`use std::io::{Read, Write};` instead of four fully-qualified
+`std::io::Read::read_to_end`-style calls (—52 B), the pipe test and the
+stdin-file open each on one line, and the same expressions everywhere else. **66
+B per render**, 9,969 B over the 151 instances.
+
+**The trap: a helper's expressions are a contract with the prelude pruner.**
+`strip_unwritten_prelude_cells` folds the stdin read by *exact string match*, so
+the shorter `r.bytes()` silently stopped matching; the first build emitted the
+full `static __SH_STDIN` and its read in every render — root +11,760 B, body
++9,152 B, scaffold *up* 19 KB. The A/B has to be run at a fixed tree state
+(other workers' dirty files moved roott/body by 19 KB between rounds, so the
+old dump was unusable as a baseline), and the table now carries the new
+expression, which is what makes the shorter form buy bytes instead of costing
+them.
+
+**Measured (same tree, only the helper changed).** helpers 468,003 → **458,034
+B**, scaffold 543,437 → **533,468 B** (41.13 % → **40.69 %**), median 2,638 →
+**2,609 bp**, mean 3,109 → **3,093 bp**, p90 7,664 → 7,609 bp, over50 161 →
+**159**, helper lines 10,219 → **9,917**; `rcStore` 358, `rcLoad` 133, `rcSolo`
+163 and the census total 164,368 all unchanged. Gates: census, scaffold (all
+three pins lowered), prelude (75,434), helper (9,917 of 10,416), `rs-compile`
+540/0/16, `fail-rs` **545/4/7**, determinism A==B==C==D with 0 leaks, unit tests
+259 + 47.
+
+**What is still dead inside the pruned helper, per render:** `let path =
+None::<std::path::PathBuf>;` (37 B), the no-op `if data.is_none() &&
+path.is_none() { data = None; }` (~87 B), the `|| false` left where the outfile
+cell used to be (8 B) and the whole `if let (None, Some(p)) = (&data, &path) { …
+}` whose `p` is now provably absent (110 B) — about **240 B in 151 renders,
+36 KB of scaffold** waiting for the pruner to drop statements instead of only
+rewriting them.
+
 **Pin pressure, and the one thing that relieves it.** The share rows are ratios
 over `scaffold + body`, so the barrier round's 391 B of body moved the mean
-share 3,109 → **3,110 bp** against a 3,113 pin — 3 bp left — and this round's
-root shrink (three renders losing the register, and the prelude's `Cell` import
-with it) brought it back to **3,109 bp**. Body work spends that headroom and
-prelude work returns it; two body-side rounds have now tested the ceiling, and
-only a genuinely smaller helper region (468,003 B) gives real room.
+share 3,109 → 3,110 bp against a 3,113 pin (3 bp of headroom), and every body
+round since has spent headroom the share rows cannot earn back. The helper cut
+is the first movement the other way that is not a side effect: mean **3,093 bp**,
+median **2,609 bp**, `over50` **159**. Two body-side rounds tested the ceiling
+and one helper round returned 10 KB of it; at 66 B a render, the next 36 KB are
+sitting in the pruned helper's dead lines (above), not in new helpers.
 
 ## 5. What landed (M0)
 
