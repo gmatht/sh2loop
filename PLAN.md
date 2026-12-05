@@ -585,6 +585,30 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v211: **`__sh_exec_child`'s stdin arm folds when no call site can feed it — helpers 417,579 → 403,803 B (−241.7 B
+>   a render in 57), mean 3,022 → 2,994 bp, `over50` 158 → 155, p90 7,486 → 7,403.** IMPLEMENTED in `sh2perl`
+>   (`src/rust_backend.rs`). The helper templates were spent and a body cut moves the share rows the wrong way (a share
+>   is `scaffold/(scaffold+body)`), so the only body-side lever left is to make a render need *less* of a helper. The
+>   three feed paths are a pipe (`__sh_spawn(…, Some(&buf))`), a here-string (`Some(…as_bytes())`) and a here-document
+>   or `<file` (`__SH_STDIN`/`__SH_STDIN_PATH`); a render with none calls every spawn with `None`, so `input` and `data`
+>   are `None` at every call and the arm, the parameter and the `data` binding are all dead. 61 of the 151 exec_child
+>   renders qualify and 57 actually fold.
+>
+>   **The pass is a veto first.** It is keyed to the template's own lines and call shapes; it bails on any `Some(` at a
+>   spawn/exec site, on any write to a stdin cell, on a second `write_all` inside the function, and on a call it cannot
+>   read; and it refuses to return text that still mentions `data` or `input` — word-bounded on BOTH sides, because
+>   `symlink_metadata` contains `data` and the unanchored check vetoed every render. Narrowing the import was the other
+>   measured correction: `Write` is still needed by the pipe test's `stdout().flush()`, and dropping it broke 57 renders
+>   in `rs-compile` on the first build.
+>
+>   **Measured (same tree, only this pass added).** helpers 417,579 → **403,803 B** (−13,776), helper lines 9,067 →
+>   **8,896**, scaffold 493,013 → **479,237 B** (38.80 % → **38.13 %**), mean 3,022 → **2,994 bp**, `over50` 158 →
+>   **155**, p90 7,486 → **7,403**; median 2,548 bp and max 9,559 unchanged (the median render is not one of the 57),
+>   root 75,434 unchanged, body 777,716 → 777,542, census 164,318 → **164,294**. **Receipt.** rs-scaffold/census/helper/
+>   prelude `--gate` all 0 (pins recorded downward, approval record kept), `rs-compile` 540/0/16, `fail-rs` **545/4/7**
+>   (the same four: `063_04_complex_parameter_expansion`, `063_hard_to_parse`, `heredoc-parse-error`,
+>   `parse-brace-in-heredoc`), `rs-determinism` A==B==C==D 0 leaks, unit tests 264 (1 new).
+>
 > - v210: **`__sh_mktemp` re-read with fresh eyes: 60 B a render more in the same 50 renders — median 2,559 → 2,548 bp,
 >   mean 3,026 → 3,022 bp, and two emitted lines fewer per render.** IMPLEMENTED in `sh2perl` (`src/rust_backend.rs`).
 >   A review of v209, not a new lever. Four remnants, all ceremony: the entropy read was still a two-call chain

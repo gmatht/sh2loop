@@ -669,13 +669,46 @@ folded into the `format!` argument (−18 B and a line, at a 250-byte line), the
 create verdict merged into its own `if` (−4 B and a line, as a nested `if if`),
 and the parens dropped around the odd-forcing `| 1` (−2 B).
 
+**The first fold of a helper ARM: `__sh_exec_child`'s stdin, 242 B a render in
+57.** The helper templates were spent, and a body cut moves the share rows the
+wrong way (a share is `scaffold/(scaffold+body)`), so the only body-side lever
+left is to make a render need *less* of a helper. `__sh_exec_child` is 26 % of
+the helper region (108 KB over 151 renders) because it carries the only stdin
+path, and the three ways a child is fed are known: a pipe hands the producer's
+bytes to `__sh_spawn(…, Some(&buf))`, a here-string to
+`Some(<expr>.as_bytes())`, a here-document or `<file` through
+`__SH_STDIN`/`__SH_STDIN_PATH`. A render with none of them calls every spawn
+with `None` — 61 of the 151 do — and then `input` is `None` and `data` is `None`
+at every call: the three `data` statements are dead, `Write` survives only for
+the pipe test's `stdout().flush()`, and the parameter can only ever be `None`.
+`strip_dead_child_stdin` drops the arm and the parameter, `drop_input_arg`
+rewrites the call sites, and the pass is a veto first: any `Some(` at a spawn
+site, any write to a stdin cell, a second `write_all` inside the function, or a
+call it cannot read leaves the render untouched — and it refuses to return text
+that still mentions `data` or `input`, word-bounded on **both** sides (an
+unanchored check called `symlink_metadata` a mention of `data` and vetoed every
+render; that and narrowing `Write` out of the import — which broke the
+`flush()` in 57 renders of `rs-compile` — were the two bugs the measurement
+caught).
+
+**Measured (same tree, only this pass added).** helpers 417,579 → **403,803 B**
+(−13,776 = 241.7 × 57), helper lines 9,067 → **8,896**, scaffold 493,013 →
+**479,237 B** (38.80 % → **38.13 %**, 3,894 → 3,813 bp), mean 3,022 → **2,994
+bp**, `over50` 158 → **155**, p90 7,486 → **7,403**; median **2,548 bp**
+unchanged (the median render is not one of the 57), max 9,559 unchanged, root
+75,434 unchanged, body 777,716 → 777,542 (the dropped `None`/`input` arguments),
+census 164,318 → **164,294**. Gates: rs-scaffold, census, helper and prelude
+`--gate` all 0 with the pins recorded downward; `rs-compile` 540/0/16;
+`fail-rs` **545/4/7** (the same four); determinism A==B==C==D with 0 leaks;
+unit tests 264 (1 new).
+
 **Pin pressure, and the one thing that relieves it.** The share rows are ratios
 over `scaffold + body`, so the barrier round's 391 B of body moved the mean
 share 3,109 → 3,110 bp against a 3,113 pin (3 bp of headroom), and every body
-round since has spent headroom the share rows cannot earn back. The four helper
-rounds are the movement the other way: mean **3,022 bp**, median **2,548 bp**,
-`over50` **158**. Two body-side rounds tested the ceiling and the helper region
-has now returned 50 KB of it (468,003 → 417,579 B) — and the remaining helpers
+round since has spent headroom the share rows cannot earn back. The five
+helper-side rounds are the movement the other way: mean **2,994 bp**, median
+**2,548 bp**, `over50` **155**. Two body-side rounds tested the ceiling and the
+helper region has now returned 64 KB of it (468,003 → 403,803 B) — and the remaining helpers
 are 4.9 KB in 11 renders (`__sh_fnmatch`) and smaller, so the next lever is the
 body again, not the helpers.
 

@@ -13,27 +13,26 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
-# SHARE-ROW RECORD, 2026-12-05 (RS-SCAFFOLD M1, the mktemp review). The
-# `__sh_mktemp` round re-read with fresh eyes: `UNIX_EPOCH.elapsed()` in place of
-# `SystemTime::now().duration_since(UNIX_EPOCH)` (-39 B), `tmpl.into()` in place
-# of `to_owned()` (-4), the 62-byte charset inlined at its one use (-16), and the
-# template split -- `base` plus the `nx` run -- on one line (-4, one line fewer)
-# -- 60 B a render in 50 renders and two emitted lines each. median_bp 2559 ->
-# 2548, mean_bp 3026 -> 3022, over50 158 and max_bp 9559 unchanged; no share row
-# rose, so nothing here needed the exception the v205 note records.
-# census: 556 renders, root 75434 B, helpers 417579 B, body 777716 B, scaffold 493013 B (38.80%), median 2548 bp, 158 over 50%, max 9559 bp (case-command-subst-pattern)
+# SHARE-ROW RECORD, 2026-12-05 (RS-SCAFFOLD M1, the first helper-ARM fold). The
+# `__sh_exec_child` stdin arm now folds when no call site can feed it (57 of its
+# 151 renders): helper_bytes 417,579 -> 403,803, scaffold 493,013 -> 479,237
+# (3,894 -> 3,813 bp), mean_bp 3,022 -> 2,994, over50 158 -> 155, p90 7,486 ->
+# 7,403. median_bp 2,548 and max_bp 9,559 are unchanged -- the median render is
+# not one of the 57 -- so this round buys the tail rows, not the middle one. No
+# share row rose, so nothing here needed the v205 exception.
+# census: 556 renders, root 75434 B, helpers 403803 B, body 777542 B, scaffold 479237 B (38.13%), median 2548 bp, 155 over 50%, max 9559 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 75434
-gated helper_bytes 417579
-gated scaffold_bytes 493013
+gated helper_bytes 403803
+gated scaffold_bytes 479237
 gated median_bp 2548
-gated mean_bp 3022
-gated over50 158
+gated mean_bp 2994
+gated over50 155
 gated max_bp 9559
-info body_bytes 777716
+info body_bytes 777542
 info body_lines 13422
 info root_lines 2566
-info helper_lines 10073
-info scaffold_lines 12639
-info p90_bp 7486
+info helper_lines 9902
+info scaffold_lines 12468
+info p90_bp 7403
 info max_render case-command-subst-pattern
