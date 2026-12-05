@@ -308,10 +308,10 @@ and a command underneath a removed write still runs, exactly once.
 | `rcSolo` (body lines that are only a store/load) | 370 | **163** |
 | renders carrying the register | 142 | **100** |
 | root region | 78,203 B | **75,434 B** |
-| helper region | 468,003 B | **424,479 B** |
-| scaffold (root + helpers) | 546,206 B (41.07%) | **499,913 B (39.13%, 3,913 bp)** |
+| helper region | 468,003 B | **420,579 B** |
+| scaffold (root + helpers) | 546,206 B (41.07%) | **496,013 B (38.94%, 3,894 bp)** |
 | body | 783,714 B | **777,716 B** |
-| per-render share, median / mean | 2,598 / 3,113 bp | **2,573 / 3,032 bp** |
+| per-render share, median / mean | 2,598 / 3,113 bp | **2,559 / 3,026 bp** |
 | renders over 50% | 160 | **158** |
 | idiom hits (census total) | 165,713 | **164,368** |
 
@@ -617,14 +617,42 @@ A==B==C==D with 0 leaks, unit tests 262 (3 new) + 47. The 18 renders that DO
 write `__SH_STDIN` keep their real reads untouched: the fold only fires where
 nothing writes the cell.
 
+**The helper region, third cut: `__sh_mktemp`, 78 B a render in 50 renders.**
+The next helper by the simulation (1,069 B each in 50 renders) is the temp-name
+drawer, and the rule is the same — ceremony only, no work removed:
+`"/tmp".to_string()` → `"/tmp".into()`; `to_string()` → `to_owned()` (and
+`base` stays a `&str` so it allocates only when `s` needs the copy);
+`let cs: &[u8] = b"…"` loses its annotation; the two-line `SystemTime` read
+becomes one `map_or(0, …)` (one line fewer per render as well); and
+`OpenOptions::new().write(true).create_new(true).open(&s)` becomes
+`std::fs::File::create_new(&s)` — the same O_EXCL create in 35 characters
+instead of 75. The two tests that pinned the `create_new(true)` spelling now pin
+`File::create_new`; their purpose (the primitive must not fall back to
+`bash -c mktemp`) is unchanged.
+
+The helper reads no prelude cell — `__SH_STDIN`, `__SH_STDIN_PATH`, `__SH_TRAPS`
+and `__SH_OUTFILE_TL` appear nowhere in it — so the prelude pruner has nothing
+to match here and nothing in this cut can drift out of its contract.
+
+**Measured (same tree, only the helper changed).** helpers 424,479 → **420,579 B**
+(−3,900 = 78 × 50), scaffold 499,913 → **496,013 B** (39.13 % → **38.94 %**,
+3,913 → 3,894 bp), median 2,573 → **2,559 bp**, mean 3,032 → **3,026 bp**; p90
+7,486, `over50` **158**, max and the 50-render set are unchanged — this helper's
+renders were not the ones over the line — and helper lines 9,217 → **9,167**.
+Root 75,434 B and body 777,716 B do not move; the census total 164,368 →
+**164,318** (the merged line). Gates: rs-scaffold, census, helper and prelude
+`--gate` all 0, `rs-compile` 540/0/16, `fail-rs` **545/4/7** (the same four),
+determinism A==B==C==D with 0 leaks, unit tests 263 + 47.
+
 **Pin pressure, and the one thing that relieves it.** The share rows are ratios
 over `scaffold + body`, so the barrier round's 391 B of body moved the mean
 share 3,109 → 3,110 bp against a 3,113 pin (3 bp of headroom), and every body
-round since has spent headroom the share rows cannot earn back. The two helper
-rounds are the movement the other way: mean **3,032 bp**, median **2,573 bp**,
+round since has spent headroom the share rows cannot earn back. The three helper
+rounds are the movement the other way: mean **3,026 bp**, median **2,559 bp**,
 `over50` **158**. Two body-side rounds tested the ceiling and the helper region
-has now returned 34 KB of it — and with the remnants gone, the next lever is
-the body again, not the helpers.
+has now returned 47 KB of it (468,003 → 420,579 B) — and the remaining helpers
+are 4.9 KB in 11 renders (`__sh_fnmatch`) and smaller, so the next lever is the
+body again, not the helpers.
 
 ## 5. What landed (M0)
 

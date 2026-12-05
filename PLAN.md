@@ -585,6 +585,24 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v209: **`__sh_mktemp` loses 78 B a render (50 renders) — median 2,573 → 2,559 bp, mean 3,032 → 3,026 bp.**
+>   IMPLEMENTED in `sh2perl` `b6eed305` (`src/rust_backend.rs`). The next helper by the per-render simulation (1,069 B each in 50
+>   renders), and ceremony only: `"/tmp".into()` instead of `to_string()`, `to_owned()` where `base` stays a `&str`,
+>   no `: &[u8]` annotation on the charset, the two-line `SystemTime` read as one `map_or(0, …)`, and
+>   `std::fs::File::create_new(&s)` (35 chars) for `OpenOptions::new().write(true).create_new(true).open(&s)` (75) —
+>   the same O_EXCL create. The two tests that pinned the `create_new(true)` spelling now pin `File::create_new`.
+>
+>   **The pruner contract is empty here by construction:** the helper reads no cell (`__SH_STDIN`, `__SH_STDIN_PATH`,
+>   `__SH_TRAPS`, `__SH_OUTFILE_TL` appear nowhere in it), so there is no expression it could drift away from — and the
+>   one fold that could reach it, `|| false`, cannot apply because the helper has no outfile test.
+>
+>   **Measured (same tree, only the helper changed).** helpers 424,479 → **420,579 B** (−3,900 = 78 × 50), scaffold
+>   499,913 → **496,013 B** (39.13 % → **38.94 %**, 3,913 → 3,894 bp), median 2,573 → **2,559 bp**, mean 3,032 →
+>   **3,026 bp**; p90 7,486, over50 **158**, max 9,559 and the 50-render set unchanged (none of them was over the
+>   line), helper lines 9,217 → **9,167**; root 75,434 and body 777,716 unchanged, census 164,368 → **164,318**.
+>   **Receipt.** rs-scaffold/census/helper/prelude `--gate` all 0 (pins lowered, approval record kept), `rs-compile`
+>   540/0/16, `fail-rs` **545/4/7** (the same four), `rs-determinism` A==B==C==D 0 leaks, unit tests 263 + 47.
+>
 > - v208: **The prelude pruner drops the statements its own fold leaves dead, and the share rows close the v205
 >   exception: median 2,609 → 2,573 bp, mean 3,093 → 3,032 bp, `over50` 159 → 158.** IMPLEMENTED in `sh2perl` `0d4bb35d`
 >   (`src/rust_backend.rs`). A folded cell's read became a literal but the statements around it survived — the binding

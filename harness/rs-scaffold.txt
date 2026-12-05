@@ -16,24 +16,25 @@
 # SHARE-ROW RECORD, 2026-12-05 (RS-SCAFFOLD M1). The v205 exception -- the share
 # rows raised on approval, median_bp 2598 -> 2638 (+40) and over50 160 -> 161
 # (+1), because a round halved the body denominator -- is CLOSED by the helper
-# region: median_bp 2573 (25 below the v202 row), mean_bp 3032, over50 158 (two
-# below). Two rounds did it: a formatting cut in `__sh_exec_child` (66 B a
-# render) and the pruner dropping the statements a folded prelude cell leaves
-# dead (~222 B a render). Neither raised a share row to record them; every
-# gated number below is lower than the one it replaced.
-# census: 556 renders, root 75434 B, helpers 424479 B, body 777716 B, scaffold 499913 B (39.13%), median 2573 bp, 158 over 50%, max 9559 bp (case-command-subst-pattern)
+# region: median_bp 2559 (39 below the v202 row), mean_bp 3026, over50 158 (two
+# below). Three rounds did it: a formatting cut in `__sh_exec_child` (66 B a
+# render), the pruner dropping the statements a folded prelude cell leaves dead
+# (~222 B a render), and `__sh_mktemp`'s ceremony (78 B a render in 50 renders).
+# None of them raised a share row to be recorded; every gated number below is
+# lower than the one it replaced.
+# census: 556 renders, root 75434 B, helpers 420579 B, body 777716 B, scaffold 496013 B (38.94%), median 2559 bp, 158 over 50%, max 9559 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 75434
-gated helper_bytes 424479
-gated scaffold_bytes 499913
-gated median_bp 2573
-gated mean_bp 3032
+gated helper_bytes 420579
+gated scaffold_bytes 496013
+gated median_bp 2559
+gated mean_bp 3026
 gated over50 158
 gated max_bp 9559
 info body_bytes 777716
 info body_lines 13422
 info root_lines 2566
-info helper_lines 10223
-info scaffold_lines 12789
+info helper_lines 10173
+info scaffold_lines 12739
 info p90_bp 7486
 info max_render case-command-subst-pattern
