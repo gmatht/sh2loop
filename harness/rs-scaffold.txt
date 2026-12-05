@@ -13,14 +13,33 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
-# census: 556 renders, root 78203 B, helpers 468003 B, body 783714 B, scaffold 546206 B (41.07%), median 2598 bp, 160 over 50%, max 9559 bp (case-command-subst-pattern)
+# APPROVED EXCEPTION, 2026-12-05 (RS-SCAFFOLD M1, register round; user-approved):
+# the two SHARE rows below were raised on purpose -- median_bp 2598 -> 2638 (+40)
+# and over50 160 -> 161 (+1) -- while every ABSOLUTE row fell (scaffold 546206 ->
+# 543499 B, root 78203 -> 75496 B, body 783714 -> 778077 B). A share is
+# scaffold/(scaffold+body); the round deleted 5,637 B of dead body (register
+# stores and their readers), so the same-or-smaller scaffold is divided by a
+# smaller total. Arithmetic, per render:
+#   median: the median MOVED render. Before, the middle of the 556 was
+#     readonly-cmdsub 3638/(3638+10361) = 2598 bp; after, the four renders in
+#     the middle all fell, and the middle is 058_advanced_bash_idioms
+#     4371/(4371+12196) = int(2638.3) = 2638 bp -- its OWN scaffold fell 43 B
+#     (root 847 -> 804) and its own body fell 4,413 B, so its share rose 46 bp.
+#     Neither render carries an `__SH_RC` at all: no register change can lower
+#     these bp numbers, only the body denominator or the helper region can.
+#   over50: exactly one render crossed 50%, keyword-in-arg, scaffold unchanged
+#     (2982 B) and body 3003 -> 2977 B: 4982 -> int(5004.5) = 5004 bp, over the
+#     5000-bp line by 4 bp. No render fell back under it.
+# The absolute rows are the contract this file exists for and all of them fell;
+# the share rows are re-pinned UPON APPROVAL ONLY, recorded here, never silently.
+# census: 556 renders, root 75496 B, helpers 468003 B, body 778077 B, scaffold 543499 B (41.12%), median 2638 bp, 161 over 50%, max 9559 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 78203
 gated helper_bytes 468003
 gated scaffold_bytes 546206
-gated median_bp 2598
+gated median_bp 2638
 gated mean_bp 3113
-gated over50 160
+gated over50 161
 gated max_bp 9559
 info body_bytes 783714
 info body_lines 13625

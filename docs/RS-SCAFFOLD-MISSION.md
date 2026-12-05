@@ -5,9 +5,9 @@ passes on the full 556-render `sets/rust` round at the existing pins, with the
 pin files rewritten only downward: `rs-idiom-census --gate`,
 `rs-scaffold --gate`, `rust-prelude-budget --gate` and `rust-helper-budget
 --gate` all exit 0, and `fail-rs` / `rs-compile` / `rs-determinism` are at or
-better than their baselines. `rcStore` ended at 621 (from 671 at v201, 1,979 at
-the baseline) with the remaining classes named in §5a — the cheap residue below
-that is no longer line-level. M2–M6 are specified below with their targets. Baselines
+better than their baselines. `rcStore` ended at 388 (from 621 at v202, 671
+at v201, 1,979 at the baseline) with the remaining classes named in §5a — the
+cheap residue below that is no longer line-level. M2–M6 are specified below with their targets. Baselines
 are the golden record's `sets/rust` round (`20261204T111016Z`, `sh2perl`
 c62510f): 556 renders, 1,582,327 B, 30,580 lines — the same 556 programs
 `harness/fail-rs` and `harness/rs-compile.sh` run.
@@ -166,9 +166,9 @@ value travels into the reader). The spelling closures are the renderer's
 barrier verdicts), so the reasoning stays shared and the text stays local.
 31 unit tests, including the negative controls this round added.
 
-**Before → after, 556 renders.**
+**Baseline → v202, 556 renders.**
 
-| metric | before | after |
+| metric | baseline | v202 |
 |---|---:|---:|
 | `rcStore` (`__SH_RC.store(` / `__SH_RC.set(`) | 1,979 | **621** |
 | `rcLoad` (`__SH_RC.load(` / `__SH_RC.get()`) | 715 | **259** |
@@ -292,6 +292,139 @@ allowance), `rust-helper-budget --gate` exit 0 (10,246 ≤ 10,416 helper lines),
 skip (the same four pre-existing failures, better than the 540/8/7 baseline),
 `rs-determinism.sh` 556 programs with A==B==C==D and 0 leaked paths.
 
+### M1, second round: four more verdicts in the register plan (621 → 388)
+
+The v202 plan existed and was already shared; this round taught it to *find*
+writes it used to keep, and made `rust_backend.rs` consume every verdict it
+returns. No prelude or helper line was added — the round only removes writes,
+and a command underneath a removed write still runs, exactly once.
+
+**v202 → now, 556 renders.**
+
+| metric | v202 | now |
+|---|---:|---:|
+| `rcStore` (`__SH_RC.set(`) | 621 | **388** |
+| `rcLoad` (`__SH_RC.get()`) | 259 | **135** |
+| `rcSolo` (body lines that are only a store/load) | 370 | **179** |
+| renders carrying the register | 142 | **101** |
+| root region | 78,203 B | **75,496 B** |
+| helper region | 468,003 B | 468,003 B |
+| scaffold (root + helpers) | 546,206 B (41.07%) | **543,499 B (41.12%, 4,112 bp)** |
+| body | 783,714 B | **778,077 B** |
+| per-render share, median / mean | 2,598 / 3,113 bp | 2,638 / **3,109 bp** |
+| renders over 50% | 160 | 161 — re-pinned on approval; arithmetic below |
+| idiom hits (census total) | 165,713 | **164,416** |
+
+**The four verdicts that made the difference, each narrow by construction.**
+
+1. **A store dominated by a later write inside its own block.** A literal-aware
+   brace scan walks forward from the store; it passes `}`-joins inside the block
+   and stops at the store's own closer, the next write, a `fn` header, or any
+   literal that makes the brace depth untrustworthy. If a write to the same cell
+   comes first on every path that reaches it, the store is dropped.
+2. **A store dead across a pure block edge.** Only `}` / `};` may stand between
+   the store and the overwriting write, and that write must be shallower — so the
+   store sits in a block that has closed and nothing it wrote can be read.
+3. **A store fused into a read**, where the value is `dup_safe` — a literal, an
+   `if <ident> { <lit> } else { <lit> }`, or a plain name the render never binds
+   `let mut` — and, for anything that is not a literal, only when the read is the
+   very next line: never past a closer, jump, loop header or segment boundary.
+   `Fuse` now replaces *every* load on the reader line, so a line that reads the
+   cell twice costs its store once.
+4. **A loop-tail pair folded into the exit expression.**
+   `if !__sh_while_ranN { set(0) } else { set(__sh_while_lastM) }` followed by a
+   lone `ExitCode::from(get() as u8)` becomes
+   `ExitCode::from((if !__sh_while_ranN { (0) } else { (__sh_while_lastM) }) as u8)`
+   — the same value, the same truncation, no register.
+
+A read inside a loop body is fused only when no store to the cell appears after
+that read and before the body closes: the next iteration would see it, so the
+value is not free to travel.
+
+**Plan decisions over the 556 renders** (`SH2_RC_STATS=1`, summed):
+
+| action | v202 | now |
+|---|---:|---:|
+| `Drop` (the line held nothing but the dead write) | 984 | **1,121** |
+| `Unstore` (the write is dead, the line's work stays) | 407 | **409** |
+| `Fuse` (a producer's value travels into the reader) | 126 | **250** |
+
+**Two named renders where the store went and its command stayed.**
+
+- `012_process_substitution.rs` — v202 line 230 was
+  `__SH_RC.set(__sh_run(&__sh_wq(&["diff", …])));`. Now the same command is the
+  test itself, line 229: `if (__sh_run(&__sh_wq(&["diff", …]))) == 0 {` — the
+  store is gone, `diff` still runs exactly once, and the `if` reads the value the
+  store used to publish. The same rewrite is in
+  `042_process_substitution_advanced.rs` (v202 line 131 → the `if` condition;
+  `diff` still appears twice in the file).
+- `094_until_loop.rs` — v202 had
+  `if !__sh_while_ran0 { __SH_RC.set(0); } else { __SH_RC.set(__sh_while_last1); }`
+  and `ExitCode::from(__SH_RC.get() as u8)`. Now line 11 is
+  `ExitCode::from((if !__sh_while_ran0 { (0) } else { (__sh_while_last1) }) as u8)`
+  and the file carries no register at all (`031_control_flow_loops.rs:29` and
+  `hoist-loop-self-update.rs:11` end the same way).
+
+**What the remaining 388 are, per class, with the reason each one stays.**
+Measured on the final dump. The axis is the reader, because the reader is what
+decides provability, and the value shapes the round targets sit beside it.
+
+| class | count | why it stays |
+|---|---:|---|
+| the nearest `get()` is on the far side of at least one pure closer | 251 | the read is reachable on a path that skipped the store — one arm of an `if`, one pass of a body — so the write must be proved dead *through the join*. That is dominance, i.e. a CFG; this round is a brace scan. (70 `set(0)`, 92 derived test statuses, 67 named values, 13 other literals, 8 command results, 1 other.) |
+| no `get()` in the next 60 lines at all | 105 | the read is loop-carried (`while __SH_RC.get() == 0` above the store, read on the next pass) or lives in a helper; a forward scan has nothing to prove against. (49 inline derived statuses, 34 `set(0)`, 13 names, 3 command results, 6 other.) |
+| the read is on the very next line and still not fused | 26 | the value is not `dup_safe` (a block with statements inside it, a call with work), or the reader line writes the cell again (two writes on one line — `parse-break-or.rs:12`), or it carries unrelated work of its own (`__sh_print_words(&[{ let __sh_split_s: String = __SH_RC.get().to_string(); …`). |
+| the read is further down and is a copy or a print | 6 | `let rc = __SH_RC.get().to_string()` (`realpath-cmdsub.rs:307`) and `println!("exit: {}", __SH_RC.get())` (`999_pwd.rs:71`) are observable reads, not tests: folding a constant into them would delete the only place the value is looked at. |
+
+By value shape the 388 are 110 `set(0)`, 156 `set(if …)`, 87 named
+(`__sh_status`, `__sh_ret_rc`, `__sh_res`, …), 17 other literals, 14 command
+results and 4 other; by line shape 211 share their line with other statements
+and 177 are the whole statement. Against the same classifier on the v202 dump:
+`set(0)` 191 → 110, `set(if …)` 177 → 156, named 98 → 87, command results
+118 → 14, other literals 24 → 17, other 13 → 4; whole-statement stores
+368 → 177. Every class fell; none was re-bucketed to hide a rise.
+
+**The two share pins: raised once, on approval, with the arithmetic recorded.**
+The round deleted 5,637 B of body (dead stores and the readers that existed only
+to be fused) and 2,707 B of scaffold, and a share is
+`scaffold / (scaffold + body)`, so the same-or-smaller scaffold is divided by a
+smaller total:
+
+- `median_bp` 2,598 → 2,638: the middle of the 556 *moved*. Before, the middle
+  was `readonly-cmdsub`, 3,638 / (3,638 + 10,361) = 2,598 bp; after, the four
+  renders in the middle all fell and the middle is `058_advanced_bash_idioms`,
+  4,371 / (4,371 + 12,196) = **2,638 bp** — its own scaffold fell 43 B (root
+  847 → 804) while its body fell 4,413 B.
+- `over50` 160 → 161: one render crossed, `keyword-in-arg`, scaffold unchanged at
+  2,982 B and body 3,003 → 2,977 B: 4,982 → **5,004 bp**, over the 5,000-bp line
+  by 4 bp. No render fell back under it.
+
+Neither render carries an `__SH_RC` at all, so no register work can lower either
+number — only a smaller helper region can. Both pins are recorded in
+`harness/rs-scaffold.txt` with this arithmetic in the file itself and were
+changed deliberately, once, with the mission's owner approving the exception.
+The absolute rows all fell and were recorded downward as usual: root
+75,496 < 78,203, scaffold 543,499 < 546,206, mean share 3,109 < 3,113.
+
+**Every gate, on the final binary (556 renders).** `rs-idiom-census --gate` exit
+0 — 164,416 hits of 165,713 allowed, `rcStore` 388, `rcLoad` 135, `rcSolo` 179,
+`longLine` 438 (444), `longLineBytes` 160,428 (161,171), `printClone` 350,
+`atoiInline` 187, `varAccess` 1,151, `whileScaffold` 148 — the M2/M3/M4 classes
+untouched. `rs-scaffold --gate` exit 0 (root, scaffold and mean share lowered;
+the two share rows hold at the approved values above). `rust-prelude-budget
+--gate` exit 0 (145 gated rows of 148 measured, 1,737 declarations, 78,758 B,
+region 75,496 of 147,570 allowed). `rust-helper-budget --gate` exit 0 (49
+helpers, 1,097 instances, 10,219 of 10,416 lines). `rs-compile.sh` 540 pass / 0
+fail / 16 skip. `fail-rs` 545 / 4 / 7 — the same four pre-existing failures.
+`rs-determinism.sh` 556 programs, A==B==C==D, 0 leaked paths. Unit tests were
+verified in a clean crate at `HEAD` carrying only these two changed files (an
+unrelated in-flight edit to `run_spec.rs` in the worktree does not compile):
+`shir_passes::status_register` 36 pass, `rust_backend::` 258 pass. Three stale
+expectations were rewritten to assert the new, sound verdict, each with the
+reason in its comment: they encoded the old conservatism — a store the
+dominated pass now drops, a `Fuse` that used to keep one load, and a loop-body
+read that used to be fused across a later write.
+
 ## 5. What landed (M0)
 
 - `harness/rs-scaffold.sh` (new) — the three-region classifier, basis-point
@@ -328,7 +461,7 @@ skip (the same four pre-existing failures, better than the 540/8/7 baseline),
 | | scope | target | state |
 |---|---|---|---|
 | M0 | W0: classifier + pins + census extension + baseline | both gates green, selftest 5 controls | **done** |
-| M1 | W1: shared liveness, fused sites, register spelling | `rcStore` ≤400, `rcSolo` ≤300 | **done, all gates green: 621 / 370** (line-level residue named in §5a) |
+| M1 | W1: shared liveness, fused sites, register spelling | `rcStore` ≤400, `rcSolo` ≤300 | **done, all gates green: 388 / 179** (`rcStore` 1,979 → 388; the residue is named per class, with its reason, in §5a) |
 | M2 | W2: numeric homing | `atoiInline` ≤40, plus a measured t86-style speed check | |
 | M3 | W4: clone rule | `printClone` 0, `rs-compile` 556/0 | |
 | M4 | W3: helper extraction | `longLineBytes` ≤60,000 | |

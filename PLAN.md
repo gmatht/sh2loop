@@ -529,6 +529,62 @@ Covers three related work items:
 >   --gate` `static:__SH_RC` 201 x 92 > 361 x 47). v202 closed both by shrinking the thing they measure — the
 >   module-root layer — and neither pin was raised; see the v202 entry below and `docs/RS-SCAFFOLD-MISSION.md` §5a.
 >
+> - v203: **M1's register round lands `rcStore` at 388 of the 400 target: the plan proves four more verdicts, the corpus
+>   loses 233 more status writes with every one of their commands intact, and the two scaffold SHARE rows were raised
+>   once, on approval, with the arithmetic written into the pin file.** IMPLEMENTED in `sh2perl` `8f028e81`
+>   (`src/shir_passes/status_register.rs`, `src/rust_backend.rs`). 621 → **388** `rcStore`, 259 → **135** `rcLoad`, 370 →
+>   **179** `rcSolo`, 142 → **101** renders carrying the register; root 78,203 → 75,496 B, body 783,714 → 778,077 B,
+>   helpers unchanged at 468,003 B, scaffold 546,206 → **543,499 B**, census 165,713 → **164,416** hits.
+>
+>   **The four verdicts, each narrow by construction.** (1) A store dominated by a later write inside its own block: a
+>   literal-aware brace scan walks forward, passes `}`-joins inside the block and stops at the store's own closer, the
+>   next write, a `fn` header or a literal that makes depth untrustworthy. (2) A store dead across a PURE edge: only `}` /
+>   `};` may stand between it and a shallower overwriting write. (3) A store fused into a read, where the value is
+>   `dup_safe` (a literal, `if <ident> { <lit> } else { <lit> }`, or a plain name the render never binds `let mut`) and
+>   — for anything but a literal — only when the read is the very next line, never past a closer, jump, loop header or
+>   segment boundary; `Fuse` now replaces EVERY load on the reader line. (4) The loop-tail pair
+>   `if !__sh_while_ranN { set(0) } else { set(__sh_while_lastM) }` plus a lone `ExitCode::from(get() as u8)` folds into
+>   `ExitCode::from((if …) as u8)`. A read inside a loop body is fused only when no store follows it before the body
+>   closes.
+>
+>   **Evidence, not assertion.** `012_process_substitution.rs` line 230 of the v202 dump stored
+>   `__sh_run(&__sh_wq(&["diff", …, …]))`; the same command now runs as its own `if` test (`if (__sh_run(…)) == 0 {`),
+>   so the store is gone and `diff` still runs exactly once (same rewrite in `042_process_substitution_advanced.rs`).
+>   `094_until_loop.rs` used to carry both loop-tail stores and a `get()`; it now ends
+>   `ExitCode::from((if !__sh_while_ran0 { (0) } else { (__sh_while_last1) }) as u8)` and holds no register. Plan
+>   decisions over the 556, against v202: `Drop` 984 → **1,121**, `Unstore` 407 → 409, `Fuse` 126 → **250**.
+>
+>   **The 388 that remain, per class and reason** (one classifier run on both dumps, so the deltas are real): **251** have
+>   their nearest reader on the far side of a pure closer — reachable on a path that skipped the store, so the write must
+>   be proved dead through a join, which is dominance and therefore a CFG, not a brace scan; **105** have no reader in the
+>   next 60 lines at all — the read is loop-carried (`while __SH_RC.get() == 0` above the store, read on the next pass)
+>   or lives in a helper; **26** have their reader on the very next line and are still not fusable — the value is not
+>   `dup_safe` (a block with statements in it, a call with work), or the reader line writes the cell again
+>   (`parse-break-or.rs:12`), or it carries unrelated work; **6** are copies or prints
+>   (`let rc = __SH_RC.get().to_string()`, `println!("exit: {}", __SH_RC.get())`) where the read IS the point. By value:
+>   110 `set(0)` (was 191), 156 `set(if …)` (177), 87 named (98), 17 other literals (24), 14 command results (118), 4
+>   other (13); whole-statement stores 368 → 177. Every class fell; none was re-bucketed to hide a rise.
+>
+>   **The pins: two share rows raised once, with approval and arithmetic.** `rs-scaffold --gate` could not hold two SHARE
+>   rows once the body shrank 5,637 B, because a share is `scaffold/(scaffold+body)`: `median_bp` 2,598 → **2,638** and
+>   `over50` 160 → **161**. The median RENDER moved — the middle was `readonly-cmdsub` (2,598 bp), now it is
+>   `058_advanced_bash_idioms`, whose own scaffold fell 43 B while its body fell 4,413 B — and one render crossed 50% by
+>   4 bp (`keyword-in-arg`, scaffold unchanged at 2,982 B, body 3,003 → 2,977 B). Neither render carries an `__SH_RC`:
+>   no register work can move those numbers. The arithmetic is written into `harness/rs-scaffold.txt` beside the pins, the
+>   change was made once and deliberately with the mission's owner approving the exception, and every ABSOLUTE row fell
+>   and was recorded downward: root 75,496 < 78,203, scaffold 543,499 < 546,206, mean share 3,109 < 3,113.
+>
+>   **Receipt (556 renders, final binary).** `rs-idiom-census --gate` exit 0 — 164,416 of 165,713, `rcStore` 388,
+>   `rcLoad` 135, `rcSolo` 179, `longLine` 438 (444), `longLineBytes` 160,428 (161,171), `printClone` 350, `atoiInline`
+>   187, `varAccess` 1,151, `whileScaffold` 148, `typed` 890, `vec_char` 120. `rs-scaffold --gate` exit 0.
+>   `rust-prelude-budget --gate` exit 0 (region 75,496 of 147,570; 145 gated rows, 1,737 declarations).
+>   `rust-helper-budget --gate` exit 0 (10,219 of 10,416 lines). `rs-compile.sh` 540 pass / 0 fail / 16 skip. `fail-rs`
+>   545 / 4 / 7 — the same four pre-existing failures. `rs-determinism.sh` 556 programs, A==B==C==D, 0 leaked paths.
+>   Unit tests, verified in a clean crate at `HEAD` carrying only these two files (an unrelated in-flight edit to
+>   `run_spec.rs` in the worktree does not compile): `shir_passes::status_register` 36 pass, `rust_backend::` 258 pass;
+>   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
+>   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
+>
 > - v202: **M1 closes green: the four budget/census gates pass on all 556 renders with no pin raised, `rcStore` falls
 >   671 → 621, and the module-root layer loses four classes of scaffolding that were emitted but never used** (root
 >   147,570 → 78,203 B, helpers 511,181 → 468,003 B, corpus 1,467,501 → 1,329,475 B — −16.0% against the 1,582,327 B
