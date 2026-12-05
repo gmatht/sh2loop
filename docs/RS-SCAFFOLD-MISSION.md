@@ -5,7 +5,7 @@ passes on the full 556-render `sets/rust` round at the existing pins, with the
 pin files rewritten only downward: `rs-idiom-census --gate`,
 `rs-scaffold --gate`, `rust-prelude-budget --gate` and `rust-helper-budget
 --gate` all exit 0, and `fail-rs` / `rs-compile` / `rs-determinism` are at or
-better than their baselines. `rcStore` ended at 389 (from 621 at v202, 671
+better than their baselines. `rcStore` ended at 359 (from 621 at v202, 671
 at v201, 1,979 at the baseline) with the remaining classes named in §5a — the
 cheap residue below that is no longer line-level. M2–M6 are specified below with their targets. Baselines
 are the golden record's `sets/rust` round (`20261204T111016Z`, `sh2perl`
@@ -292,7 +292,7 @@ allowance), `rust-helper-budget --gate` exit 0 (10,246 ≤ 10,416 helper lines),
 skip (the same four pre-existing failures, better than the 540/8/7 baseline),
 `rs-determinism.sh` 556 programs with A==B==C==D and 0 leaked paths.
 
-### M1, second round: four more verdicts in the register plan (621 → 389)
+### M1, second round: four more verdicts in the register plan (621 → 359)
 
 The v202 plan existed and was already shared; this round taught it to *find*
 writes it used to keep, and made `rust_backend.rs` consume every verdict it
@@ -303,17 +303,17 @@ and a command underneath a removed write still runs, exactly once.
 
 | metric | v202 | now |
 |---|---:|---:|
-| `rcStore` (`__SH_RC.set(`) | 621 | **389** |
+| `rcStore` (`__SH_RC.set(`) | 621 | **359** |
 | `rcLoad` (`__SH_RC.get()`) | 259 | **135** |
-| `rcSolo` (body lines that are only a store/load) | 370 | **180** |
+| `rcSolo` (body lines that are only a store/load) | 370 | **163** |
 | renders carrying the register | 142 | **101** |
 | root region | 78,203 B | **75,496 B** |
 | helper region | 468,003 B | 468,003 B |
-| scaffold (root + helpers) | 546,206 B (41.07%) | **543,499 B (41.12%, 4,112 bp)** |
-| body | 783,714 B | **778,101 B** |
-| per-render share, median / mean | 2,598 / 3,113 bp | 2,638 / **3,109 bp** |
+| scaffold (root + helpers) | 546,206 B (41.07%) | **543,499 B (41.14%, 4,114 bp)** |
+| body | 783,714 B | **777,710 B** |
+| per-render share, median / mean | 2,598 / 3,113 bp | 2,638 / **3,110 bp** |
 | renders over 50% | 160 | 161 — re-pinned on approval; arithmetic below |
-| idiom hits (census total) | 165,713 | **164,416** |
+| idiom hits (census total) | 165,713 | **164,371** |
 
 **The four verdicts that made the difference, each narrow by construction.**
 
@@ -368,8 +368,11 @@ past a write the outer iteration makes.
   and the file carries no register at all (`031_control_flow_loops.rs:29` and
   `hoist-loop-self-update.rs:11` end the same way).
 
-**What the remaining 389 are, per class, with the reason each one stays.**
-Measured on the final dump. The axis is the reader, because the reader is what
+**What the remaining 389 were, per class, with the reason each one stays.**
+Measured on the dump before the barrier-verdict fix below, which removes 30 of
+them — 15 inert resets (`set(0)` ×14, one named value) and 15 derived statuses
+whose write sat in a closure initialiser, every one of those keeping its work as
+`let _ = <same expression>;`. The axis is the reader, because the reader is what
 decides provability, and the value shapes the round targets sit beside it.
 
 | class | count | why it stays |
@@ -379,7 +382,7 @@ decides provability, and the value shapes the round targets sit beside it.
 | the read is on the very next line and still not fused | 26 | the value is not `dup_safe` (a block with statements inside it, a call with work), or the reader line writes the cell again (two writes on one line — `parse-break-or.rs:12`), or it carries unrelated work of its own (`__sh_print_words(&[{ let __sh_split_s: String = __SH_RC.get().to_string(); …`). |
 | the read is further down and is a copy or a print | 6 | `let rc = __SH_RC.get().to_string()` (`realpath-cmdsub.rs:307`) and `println!("exit: {}", __SH_RC.get())` (`999_pwd.rs:71`) are observable reads, not tests: folding a constant into them would delete the only place the value is looked at. |
 
-By value shape the 389 are 111 `set(0)`, 156 `set(if …)`, 87 named
+By value shape the 389 (before that fix) are 111 `set(0)`, 156 `set(if …)`, 87 named
 (`__sh_status`, `__sh_ret_rc`, `__sh_res`, …), 17 other literals, 14 command
 results and 4 other; by line shape 211 share their line with other statements
 and 178 are the whole statement. Against the same classifier on the v202 dump:
@@ -411,7 +414,7 @@ The absolute rows all fell and were recorded downward as usual: root
 75,496 < 78,203, scaffold 543,499 < 546,206, mean share 3,109 < 3,113.
 
 **Every gate, on the final binary (556 renders).** `rs-idiom-census --gate` exit
-0 — 164,418 hits of 165,713 allowed, `rcStore` 389, `rcLoad` 135, `rcSolo` 180,
+0 — 164,371 hits of 165,713 allowed, `rcStore` 359, `rcLoad` 135, `rcSolo` 163,
 `longLine` 438 (444), `longLineBytes` 160,428 (161,171), `printClone` 350,
 `atoiInline` 187, `varAccess` 1,151, `whileScaffold` 148 — the M2/M3/M4 classes
 untouched. `rs-scaffold --gate` exit 0 (root, scaffold and mean share lowered;
@@ -423,7 +426,8 @@ fail / 16 skip. `fail-rs` 545 / 4 / 7 — the same four pre-existing failures.
 `rs-determinism.sh` 556 programs, A==B==C==D, 0 leaked paths. Unit tests run in
 the worktree itself (`run_spec.rs` was repaired after this round closed):
 `shir_passes::status_register` 41 pass (36 at the round's close, plus the five
-the review below added), `rust_backend::` 258 pass. Three stale
+the review below added), `rust_backend::` 259 pass (258 plus the barrier
+verdict's own test). Three stale
 expectations were rewritten to assert the new, sound verdict, each with the
 reason in its comment: they encoded the old conservatism — a store the
 dominated pass now drops, a `Fuse` that used to keep one load, and a loop-body
@@ -459,13 +463,49 @@ than a regression accepted. `realpath-cmdsub.rs` line 275 stores `set(0)` inside
 after the block was a write. But that statement — `{ let __sh_buf = { …;
 __SH_RC.get() == 0 }; … }` — READS the register to build the next test, so on the
 branch that stored 0 the read observes it. The store stays. Final numbers:
-`rcStore` **389**, `rcSolo` **180**, `rcLoad` 135, 101 renders carrying the
+`rcStore` **389** at that commit (superseded by the fix below), `rcSolo` **180**, `rcLoad` 135, 101 renders carrying the
 register; root 75,496 B, helpers 468,003 B, scaffold 543,499 B (41.12 %,
 median 2,638 bp, mean 3,109 bp, 161 over 50 %), body 778,101 B (+24 B: the
 restored line), census 164,418 hits — every absolute row and both approved share
 rows are unchanged, because the line is `main` body text. All gates were re-run
 green on this binary: census, scaffold, both budgets, `rs-compile` 540/0/16,
 `fail-rs` 545/4/7, determinism A==B==C==D with 0 leaks, unit tests 41 + 258.
+
+**The barrier verdict, fixed (389 → 359).** The review above had to route
+around `rc_edge_verdict`'s store-only arm: it answered `Some(true)` — "a read
+here may observe" — for a line that writes and does not read, which is the
+opposite of what its own doc says (`Some(false)`, "overwrites on every path").
+That arm decides the commonest barrier line in the corpus: the derived-status
+header, `{ let __sh_buf = …; set(if __sh_buf { 0 } else { 1 }); if __sh_buf {`,
+where the write sits at the line's top level (or inside bare blocks the line
+opens) and nothing on the line reads. It now returns `Some(false)` there, and
+only there: `write_is_unconditional` walks the line's structural braces up to
+the write, literal-aware, and a write below a CONDITIONED opener (`if c {`,
+`match x {`, `|v| {`, `=> {`) keeps the old conservative verdict, because it may
+not run at all. The doc's third example — the loop-tail pair, which writes in
+both arms — is now described as what it is (dead either way) instead of "can
+prove nothing".
+
+**Effect: 30 stores, and every one of their commands survives.** `rcStore` 389
+→ **359**, `rcSolo` 180 → **163**, `rcLoad` 135 unchanged, body 778,101 →
+**777,710 B**, census 164,418 → **164,371**; 27 renders changed, no line was
+added. Audit of the 30: **15 inert** (`set(0)` ×14 and one `set(__sh_status)`,
+whose value is a name — nothing to keep) and **15 work-bearing**, rewritten as
+`let _ = <same expression>;` — 13 `__sh_mktemp(...)` closure initialisers
+(`… = { let __sh_ch = __sh_mktemp(true, ""); let _ = if __sh_ch.is_empty() { 1 }
+else { 0 }; __sh_ch }`), one `__sh_spawn(…)` and one
+`__sh_run(&__sh_wq(&["ln", …]))`. All gates on the new binary: census exit 0,
+scaffold exit 0, `rust-prelude-budget` exit 0 (region 75,496), `rust-helper-budget`
+exit 0 (10,219 of 10,416 lines), `rs-compile` 540/0/16, `fail-rs` **545/4/7**
+(the same four), determinism A==B==C==D with 0 leaks, unit tests 259 + 41 (run
+in a clean crate at `HEAD` carrying these two files: an unrelated in-flight edit
+to `python_backend.rs` does not compile in the worktree).
+
+**And the pin pressure it shows.** The share rows are ratios over
+`scaffold + body`, so removing 391 B of body moved the mean share 3,109 →
+**3,110 bp** against a 3,113 pin — 3 bp left, with the median and `over50`
+unchanged. Two body-side rounds in a row have now spent that headroom; only a
+smaller helper region can give it back.
 
 ## 5. What landed (M0)
 
@@ -503,7 +543,7 @@ green on this binary: census, scaffold, both budgets, `rs-compile` 540/0/16,
 | | scope | target | state |
 |---|---|---|---|
 | M0 | W0: classifier + pins + census extension + baseline | both gates green, selftest 5 controls | **done** |
-| M1 | W1: shared liveness, fused sites, register spelling | `rcStore` ≤400, `rcSolo` ≤300 | **done, all gates green: 389 / 180** (`rcStore` 1,979 → 389; the residue is named per class, with its reason, in §5a) |
+| M1 | W1: shared liveness, fused sites, register spelling | `rcStore` ≤400, `rcSolo` ≤300 | **done, all gates green: 359 / 163** (`rcStore` 1,979 → 359; the residue is named per class, with its reason, in §5a) |
 | M2 | W2: numeric homing | `atoiInline` ≤40, plus a measured t86-style speed check | |
 | M3 | W4: clone rule | `printClone` 0, `rs-compile` 556/0 | |
 | M4 | W3: helper extraction | `longLineBytes` ≤60,000 | |

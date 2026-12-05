@@ -585,6 +585,28 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v205: **The barrier verdict's store-only arm now says what its doc always said, and 30 more status writes go —
+>   `rcStore` 389 → 359, `rcSolo` 163.** IMPLEMENTED in `sh2perl` `25ca68bb` (`src/rust_backend.rs`). The arm returned
+>   `Some(true)` ("a read here may observe") for a line that writes and does not read — the opposite of its own doc — and
+>   that line is the commonest barrier in the corpus: the derived-status header
+>   `{ let __sh_buf = …; store(if __sh_buf { 0 } else { 1 }); if __sh_buf {`, where the write is at the line's top level
+>   (or inside bare blocks it opens) and nothing on the line reads. New `write_is_unconditional()` walks the line's
+>   structural braces up to the write, literal-aware: bare openers (`{ let …`, `}; {`, `= {`) mean every path through the
+>   line makes the write; a write below a conditioned opener (`if c {`, `match x {`, `|v| {`, `=> {`) keeps the old
+>   conservative verdict, since it may not run at all. The doc's loop-tail pair is now described as dead either way (both
+>   arms write) instead of "can prove nothing".
+>
+>   **Effect, audited.** 27 renders changed and no line was added; of the 30 stores, 15 are inert (14 `set(0)`, one named
+>   value) and 15 keep their work as `let _ = <same expression>;` — 13 `__sh_mktemp` closure initialisers, one
+>   `__sh_spawn(…)`, one `__sh_run(&__sh_wq(&["ln", …]))`. Body 778,101 → 777,710 B, census 164,418 → 164,371, `rcLoad`
+>   135 unchanged. **Receipt.** census `--gate` exit 0, `rs-scaffold --gate` exit 0 (mean share 3,109 → **3,110 bp** of
+>   the 3,113 allowed — two body-side rounds have now spent that headroom), `rust-prelude-budget --gate` exit 0
+>   (75,496), `rust-helper-budget --gate` exit 0 (10,219 of 10,416), `rs-compile` 540/0/16, `fail-rs` **545/4/7** (the
+>   same four), `rs-determinism` A==B==C==D with 0 leaks; unit tests `rust_backend::` 259 (258 + the new verdict test)
+>   and `status_register` 41, run in a clean crate at `HEAD` carrying these files because an unrelated in-flight
+>   `python_backend.rs` edit does not compile in the worktree. Files: `sh2perl` `25ca68bb`, `docs/RS-SCAFFOLD-MISSION.md`
+>   §5a, this entry.
+>
 > - v204: **Review of M1's register round: four soundness edges tightened, four duplicated decisions collapsed, and one
 >   store the round had wrongly killed restored — `rcStore` 388 → 389, `rcSolo` 179 → 180, which is the honest number.**
 >   IMPLEMENTED in `sh2perl` `f4e0ef9a` (`src/shir_passes/status_register.rs`, `src/rust_backend.rs`). The four edges: the
