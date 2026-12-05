@@ -442,42 +442,81 @@
 # the helper had no store at all. No other counter moved, and shellTextArgv /
 # bashReentry stay 17 / 101.
 
+
+# M6f (W7 reentry: the run_spec/pipeline verdicts, 2026-12-05): three shapes
+# the shared verdicts already model were still handed to `bash -c`.
+#  1. A CAPTURED `2>&1` (`$(dpkg-query … 2>&1)`) is `StderrTarget::MergeStdout`
+#     in `run_spec`, rendered as `__sh_cap(…, __err=True)` ->
+#     `stderr=STDOUT`. A stdout target on the same run refuses (the order of
+#     `2>&1` vs `1>f` changes the meaning), and the statement herestring arm
+#     refuses the merge too (`__sh_here` has no stderr channel).
+#  2. A static pipeline may now carry a stage STDERR file and a final-stage
+#     STDOUT file (`grep -r x 2>/dev/null | wc -l`, `… | head -5 > out`):
+#     `pipeline_static_stages` accepts them, `__sh_pipe_in` opens/closes them.
+#  3. A herestring head plus one redirected stage (`gzip > f <<< text`)
+#     becomes `__sh_pipe_in(text, [["gzip"]], __out=open(…))` instead of
+#     `__sh_bash_in`, so that spelling's 11 remaining lines in three
+#     programs (complex-command-substitution, double-paren-subshell,
+#     nested-subshell-paren) retire too.
+# bashReentry 101 -> 81 (body 49 -> 36, helper 52 -> 45): 13 body lines
+# converted and 7 `def __sh_bash` bodies retired. The body lines are
+# 018_grep_params 5 (four `echo … | grep … > /tmp/grep_out.txt` and
+# `grep -r … 2>/dev/null | wc -l`), and one each in parse-sq-awk-while,
+# 064_15, 064_hard_to_generate, 104_pipeline_failure_var_capture,
+# dollar-question-in-bracket, parse-bracket-subshell-pipe,
+# parse-db-status-fmt and question-in-singlequote. shellTextArgv is flat 17
+# (these were pipeline/capture seams, not shell-text argv).
+# The cost is helper scope: lines 25,645 -> 25,662 (body 12,591 -> 12,578,
+# helper 13,054 -> 13,084) and bytes 841,853 -> 846,154. `__sh_pipe_in` grew
+# by 9 lines (stderr/stdout clauses) but only in the 9 programs that use
+# them; the 80 plain pipelines keep the short helper. helperDefs 860 -> 848
+# and helperSites 2,031 -> 2,019 (12 helpers retired), predecl 397 -> 390
+# (scaffold 216 -> 209, binding 181 flat — the `__sh_names` lines that went
+# with the retired helpers), so idiomDebt 1,258 -> 1,234: body 980 -> 960 is
+# exactly the 20 reentry lines removed (13 body + 7 defs), helper 278 -> 274
+# is 7 reentry lines minus 3 status stores. rcStores 571 -> 574 (body 447
+# flat, helper 124 -> 127; rcZero +1 / rcOther +2) is the captured 2>&1
+# run's own status now being recorded. fstrings 858 -> 861 and chrCalls
+# 291 -> 292 are the changed helpers' own text; `todo` stays 63/41.
+# Gates: fail-py 549 pass / 0 fail / 7 skip, py-static --strict 0 findings
+# / 0 syntax / shape 56 checks 0 failed, determinism A!=B 0 / A!=C 0.
+
 programs 549
-lines 25645
-bytes 841853
-rcZero 292
-rcOther 287
-rcStores 571
+lines 25662
+bytes 846154
+rcZero 293
+rcOther 289
+rcStores 574
 ranFlags 22
-helperDefs 860
-helperSites 2031
+helperDefs 848
+helperSites 2019
 unusedHelpers 3
-preambleCost.helperDefs 860
-preambleCost.helperLines 13054
+preambleCost.helperDefs 848
+preambleCost.helperLines 13084
 scalar 0
 atoi 180
 atoiInt 0
-predecl 397
-predeclScaffold 216
+predecl 390
+predeclScaffold 209
 predeclBinding 181
 strNumInit 9
 whileLoops 103
 rangeLoops 41
 sysExit 127
-fstrings 858
+fstrings 861
 concatStr 0
 lineComments 0
-chrCalls 291
+chrCalls 292
 chrPrintable 0
 dupImports 0
 todo 63
 todoFiles 41
 fnValue 0
-bashReentry 101
+bashReentry 81
 shellTextArgv 17
-idiomDebt 1258
-body.lines 12591
-body.bytes 393847
+idiomDebt 1234
+body.lines 12578
+body.bytes 393915
 body.rcZero 252
 body.rcOther 203
 body.rcStores 447
@@ -486,29 +525,29 @@ body.helperSites 988
 body.scalar 0
 body.atoi 78
 body.atoiInt 0
-body.predecl 397
-body.predeclScaffold 216
+body.predecl 390
+body.predeclScaffold 209
 body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
 body.rangeLoops 18
 body.sysExit 103
-body.fstrings 777
+body.fstrings 787
 body.concatStr 0
 body.lineComments 0
-body.chrCalls 150
+body.chrCalls 151
 body.todo 63
 body.fnValue 0
-body.bashReentry 49
+body.bashReentry 36
 body.shellTextArgv 17
-body.idiomDebt 980
-helper.lines 13054
-helper.bytes 448006
-helper.rcZero 40
-helper.rcOther 84
-helper.rcStores 124
-helper.helperDefs 860
-helper.helperSites 1043
+body.idiomDebt 960
+helper.lines 13084
+helper.bytes 452239
+helper.rcZero 41
+helper.rcOther 86
+helper.rcStores 127
+helper.helperDefs 848
+helper.helperSites 1031
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -519,12 +558,12 @@ helper.strNumInit 0
 helper.whileLoops 77
 helper.rangeLoops 23
 helper.sysExit 24
-helper.fstrings 81
+helper.fstrings 74
 helper.concatStr 0
 helper.lineComments 0
 helper.chrCalls 141
 helper.todo 0
 helper.fnValue 0
-helper.bashReentry 52
+helper.bashReentry 45
 helper.shellTextArgv 0
-helper.idiomDebt 278
+helper.idiomDebt 274

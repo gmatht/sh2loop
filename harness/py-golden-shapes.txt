@@ -94,5 +94,18 @@ test_simple_function	+	__sh_cap_file\(\["wc", "-c"\], file\)
 test_simple_function	-	"bash", "-c"
 heredoc-with-braces	+	\(__sh_cap_file\(\["wc", "-c"\], "test.py"\)\)\.split\(\)
 heredoc-with-braces	-	"bash", "-c"
+# M6f (W7 reentry via the run_spec/pipeline verdicts): a captured `2>&1` is
+# stderr=STDOUT (`__err=True`), a pipeline stage's stderr file and the last
+# stage's stdout file ride `__sh_pipe_in` instead of a deparsed `bash -c`
+# line, and a herestring head + redirected stage is one `__sh_pipe_in` run
+# rather than `__sh_bash_in`.
+dollar-question-in-bracket	+	__sh_cap\(\["dpkg-query".*__err=True\)
+dollar-question-in-bracket	-	__sh_bash\(
+018_grep_params	+	__sh_pipe_in\(None, \[\["grep", "-r"
+018_grep_params	+	__out=open\("/tmp/grep_out.txt"
+018_grep_params	-	__sh_bash\("'echo' '-e' 'foo
+104_pipeline_failure_var_capture	+	__errs=\[open\("/dev/null"
+104_pipeline_failure_var_capture	-	__sh_bash\(
+complex-command-substitution	+	__sh_pipe_in\(\("hi"\), \[\["gzip"\]\], __out=open
 
 063_hard_to_parse	-	sh2_getVar\("!
