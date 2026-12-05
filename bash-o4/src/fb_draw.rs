@@ -3291,7 +3291,13 @@ impl RasterRunner {
         let f = self.gf;
         let dev = self.dev();
         let nbytes = (self.width as u64) * (self.height as u64) * 4;
-        let (buf, mem) = self.make_readback_buffer(nbytes)?;
+        // Reuse the batched frame's cached readback staging buffer when one
+        // is open; otherwise allocate a transient one (mirror of
+        // end_frame_submit).
+        let (buf, mem) = match self.frame_stage {
+            Some(p) => p,
+            None => self.make_readback_buffer(nbytes)?,
+        };
         let (pool, cmd) = self.transient_cmd()?;
         // COLOR_OPTIMAL → TRANSFER_SRC.
         let range = VkImageSubRange {
