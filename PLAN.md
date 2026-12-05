@@ -585,6 +585,33 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v208: **The prelude pruner drops the statements its own fold leaves dead, and the share rows close the v205
+>   exception: median 2,609 → 2,573 bp, mean 3,093 → 3,032 bp, `over50` 159 → 158.** IMPLEMENTED in `sh2perl` `0d4bb35d`
+>   (`src/rust_backend.rs`). A folded cell's read became a literal but the statements around it survived — the binding
+>   `let path = None::<std::path::PathBuf>;`, the no-op `if data.is_none() && path.is_none() { data = None; }`, the
+>   ` || false` `strip_dead_outfile_cell` manufactures, and the `if let (None, Some(p)) = (&data, &path)` whose pattern
+>   can never match. `prune_folded_cell_remnants` drops them, keyed to the literals the templates themselves emit, so
+>   an unfolded render is untouched; one mention in a shape it does not model bails the whole render rather than
+>   dangle a reference.
+>
+>   **Two traps.** The word `path` lives in the `rm` bodies' `/* -f: a missing path is not an error */` comments, so a
+>   module-wide scan bailed on every render carrying the helper — the scan is now scoped to the function that declares
+>   the binding. And the drop exposed a stale test: `wc -l < file` is folded to a direct `read_to_string` now and
+>   `sort < file` into the spawn string, so NOTHING in this tree writes `__SH_STDIN_PATH` any more; the
+>   `Stdio::from(f)` arm the test asserted was dead everywhere while the test kept passing on it. It now asserts the
+>   redirect where it actually lives.
+>
+>   **Measured (same tree, only the pruner added).** helpers 458,034 → **424,479 B** (−33,555), scaffold 533,468 →
+>   **499,913 B** (40.69 % → **39.13 %**, 4,068 → 3,913 bp), median 2,609 → **2,573 bp**, mean 3,093 → **3,032 bp**,
+>   p90 7,609 → 7,486 bp, over50 159 → **158**, helper lines 9,917 → **9,217**; root 75,434, body 777,716 and census
+>   164,368 unchanged. **Receipt.** census/scaffold/prelude/helper `--gate` all 0 (all three share rows lowered, pins
+>   re-written and the approval record kept), `rs-compile` 540/0/16, `fail-rs` **545/4/7 — the same four**,
+>   `rs-determinism` A==B==C==D 0 leaks, unit tests 262 (3 new) + 47. The 18 renders that DO write `__SH_STDIN` keep
+>   their real reads: the fold fires only where nothing writes the cell.
+>
+>   **With these four gone the pruned helper is 11 lines and has no statements left to delete**, so the helper region
+>   is spent at this structure (49 helpers, 9,217 of 10,416 budgeted lines); the next lever is the body again.
+>
 > - v207: **The helper region, first cut: `__sh_exec_child` loses 66 B a render and the share pins move for the
 >   first time from the scaffold side — median 2,638 → 2,609 bp, `over50` 161 → 159.** IMPLEMENTED in `sh2perl` `6a015480`
 >   (`src/rust_backend.rs`). The lever was chosen by measurement, not size: `__sh_exec_child` is

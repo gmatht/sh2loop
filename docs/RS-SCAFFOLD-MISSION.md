@@ -308,11 +308,11 @@ and a command underneath a removed write still runs, exactly once.
 | `rcSolo` (body lines that are only a store/load) | 370 | **163** |
 | renders carrying the register | 142 | **100** |
 | root region | 78,203 B | **75,434 B** |
-| helper region | 468,003 B | **458,034 B** |
-| scaffold (root + helpers) | 546,206 B (41.07%) | **533,468 B (40.69%, 4,068 bp)** |
+| helper region | 468,003 B | **424,479 B** |
+| scaffold (root + helpers) | 546,206 B (41.07%) | **499,913 B (39.13%, 3,913 bp)** |
 | body | 783,714 B | **777,716 B** |
-| per-render share, median / mean | 2,598 / 3,113 bp | 2,609 / **3,093 bp** |
-| renders over 50% | 160 | **159** — re-pinned on approval; arithmetic below |
+| per-render share, median / mean | 2,598 / 3,113 bp | **2,573 / 3,032 bp** |
+| renders over 50% | 160 | **158** |
 | idiom hits (census total) | 165,713 | **164,368** |
 
 **The four verdicts that made the difference, each narrow by construction.**
@@ -571,22 +571,60 @@ three pins lowered), prelude (75,434), helper (9,917 of 10,416), `rs-compile`
 540/0/16, `fail-rs` **545/4/7**, determinism A==B==C==D with 0 leaks, unit tests
 259 + 47.
 
-**What is still dead inside the pruned helper, per render:** `let path =
+**What was still dead inside the pruned helper, per render:** `let path =
 None::<std::path::PathBuf>;` (37 B), the no-op `if data.is_none() &&
 path.is_none() { data = None; }` (~87 B), the `|| false` left where the outfile
 cell used to be (8 B) and the whole `if let (None, Some(p)) = (&data, &path) { …
-}` whose `p` is now provably absent (110 B) — about **240 B in 151 renders,
-36 KB of scaffold** waiting for the pruner to drop statements instead of only
-rewriting them.
+}` whose `p` is now provably absent (110 B) — about **240 B in 151 renders.
+
+**The helper region, second cut: the pruner drops what it stops needing
+(median 2,609 → 2,573 bp).** The fold rewrote a dead cell's read to a literal
+but left the statements around it, because `strip_unwritten_prelude_cells` only
+rewrote lines, never dropped them. `prune_folded_cell_remnants` does, and every
+fold is keyed to a literal the templates themselves emit, so an unfolded render
+cannot be touched: the binding goes only when its initialiser IS the folded
+read; the no-op goes only when its guard proves `data` is already `None` (a
+side-effect-free `is_none()` check, so the assignment it guards is a no-op on
+any path); `a || false` is `a` on any render; the `if let` goes only when
+`path` is that literal, which makes its pattern unmatchable. One mention of the
+binding in a shape the pass does not model makes it leave the render exactly as
+it was — it never dangles a reference — and `let mut data` loses its `mut` only
+when the no-op was its only other write, because an `unused_mut` warning in 151
+programs is not worth 8 B.
+
+**Two traps, both found by running it.** First, the word `path` appears in the
+`rm` bodies' `/* -f: a missing path is not an error */` comments, so a
+module-wide scan bailed on every render carrying the helper (the `folded` name
+was found, nothing was dropped); the scan is now scoped to the function that
+declares the binding. Second, the drop exposed a stale unit test:
+`spawn_argv_helper_inherits_pipes_and_redirects_stdin_like_bash` asserted the
+`Stdio::from(f)` arm with `wc -l < file`, but that count is now folded to a
+direct `read_to_string` — no child — and `sort < file` is lowered into the
+spawn string, so **no render in this tree writes `__SH_STDIN_PATH` any more**
+and the arm was dead everywhere while the test kept passing on it. The test now
+checks the redirect where it actually lives (inside the spawn string) and keeps
+its bash comparison.
+
+**Measured (same tree, only the pruner added).** helpers 458,034 → **424,479 B**
+(−33,555), scaffold 533,468 → **499,913 B** (40.69 % → **39.13 %**, 4,068 →
+3,913 bp), median 2,609 → **2,573 bp**, mean 3,093 → **3,032 bp**, p90 7,609 →
+7,486 bp, over50 159 → **158**, helper lines 9,917 → **9,217**; root 75,434 B,
+body 777,716 B and the census total 164,368 are unchanged (`rcStore` 358,
+`rcLoad` 133, `rcSolo` 163). Gates: census, scaffold (all three share rows
+lowered and re-pinned), prelude (75,434), helper (9,217 of 10,416),
+`rs-compile` 540/0/16, `fail-rs` **545/4/7 — the same four**, determinism
+A==B==C==D with 0 leaks, unit tests 262 (3 new) + 47. The 18 renders that DO
+write `__SH_STDIN` keep their real reads untouched: the fold only fires where
+nothing writes the cell.
 
 **Pin pressure, and the one thing that relieves it.** The share rows are ratios
 over `scaffold + body`, so the barrier round's 391 B of body moved the mean
 share 3,109 → 3,110 bp against a 3,113 pin (3 bp of headroom), and every body
-round since has spent headroom the share rows cannot earn back. The helper cut
-is the first movement the other way that is not a side effect: mean **3,093 bp**,
-median **2,609 bp**, `over50` **159**. Two body-side rounds tested the ceiling
-and one helper round returned 10 KB of it; at 66 B a render, the next 36 KB are
-sitting in the pruned helper's dead lines (above), not in new helpers.
+round since has spent headroom the share rows cannot earn back. The two helper
+rounds are the movement the other way: mean **3,032 bp**, median **2,573 bp**,
+`over50` **158**. Two body-side rounds tested the ceiling and the helper region
+has now returned 34 KB of it — and with the remnants gone, the next lever is
+the body again, not the helpers.
 
 ## 5. What landed (M0)
 

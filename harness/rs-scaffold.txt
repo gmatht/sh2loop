@@ -13,28 +13,27 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
-# SHARE-ROW RECORD, 2026-12-05 (RS-SCAFFOLD M1). The v205 exception -- the
-# share rows raised on approval, median_bp 2598 -> 2638 (+40) and over50
-# 160 -> 161 (+1), because a round halved the body denominator -- is closed by
-# the helper region as far as the mechanism allows: over50 is back under its
-# original 160, and median_bp fell 29 to 2609. The 11 bp that remain above the
-# v202 2598 row are the same arithmetic (a body win shrinks the denominator
-# faster than 10 KB off the helper region shrinks the numerator), and the
-# absolute rows are all below every pin they had. Re-pinned UPON APPROVAL ONLY,
-# recorded here, never silently.
-# census: 556 renders, root 75434 B, helpers 458034 B, body 777716 B, scaffold 533468 B (40.69%), median 2609 bp, 159 over 50%, max 9559 bp (case-command-subst-pattern)
+# SHARE-ROW RECORD, 2026-12-05 (RS-SCAFFOLD M1). The v205 exception -- the share
+# rows raised on approval, median_bp 2598 -> 2638 (+40) and over50 160 -> 161
+# (+1), because a round halved the body denominator -- is CLOSED by the helper
+# region: median_bp 2573 (25 below the v202 row), mean_bp 3032, over50 158 (two
+# below). Two rounds did it: a formatting cut in `__sh_exec_child` (66 B a
+# render) and the pruner dropping the statements a folded prelude cell leaves
+# dead (~222 B a render). Neither raised a share row to record them; every
+# gated number below is lower than the one it replaced.
+# census: 556 renders, root 75434 B, helpers 424479 B, body 777716 B, scaffold 499913 B (39.13%), median 2573 bp, 158 over 50%, max 9559 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 75434
-gated helper_bytes 458034
-gated scaffold_bytes 533468
-gated median_bp 2609
-gated mean_bp 3093
-gated over50 159
+gated helper_bytes 424479
+gated scaffold_bytes 499913
+gated median_bp 2573
+gated mean_bp 3032
+gated over50 158
 gated max_bp 9559
 info body_bytes 777716
 info body_lines 13422
 info root_lines 2566
-info helper_lines 10923
-info scaffold_lines 13489
-info p90_bp 7609
+info helper_lines 10223
+info scaffold_lines 12789
+info p90_bp 7486
 info max_render case-command-subst-pattern
