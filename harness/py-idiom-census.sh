@@ -48,11 +48,13 @@
 # scope as a unit (its defs and lines and their share of the emission): a
 # helper removal that moves no debt class is still a real cost reduction and
 # has to be visible (M5c retired 1,826 helper lines with `idiomDebt` flat).
-# The per-program table says WHO owns the remaining body `rcStores` and
-# `predeclBinding`, so a milestone can name the programs it moved instead of
-# only the total. `own` is the sum of those two classes because they are the
-# two the targets are about; helper defs/lines are shown, never summed into
-# it — a helper is a cost, not debt (§2 census v7).
+# The per-program table says WHO owns the remaining body `rcStores`,
+# `predeclBinding` and the two W7 seam classes (`bReentry`/`bText`), so a
+# milestone can name the programs it moved instead of only the total. `own`
+# is the rcStores + predeclBinding sum because those are the W2/W3 targets;
+# helper defs/lines are shown, never summed into it — a helper is a cost, not
+# debt (§2 census v7) — and the seam columns are shown and reconciled with
+# `body.bashReentry`/`body.bashText` for the same reason.
 #
 # The COUNTS are trend lines, not a verdict: a change is judged by which
 # class it removes without fail-py regressing. `# line` is opt-in now
@@ -131,7 +133,11 @@ files_with() { command grep -lE "$1" "${ALL[@]}" 2>/dev/null | wc -l; }
 # W6-style removal would actually save. The patterns are the tallies'
 # patterns, so the summed table reconciles with `body.rcStores` /
 # `body.predeclBinding` — a disagreement is a bug in one of them, not a
-# rounding difference.
+# rounding difference. `bReentry` / `bText` are the two W7 seam classes
+# BODY-scoped with the same patterns as `bashReentry` / `bashText`, so their
+# column sums reconcile with `body.bashReentry` / `body.bashText`: the table
+# names the programs that own the remaining body seams instead of only
+# reporting the total.
 program_table() {
   local py
   for py in "${ALL[@]}"; do
@@ -147,8 +153,10 @@ program_table() {
         if ($0 ~ /^[A-Za-z_][A-Za-z0-9_]* = (""|0|\[\]|\{\})$/) {
           if ($1 ~ /^(__sh|__SH|__ps)/) bscaf++; else bb++
         }
+        if ($0 ~ /__sh_bash\(/) brent++
+        if ($0 ~ /^[^#]*\["bash", "-c",/) btext++
       }
-      END { printf "%s\t%d\t%d\t%d\t%d\t%d\n", n, brc + 0, bb + 0, hdefs + 0, hlines + 0, blines + 0 }
+      END { printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", n, brc + 0, bb + 0, hdefs + 0, hlines + 0, blines + 0, brent + 0, btext + 0 }
     ' "$py"
   done
 }
@@ -162,15 +170,17 @@ print_program_table() {
   [ "$top" -gt 0 ] && [ "$top" -lt "$limit" ] && limit=$top
   echo "per-program owners: 'own' = body rcStores + predecl bindings (W2/W3's remaining debt);"
   echo "                    hDefs/hLines/bLines are the helper cost such a removal saves (not debt)"
+  echo "                    bReentry/bText are BODY seam LINES (bashReentry/bashText patterns),"
+  echo "                    so their sums reconcile with body.bashReentry/body.bashText (W7)"
   printf '%s\n' "$rows" \
-    | awk -F'\t' -v OFS='\t' '{ print $2 + $3, $1, $2, $3, $4, $5, $6 }' \
+    | awk -F'\t' -v OFS='\t' '{ print $2 + $3, $1, $2, $3, $4, $5, $6, $7, $8 }' \
     | sort -t"$(printf '\t')" -k1,1nr -k3,3nr -k2,2 \
     | head -n "$limit" \
-    | awk -F'\t' 'BEGIN { printf "  %-30s %5s %7s %6s %6s %7s %7s\n", "program", "own", "bodyRc", "bDecl", "hDefs", "hLines", "bLines" }
-                   { printf "  %-30s %5d %7d %6d %6d %7d %7d\n", $2, $1, $3, $4, $5, $6, $7 }'
+    | awk -F'\t' 'BEGIN { printf "  %-30s %5s %7s %6s %9s %6s %6s %7s %7s\n", "program", "own", "bodyRc", "bDecl", "bReentry", "bText", "hDefs", "hLines", "bLines" }
+                   { printf "  %-30s %5d %7d %6d %9d %6d %6d %7d %7d\n", $2, $1, $3, $4, $8, $9, $5, $6, $7 }'
   printf '%s\n' "$rows" \
-    | awk -F'\t' '{ rc += $2; bb += $3; d += $4; hl += $5; bl += $6 }
-                   END { printf "  %-30s %5d %7d %6d %6d %7d %7d\n", "all " NR " programs", rc + bb, rc, bb, d, hl, bl }'
+    | awk -F'\t' '{ rc += $2; bb += $3; d += $4; hl += $5; bl += $6; re += $7; tx += $8 }
+                   END { printf "  %-30s %5d %7d %6d %9d %6d %6d %7d %7d\n", "all " NR " programs", rc + bb, rc, bb, re, tx, d, hl, bl }'
   if [ "$limit" -lt "$total" ]; then
     echo "  (top $limit of $total by own; --by-program lists every render)"
   fi
