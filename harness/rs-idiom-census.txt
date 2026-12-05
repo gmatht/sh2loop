@@ -11,19 +11,19 @@
 # receipt. The total rule covers the metrics this file already caps,
 # so adding a class (which raises any sum by construction) cannot be
 # used to hide a rise in one of them.
-# census: 556 renders, 15 metrics, 165713 idiom hits
+# census: 556 renders, 15 metrics, 164368 idiom hits
 census 556
-total 165713
-metric 161171 longLineBytes
+total 164368
+metric 160428 longLineBytes
 metric 1151 varAccess
 metric 890 typed
-metric 621 rcStore
-metric 444 longLine
-metric 370 rcSolo
+metric 438 longLine
+metric 358 rcStore
 metric 350 printClone
-metric 259 rcLoad
 metric 187 atoiInline
+metric 163 rcSolo
 metric 148 whileScaffold
+metric 133 rcLoad
 metric 120 vec_char
 metric 2 format_ident
 metric 0 display
