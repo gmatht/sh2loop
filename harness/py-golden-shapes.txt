@@ -86,4 +86,13 @@ test-operator-missing	-	"bash"
 063_04_complex_parameter_expansion	-	sh2_getVar\("!
 063_04_complex_parameter_expansion	+	__sh_rc = 1
 063_04_complex_parameter_expansion	+	sys\.exit\(__sh_rc\)
+# M6e (W7 shell-text argv): a static argv whose only redirect is an input
+# file is `__sh_cap_file(argv, path)` — the path may be a VARIABLE, so it
+# needs no deparsed `'wc' '-c' 0<…` line for `bash -c`. The assignment form
+# and the `captureWords` form (inside `printf`) both take it.
+test_simple_function	+	__sh_cap_file\(\["wc", "-c"\], file\)
+test_simple_function	-	"bash", "-c"
+heredoc-with-braces	+	\(__sh_cap_file\(\["wc", "-c"\], "test.py"\)\)\.split\(\)
+heredoc-with-braces	-	"bash", "-c"
+
 063_hard_to_parse	-	sh2_getVar\("!

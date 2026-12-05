@@ -391,42 +391,78 @@
 # Gates: py-static --strict 0 findings / 0 syntax, determinism A!=B 0 /
 # A!=C 0, shape pins green.
 
+# M6e (W7 shell-text argv — the input-FILE class, 2026-12-05):
+# Six of the 23 remaining `__sh_cap(["bash", "-c", …])` lines are ONE static
+# external command whose only redirect is an input file (`wc -c < "$file"`).
+# The shared `run_spec` verdict already models a run's stdin as a payload;
+# M6c could only accept the herestring kind, and the bespoke capture arm
+# required a LITERAL path, so every dynamic path fell back to a deparsed
+# `'wc' '-c' 0<"$f"` line for `bash -c`. `StdinPayload::File` is that second
+# kind (`(0, "r")`, refusing `&0` and a glob/tilde target), and the renderer
+# spells it with the `__sh_cap_file(argv, path)` helper that already existed
+# — the path is a value, so `$file` needs no shell. The verdict now decides
+# the shape for the literal and the dynamic path alike; the old arm's
+# `redirect_target_lit` requirement is gone. Six sites converted
+# (000__04h, heredoc-backtick-quote-span, heredoc-singlequote-span,
+# heredoc-with-braces, parse-heredoc-or-dangling, test_simple_function);
+# `captureWords` recognises the `__sh_cap_file` family too, so those four
+# keep `( __sh_cap_file(…) ).split()` instead of a `sh2_captureWords` stub
+# and a TODO marker.
+# The other 17 lines are what the verdict REFUSES and must keep: a bash
+# builtin head (`$(pwd)` 3, `command`/`command -v` 4, `echo` 1, `test` 1), a
+# compound body (`echo a; echo b`, the process-substitution pipelines), an
+# assignment body (`x=$?` 2), a glob plus fd 2, and `command <in >out`.
+# shellTextArgv 23 -> 17 (body 23 -> 17). bashReentry is FLAT 101 (b49/h52):
+# these are `__sh_cap` seams, not `__sh_bash(` lines — the ≤90 target still
+# needs the remaining 49 body reentries, none of which is this class.
+# helperDefs 862 -> 860 and helperSites 2,033 -> 2,031 (two fewer `__sh_env`
+# definitions), lines 25,690 -> 25,642 (-48), bytes 844,733 -> 841,785
+# (-2,948). fstrings 863 -> 858 is a helper body that retired with the seam;
+# chrCalls 285 -> 291 is `__sh_cap_file`'s own `chr(10)` in the six programs
+# that gained it (a control code, `chrPrintable` stays 0). predecl 402 ->
+# 397 and predeclScaffold 221 -> 216 (predeclBinding 181 is FLAT): five
+# runtime-namespace zero-value declarations went with the dropped helpers,
+# which is why idiomDebt 1,261 -> 1,256 (b985 -> b980) — no W3 debt moved.
+# todo 63/41 is FLAT (the changed programs already carried their TODOs).
+# Gates: fail-py 549 pass / 0 fail / 7 skip, py-static --strict 0 findings
+# / 0 syntax / shape 52 checks 0 failed, determinism A!=B 0 / A!=C 0.
+
 programs 549
-lines 25690
-bytes 844733
+lines 25642
+bytes 841785
 rcZero 292
 rcOther 285
 rcStores 569
 ranFlags 22
-helperDefs 862
-helperSites 2033
+helperDefs 860
+helperSites 2031
 unusedHelpers 3
-preambleCost.helperDefs 862
-preambleCost.helperLines 13089
+preambleCost.helperDefs 860
+preambleCost.helperLines 13051
 scalar 0
 atoi 180
 atoiInt 0
-predecl 402
-predeclScaffold 221
+predecl 397
+predeclScaffold 216
 predeclBinding 181
 strNumInit 9
 whileLoops 103
 rangeLoops 41
 sysExit 127
-fstrings 863
+fstrings 858
 concatStr 0
 lineComments 0
-chrCalls 285
+chrCalls 291
 chrPrintable 0
 dupImports 0
 todo 63
 todoFiles 41
 fnValue 0
 bashReentry 101
-shellTextArgv 23
-idiomDebt 1261
-body.lines 12601
-body.bytes 394373
+shellTextArgv 17
+idiomDebt 1256
+body.lines 12591
+body.bytes 393847
 body.rcZero 252
 body.rcOther 203
 body.rcStores 447
@@ -435,8 +471,8 @@ body.helperSites 988
 body.scalar 0
 body.atoi 78
 body.atoiInt 0
-body.predecl 402
-body.predeclScaffold 221
+body.predecl 397
+body.predeclScaffold 216
 body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
@@ -449,15 +485,15 @@ body.chrCalls 150
 body.todo 63
 body.fnValue 0
 body.bashReentry 49
-body.shellTextArgv 23
-body.idiomDebt 985
-helper.lines 13089
-helper.bytes 450360
+body.shellTextArgv 17
+body.idiomDebt 980
+helper.lines 13051
+helper.bytes 447938
 helper.rcZero 40
 helper.rcOther 82
 helper.rcStores 122
-helper.helperDefs 862
-helper.helperSites 1045
+helper.helperDefs 860
+helper.helperSites 1043
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -468,10 +504,10 @@ helper.strNumInit 0
 helper.whileLoops 77
 helper.rangeLoops 23
 helper.sysExit 24
-helper.fstrings 86
+helper.fstrings 81
 helper.concatStr 0
 helper.lineComments 0
-helper.chrCalls 135
+helper.chrCalls 141
 helper.todo 0
 helper.fnValue 0
 helper.bashReentry 52
