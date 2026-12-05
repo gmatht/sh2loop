@@ -293,7 +293,10 @@
 # movement, because the rendering already landed in the M6a/M6b cut above:
 # bashReentry 116 -> 109 is exactly those six body sites, body 60 -> 54, and
 # scanning all 556 emissions finds no `-nt/-ot/-ef/-O/-N/-G` inside a
-# `__sh_bash(…)` — no survivor to explain.
+# `__sh_bash(…)` — no survivor to explain. Its render also carries the
+# negative half of the pin: no `__sh_bash(` and no `"bash"` may reappear in
+# `test-operator-missing`, so a future fallback for any of the six is a red
+# in the shapes gate (52 checks) instead of a silent slide back to bash.
 # M6c (W7 capture-side run_spec, 2026-12-04): a capture whose shell text was
 # ONE static command is that command's argv now, not a deparsed line handed to
 # bash (`__sh_cap(["bash", "-c", "'pwd'"])`). The same shared
