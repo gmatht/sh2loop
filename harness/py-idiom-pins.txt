@@ -369,12 +369,17 @@
 # program ending on one exits 1 through `sys.exit(__sh_rc)` instead of
 # falling through to 0. Witnesses run bash and python3 on both shapes.
 # fail-py 546/3/7 -> 548/1/7: 063_04_complex_parameter_expansion and
-# 063_hard_to_parse pass. `057_case` is the only red left and it is NOT a
-# lowering bug: stdout differs solely in `$0` (`Usage: prog.sh …` vs
-# `prog.py`) because the gate runs two differently-named files. The render
-# already reads `$0` as `os.environ.get("SH2_ARGV0", sys.argv[0])`, so the
-# gate can hand the python side the bash side's `$0` through `SH2_ARGV0`; until
-# it does, that red is a naming convention question, not a compiler gap.
+# 063_hard_to_parse pass. `057_case` was the only red left and it was NOT a
+# lowering bug: stdout differed solely in `$0` (`Usage: prog.sh …` vs
+# `prog.py`) because the gate ran two differently-named files. Fixed on the
+# HARNESS side, not in the render: fail-py now runs the python side as
+# `SH2_ARGV0=prog.sh python3 prog.py` (the exact `$0` `bash prog.sh` sees),
+# which the render already honours via
+# `os.environ.get("SH2_ARGV0", sys.argv[0])`. fail-py -> 549 pass / 0 fail
+# / 7 skip (of 556); no render changed, so census and shapes are untouched
+# by this step. The one corpus program that dumps `env`
+# (typeset-cmdsub.sh) filters through `grep '^myexport='`, so the added
+# variable cannot leak into a comparison.
 # Census: lines 25,699 -> 25,690 (-9), bytes 845,242 -> 844,733 (-509),
 # rcStores 566 -> 569, sysExit 126 -> 127, todo 65 -> 63 and todoFiles 42 ->
 # 41 (the two `# TODO(unsupported)` markers the silent path left behind),

@@ -65,8 +65,13 @@ for f in "$EX"/"$prefix"*.sh; do
   bash_rc=0
   ( cd "$d" && env -u BASH_ENV timeout "$TMO" bash prog.sh ) 2>/dev/null | perl "$CAP" 1048576 stdout > "$ref"
   bash_rc=${PIPESTATUS[0]}
+  # `$0`: the reference is `bash prog.sh` in $d, so its `$0` is the relative
+  # string "prog.sh". The render reads `$0` as
+  # `os.environ.get("SH2_ARGV0", sys.argv[0])`; without this the python side
+  # reports "prog.py" and 057_case fails on the filename alone. Only the
+  # python side gets it — bash defines $0 itself.
   py_rc=0
-  ( cd "$d" && timeout "$TMO" python3 prog.py ) 2>/dev/null | perl "$CAP" 1048576 stdout > "$act"
+  ( cd "$d" && SH2_ARGV0=prog.sh timeout "$TMO" python3 prog.py ) 2>/dev/null | perl "$CAP" 1048576 stdout > "$act"
   py_rc=${PIPESTATUS[0]}
   if [ "$py_rc" != 124 ] && [ "$bash_rc" != 124 ] && [ "$py_rc" = "$bash_rc" ] \
      && cmp -s "$ref" "$act"; then
