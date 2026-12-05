@@ -109,3 +109,16 @@ dollar-question-in-bracket	-	__sh_bash\(
 complex-command-substitution	+	__sh_pipe_in\(\("hi"\), \[\["gzip"\]\], __out=open
 
 063_hard_to_parse	-	sh2_getVar\("!
+# M6g: a `$( … )` operand of `$(( … ))` is a Capture argument of the arith
+# call (transforms::arith_cmdsub), not shell text for `arith_bind` to hand
+# to bash. The path may be a literal or an array element.
+064_14_nested_command_substitution_arithmetic	+	__sh_acap0_ = \(__sh_cap_file\(\["wc", "-l"\], "/etc/passwd"\)
+064_14_nested_command_substitution_arithmetic	+	__sh_arith_operand\(__sh_acap1_\)
+064_14_nested_command_substitution_arithmetic	-	__sh_bash\(
+063_20_final_complex_construct	+	__sh_acap0_ = \(__sh_cap_file\(
+063_20_final_complex_construct	+	__sh_arith_operand\(__sh_acap0_\)
+063_hard_to_parse	+	__sh_acap0_ = \(__sh_cap_file\(
+# M6f review: a pipeline's LAST stage may carry both files at once — its fd 2
+# rides `__errs` (None for the stages that do not redirect) and its fd 1
+# replaces the captured read end with `__out`, one `open(...)` each.
+064_15_complex_pipeline_multiple_redirects	+	__errs=\[None, None, None, open\("errors.log", "w"\)\], __out=open\("users.txt", "w"\)

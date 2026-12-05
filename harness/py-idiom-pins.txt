@@ -481,20 +481,63 @@
 # Gates: fail-py 549 pass / 0 fail / 7 skip, py-static --strict 0 findings
 # / 0 syntax / shape 56 checks 0 failed, determinism A!=B 0 / A!=C 0.
 
+
+# M6g (the arith `$( … )` seam, 2026-12-05): the six remaining body reentry
+# lines were `$(( … $(wc -l < f) … ))`. `ArithAst` (core, single-owner) has
+# no command-substitution node, so the substitution only existed as text and
+# `arith_bind` had to emit `__sh_bash("wc -l < f")`. It IS representable,
+# just not inside the ArithAst: the `arith` call is an IR Call, and its extra
+# arguments can be `IrExpr::Capture` nodes. `transforms::arith_cmdsub` (run by
+# `shir_to_python` only, after every shared transform/analysis) scans the
+# text ONCE, parses each `$( … )` with the crate's own `Parser` +
+# `ast_to_ir`, and — only when the shared `run_spec` verdict can execute that
+# IR (no stdout file, no empty word) — rewrites
+#   arith(Str("result[i] + $(wc -l < \"${files[i]}\")"))
+# to
+#   arith(Str("result[i] + __sh_acap0"), Capture(Arrow[…]))
+# The nested `$(( … ))` case is left alone (it is arithmetic, not a command),
+# and any refusal leaves the call untouched, so the old shell-text path is
+# still the fallback. The renderer binds the capture's value as TEXT (bash
+# substitutes text into the expression before parsing) under `__sh_acapN`,
+# which the existing `__sh_a…` operand reader already owns (empty text is an
+# arithmetic syntax error, not 0).
+# bashReentry 81 -> 72 (body 36 -> 30, helper 45 -> 42): 064_14 and
+# 064_hard_to_generate (2 each), 063_20_final_complex_construct and
+# 063_hard_to_parse (1 each). bytes 846,154 -> 844,427 and lines
+# 25,662 -> 25,632: the 6 bindings stay one line each, but the two programs
+# whose only reason to carry `__sh_bash`/`__sh_env` was this seam (064_14,
+# 063_20) now emit the 10-line `__sh_cap_file` instead (helper lines -27,
+# bytes -1,725, helperDefs 848 -> 847). The 3 helper reentry lines are the
+# `def __sh_bash(` signatures that are gone from 064_14, 063_20 and
+# 063_hard_to_parse — the census counts that line as a reentry spelling;
+# 064_hard_to_generate keeps the helper for its other seams. Those captures
+# also record their own status: rcStores 574 -> 576 (helper 127 -> 129,
+# rcOther +2), which is the only metric that moved the wrong way, and body
+# `__sh_atoi` operands 78 -> 80 (the operand reader a bound capture needs;
+# the shell-text path did not expose it). idiomDebt 1,234 -> 1,229 (body
+# 960 -> 956 = 6 reentry - 2 atoi; helper 274 -> 273 = 3 reentry - 2 status
+# stores); shellTextArgv stays 17, todo 63.
+# Review hardening (same cut, no render change): the lift also requires
+# `parse_arith` to accept the rewritten text — a placeholder in a spelling
+# the renderer hands to mathfunc/sh2_stub would read as an unset name — and
+# the "is this a capture" rule now lives once, in `RunSpec::is_capture`.
+# Gates: fail-py 549 pass / 0 fail / 7 skip (unchanged), py-static --strict 0
+# findings / 0 syntax / shape 71 checks 0 failed, determinism A!=B 0 / A!=C 0.
+
 programs 549
-lines 25662
-bytes 846154
+lines 25632
+bytes 844427
 rcZero 293
-rcOther 289
-rcStores 574
+rcOther 291
+rcStores 576
 ranFlags 22
-helperDefs 848
-helperSites 2019
+helperDefs 847
+helperSites 2018
 unusedHelpers 3
-preambleCost.helperDefs 848
-preambleCost.helperLines 13084
+preambleCost.helperDefs 847
+preambleCost.helperLines 13057
 scalar 0
-atoi 180
+atoi 182
 atoiInt 0
 predecl 390
 predeclScaffold 209
@@ -503,27 +546,27 @@ strNumInit 9
 whileLoops 103
 rangeLoops 41
 sysExit 127
-fstrings 861
+fstrings 859
 concatStr 0
 lineComments 0
-chrCalls 292
+chrCalls 296
 chrPrintable 0
 dupImports 0
 todo 63
 todoFiles 41
 fnValue 0
-bashReentry 81
+bashReentry 72
 shellTextArgv 17
-idiomDebt 1234
-body.lines 12578
-body.bytes 393915
+idiomDebt 1229
+body.lines 12575
+body.bytes 393913
 body.rcZero 252
 body.rcOther 203
 body.rcStores 447
 body.helperDefs 0
 body.helperSites 988
 body.scalar 0
-body.atoi 78
+body.atoi 80
 body.atoiInt 0
 body.predecl 390
 body.predeclScaffold 209
@@ -538,16 +581,16 @@ body.lineComments 0
 body.chrCalls 151
 body.todo 63
 body.fnValue 0
-body.bashReentry 36
+body.bashReentry 30
 body.shellTextArgv 17
-body.idiomDebt 960
-helper.lines 13084
-helper.bytes 452239
+body.idiomDebt 956
+helper.lines 13057
+helper.bytes 450514
 helper.rcZero 41
-helper.rcOther 86
-helper.rcStores 127
-helper.helperDefs 848
-helper.helperSites 1031
+helper.rcOther 88
+helper.rcStores 129
+helper.helperDefs 847
+helper.helperSites 1030
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -558,12 +601,12 @@ helper.strNumInit 0
 helper.whileLoops 77
 helper.rangeLoops 23
 helper.sysExit 24
-helper.fstrings 74
+helper.fstrings 72
 helper.concatStr 0
 helper.lineComments 0
-helper.chrCalls 141
+helper.chrCalls 145
 helper.todo 0
 helper.fnValue 0
-helper.bashReentry 45
+helper.bashReentry 42
 helper.shellTextArgv 0
-helper.idiomDebt 274
+helper.idiomDebt 273
