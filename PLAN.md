@@ -585,6 +585,21 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v212: **The stdin fold's veto reads the argument it removes, instead of looking for `Some(`.** IMPLEMENTED in
+>   `sh2perl` (`src/rust_backend.rs`). v211 asked whether a call line passed `Some(`, which is not the question the
+>   fold needs answered: a site whose second argument is some other identifier (`__sh_exec_child(c, buf)` — a name
+>   the renderer does not emit today, and nothing defended against) carries no `Some(`, so it passed the veto, the
+>   signature was rewritten to one parameter and the untouched call kept two arguments: a render that does not
+>   compile. The veto now parses each call's argument list (`child_call_span`, shared with the rewriter so the two
+>   cannot disagree) and bails unless the LAST argument is literally `None` or `input`; an unbalanced span or a
+>   single-argument call vetoes too, and `drop_input_arg` returns `Option` with `None` bailing the whole pass.
+>
+>   **Measured: 0 of the 556 renders change** (helpers 403,803 B, scaffold 479,237 B = 38.13 %, mean 2,994 bp,
+>   `over50` 155 — every corpus call site was already `None`/`input`), so this is hardening with no share movement
+>   and the pins stay as v211 left them. Gates: rs-scaffold/census/helper/prelude `--gate` all 0; `rs-compile`
+>   540/0/16; `fail-rs` **545/4/7** (the same four); determinism A==B==C==D, 0 leaks; unit tests 265 — the new one is
+>   render-level: `ls -d /` folds, and the folded program is compiled and run against bash; `echo hi | cat` keeps the
+>   arm and its `Some(&__sh_pbuf0)`.
 > - v211: **`__sh_exec_child`'s stdin arm folds when no call site can feed it — helpers 417,579 → 403,803 B (−241.7 B
 >   a render in 57), mean 3,022 → 2,994 bp, `over50` 158 → 155, p90 7,486 → 7,403.** IMPLEMENTED in `sh2perl`
 >   (`src/rust_backend.rs`). The helper templates were spent and a body cut moves the share rows the wrong way (a share

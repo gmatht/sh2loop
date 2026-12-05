@@ -682,14 +682,37 @@ with `None` — 61 of the 151 do — and then `input` is `None` and `data` is `N
 at every call: the three `data` statements are dead, `Write` survives only for
 the pipe test's `stdout().flush()`, and the parameter can only ever be `None`.
 `strip_dead_child_stdin` drops the arm and the parameter, `drop_input_arg`
-rewrites the call sites, and the pass is a veto first: any `Some(` at a spawn
-site, any write to a stdin cell, a second `write_all` inside the function, or a
-call it cannot read leaves the render untouched — and it refuses to return text
+rewrites the call sites, and the pass is a veto first: any write to a stdin
+cell, a second `write_all` inside the function, or a call whose **last argument
+is not literally `None` or `input`** leaves the render untouched — and it
+refuses to return text
 that still mentions `data` or `input`, word-bounded on **both** sides (an
 unanchored check called `symlink_metadata` a mention of `data` and vetoed every
 render; that and narrowing `Write` out of the import — which broke the
 `flush()` in 57 renders of `rs-compile` — were the two bugs the measurement
 caught).
+
+**The veto has to read the argument, not a substring of it (v212).** The first
+version asked whether a call line contained `Some(`, which is a different
+question from "does every call site pass the value this pass removes": a site
+like `__sh_exec_child(c, buf)` — a name the renderer does not emit today, and
+which nothing in the pass defended against — carries no `Some(`, so it passed,
+the signature lost its parameter and the untouched call kept its argument. The
+veto now parses each call's argument list and bails unless the last argument is
+literally `None` (nothing is fed) or `input` (the helper forwarding its own
+parameter); an unbalanced span or a call with no argument to drop vetoes too.
+`child_call_span` is the single parser both halves use — the veto and
+`drop_input_arg`, which now returns `Option` and bails the whole pass on `None`
+— so they cannot disagree, and the comma searched for is the one inside the
+callee's own parentheses rather than any later comma on the line. Two traps
+found while measuring: the rewriter has to skip `fn …` definition lines, which
+it otherwise reports as a call it cannot edit (that bailed every render until
+fixed), and a single-argument call has no slot to remove and must veto.
+**Measured: 0 of the 556 renders change** — every corpus call site already
+passed `None`/`input` — so the rows below stand as they were. The fold is now
+pinned by a render-level test that compiles and runs the folded program against
+bash (`ls -d /`), not by a hand-written fragment, plus the pipe render
+(`echo hi | cat`) that keeps the arm and its `Some(&__sh_pbuf0)`.
 
 **Measured (same tree, only this pass added).** helpers 417,579 → **403,803 B**
 (−13,776 = 241.7 × 57), helper lines 9,067 → **8,896**, scaffold 493,013 →
