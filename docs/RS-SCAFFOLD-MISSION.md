@@ -5,7 +5,7 @@ passes on the full 556-render `sets/rust` round at the existing pins, with the
 pin files rewritten only downward: `rs-idiom-census --gate`,
 `rs-scaffold --gate`, `rust-prelude-budget --gate` and `rust-helper-budget
 --gate` all exit 0, and `fail-rs` / `rs-compile` / `rs-determinism` are at or
-better than their baselines. `rcStore` ended at 359 (from 621 at v202, 671
+better than their baselines. `rcStore` ended at 358 (from 621 at v202, 671
 at v201, 1,979 at the baseline) with the remaining classes named in §5a — the
 cheap residue below that is no longer line-level. M2–M6 are specified below with their targets. Baselines
 are the golden record's `sets/rust` round (`20261204T111016Z`, `sh2perl`
@@ -292,7 +292,7 @@ allowance), `rust-helper-budget --gate` exit 0 (10,246 ≤ 10,416 helper lines),
 skip (the same four pre-existing failures, better than the 540/8/7 baseline),
 `rs-determinism.sh` 556 programs with A==B==C==D and 0 leaked paths.
 
-### M1, second round: four more verdicts in the register plan (621 → 359)
+### M1, second round: four more verdicts in the register plan (621 → 358)
 
 The v202 plan existed and was already shared; this round taught it to *find*
 writes it used to keep, and made `rust_backend.rs` consume every verdict it
@@ -303,17 +303,17 @@ and a command underneath a removed write still runs, exactly once.
 
 | metric | v202 | now |
 |---|---:|---:|
-| `rcStore` (`__SH_RC.set(`) | 621 | **359** |
-| `rcLoad` (`__SH_RC.get()`) | 259 | **135** |
+| `rcStore` (`__SH_RC.set(`) | 621 | **358** |
+| `rcLoad` (`__SH_RC.get()`) | 259 | **133** |
 | `rcSolo` (body lines that are only a store/load) | 370 | **163** |
-| renders carrying the register | 142 | **101** |
-| root region | 78,203 B | **75,496 B** |
+| renders carrying the register | 142 | **100** |
+| root region | 78,203 B | **75,434 B** |
 | helper region | 468,003 B | 468,003 B |
-| scaffold (root + helpers) | 546,206 B (41.07%) | **543,499 B (41.14%, 4,114 bp)** |
-| body | 783,714 B | **777,710 B** |
-| per-render share, median / mean | 2,598 / 3,113 bp | 2,638 / **3,110 bp** |
+| scaffold (root + helpers) | 546,206 B (41.07%) | **543,437 B (41.13%, 4,113 bp)** |
+| body | 783,714 B | **777,716 B** |
+| per-render share, median / mean | 2,598 / 3,113 bp | 2,638 / **3,109 bp** |
 | renders over 50% | 160 | 161 — re-pinned on approval; arithmetic below |
-| idiom hits (census total) | 165,713 | **164,371** |
+| idiom hits (census total) | 165,713 | **164,368** |
 
 **The four verdicts that made the difference, each narrow by construction.**
 
@@ -414,7 +414,7 @@ The absolute rows all fell and were recorded downward as usual: root
 75,496 < 78,203, scaffold 543,499 < 546,206, mean share 3,109 < 3,113.
 
 **Every gate, on the final binary (556 renders).** `rs-idiom-census --gate` exit
-0 — 164,371 hits of 165,713 allowed, `rcStore` 359, `rcLoad` 135, `rcSolo` 163,
+0 — 164,368 hits of 165,713 allowed, `rcStore` 358, `rcLoad` 133, `rcSolo` 163,
 `longLine` 438 (444), `longLineBytes` 160,428 (161,171), `printClone` 350,
 `atoiInline` 187, `varAccess` 1,151, `whileScaffold` 148 — the M2/M3/M4 classes
 untouched. `rs-scaffold --gate` exit 0 (root, scaffold and mean share lowered;
@@ -425,9 +425,8 @@ helpers, 1,097 instances, 10,219 of 10,416 lines). `rs-compile.sh` 540 pass / 0
 fail / 16 skip. `fail-rs` 545 / 4 / 7 — the same four pre-existing failures.
 `rs-determinism.sh` 556 programs, A==B==C==D, 0 leaked paths. Unit tests run in
 the worktree itself (`run_spec.rs` was repaired after this round closed):
-`shir_passes::status_register` 41 pass (36 at the round's close, plus the five
-the review below added), `rust_backend::` 259 pass (258 plus the barrier
-verdict's own test). Three stale
+`shir_passes::status_register` 47 pass (41 before the shared-line round below,
+plus its six), `rust_backend::` 259 pass. Three stale
 expectations were rewritten to assert the new, sound verdict, each with the
 reason in its comment: they encoded the old conservatism — a store the
 dominated pass now drops, a `Fuse` that used to keep one load, and a loop-body
@@ -501,11 +500,52 @@ exit 0 (10,219 of 10,416 lines), `rs-compile` 540/0/16, `fail-rs` **545/4/7**
 in a clean crate at `HEAD` carrying these two files: an unrelated in-flight edit
 to `python_backend.rs` does not compile in the worktree).
 
-**And the pin pressure it shows.** The share rows are ratios over
-`scaffold + body`, so removing 391 B of body moved the mean share 3,109 →
-**3,110 bp** against a 3,113 pin — 3 bp left, with the median and `over50`
-unchanged. Two body-side rounds in a row have now spent that headroom; only a
-smaller helper region can give it back.
+**Shared-line stores: the value moves, the line keeps its work (359 → 358).**
+The dominated scan refused any line that was not nothing but the write
+(`solo_store`), which is every derived-status header in the corpus:
+`{ let __sh_buf = __sh_fnmatch(…); set(if __sh_buf { 0 } else { 1 }); if
+__sh_buf {`. A new `shared_store` spelling now hands the scan the value AND the
+byte offset the write starts at, and answers only when that write runs on every
+path through the line (`write_is_unconditional`); such a line is `Unstore`d —
+the `let`, the test and the block all stay — and the value is repeated at every
+reader the brace scan proves dominated.
+
+A value that re-encodes a NAME made the binding test scope-aware.
+`bind_offset` now recognises every pattern shape a `let` binds —
+`let (__sh_ch, __sh_buf)` binds `__sh_buf`, the tuple shape the first cut missed
+(and fusing `__sh_res` outside its closure is exactly the mistake that would
+have made) — and `binding_scope_end` gives each binding the first line its block
+no longer covers. The store's own binding bounds its readers, and a later `let`
+of the same name shadows only the readers inside *its* block, so a sibling
+block's `let __sh_buf` no longer vetoes the readers before it.
+
+**What it measured, and what the pool actually was.** After the barrier-verdict
+round, 96 shared stores have a dup-safe value. **73 of them have no dominated
+reader at all** — nothing reads the register before the next write, since the
+header bodies print and the next statement stores again — 11 name a binding that
+is out of scope at their only reader, and 3 fuse. So `rcStore` 359 → **358**,
+`rcLoad` 135 → **133**, census 164,371 → **164,368**, body 777,710 → 777,716 B,
+root 75,496 → **75,434 B** (one more render loses the register, and with it the
+prelude's `Cell` import), scaffold 543,437 B at 41.13 %, renders carrying the
+register 101 → 100. Four renders change. The 130-of-279 estimate predates the
+barrier verdict: that round had already killed most of this class, and what was
+left was blocked by dominance and by scope, not by the solo-line restriction.
+
+Receipts: census `--gate` 0 (164,368 of 165,713), `rs-scaffold --gate` 0,
+`rust-prelude-budget --gate` 0 (75,434), `rust-helper-budget --gate` 0 (10,219 of
+10,416), `rs-compile` 540/0/16, `fail-rs` **545/4/7** (the same four),
+`rs-determinism` A==B==C==D with 0 leaks, unit tests `status_register` 47 (6
+new) and `rust_backend::` 259 — the worktree's own `cargo test --lib` reports 57
+pre-existing failures in other backends (estree 20, c 12, fish 6, …), which
+reproduce unchanged at `HEAD` in a clean crate.
+
+**Pin pressure, and the one thing that relieves it.** The share rows are ratios
+over `scaffold + body`, so the barrier round's 391 B of body moved the mean
+share 3,109 → **3,110 bp** against a 3,113 pin — 3 bp left — and this round's
+root shrink (three renders losing the register, and the prelude's `Cell` import
+with it) brought it back to **3,109 bp**. Body work spends that headroom and
+prelude work returns it; two body-side rounds have now tested the ceiling, and
+only a genuinely smaller helper region (468,003 B) gives real room.
 
 ## 5. What landed (M0)
 
@@ -543,7 +583,7 @@ smaller helper region can give it back.
 | | scope | target | state |
 |---|---|---|---|
 | M0 | W0: classifier + pins + census extension + baseline | both gates green, selftest 5 controls | **done** |
-| M1 | W1: shared liveness, fused sites, register spelling | `rcStore` ≤400, `rcSolo` ≤300 | **done, all gates green: 359 / 163** (`rcStore` 1,979 → 359; the residue is named per class, with its reason, in §5a) |
+| M1 | W1: shared liveness, fused sites, register spelling | `rcStore` ≤400, `rcSolo` ≤300 | **done, all gates green: 358 / 163** (`rcStore` 1,979 → 358; the residue is named per class, with its reason, in §5a) |
 | M2 | W2: numeric homing | `atoiInline` ≤40, plus a measured t86-style speed check | |
 | M3 | W4: clone rule | `printClone` 0, `rs-compile` 556/0 | |
 | M4 | W3: helper extraction | `longLineBytes` ≤60,000 | |

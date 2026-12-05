@@ -585,6 +585,27 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v206: **A store that shares its line can be un-written and its value repeated at every reader the brace scan
+>   dominates — `rcStore` 358, `rcLoad` 133.** IMPLEMENTED in `sh2perl` `6afb75e1`
+>   (`src/shir_passes/status_register.rs`, `src/rust_backend.rs`). The dominated scan refused any line that was not
+>   nothing but the write, which is every derived-status header (`{ let __sh_buf = …; set(if __sh_buf { 0 } else { 1 });
+>   if __sh_buf {`). A new `shared_store` spelling hands the scan the value plus the byte offset of the write, answers
+>   only when the write runs on every path through the line (`write_is_unconditional`), and such a line is `Unstore`d
+>   (never deleted: its `let`, test and block stay). A value that re-encodes a NAME made the binding test scope-aware:
+>   `bind_offset` recognises every pattern a `let` binds (the tuple `let (__sh_ch, __sh_buf)` is what the first cut
+>   missed and fused `__sh_res` outside its closure), and `binding_scope_end` bounds each binding's scope, so a sibling
+>   block's `let __sh_buf` no longer vetoes readers before it while a reader inside that block still does.
+>
+>   **Finding: the pool was already spent.** After v205, 96 shared stores have a dup-safe value: 73 have no dominated
+>   reader at all, 11 name a binding out of scope at their reader, 3 fuse. So `rcStore` 359 → **358**, `rcLoad` 135 →
+>   **133**, census 164,371 → **164,368**, root 75,496 → **75,434 B**, scaffold 543,437 B (41.13 %), renders carrying
+>   the register 101 → 100, mean share 3,109 bp of 3,113; four renders change. The 130-of-279 estimate predated the
+>   barrier-verdict round, which had already killed most of the class. **Receipt.** census/scaffold/prelude/helper
+>   `--gate` all 0, `rs-compile` 540/0/16, `fail-rs` **545/4/7** (the same four), `rs-determinism` A==B==C==D with 0
+>   leaks, unit tests `status_register` 47 (6 new) and `rust_backend::` 259; the worktree's 57 other-backend test
+>   failures reproduce at `HEAD`, so they are not from this round. Files: `sh2perl` `6afb75e1`,
+>   `docs/RS-SCAFFOLD-MISSION.md` §5a, this entry.
+>
 > - v205: **The barrier verdict's store-only arm now says what its doc always said, and 30 more status writes go —
 >   `rcStore` 389 → 359, `rcSolo` 163.** IMPLEMENTED in `sh2perl` `25ca68bb` (`src/rust_backend.rs`). The arm returned
 >   `Some(true)` ("a read here may observe") for a line that writes and does not read — the opposite of its own doc — and
