@@ -585,6 +585,32 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v204: **Review of M1's register round: four soundness edges tightened, four duplicated decisions collapsed, and one
+>   store the round had wrongly killed restored — `rcStore` 388 → 389, `rcSolo` 179 → 180, which is the honest number.**
+>   IMPLEMENTED in `sh2perl` `f4e0ef9a` (`src/shir_passes/status_register.rs`, `src/rust_backend.rs`). The four edges: the
+>   dominated scan's closer test is `lows[i] < d` alone (the old `depths[i+1] < d || (lows[i] < depths[i] && depths[i] <=
+>   d)` is implied by it and declined to look at a line that closed several blocks from below the store's depth); the loop
+>   guard measures the OUTERMOST enclosing body and covers a line that heads a loop, so a read in a `while` condition is
+>   no longer dominated by a store above the loop and a nested loop's outer iteration cannot reach a read past a later
+>   write; the dead-across-edge pass refuses a next statement that loads the register at all (the order inside that line
+>   decides whether it observes the value); a literal no longer gets a `key` to shadow-check — `is_inert` is true for
+>   numbers, so every `set(0)` ran `binds_name` looking for `let 0 = …`. The simplifications: one `stripped` /
+>   `is_number` / `is_plain_name` / `is_ident_char` helper instead of four copies, one pair of tail constants shared by
+>   `fold_tail_register` and `fold_tail_register_pair`, a dead indent disjunct removed, and the dead-across-edge loop
+>   rewritten as one `find`.
+>
+>   **The +1 is a miscompile, not a loosened rule.** `realpath-cmdsub.rs:275` stores `set(0)` inside `if !__sh_buf { … }`;
+>   the round's pass called it dead because the first mention after the block is a write, but that statement —
+>   `{ let __sh_buf = { …; __SH_RC.get() == 0 }; … }` — READS the register to build the next test, so on the storing
+>   branch the read observes it. It stays: 389 `rcStore`, 180 `rcSolo`, 135 `rcLoad`, 101 renders, root 75,496 B, scaffold
+>   543,499 B, mean 3,109 bp, body 778,101 B (+24 B), census 164,418 — every absolute and share row otherwise unchanged,
+>   so no pin was touched in either direction. **Receipt (final binary).** `rs-idiom-census --gate` exit 0, `rs-scaffold
+>   --gate` exit 0, `rust-prelude-budget --gate` exit 0 (region 75,496 of 147,570), `rust-helper-budget --gate` exit 0
+>   (10,219 of 10,416), `rs-compile` 540/0/16, `fail-rs` 545/4/7 (the same four), `rs-determinism` A==B==C==D, 0 leaks,
+>   unit tests `status_register` 41 (five new: loop-condition read, loop-body read with and without a later write, the
+>   inner-block join, read-before-write across a closer) and `rust_backend::` 258. Files: `sh2perl` `f4e0ef9a`,
+>   `docs/RS-SCAFFOLD-MISSION.md` §5a, this entry.
+>
 > - v202: **M1 closes green: the four budget/census gates pass on all 556 renders with no pin raised, `rcStore` falls
 >   671 → 621, and the module-root layer loses four classes of scaffolding that were emitted but never used** (root
 >   147,570 → 78,203 B, helpers 511,181 → 468,003 B, corpus 1,467,501 → 1,329,475 B — −16.0% against the 1,582,327 B
