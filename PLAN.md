@@ -585,6 +585,24 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v214: **`__sh_exec_child`'s stdout pump and its whole `out` tuple fold when nothing captures — helpers 403,803 →
+>   370,479 B (−504.9 B a render in 66), scaffold 38.13 → 36.18 %, mean 2,994 → 2,866 bp, over50 155 → 146.**
+>   IMPLEMENTED in `sh2perl` (`src/rust_backend.rs`, `strip_dead_child_stdout`). Same principle as v211, one arm
+>   further in: the capture switch (`if __SH_OUT…is_some() { c.stdout(piped) } else { flush }`) closes only on a
+>   `$(…)` (a `Some(Vec::new())` in `__SH_OUT`) or a `> f` (`__SH_OUTFILE_TL`), so a render that writes neither cell
+>   (66 of 151) never pipes the child's stdout; the read block collects nothing, `out` is always empty, the sink that
+>   consumes it never fires, and the child can return its status alone. Both callers become tail calls, and a second
+>   `prune_unused_helpers` pass takes the orphaned `__sh_sink` while the later statics/imports prunes take `__SH_OUT`
+>   and its `Mutex`. The `flush` is kept: a child inherits fd 1, so Rust's buffered stdout has to go out first (62 of
+>   the 66 print through `print!`).
+>
+>   **Two narrowings the gate caught** (both the v211 `Write`/`flush` shape): narrowing the io import to `Write` broke
+>   `tty-cmdsub` (rs-compile 539/1) because the stdin arm's `r.bytes()` still needs `Read`, so the narrowing is
+>   conditional on that arm being gone; and `Stdio` looked used to a substring test because the capture helpers spell
+>   `std::process::Stdio::piped()`, so only *unqualified* `Stdio::` uses count. Gates: rs-scaffold/census/helper/prelude
+>   `--gate` all 0 with the pins recorded downward (root 75,434 → 70,241, helper_lines 9,902 → 9,254); `rs-compile`
+>   540/0/16; `fail-rs` **545/4/7** (the same four); determinism A==B==C==D, 0 leaks; unit tests 266 (a new one for
+>   the fold and its three vetoes, and the render-level `ls -d /` test now checks that the pump is gone too).
 > - v213: **The stdin fold reviewed for its own sake: 164 → 117 lines, not one render changed.** IMPLEMENTED in
 >   `sh2perl` (`src/rust_backend.rs`), measurement unmoved (helpers 403,803 B, scaffold 479,237 B = 38.13 %,
 >   mean 2,994 bp, `over50` 155; `diff -rq` against the previous dump is empty). Four things the pass carried that it

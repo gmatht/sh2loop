@@ -13,26 +13,29 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
-# SHARE-ROW RECORD, 2026-12-05 (RS-SCAFFOLD M1, the first helper-ARM fold). The
-# `__sh_exec_child` stdin arm now folds when no call site can feed it (57 of its
-# 151 renders): helper_bytes 417,579 -> 403,803, scaffold 493,013 -> 479,237
-# (3,894 -> 3,813 bp), mean_bp 3,022 -> 2,994, over50 158 -> 155, p90 7,486 ->
-# 7,403. median_bp 2,548 and max_bp 9,559 are unchanged -- the median render is
-# not one of the 57 -- so this round buys the tail rows, not the middle one. No
-# share row rose, so nothing here needed the v205 exception.
-# census: 556 renders, root 75434 B, helpers 403803 B, body 777542 B, scaffold 479237 B (38.13%), median 2548 bp, 155 over 50%, max 9559 bp (case-command-subst-pattern)
+# SHARE-ROW RECORD, 2026-12-05 (RS-SCAFFOLD M1, the helper-ARM folds). The
+# `__sh_exec_child` stdin arm folds when no call site can feed it (57 of its 151
+# renders), and its stdout pump folds when nothing ever captures (66): the
+# uncaptured child returns its status alone, both callers tail-call it, and the
+# sink, the `__SH_OUT` static and two imports go with it. Over the two rounds
+# helper_bytes 417,579 -> 370,479, scaffold 493,013 -> 440,720 B (3,894 -> 3,618
+# bp), mean_bp 3,022 -> 2,866, median_bp 2,548 -> 2,459, over50 158 -> 146, p90
+# 7,486 -> 6,989. max_bp 9,559 is unchanged: that render captures. Root fell
+# too (75,434 -> 70,241, the orphaned static and imports), so no share row rose
+# and nothing here needed the v205 exception.
+# census: 556 renders, root 70241 B, helpers 370479 B, body 777542 B, scaffold 440720 B (36.18%), median 2459 bp, 146 over 50%, max 9559 bp (case-command-subst-pattern)
 width 556
-gated root_bytes 75434
-gated helper_bytes 403803
-gated scaffold_bytes 479237
-gated median_bp 2548
-gated mean_bp 2994
-gated over50 155
+gated root_bytes 70241
+gated helper_bytes 370479
+gated scaffold_bytes 440720
+gated median_bp 2459
+gated mean_bp 2866
+gated over50 146
 gated max_bp 9559
 info body_bytes 777542
 info body_lines 13422
-info root_lines 2566
-info helper_lines 9902
-info scaffold_lines 12468
-info p90_bp 7403
+info root_lines 2363
+info helper_lines 9254
+info scaffold_lines 11617
+info p90_bp 6989
 info max_render case-command-subst-pattern

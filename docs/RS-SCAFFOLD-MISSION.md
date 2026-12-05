@@ -730,6 +730,33 @@ dump is empty, and the rows are the same to the byte (helpers 403,803 B,
 scaffold 479,237 B = 38.13 %, mean 2,994 bp, `over50` 155), so the pins stand
 untouched.
 
+**The stdout half of the same arm: 66 renders stop pumping at all (v214).** The
+child's next arm is the capture switch — `if __SH_OUT…is_some() {
+c.stdout(Stdio::piped()) } else { flush }` — which only a `$(…)` (a
+`Some(Vec::new())` in `__SH_OUT`) or a `> f` (`__SH_OUTFILE_TL`) can close. 66 of
+the 151 exec_child renders write neither cell, so the child's stdout is never
+piped, the read block behind it collects nothing, `out` is always empty, the
+sink call that consumes it can never fire, and the tuple the helper returns is
+a constant plus a status: the child returns the status alone, both callers
+become tail calls (`__sh_exec_child(c)`), and a second `prune_unused_helpers`
+pass takes the orphaned `__sh_sink`, with `prune_unused_statics` /
+`prune_unused_imports` taking `__SH_OUT` and its `Mutex`. The `flush` stays — a
+child inherits fd 1, so Rust's buffered stdout must go out first, and 62 of the
+66 print through `print!`. Measured: helpers 403,803 → **370,479 B** (−504.9 ×
+66), root 75,434 → **70,241**, scaffold 479,237 → **440,720 B** (38.13 →
+**36.18 %**), mean 2,994 → **2,866 bp**, median 2,548 → **2,459**, `over50` 155
+→ **146**, p90 7,403 → **6,989**; max 9,559 and body unchanged (the max render
+captures).
+
+Two narrowings the gate caught, the same shape as v211's `Write`: `Read` is still
+needed by the stdin arm's `r.bytes()` on the renders where that arm survived
+(`tty-cmdsub` failed rs-compile when the import was narrowed wholesale), and
+`Stdio` looks used to a substring test because the capture helpers spell
+`std::process::Stdio::piped()` — counting only *unqualified* `Stdio::` uses is
+what lets the import go in the other 57. The pass is exact-line keyed and bails
+on any call site that is not `let (out, rc) = …; if !out.is_empty() {
+__sh_sink(&out); } rc`.
+
 **Measured (same tree, only this pass added).** helpers 417,579 → **403,803 B**
 (−13,776 = 241.7 × 57), helper lines 9,067 → **8,896**, scaffold 493,013 →
 **479,237 B** (38.80 % → **38.13 %**, 3,894 → 3,813 bp), mean 3,022 → **2,994
@@ -745,9 +772,9 @@ unit tests 264 (1 new).
 over `scaffold + body`, so the barrier round's 391 B of body moved the mean
 share 3,109 → 3,110 bp against a 3,113 pin (3 bp of headroom), and every body
 round since has spent headroom the share rows cannot earn back. The five
-helper-side rounds are the movement the other way: mean **2,994 bp**, median
-**2,548 bp**, `over50` **155**. Two body-side rounds tested the ceiling and the
-helper region has now returned 64 KB of it (468,003 → 403,803 B) — and the remaining helpers
+helper-side rounds are the movement the other way: mean **2,866 bp**, median
+**2,459 bp**, `over50` **146**. Two body-side rounds tested the ceiling and the
+helper region has now returned 98 KB of it (468,003 → 370,479 B) — and the remaining helpers
 are 4.9 KB in 11 renders (`__sh_fnmatch`) and smaller, so the next lever is the
 body again, not the helpers.
 
