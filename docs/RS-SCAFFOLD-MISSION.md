@@ -644,13 +644,38 @@ Root 75,434 B and body 777,716 B do not move; the census total 164,368 →
 `--gate` all 0, `rs-compile` 540/0/16, `fail-rs` **545/4/7** (the same four),
 determinism A==B==C==D with 0 leaks, unit tests 263 + 47.
 
+**The same helper, re-read: 60 B a render more (a review, not a new lever).**
+Four remnants survived that round, all ceremony: the entropy read was still a
+two-call chain (`SystemTime::now().duration_since(UNIX_EPOCH)`) where
+`UNIX_EPOCH.elapsed()` *is* that call pair (−39 B); the template's own copy went
+through `to_owned()` where the branch already yields a `String` (−4 B); the
+62-byte charset was bound once only to be read at its single use inside the draw
+loop (−16 B); and `base` with its trailing `X` run — one computation, two facts
+— sat on two lines (−4 B, one line fewer), with the charset line inlined into
+the loop that draws the run (the other). For every spelling — bare, `-d`,
+`--directory`, an explicit template, `-d` + template, and the word after `--` —
+the behaviour is unchanged: `elapsed()` is documented as
+`now().duration_since(self)`, the split and the 0→10 default and the 100,000
+cap are untouched, and the create stays `File::create_new` — mkstemp's own
+`O_RDWR|O_CREAT|O_EXCL`, which is *closer* to `mktemp(1)` than the `O_WRONLY`
+spelling it replaced, under an odd umask included. **Measured (same tree, only
+the helper changed).** helpers 420,579 → **417,579 B** (−3,000 = 60 × 50),
+helper lines 9,167 → **9,067** (`__sh_mktemp` 50×16 → 50×14), scaffold 496,013
+→ **493,013 B** (38.94 % → **38.80 %**, 3,894 → 3,880 bp), median 2,559 →
+**2,548 bp**, mean 3,026 → **3,022 bp**; p90 7,486, `over50` **158**, max 9,559,
+root 75,434, body 777,716 and census 164,318 all flat. Three candidates were
+priced and left alone, each costing more reading than it pays: the `TMPDIR` read
+folded into the `format!` argument (−18 B and a line, at a 250-byte line), the
+create verdict merged into its own `if` (−4 B and a line, as a nested `if if`),
+and the parens dropped around the odd-forcing `| 1` (−2 B).
+
 **Pin pressure, and the one thing that relieves it.** The share rows are ratios
 over `scaffold + body`, so the barrier round's 391 B of body moved the mean
 share 3,109 → 3,110 bp against a 3,113 pin (3 bp of headroom), and every body
-round since has spent headroom the share rows cannot earn back. The three helper
-rounds are the movement the other way: mean **3,026 bp**, median **2,559 bp**,
+round since has spent headroom the share rows cannot earn back. The four helper
+rounds are the movement the other way: mean **3,022 bp**, median **2,548 bp**,
 `over50` **158**. Two body-side rounds tested the ceiling and the helper region
-has now returned 47 KB of it (468,003 → 420,579 B) — and the remaining helpers
+has now returned 50 KB of it (468,003 → 417,579 B) — and the remaining helpers
 are 4.9 KB in 11 renders (`__sh_fnmatch`) and smaller, so the next lever is the
 body again, not the helpers.
 

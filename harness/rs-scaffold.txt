@@ -13,28 +13,27 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
-# SHARE-ROW RECORD, 2026-12-05 (RS-SCAFFOLD M1). The v205 exception -- the share
-# rows raised on approval, median_bp 2598 -> 2638 (+40) and over50 160 -> 161
-# (+1), because a round halved the body denominator -- is CLOSED by the helper
-# region: median_bp 2559 (39 below the v202 row), mean_bp 3026, over50 158 (two
-# below). Three rounds did it: a formatting cut in `__sh_exec_child` (66 B a
-# render), the pruner dropping the statements a folded prelude cell leaves dead
-# (~222 B a render), and `__sh_mktemp`'s ceremony (78 B a render in 50 renders).
-# None of them raised a share row to be recorded; every gated number below is
-# lower than the one it replaced.
-# census: 556 renders, root 75434 B, helpers 420579 B, body 777716 B, scaffold 496013 B (38.94%), median 2559 bp, 158 over 50%, max 9559 bp (case-command-subst-pattern)
+# SHARE-ROW RECORD, 2026-12-05 (RS-SCAFFOLD M1, the mktemp review). The
+# `__sh_mktemp` round re-read with fresh eyes: `UNIX_EPOCH.elapsed()` in place of
+# `SystemTime::now().duration_since(UNIX_EPOCH)` (-39 B), `tmpl.into()` in place
+# of `to_owned()` (-4), the 62-byte charset inlined at its one use (-16), and the
+# template split -- `base` plus the `nx` run -- on one line (-4, one line fewer)
+# -- 60 B a render in 50 renders and two emitted lines each. median_bp 2559 ->
+# 2548, mean_bp 3026 -> 3022, over50 158 and max_bp 9559 unchanged; no share row
+# rose, so nothing here needed the exception the v205 note records.
+# census: 556 renders, root 75434 B, helpers 417579 B, body 777716 B, scaffold 493013 B (38.80%), median 2548 bp, 158 over 50%, max 9559 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 75434
-gated helper_bytes 420579
-gated scaffold_bytes 496013
-gated median_bp 2559
-gated mean_bp 3026
+gated helper_bytes 417579
+gated scaffold_bytes 493013
+gated median_bp 2548
+gated mean_bp 3022
 gated over50 158
 gated max_bp 9559
 info body_bytes 777716
 info body_lines 13422
 info root_lines 2566
-info helper_lines 10173
-info scaffold_lines 12739
+info helper_lines 10073
+info scaffold_lines 12639
 info p90_bp 7486
 info max_render case-command-subst-pattern

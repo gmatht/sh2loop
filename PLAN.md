@@ -585,6 +585,32 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v210: **`__sh_mktemp` re-read with fresh eyes: 60 B a render more in the same 50 renders — median 2,559 → 2,548 bp,
+>   mean 3,026 → 3,022 bp, and two emitted lines fewer per render.** IMPLEMENTED in `sh2perl` (`src/rust_backend.rs`).
+>   A review of v209, not a new lever. Four remnants, all ceremony: the entropy read was still a two-call chain
+>   (`SystemTime::now().duration_since(UNIX_EPOCH)`) where `UNIX_EPOCH.elapsed()` *is* that pair (−39 B); the template's
+>   own copy went through `to_owned()` where the branch already yields a `String` (−4 B); the 62-byte charset was bound
+>   once only to be read at its single use inside the draw loop (−16 B, and its binding line goes with it); and `base`
+>   with its trailing `X` run — one computation, two facts — sat on two lines (−4 B, the second line fewer).
+>
+>   **Every spelling is unchanged** (bare, `-d`, `--directory`, an explicit template, `-d` + template, the word after
+>   `--`): `elapsed()` is documented as `now().duration_since(self)`, so the entropy is the same value; the `X`-run
+>   split, the 0→10 default, the 100,000-draw cap, the O_EXCL create and the `create_dir` arm are untouched. The create
+>   stays `File::create_new` — mkstemp's own `O_RDWR|O_CREAT|O_EXCL`, which is *closer* to `mktemp(1)` than the
+>   `O_WRONLY` spelling it replaced, an odd umask included.
+>
+>   **Three candidates were priced and left alone**, because each costs more reading than it pays: the `TMPDIR` read
+>   folded into the `format!` argument (−18 B and a line, at a 250-byte line), the create verdict merged into its own
+>   `if` (−4 B and a line, as a nested `if if`), and the parens dropped around the odd-forcing `| 1` (−2 B).
+>
+>   **Measured (same tree, only the helper changed).** helpers 420,579 → **417,579 B** (−3,000 = 60 × 50), scaffold
+>   496,013 → **493,013 B** (38.94 % → **38.80 %**, 3,894 → 3,880 bp), median 2,559 → **2,548 bp**, mean 3,026 →
+>   **3,022 bp**, helper lines 9,167 → **9,067** (`__sh_mktemp` 50×16 → 50×14); p90 7,486, `over50` 158, max 9,559,
+>   root 75,434, body 777,716 and census 164,318 unchanged. **Receipt.** rs-scaffold/census/helper/prelude `--gate` all 0
+>   (pins lowered, approval record kept in `harness/rs-scaffold.txt`), `rs-compile` 540/0/16, `fail-rs` **545/4/7** (the
+>   same four), `rs-determinism` A==B==C==D 0 leaks, unit tests 263 + 47 — run in a clean crate at `HEAD` carrying this
+>   file, because an in-flight `run_spec.rs`/`python_backend.rs` pair in the worktree does not compile.
+>
 > - v209: **`__sh_mktemp` loses 78 B a render (50 renders) — median 2,573 → 2,559 bp, mean 3,032 → 3,026 bp.**
 >   IMPLEMENTED in `sh2perl` `b6eed305` (`src/rust_backend.rs`). The next helper by the per-render simulation (1,069 B each in 50
 >   renders), and ceremony only: `"/tmp".into()` instead of `to_string()`, `to_owned()` where `base` stays a `&str`,
