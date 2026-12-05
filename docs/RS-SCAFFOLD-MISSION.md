@@ -701,9 +701,9 @@ the signature lost its parameter and the untouched call kept its argument. The
 veto now parses each call's argument list and bails unless the last argument is
 literally `None` (nothing is fed) or `input` (the helper forwarding its own
 parameter); an unbalanced span or a call with no argument to drop vetoes too.
-`child_call_span` is the single parser both halves use — the veto and
-`drop_input_arg`, which now returns `Option` and bails the whole pass on `None`
-— so they cannot disagree, and the comma searched for is the one inside the
+`child_call_span` is the parser, and `drop_input_arg` bails the whole pass on
+any call it cannot read, so there is no second veto to disagree with: the
+rewrite *is* the veto, and the comma searched for is the one inside the
 callee's own parentheses rather than any later comma on the line. Two traps
 found while measuring: the rewriter has to skip `fn …` definition lines, which
 it otherwise reports as a call it cannot edit (that bailed every render until
@@ -713,6 +713,22 @@ passed `None`/`input` — so the rows below stand as they were. The fold is now
 pinned by a render-level test that compiles and runs the folded program against
 bash (`ls -d /`), not by a hand-written fragment, plus the pipe render
 (`echo hi | cat`) that keeps the arm and its `Some(&__sh_pbuf0)`.
+
+**v213 reviewed the pass for its own sake: 164 → 117 lines, not one render
+changed.** Four things it carried that it did not need. The separate
+`droppable` pre-scan walked every call with `child_call_span` and then the
+rewrite walked them again with the same parser — the rewrite's own `?` is that
+veto, so there is only one. Six signature constants existed to delete one
+parameter, and are one `PARAM` applied to the three definitions the pass
+rewrites, scoped so `__sh_cap_bytes` (which takes the same
+`input: Option<&[u8]>`) keeps its own. The `skip_while`/`take_while`/`join`
+copy of the child body existed only to count `write_all(`, and is now a
+whole-text count of `write_all(d)`. And the thirteen-line hand-rolled both-side
+identifier scan is `mentions_word`'s `split` over non-identifier characters.
+Measured: **0 of the 556 renders change** — `diff -rq` against the previous
+dump is empty, and the rows are the same to the byte (helpers 403,803 B,
+scaffold 479,237 B = 38.13 %, mean 2,994 bp, `over50` 155), so the pins stand
+untouched.
 
 **Measured (same tree, only this pass added).** helpers 417,579 → **403,803 B**
 (−13,776 = 241.7 × 57), helper lines 9,067 → **8,896**, scaffold 493,013 →

@@ -585,6 +585,17 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v213: **The stdin fold reviewed for its own sake: 164 → 117 lines, not one render changed.** IMPLEMENTED in
+>   `sh2perl` (`src/rust_backend.rs`), measurement unmoved (helpers 403,803 B, scaffold 479,237 B = 38.13 %,
+>   mean 2,994 bp, `over50` 155; `diff -rq` against the previous dump is empty). Four things the pass carried that it
+>   did not need: a separate `droppable` pre-scan that walked every call with the same parser the rewrite then walked
+>   again — the rewrite's own `?` is that veto, so there is no second copy to disagree with; six signature constants
+>   whose only job was deleting one parameter, now one `PARAM` applied to the three definitions the pass rewrites
+>   (scoped, because `__sh_cap_bytes` takes an identical `input: Option<&[u8]>` and must keep it); a
+>   `skip_while`/`take_while`/`join` copy of the child body that existed only to count `write_all(`, now a whole-text
+>   count of `write_all(d)`; and a thirteen-line hand-rolled both-side identifier scan, now `mentions_word`'s `split`.
+>   Gates: rs-scaffold/census/helper/prelude `--gate` all 0; `rs-compile` 540/0/16; `fail-rs` **545/4/7** (the same
+>   four); determinism A==B==C==D, 0 leaks; unit tests 265 (the render-level fold/pipe test unchanged and still green).
 > - v212: **The stdin fold's veto reads the argument it removes, instead of looking for `Some(`.** IMPLEMENTED in
 >   `sh2perl` (`src/rust_backend.rs`). v211 asked whether a call line passed `Some(`, which is not the question the
 >   fold needs answered: a site whose second argument is some other identifier (`__sh_exec_child(c, buf)` — a name
