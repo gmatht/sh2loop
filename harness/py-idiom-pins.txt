@@ -426,19 +426,34 @@
 # todo 63/41 is FLAT (the changed programs already carried their TODOs).
 # Gates: fail-py 549 pass / 0 fail / 7 skip, py-static --strict 0 findings
 # / 0 syntax / shape 52 checks 0 failed, determinism A!=B 0 / A!=C 0.
+#
+# M6e review (2026-12-05, no new seams): the bespoke literal-path capture arm
+# is gone (the shared verdict decides both dialects), the four capture guards
+# share one `RC_CAPTURE_CALLS` list, and `__sh_cap_file` now records its
+# command's status like `__sh_cap` does. The last item is the only movement:
+# in the one program that reads `$?` after a file capture the helper gains
+# `global __sh_rc` + `__sh_rc = 1` (failed redirect, bash's status) +
+# `__sh_rc = __r.returncode`, so lines 25,642 -> 25,645, bytes 841,785 ->
+# 841,853, rcStores 569 -> 571 with rcOther 285 -> 287 (helper 122 -> 124 /
+# 82 -> 84; rcZero flat) and idiomDebt 1,256 ->
+# 1,258 (all helper scope; body is flat). That is a correctness store, not a
+# new debt class: `x=$(grep -q zzz < f); echo $?` used to print the stale
+# status because `rc_reset_if_native` did not recognise `__sh_cap_file` and
+# the helper had no store at all. No other counter moved, and shellTextArgv /
+# bashReentry stay 17 / 101.
 
 programs 549
-lines 25642
-bytes 841785
+lines 25645
+bytes 841853
 rcZero 292
-rcOther 285
-rcStores 569
+rcOther 287
+rcStores 571
 ranFlags 22
 helperDefs 860
 helperSites 2031
 unusedHelpers 3
 preambleCost.helperDefs 860
-preambleCost.helperLines 13051
+preambleCost.helperLines 13054
 scalar 0
 atoi 180
 atoiInt 0
@@ -460,7 +475,7 @@ todoFiles 41
 fnValue 0
 bashReentry 101
 shellTextArgv 17
-idiomDebt 1256
+idiomDebt 1258
 body.lines 12591
 body.bytes 393847
 body.rcZero 252
@@ -487,11 +502,11 @@ body.fnValue 0
 body.bashReentry 49
 body.shellTextArgv 17
 body.idiomDebt 980
-helper.lines 13051
-helper.bytes 447938
+helper.lines 13054
+helper.bytes 448006
 helper.rcZero 40
-helper.rcOther 82
-helper.rcStores 122
+helper.rcOther 84
+helper.rcStores 124
 helper.helperDefs 860
 helper.helperSites 1043
 helper.scalar 0
@@ -512,4 +527,4 @@ helper.todo 0
 helper.fnValue 0
 helper.bashReentry 52
 helper.shellTextArgv 0
-helper.idiomDebt 276
+helper.idiomDebt 278
