@@ -524,6 +524,25 @@
 # Gates: fail-py 549 pass / 0 fail / 7 skip (unchanged), py-static --strict 0
 # findings / 0 syntax / shape 71 checks 0 failed, determinism A!=B 0 / A!=C 0.
 
+# `bashText` (2026-12-05, metric widening, no render change): the census could
+# only see reentry through a host helper's name — `bashReentry` counts
+# `__sh_bash(` and `shellTextArgv` counts `__sh_cap(["bash", "-c",`. Seventeen
+# body lines hand bash a shell TEXT argv through those and other hosts
+# (`__sh_exec`, `sh2_pipeline`, `__sh_fork_capture`, a `print(f"…")`), so a
+# seam moved from one spelling to another would read as flat progress. The new
+# counter matches the ARGV WORD itself (`["bash", "-c",`), host-agnostic, with
+# `^[^#]*` so the `__sh_cap` template's prose line is not a seam (it is
+# emitted into every program's body scope — counting it would add one per
+# program). Lines, like bashReentry, and still NOT summed into `idiomDebt`.
+# `bashSeams` = bashReentry + bashText, the number the W7 target is about: a
+# site is one or the other, and a move between them is not a removal.
+# Measured: bashText 62 (body 17 / helper 45 — the helper half is the
+# `__sh_bash` template's own `subprocess.run(["bash", "-c", …])` line and the
+# `def __sh_bash(` line's neighbours, i.e. a cost, not body debt); body 17 is
+# the same 17 lines `shellTextArgv` already counted, all `__sh_cap` captures.
+# bashSeams 134 (body 47 = 30 reentry + 17 text, helper 87). Every other
+# counter in this block is unchanged.
+
 programs 549
 lines 25632
 bytes 844427
@@ -557,6 +576,8 @@ todoFiles 41
 fnValue 0
 bashReentry 72
 shellTextArgv 17
+bashText 62
+bashSeams 134
 idiomDebt 1229
 body.lines 12575
 body.bytes 393913
@@ -583,6 +604,8 @@ body.todo 63
 body.fnValue 0
 body.bashReentry 30
 body.shellTextArgv 17
+body.bashText 17
+body.bashSeams 47
 body.idiomDebt 956
 helper.lines 13057
 helper.bytes 450514
@@ -609,4 +632,6 @@ helper.todo 0
 helper.fnValue 0
 helper.bashReentry 42
 helper.shellTextArgv 0
+helper.bashText 45
+helper.bashSeams 87
 helper.idiomDebt 273
