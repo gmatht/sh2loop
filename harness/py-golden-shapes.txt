@@ -159,3 +159,10 @@ parse-standalone-redirect	-	__sh_bash\(
 # longer becomes a `bash -c` capture (which also lost echo's newline).
 018_grep_params	+	__sh_redirect_run\(\["echo", "subfile content"\], \[\(1, "w"
 018_grep_params	-	'echo' 'subfile content'
+# M6f `$(pwd)` is a capture of ONE literal program: `__sh_cap(["pwd"])`, not a
+# `bash -c "'pwd'"` (the program's answer is the one our os.chdir-based cwd
+# model gives; `-P`/`-L` stay refused because the option changes the answer).
+000__04a_basic_command_substitution	+	__sh_cap\(\["pwd"\]\)
+000__04a_basic_command_substitution	-	'pwd'
+999_pwd	+	__sh_cap\(\["pwd"\]\)
+999_pwd	-	'pwd'

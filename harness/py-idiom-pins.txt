@@ -708,29 +708,50 @@
 # Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 92 checks
 # 0 failed, determinism A!=B 0 / A!=C 0; run_spec 21 tests, w7 35.
 
+# M6f `$(pwd)` as a program capture (2026-12-06): the last literal-argv
+# `__sh_cap(["bash", "-c", "'pwd'"])` sites. `pwd` is a bash builtin, so
+# `run_spec` refuses it; a capture only needs the child's stdout, so the same
+# `execable_builtin` list the `&&`/`||` branches use also licenses the capture
+# (`run_spec_capture`), and `pwd` joined it. bash's `pwd` prints the LOGICAL
+# `$PWD`, `/bin/pwd` the physical directory: they differ only through a
+# symlinked cwd, and our model tracks `cd` with `os.chdir` alone, so the
+# program's answer is the one that agrees with the rest of the program. The
+# option forms (`pwd -P`) change the answer and stay refused.
+# Moved: 000__04a_basic_command_substitution (two `basename $(pwd)` sites),
+# 999_pwd (`basename \`pwd\``); both also lose the now-unused `__sh_env` def.
+# Refusals unchanged: `pwd -P`, `readarray`, `command`, a non-literal word, a
+# redirect outside the representable set — all keep the previous rendering
+# byte for byte (proven by a corpus-wide render diff: exactly two files).
+# Measured: bashText 53 -> 50, bashSeams 111 -> 108 (bashReentry unchanged at
+# 58), shellTextArgv 14 -> 11, helperDefs 847 -> 845, helperLines 13,051 ->
+# 13,023, lines 25,546 -> 25,516, bytes 839,914 -> 838,526, predecl 385 -> 383,
+# fstrings 858 -> 856, idiomDebt 1,215 -> 1,213.
+# Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 96 checks
+# 0 failed, determinism A!=B 0 / A!=C 0; run_spec 22 tests, w7 36.
+
 programs 549
-lines 25546
-bytes 839914
+lines 25516
+bytes 838526
 rcZero 297
 rcOther 290
 rcStores 579
 ranFlags 22
-helperDefs 847
-helperSites 2018
+helperDefs 845
+helperSites 2016
 unusedHelpers 3
-preambleCost.helperDefs 847
-preambleCost.helperLines 13051
+preambleCost.helperDefs 845
+preambleCost.helperLines 13023
 scalar 0
 atoi 184
 atoiInt 0
-predecl 385
-predeclScaffold 204
+predecl 383
+predeclScaffold 202
 predeclBinding 181
 strNumInit 9
 whileLoops 103
 rangeLoops 41
 sysExit 127
-fstrings 858
+fstrings 856
 concatStr 0
 lineComments 0
 chrCalls 297
@@ -740,12 +761,12 @@ todo 62
 todoFiles 41
 fnValue 0
 bashReentry 58
-shellTextArgv 14
-bashText 53
-bashSeams 111
-idiomDebt 1215
-body.lines 12495
-body.bytes 390778
+shellTextArgv 11
+bashText 50
+bashSeams 108
+idiomDebt 1213
+body.lines 12493
+body.bytes 390662
 body.rcZero 253
 body.rcOther 201
 body.rcStores 446
@@ -754,8 +775,8 @@ body.helperSites 987
 body.scalar 0
 body.atoi 82
 body.atoiInt 0
-body.predecl 385
-body.predeclScaffold 204
+body.predecl 383
+body.predeclScaffold 202
 body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
@@ -768,17 +789,17 @@ body.chrCalls 147
 body.todo 62
 body.fnValue 0
 body.bashReentry 22
-body.shellTextArgv 14
-body.bashText 14
-body.bashSeams 36
-body.idiomDebt 944
-helper.lines 13051
-helper.bytes 449136
+body.shellTextArgv 11
+body.bashText 11
+body.bashSeams 33
+body.idiomDebt 942
+helper.lines 13023
+helper.bytes 447864
 helper.rcZero 44
 helper.rcOther 89
 helper.rcStores 133
-helper.helperDefs 847
-helper.helperSites 1031
+helper.helperDefs 845
+helper.helperSites 1029
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -789,7 +810,7 @@ helper.strNumInit 0
 helper.whileLoops 77
 helper.rangeLoops 23
 helper.sysExit 24
-helper.fstrings 68
+helper.fstrings 66
 helper.concatStr 0
 helper.lineComments 0
 helper.chrCalls 150
