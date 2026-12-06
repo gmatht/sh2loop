@@ -592,10 +592,15 @@ Covers three related work items:
 >   question the guard answers is "did I dangle a name", and that is a property of the three helpers this pass
 >   rewrites, not of the file: the scan now walks those three bodies (`fn_body`), and a literal `input` argument is
 >   only removable inside them — a foreign function forwarding its own `input` into `__sh_exec_child` would stop
->   feeding its child, and that shape bails (pinned by the new test). Also measured while auditing: 151 renders carry
->   the helper, 61 never feed it and every one now folds, and the 90 that keep the arm all feed — 73 through
->   `Some(…)`, the rest through a `__SH_STDIN` store — which is why the seam is 4 renders and not the 140 an earlier
->   estimate assumed: a pipe feeds through `Some(&__sh_pbufN)`, not through the stdin cell. Measured: `diff -rq`
+>   feeding its child, and that shape bails (pinned by the new test). Also measured while auditing, recounted across
+>   all 90 arm-keeping renders (not just the 75 two-half carriers): 151 renders carry the helper, 61 never feed it
+>   and every one now folds, and the 90 that keep the arm all feed — 87 pass `Some(…)` at a call site (79 with no
+>   here-document), 11 store a here-document into `__SH_STDIN` (8 of the 87 also pass `Some`), and 3
+>   (`heredoc-redirects-same-line`, `heredoc-subshell-redirects`, `tty-cmdsub`) feed only through that store. The
+>   earlier "73, the rest through a store" was the split inside the 75 capture-form carriers; this round's four are
+>   `-> i32` status-half renders, so the capture form stayed at 75 while the `input` signature fell 94 → 90 and its
+>   `-> i32` form 19 → 15. That is why the seam is 4 renders and not the 140 an earlier estimate assumed: a pipe
+>   feeds through `Some(&__sh_pbufN)`, not through the stdin cell. Measured: `diff -rq`
 >   against a same-tree baseline moves exactly those 4 files, each losing the parameter, the `data` binding, the
 >   piped-stdin arm, the write loop and the `use std::process::Stdio;` line that arm was the last unqualified use of
 >   (305 B × 3 + 270 B = 1,185 B); the other 552 renders are byte-identical. Rows: helper 363,004 → **361,819** B

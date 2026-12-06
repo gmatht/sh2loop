@@ -1031,12 +1031,20 @@ now, and a literal `input` argument is only removable inside them: a foreign
 function forwarding its own `input` into `__sh_exec_child` would stop feeding its
 child, and that shape bails — the new unit test pins both halves.
 
-The audit also settled the seam's real size, which an earlier estimate had wrong.
-151 renders carry the helper; 61 never feed it, and all 61 now fold; the 90 that
-keep the arm all feed — 73 through `Some(…)` (a pipe or a here-string hands its
-bytes to the spawn call) and the rest through a `__SH_STDIN` store (a
-here-document). "Declares no stdin cell" is not "never feeds", which is why the
-foldable set is 4 and not 140.
+The audit also settled the seam's real size, which an earlier estimate had wrong,
+and the deck has been recounted against the dump rather than reused. 151 renders
+carry the helper; 61 never feed it — none of the 61 passes `Some(…)` at a spawn
+call and none stores a here-document — and all 61 now fold. The 90 that keep the
+arm all feed. **87 of them** pass `Some(…)` at a call site — a pipe or a
+here-string hands its bytes to the spawn call — **11** store a here-document into
+`__SH_STDIN`, and 8 of the 11 are also among the 87; the remaining **3**
+(`heredoc-redirects-same-line`, `heredoc-subshell-redirects`, `tty-cmdsub`) feed
+only through that store. An earlier count of "73 through `Some(…)`, the rest through a store" was
+the split inside the 75 two-half carriers, quoted as if it were the 90: the four
+renders this round folded are `-> i32` status-half renders, so the capture form
+stayed at 75 while the `input` signature fell 94 → 90 and its `-> i32` form
+19 → 15. "Declares no stdin cell" is not "never feeds", which is why the foldable
+set is 4 and not 140.
 
 Measured: `diff -rq` against a same-tree baseline moves exactly those 4 files.
 Each loses the parameter, the `data` binding, the piped-stdin arm, the write loop
