@@ -621,20 +621,54 @@
 # Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 81 checks 0
 # failed, determinism A!=B 0 / A!=C 0.
 
+# M6c (W7 process seams — the `||` status branch and a pipeline stage's fd 0,
+# 2026-12-06): two spellings the verdict used to refuse are now a run.
+# `$(A 2>file || B)` was one `bash -c` chain line; each side is a RunSpec, so
+# the capture is a STATUS BRANCH — `__sh_cap_fd`/`__sh_cap`/`__sh_cap_file`
+# run A, and B runs only when A's status is nonzero, carried by a walrus temp
+# so the fallback is never evaluated on success. Two shared additions make it
+# exact: `StderrTarget::File` (a `2>file` capture rides `__sh_cap_fd`; `2>>`
+# and every dup but `2>&1` stay refused) and `run_spec_branch` /
+# `execable_builtin` — a branch may exec `/bin/echo`, `/bin/true`,
+# `/bin/false` because they exist as programs and print the same thing for a
+# literal argv (an option word like `-n`, a backslash, or any other builtin
+# still refuses). A pipeline stage may now read fd 0 from a file
+# (`gzip -lv < f | grep x`): `__sh_pipe_in(…, __ins=[path, None])` opens it
+# per stage, and the stage's own `<` replaces the pipe it would otherwise
+# read.
+# Moved (2 programs, bash-vs-python stdout AND status identical):
+# 058_advanced_bash_idioms (`stat … 2>/dev/null || echo "File not found"`)
+# and parse-standalone-redirect (`stat … 2>/dev/null || wc -c < somefile`).
+# Both stop emitting `__sh_bash` and lose its definition; the pipeline fd-0
+# capability has no census member yet (witness only).
+# NOT moved, and why: the other five `||` chains carry a DYNAMIC word
+# (`"$tmpf"`, `$$`, `$BGPID`) and the verdict accepts a literal argv only, so
+# they keep the shell text instead of guessing about field splitting;
+# parse-heredoc-redirect-chain also keeps its order-dependent `2>&1 >out`.
+# Cost side, reported rather than assumed: a program that had only
+# `__sh_bash` now needs two capture helpers (`__sh_cap_fd`+`__sh_cap`, or
+# `__sh_cap_fd`+`__sh_cap_file`), so helperDefs 846 -> 847, helperLines
+# 13,023 -> 13,039, lines 25,591 -> 25,606 and bytes 842,413 -> 843,021. The
+# first status must be readable for the branch, so `rcStores` 579 -> 588 and
+# idiomDebt 1,223 -> 1,230. Against that: bashReentry 66 -> 62 (body 27 -> 25,
+# helper 39 -> 37), bashText 57 -> 55, bashSeams 123 -> 117.
+# Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 85 checks
+# 0 failed, determinism A!=B 0 / A!=C 0; run_spec 20 tests, w7 29.
+
 programs 549
-lines 25591
-bytes 842413
-rcZero 296
-rcOther 291
-rcStores 579
+lines 25606
+bytes 843021
+rcZero 299
+rcOther 297
+rcStores 588
 ranFlags 22
-helperDefs 846
-helperSites 2017
+helperDefs 847
+helperSites 2020
 unusedHelpers 3
-preambleCost.helperDefs 846
-preambleCost.helperLines 13023
+preambleCost.helperDefs 847
+preambleCost.helperLines 13039
 scalar 0
-atoi 182
+atoi 184
 atoiInt 0
 predecl 387
 predeclScaffold 206
@@ -646,26 +680,26 @@ sysExit 127
 fstrings 859
 concatStr 0
 lineComments 0
-chrCalls 298
+chrCalls 301
 chrPrintable 0
 dupImports 0
 todo 63
 todoFiles 41
 fnValue 0
-bashReentry 66
+bashReentry 62
 shellTextArgv 15
-bashText 57
-bashSeams 123
-idiomDebt 1223
-body.lines 12568
-body.bytes 393616
-body.rcZero 252
+bashText 55
+bashSeams 117
+idiomDebt 1230
+body.lines 12567
+body.bytes 393962
+body.rcZero 254
 body.rcOther 204
-body.rcStores 448
+body.rcStores 450
 body.helperDefs 0
-body.helperSites 988
+body.helperSites 990
 body.scalar 0
-body.atoi 80
+body.atoi 82
 body.atoiInt 0
 body.predecl 387
 body.predeclScaffold 206
@@ -680,18 +714,18 @@ body.lineComments 0
 body.chrCalls 151
 body.todo 63
 body.fnValue 0
-body.bashReentry 27
+body.bashReentry 25
 body.shellTextArgv 15
 body.bashText 15
-body.bashSeams 42
-body.idiomDebt 951
-helper.lines 13023
-helper.bytes 448797
-helper.rcZero 44
-helper.rcOther 87
-helper.rcStores 131
-helper.helperDefs 846
-helper.helperSites 1029
+body.bashSeams 40
+body.idiomDebt 953
+helper.lines 13039
+helper.bytes 449059
+helper.rcZero 45
+helper.rcOther 93
+helper.rcStores 138
+helper.helperDefs 847
+helper.helperSites 1030
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -705,11 +739,11 @@ helper.sysExit 24
 helper.fstrings 69
 helper.concatStr 0
 helper.lineComments 0
-helper.chrCalls 147
+helper.chrCalls 150
 helper.todo 0
 helper.fnValue 0
-helper.bashReentry 39
+helper.bashReentry 37
 helper.shellTextArgv 0
-helper.bashText 42
-helper.bashSeams 81
-helper.idiomDebt 272
+helper.bashText 40
+helper.bashSeams 77
+helper.idiomDebt 277

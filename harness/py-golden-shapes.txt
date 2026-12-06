@@ -139,3 +139,10 @@ double-bracket-and-chain	+	__sh_which\(\["ls"\]\)
 double-bracket-and-chain	-	"'command' '-v'
 redirect-all	+	__sh_which\(\["nonexistent"\]\)
 redirect-all	-	"'command' '-v'
+# M6c `||` branch: a capture whose two sides are literal runs is a status
+# branch (`__sh_cap_fd` first, `__sh_cap`/`__sh_cap_file` fallback), so the
+# `bash -c` chain line — and that program's own `__sh_bash` — are gone.
+058_advanced_bash_idioms	+	__sh_or0 := __sh_cap_fd\(
+058_advanced_bash_idioms	-	__sh_bash\(
+parse-standalone-redirect	+	__sh_or0 := __sh_cap_fd\(
+parse-standalone-redirect	-	__sh_bash\(
