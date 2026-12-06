@@ -585,6 +585,35 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v224: **a `__sh_sink` whose capture arm can never fire is just its write, and one called once is not a helper at all:
+>   scaffold 424,520 → 421,412 B, median_bp 2,120 → 1,981.** `__sh_sink` was 224 B of helper on 116 of 556 renders
+>   for `if let Some(o) = __SH_OUT… { o.extend_from_slice(b); return; }` over a single `write_all`, and 10 of the 20
+>   renders nearest the median carried it. Nothing stores `__SH_OUT` unless the script captures, so in 18 of those 116
+>   the store arm cannot fire; `fold_stdout_only_sink` (before the cell fold, so a render that loses its only helper can
+>   localise its cells in the same pass) drops that arm wherever the sink carries it — in 10 of the 18 it sits above a
+>   live redirect-file arm — and drops the `__SH_OUT` cell when no other line reads it. Where the write is then the
+>   whole helper body and the render calls it exactly once from `main`, the call site takes the write itself and the
+>   helper goes, which is what frees 8 of the 18 to lose their helpers and then their cells (`heredoc-tabs` renders
+>   today as a body with no root and no helper).
+>
+>   The first version inlined both arms at every call site, and the corpus refused it: the median-band sites are
+>   `{ let __sh_c = …; __sh_sink(__sh_c.as_bytes()); }` and the inlined statement came out 228–294 B — 15 new long lines
+>   against the census's 438 allowed, 437 in use. `longLine` and `longLineBytes` are exactly flat at 437 / 159,594 B
+>   after this round, which is why the fold stops at the renders that have only the write left: the 98 whose capture arm
+>   is live keep the two-arm helper, since inlining it costs a long line at every site and, called twice or more (49
+>   renders call it twice, 22 more often), a helper is the smaller spelling anyway.
+>
+>   Measured: `diff -rq` moves exactly 18 of 556 renders and 538 are byte-identical. root 62,701 → 61,922 (lines 2,082
+>   → 2,058), helpers 361,819 → 359,490 (lines 9,238 → 9,191), body 778,606 → 779,027 (+421, the inlined writes and
+>   their `let`), scaffold 421,412 B = 3,510 bp, mean_bp 2,707 → 2,655, median_bp 2,120 → 1,981, p90 6,989 → 6,974,
+>   `over50` 144 → 136, max 9,558 unchanged. Gates: `rs-scaffold.sh --gate` exit 0 (median 1,981, within pins),
+>   `rs-idiom-census.sh --gate` exit 0 (163,363 hits, longLine 437, varAccess 1,035 → 1,031), `rust-helper-budget --gate`
+>   exit 0 (8,258 of 8,313 lines), `rust-prelude-budget --gate` exit 0 (region 61,922; 139 gated rows, 1,417
+>   declarations), `rs-compile.sh` 540 pass / 0 fail / 16 skip, `rs-determinism.sh` A==B==C==D with 0 leaked paths,
+>   `rs-matchers.sh` 18/18, `fail-rs` 542 / 7 / 7 — the same seven — with its compile-only sweep at 556 / 0 / 0.
+>   `rust_backend::` unit tests 280 (3 new). Files: `sh2perl`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`,
+>   this entry.
+>
 > - v223: **a cell that nothing but `main` can name is a `let` in `main`, not a root `static`: root 70,174 → 62,701
 >   B, median_bp 2,457 → 2,120.** Root was 65 % `static` declarations (45,461 B in 675 lines) and the median render is
 >   tiny — rank 278 is 769 B of total output — so on a small program the whole gated region is one or two declarations

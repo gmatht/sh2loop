@@ -1056,6 +1056,45 @@ and the `use std::process::Stdio;` line that arm was the last unqualified use of
 `over50` 144, max 9,558, root 70,174 and body 775,522 are unchanged, so the pins
 were re-recorded with the three lowered rows moving.
 
+**A sink whose store arm can never fire is just its write (v224).**
+`__sh_sink` was the largest helper left for the least code: 224 B on 116 of 556
+renders, for one `if let Some(o) = __SH_OUT… { o.extend_from_slice(b); return; }`
+over a single `write_all`. It is the output side of the capture machinery — the
+same cell v222 and v223 kept cutting from the other end — and 10 of the 20 renders
+nearest the median carried it.
+
+The observation is the mirror of v223's: nothing stores `__SH_OUT` unless the
+script captures, so in 18 of those 116 renders the store arm can never fire.
+`fold_stdout_only_sink`, placed before the cell fold so that a render which loses
+its only helper can localise its cells in the same round, drops that arm wherever
+the sink carries it — in 10 of the 18 it sits above a live redirect-file arm,
+which stays — and drops the `__SH_OUT` cell when no other line reads it (in one
+it does: a child-spawn decision asks `__SH_OUT.lock().unwrap().is_some()`, and
+there the cell keeps its declaration). Where the write is then the whole helper
+body and the render calls it exactly once from `main`, the call site takes the
+write itself and the helper goes: `heredoc-tabs` renders today as a body with no
+root and no helper at all.
+
+The round also records a fold the corpus refused, because the reason is the
+interesting part. The first version inlined *both* arms at every call site, which
+is what the measured −244 B upper bound described. It removed the helper from 12
+renders and was wrong for this codebase: the median-band call sites are
+`{ let __sh_c = "hello world\n".to_string(); __sh_sink(__sh_c.as_bytes()); }`,
+and the inlined statement came out 228–294 B — 15 new body lines past 200 bytes
+against a census allowance of 438 with 437 in use. The census rows are the
+readability floor the campaign treats as non-negotiable, so the inline survives
+only where it produces a normal-length line, and `longLine` / `longLineBytes` are
+exactly flat at 437 / 159,594 B. The 98 renders whose capture arm is live keep
+the two-arm helper: inlining it would cost one long line per site, and a helper
+is the smaller spelling anyway where it is called twice (49 renders) or more
+often (22).
+
+Measured: 18 of 556 renders move, 538 are byte-identical, root 62,701 → 61,922 B
+(lines 2,082 → 2,058), helpers 361,819 → 359,490 B (lines 9,238 → 9,191), body
+778,606 → 779,027 B (the inlined writes and their `let`), scaffold 424,520 →
+**421,412 B** (3,528 → **3,510 bp**), mean_bp 2,707 → **2,655**, median_bp 2,120 →
+**1,981**, p90 6,989 → 6,974, `over50` 144 → 136, max_bp 9,558 unchanged.
+
 **A cell only `main` can see is a `let` in `main`, not a root `static` (v223).**
 Root was 65 % declarations — 45,461 B of `static` in 675 lines — and the median
 render is tiny (rank 278 is 769 B of output, four of the twelve renders around it
