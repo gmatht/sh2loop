@@ -42,19 +42,34 @@
 # scaffold_lines 11,617 -> 11,550; helper_bytes 363,004, body 775,522,
 # mean_bp 2,854, median_bp 2,457, p90 6,989, over50 144 and max_bp 9,558 all
 # unchanged, so only the two lowered rows needed recording.
-# census: 556 renders, root 70174 B, helpers 363004 B, body 775522 B, scaffold 433178 B (35.84%), median 2457 bp, 144 over 50%, max 9558 bp (case-command-subst-pattern)
+# SHARE-ROW RECORD, 2026-12-06 (v222, the stdin arm a sibling helper vetoed).
+# `strip_dead_child_stdin` ended with a whole-file "nothing names `data` or
+# `input`" scan, so a render that also carries `__sh_cap_bytes` -- a helper with
+# an `input` of its own that spawns its own child and never calls this one --
+# was vetoed although no call site in it feeds `__sh_exec_child` at all. The
+# post-condition is the three helpers' own bodies now (and a literal `input`
+# argument is only removable inside them, where it is their own parameter), which
+# folds 4 more renders; 61 of the 151 renders carrying the helper never feed it
+# and every one now folds. Each of the 4 loses the parameter, the `data`
+# binding, the piped-stdin arm, the write loop and the `use std::process::Stdio;`
+# line that arm was the last unqualified use of: 305 B in three, 270 B in the
+# fourth. helper_bytes 363,004 -> 361,819, helper_lines 9,254 -> 9,238, scaffold
+# 433,178 -> 431,993 B (3,583 -> 3,577 bp), mean_bp 2,854 -> 2,852; median_bp
+# 2,457, p90 6,989, over50 144, max_bp 9,558, root 70,174 and body 775,522
+# unchanged.
+# census: 556 renders, root 70174 B, helpers 361819 B, body 775522 B, scaffold 431993 B (35.78%), median 2457 bp, 144 over 50%, max 9558 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 70174
-gated helper_bytes 363004
-gated scaffold_bytes 433178
+gated helper_bytes 361819
+gated scaffold_bytes 431993
 gated median_bp 2457
-gated mean_bp 2854
+gated mean_bp 2852
 gated over50 144
 gated max_bp 9558
 info body_bytes 775522
 info body_lines 13422
 info root_lines 2296
-info helper_lines 9254
-info scaffold_lines 11550
+info helper_lines 9238
+info scaffold_lines 11534
 info p90_bp 6989
 info max_render case-command-subst-pattern

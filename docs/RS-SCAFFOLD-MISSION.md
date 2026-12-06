@@ -1018,6 +1018,36 @@ and all in modules that cannot reach this pass — it is private to
 front-end work (estree lowering, `c_backend`, fish/zsh/zig/go/python, `shir`
 ranges).
 
+**The stdin fold's post-condition was a whole-render scan; scoped to the three
+helpers it edits, it folds 4 more renders (v222).** `strip_dead_child_stdin` ends
+by refusing a rewrite that leaves `data` or `input` behind, and it asked that of
+the whole render. A render that also carries `__sh_cap_bytes` — a helper with an
+`input` of its own that spawns its own child and never calls `__sh_exec_child` —
+names `input` whatever this fold does, so the four corpus renders carrying both
+were vetoed although every call site in them passes `None`. The question that
+guard answers is "did I dangle a name", and that is a property of the three
+helpers this pass rewrites, not of the file. The scan walks those three bodies
+now, and a literal `input` argument is only removable inside them: a foreign
+function forwarding its own `input` into `__sh_exec_child` would stop feeding its
+child, and that shape bails — the new unit test pins both halves.
+
+The audit also settled the seam's real size, which an earlier estimate had wrong.
+151 renders carry the helper; 61 never feed it, and all 61 now fold; the 90 that
+keep the arm all feed — 73 through `Some(…)` (a pipe or a here-string hands its
+bytes to the spawn call) and the rest through a `__SH_STDIN` store (a
+here-document). "Declares no stdin cell" is not "never feeds", which is why the
+foldable set is 4 and not 140.
+
+Measured: `diff -rq` against a same-tree baseline moves exactly those 4 files.
+Each loses the parameter, the `data` binding, the piped-stdin arm, the write loop
+and the `use std::process::Stdio;` line that arm was the last unqualified use of —
+305 B in three renders and 270 B in the fourth, 1,185 B in all — and the other
+552 renders are byte-identical. Rows: helper 363,004 → **361,819** B
+(helper_lines 9,254 → 9,238), scaffold 433,178 → **431,993** B, corpus share
+3,583 → **3,577 bp**, mean_bp 2,854 → **2,852**; median_bp 2,457, p90 6,989,
+`over50` 144, max 9,558, root 70,174 and body 775,522 are unchanged, so the pins
+were re-recorded with the three lowered rows moving.
+
 ## 5. What landed (M0)
 
 - `harness/rs-scaffold.sh` (new) — the three-region classifier, basis-point

@@ -585,6 +585,23 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v222: **the stdin fold's post-condition was a whole-render scan; scoped to the three helpers it edits, it folds 4
+>   more renders.** `strip_dead_child_stdin` refuses a rewrite that leaves `data` or `input` behind and asked that of
+>   the whole render — so a render that also carries `__sh_cap_bytes`, a helper with an `input` of its own that spawns
+>   its own child and never calls `__sh_exec_child`, was vetoed although every call site in it passes `None`. The
+>   question the guard answers is "did I dangle a name", and that is a property of the three helpers this pass
+>   rewrites, not of the file: the scan now walks those three bodies (`fn_body`), and a literal `input` argument is
+>   only removable inside them — a foreign function forwarding its own `input` into `__sh_exec_child` would stop
+>   feeding its child, and that shape bails (pinned by the new test). Also measured while auditing: 151 renders carry
+>   the helper, 61 never feed it and every one now folds, and the 90 that keep the arm all feed — 73 through
+>   `Some(…)`, the rest through a `__SH_STDIN` store — which is why the seam is 4 renders and not the 140 an earlier
+>   estimate assumed: a pipe feeds through `Some(&__sh_pbufN)`, not through the stdin cell. Measured: `diff -rq`
+>   against a same-tree baseline moves exactly those 4 files, each losing the parameter, the `data` binding, the
+>   piped-stdin arm, the write loop and the `use std::process::Stdio;` line that arm was the last unqualified use of
+>   (305 B × 3 + 270 B = 1,185 B); the other 552 renders are byte-identical. Rows: helper 363,004 → **361,819** B
+>   (helper_lines 9,254 → 9,238), scaffold 433,178 → **431,993** B, corpus share 3,583 → **3,577 bp**, mean_bp 2,854
+>   → **2,852**; median_bp 2,457, p90 6,989, over50 144, max_bp 9,558, root 70,174 and body 775,522 all unchanged,
+>   so the pins were re-recorded with the three lowered rows moving.
 > - v221: **the blank line the outfile fold left inside `thread_local!` blocks is gone: 67 renders lose one byte
 >   each, no other byte moves.** `strip_dead_outfile_cell` runs after `compact_prelude`, so the `__SH_OUTFILE_TL`
 >   declaration it deletes stands as one line among the statics of the render's single block; the pass emptied that
