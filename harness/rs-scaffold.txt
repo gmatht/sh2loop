@@ -13,6 +13,30 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
+# SHARE-ROW RECORD, 2026-12-07 (v228, the sink, delegation and mktemp passes read
+# again with fresh eyes).
+# A cleanup round, not a discovery: every corpus shape was counted first (the
+# five capture-helper spellings, both `__sh_exec_child` shapes, the seven
+# inlined sinks, the single render that loses its sink cell, the three mktemp
+# signatures) and the two passes came out OUTPUT-NEUTRAL -- 506 of 556 renders
+# are byte-identical to v227 and the other 50 differ only in one line.
+# `delegate_capture_plumbing` replaced five exact body literals (~1.1 kB of
+# source, one per helper spelling, each pinning the whole read/reap text) with a
+# table of (signature, where the tail starts, the spawn-failure arm it must hold,
+# what the tail becomes): the fold is now "cut from the spawn on", which is what
+# it always meant, and a body that does not read and reap the child is left
+# alone instead of merely not matching a literal. `fold_stdout_only_sink` lost
+# its second cell-removal spelling (the declaration always owns the blank line
+# under it), its nine-line scan for "the call that is not the definition" (the
+# count above it already leaves exactly one) and its whole-document paren scan
+# (the statement ends on its own line: `(<arg>);`, at most before ` }`).
+# `__sh_mktemp` lost `match t.len() - base.len() { 0 => 10, n => n }`: a template
+# with no trailing X is one bash rejects, so the arm was only reshaping an
+# already-wrong name, and it cost 26 B on each of the 50 carriers. 50 of 556
+# renders move and 506 are byte-identical.
+# helper_bytes 340,091 -> 338,791, scaffold 402,013 -> 400,713 B (3,403 -> 3,396
+# bp), mean_bp 2,621 -> 2,618; median_bp 1,932, p90 6,974, over50 135, max_bp
+# 9,558, root 61,922, body 779,027 and both long-line rows unchanged.
 # SHARE-ROW RECORD, 2026-12-07 (v227, a capture-only sink's write is dead code).
 # The 98 renders whose capture arm is live all keep the same dispatcher -- store
 # arm, 71 B write, cell -- and no spelling of the write is shorter: `write_all`
@@ -159,10 +183,10 @@
 # census: 556 renders, root 61922 B, helpers 341719 B, body 779027 B, scaffold 403641 B (34.13%), median 1932 bp, 135 over 50%, max 9558 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 61922
-gated helper_bytes 340091
-gated scaffold_bytes 402013
+gated helper_bytes 338791
+gated scaffold_bytes 400713
 gated median_bp 1932
-gated mean_bp 2621
+gated mean_bp 2618
 gated over50 135
 gated max_bp 9558
 info body_bytes 779027

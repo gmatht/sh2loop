@@ -1056,6 +1056,56 @@ and the `use std::process::Stdio;` line that arm was the last unqualified use of
 `over50` 144, max 9,558, root 70,174 and body 775,522 are unchanged, so the pins
 were re-recorded with the three lowered rows moving.
 
+**The three newest passes re-read with fresh eyes (v228).**
+
+This round was a review, not a discovery, so it began by counting what the
+corpus actually exercises — because a rule that no render reaches is code the
+next reader has to keep alive for nothing:
+
+| rule | renders that reach it |
+|---|---:|
+| `__sh_capture_rc` / `_argv` delegation, `(String, i32)` shape | 4 / 3 |
+| the same, `String` shape | 11 / 7 |
+| `__sh_cap_bytes` delegation (needs the delegate's `input` arm) | 8 of 9 |
+| `__sh_exec_child` signatures (no-input/status-only/input/input+bytes) | 51 / 10 / 15 / 75 |
+| sink inlined at its only call | 7 |
+| sink cell removed with the store arm | 1 |
+| `__sh_mktemp` signature (`()`, `tmpl`, `dir`) | 41 / 8 / 1 |
+
+Every one of those rules is live, so nothing could be dropped on that ground.
+What could go is the way the rules were written. `delegate_capture_plumbing`
+carried five exact body literals, one per helper spelling, each pinning the
+whole spawn/read/reap text — about 1.1 kB of source that had to be retyped
+whenever a template moved, and whose failure mode was silent (the fold simply
+stopped firing). It is now a table: `(signature, where the tail starts, the
+spawn-failure arm it must hold, what the tail becomes)`. The fold is "cut from
+the spawn on", which is what it always meant; `__sh_cap_bytes` starts one line
+earlier (its `c.stdin(piped)`), and a body that does not read and reap the child
+is now left alone instead of merely not matching a literal.
+
+`fold_stdout_only_sink` lost three things and kept its output: a second
+cell-removal spelling (the declaration always owns the blank line under it, so
+one `replace_range` covers both), its nine-line scan for "the call that is not
+the definition" (the `matches == 2` count above it already leaves exactly one,
+and helpers precede `main`, so the LAST occurrence is the call), and its
+whole-document paren scan for the argument (the statement ends on its own line —
+`(<arg>);`, at most before the ` }` of a block — so the argument is what sits
+between the `(` and the last `);` on that line). That last change is also
+stricter than the scan: a `)` inside a string literal used to end the argument
+early.
+
+The one output change is `__sh_mktemp`'s
+`match t.len() - base.len() { 0 => 10, n => n }`. A template with no trailing
+`X` is one bash rejects outright, so the arm never fired for a program that
+works; it only turned one wrong name into another, and it cost 26 B on each of
+the 50 carriers. The `nx >= 16` mask guard stays: `1u64 << (4 * nx)` panics once
+the shift passes 64 bits, and a 20-`X` template is valid bash.
+
+Measured: helper_bytes 340,091 → 338,791, scaffold 402,013 → 400,713 B (3,403 →
+3,396 bp), mean_bp 2,621 → 2,618; 50 of 556 renders move and 506 are
+byte-identical, the moved 50 differing only in that line. Median_bp, p90,
+over50, max, root, body and both long-line rows unchanged.
+
 **A sink reached only from inside a capture has no stdout arm (v227).**
 
 The 98 renders whose capture arm is live each keep a three-line dispatcher —
