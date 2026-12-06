@@ -166,3 +166,18 @@ parse-standalone-redirect	-	__sh_bash\(
 000__04a_basic_command_substitution	-	'pwd'
 999_pwd	+	__sh_cap\(\["pwd"\]\)
 999_pwd	-	'pwd'
+# M6b: the exec-argv `test` form uses the same native verdicts as `[ … ]`, so a
+# literal predicate never forks /usr/bin/test. `-S`/`-t`/`-O`/`-G` are the same
+# st_mode/isatty/geteuid spellings, and `-ef` is a guarded `samefile`.
+interactive-test-minus-t	+	os\.isatty\(int\(
+interactive-test-minus-t	-	\["test",
+parse-samefile-operator	+	os\.path\.samefile\(
+parse-samefile-operator	-	\["test",
+samefile-operator	+	os\.path\.samefile\(
+samefile-operator	-	\["test",
+test-operator-S	+	0o140000
+test-operator-S	-	\["test",
+# a native `test`/`[` verdict is a python bool: the `&&`/`||` truthy wrapper
+# must not turn a false comparison into `(False or 1)`.
+dollar-positional-arithmetic	+	\(str\(n\) == str\(
+dollar-positional-arithmetic	-	str\(n\) == str\(.*or 1

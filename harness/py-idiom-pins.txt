@@ -729,18 +729,45 @@
 # Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 96 checks
 # 0 failed, determinism A!=B 0 / A!=C 0; run_spec 22 tests, w7 36.
 
+# M6b `test a -ef b` / `-nt` / `-ot` and the type flags in the EXEC-ARGV form
+# (2026-12-06): `[ … ]` already spelled all six natively, but `test "$d/a"
+# -ef "$d/a2"` arrives as a bare command and was forked to `/usr/bin/test`
+# (`__sh_run_status(["test", …])`), and `-S`/`-t` were not in the argv arm at
+# all. Both arms now share one spelling table (`unary_fs_test` /
+# `binary_fs_test`), so the argv form emits the same guarded
+# exists/samefile/st_mode/geteuid checks. Nothing here is a `bash -c`, so the
+# seam counters do not move; what falls out is the program fork and the helper
+# defs (`__sh_env`/`__sh_run_status`) that no longer have a caller.
+# Also fixed: a native `test`/`[` verdict is already a python bool, and the
+# `&&`/`||` truthy wrapper wrapped it as `(False or 1)` — truthy, so a FALSE
+# predicate ran the branch (`test -S /dev/null && echo yes` printed yes).
+# Moved: interactive-test-minus-t (`-t` → `os.isatty`), parse-samefile-operator
+# and samefile-operator (`-ef` → guarded `samefile`), test-operator-S (`-S`),
+# dollar-positional-arithmetic (`test "$n" = "$1"` in an `&&` chain loses the
+# `or 1`). Every one is byte-identical to bash on stdout/stderr/exit.
+# Refusals unchanged: a redirect on the test (`test … 2>/dev/null`) still
+# renders the previous `bash -c` text.
+# Measured: helperDefs 845 -> 841, helperLines 13,023 -> 12,963, lines 25,516
+# -> 25,458, bytes 838,526 -> 837,016, body lines 12,493 -> 12,495, fstrings
+# 856 -> 855, helperSites 2,016 -> 2,007; bashReentry bashText bashSeams
+# idiomDebt all unchanged (108/50/58/1,213 — these were program forks, not
+# shell text).
+# Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 106 checks
+# 0 failed, determinism A!=B 0 / A!=C 0; fs_predicate 3 tests, run_spec 22,
+# w7 38 (four consecutive runs).
+
 programs 549
-lines 25516
-bytes 838526
+lines 25458
+bytes 837016
 rcZero 297
 rcOther 290
 rcStores 579
 ranFlags 22
-helperDefs 845
-helperSites 2016
+helperDefs 841
+helperSites 2007
 unusedHelpers 3
-preambleCost.helperDefs 845
-preambleCost.helperLines 13023
+preambleCost.helperDefs 841
+preambleCost.helperLines 12963
 scalar 0
 atoi 184
 atoiInt 0
@@ -751,7 +778,7 @@ strNumInit 9
 whileLoops 103
 rangeLoops 41
 sysExit 127
-fstrings 856
+fstrings 855
 concatStr 0
 lineComments 0
 chrCalls 297
@@ -765,13 +792,13 @@ shellTextArgv 11
 bashText 50
 bashSeams 108
 idiomDebt 1213
-body.lines 12493
-body.bytes 390662
+body.lines 12495
+body.bytes 390912
 body.rcZero 253
 body.rcOther 201
 body.rcStores 446
 body.helperDefs 0
-body.helperSites 987
+body.helperSites 982
 body.scalar 0
 body.atoi 82
 body.atoiInt 0
@@ -782,7 +809,7 @@ body.strNumInit 9
 body.whileLoops 26
 body.rangeLoops 18
 body.sysExit 103
-body.fstrings 790
+body.fstrings 789
 body.concatStr 0
 body.lineComments 0
 body.chrCalls 147
@@ -793,13 +820,13 @@ body.shellTextArgv 11
 body.bashText 11
 body.bashSeams 33
 body.idiomDebt 942
-helper.lines 13023
-helper.bytes 447864
+helper.lines 12963
+helper.bytes 446104
 helper.rcZero 44
 helper.rcOther 89
 helper.rcStores 133
-helper.helperDefs 845
-helper.helperSites 1029
+helper.helperDefs 841
+helper.helperSites 1025
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
