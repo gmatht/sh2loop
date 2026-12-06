@@ -607,6 +607,10 @@ Covers three related work items:
 >   (helper_lines 9,254 → 9,238), scaffold 433,178 → **431,993** B, corpus share 3,583 → **3,577 bp**, mean_bp 2,854
 >   → **2,852**; median_bp 2,457, p90 6,989, over50 144, max_bp 9,558, root 70,174 and body 775,522 all unchanged,
 >   so the pins were re-recorded with the three lowered rows moving.
+>   Review pass, no output change: the three copies of the helper-name list are one `STDIN_FOLD_FNS`, the `Stdio`
+>   import trim is `prune_stdio_import` (the stdout half already carried the identical six lines), and the
+>   post-condition moved into the rewrite loop (`inside`) instead of re-scanning the text with a new `fn_body` opener —
+>   net −18 lines. 556/556 renders byte-identical to the v222 dump; every gate unchanged.
 > - v221: **the blank line the outfile fold left inside `thread_local!` blocks is gone: 67 renders lose one byte
 >   each, no other byte moves.** `strip_dead_outfile_cell` runs after `compact_prelude`, so the `__SH_OUTFILE_TL`
 >   declaration it deletes stands as one line among the statics of the render's single block; the pass emptied that
