@@ -585,6 +585,32 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v226: **the capture helpers ride on `__sh_exec_child` instead of re-spelling it: scaffold 407,662 → 403,641 B.**
+>   `__sh_capture_rc` (479 B), `__sh_capture_rc_argv` (570 B) and `__sh_cap_bytes` (599 B) each spawn a child, take
+>   its piped stdout, read it to the end and reap it in their own full-path spelling, while `__sh_exec_child` already
+>   spells exactly that once — it is what `__sh_spawn` delegates to. In the 15 renders that carry one of the three next
+>   to `__sh_exec_child`, the helper now builds its `Command`, still says `Stdio::piped()` where it does (the delegate
+>   reads whatever pipe is set), and calls it: `(out, rc)` is precisely what `__sh_exec_child` returns, and its
+>   spawn-failure arm agrees with the helpers'. Both shapes fold — the `(String, i32)` tuple the helpers are born with
+>   and the `String` v222's status fold leaves — because the tuple is the delegate's return type.
+>
+>   The delegate itself comes in four spellings after v222's folds (with or without `input`, returning `i32` alone
+>   where nothing reads the child's bytes), which the first version did not anticipate: it hard-coded `(c, None)` and
+>   five compile-and-run tests caught `E0061` on renders whose copy takes one argument. The pass now reads the
+>   signature: a copy returning `i32` cannot carry bytes and vetoes the fold, a copy without the `input` arm carries
+>   the two rc helpers and leaves `__sh_cap_bytes` (which has stdin to feed) alone. Per carrier the saving is 115–140 B
+>   rather than the modelled 360–430 — the `Command` construction and the `from_utf8_lossy` tail stay — but it is a
+>   strict subset of what the helpers did.
+>
+>   Measured: `diff -rq` moves 15 of 556 renders, 541 byte-identical. helper 345,740 → 341,719 (lines 9,041 → 8,963),
+>   scaffold 403,641 B = 3,413 bp, mean_bp 2,631 → 2,627; median_bp 1,932, p90 6,974, `over50` 135, max 9,558, root
+>   61,922, body 779,027 and the long-line rows unchanged. Gates: `rs-scaffold.sh --gate` 0, `rs-idiom-census.sh
+>   --gate` 0 (163,363 hits), `rust-helper-budget --gate` 0 (8,030 of 8,313 lines), `rust-prelude-budget --gate` 0,
+>   `rs-compile.sh` 540 / 0 / 16, `rs-determinism.sh` A==B==C==D with 0 leaks, `rs-matchers.sh` 18/18, `fail-rs` 542 /
+>   7 / 7 (the same seven) with its compile sweep at 556 / 0 / 0 — the behavioural check that matters most here, since
+>   the round changes how children are spawned and reaped. `rust_backend::` unit tests 281 (2 new). Files: `sh2perl`,
+>   `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry.
+>
 > - v225: **a `mktemp` name is drawn, not spelled out: helper 833 → 486 B, scaffold 421,412 → 407,662 B, median_bp
 >   1,981 → 1,932.** `__sh_mktemp` was the largest helper in the corpus by size per carrier — 821 B on average across
 >   50 renders — for a 62-character alphabet loop fed by a PID/nanotime PRNG. Ten X's meant ten divisions, ten

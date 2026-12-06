@@ -13,6 +13,24 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
+# SHARE-ROW RECORD, 2026-12-07 (v226, capture plumbing rides on exec_child).
+# `__sh_capture_rc`, `__sh_capture_rc_argv` and `__sh_cap_bytes` each spawned a
+# child, took its piped stdout, read it to the end and reaped it in their own
+# full-path spelling -- 300-500 B apiece -- while `__sh_exec_child` already spells
+# that once (it is what `__sh_spawn` delegates to). 15 renders carry one of them
+# next to `__sh_exec_child`, and there the helper now builds its `Command`, still
+# says `Stdio::piped()` where it does, and calls the delegate: `(out, rc)` is
+# exactly what `__sh_exec_child` returns, and its spawn-failure arm agrees with
+# the helpers'. Both the `(String, i32)` tuple and the `String` the status fold
+# leaves are covered. The delegate comes in four shapes after v222's own folds --
+# with or without `input`, returning `i32` alone where nothing reads the bytes --
+# so a render whose copy returns `i32` is left alone and a render without the
+# `input` arm still folds the two rc helpers (`__sh_cap_bytes` has stdin to feed,
+# so it needs that arm). 15 of 556 renders move and 541 are byte-identical.
+# helper_bytes 345,740 -> 341,719, helper_lines 9,041 -> 8,963, scaffold 407,662
+# -> 403,641 B (3,434 -> 3,413 bp), mean_bp 2,631 -> 2,627; median_bp 1,932, p90
+# 6,974, over50 135, max_bp 9,558, root 61,922, body 779,027 and the two long-line
+# rows unchanged.
 # SHARE-ROW RECORD, 2026-12-07 (v225, a mktemp name drawn instead of spelled).
 # `__sh_mktemp` was 833 B of helper on 50 renders -- the largest single helper in
 # the corpus by size-per-carrier -- for a 62-character alphabet loop fed by a
@@ -115,19 +133,19 @@
 # 433,178 -> 431,993 B (3,583 -> 3,577 bp), mean_bp 2,854 -> 2,852; median_bp
 # 2,457, p90 6,989, over50 144, max_bp 9,558, root 70,174 and body 775,522
 # unchanged.
-# census: 556 renders, root 61922 B, helpers 345740 B, body 779027 B, scaffold 407662 B (34.35%), median 1932 bp, 135 over 50%, max 9558 bp (case-command-subst-pattern)
+# census: 556 renders, root 61922 B, helpers 341719 B, body 779027 B, scaffold 403641 B (34.13%), median 1932 bp, 135 over 50%, max 9558 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 61922
-gated helper_bytes 345740
-gated scaffold_bytes 407662
+gated helper_bytes 341719
+gated scaffold_bytes 403641
 gated median_bp 1932
-gated mean_bp 2631
+gated mean_bp 2627
 gated over50 135
 gated max_bp 9558
 info body_bytes 779027
 info body_lines 13494
 info root_lines 2058
-info helper_lines 9041
-info scaffold_lines 11099
+info helper_lines 8963
+info scaffold_lines 11021
 info p90_bp 6974
 info max_render case-command-subst-pattern

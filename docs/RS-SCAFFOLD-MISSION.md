@@ -1056,6 +1056,37 @@ and the `use std::process::Stdio;` line that arm was the last unqualified use of
 `over50` 144, max 9,558, root 70,174 and body 775,522 are unchanged, so the pins
 were re-recorded with the three lowered rows moving.
 
+**The capture helpers ride on `__sh_exec_child` (v226).**
+`__sh_capture_rc`, `__sh_capture_rc_argv` and `__sh_cap_bytes` each spawn a
+child, take its piped stdout, read it to the end and reap it — 300–500 B apiece
+of the same machinery, re-spelled in full paths. `__sh_exec_child` already spells
+it once; `__sh_spawn` has delegated to it since it was written. In the 15 renders
+that carry one of the three next to it, the helper now builds its `Command`,
+still says `Stdio::piped()` where it does (the delegate reads whatever pipe is
+set), and calls it: `(out, rc)` is exactly what `__sh_exec_child` returns, and
+its spawn-failure arm agrees with the helpers', so the behaviour is a subset of
+what each helper did before.
+
+Both shapes fold — the `(String, i32)` tuple the helpers are born with and the
+`String` that v222's status fold leaves — because the tuple is the delegate's own
+return type.
+
+The one thing the first version got wrong is the delegate's shape. After v222's
+folds `__sh_exec_child` comes in four spellings: with or without its `input`
+parameter, and returning `i32` alone where nothing reads the child's output. The
+pass had hard-coded `(c, None)` and five compile-and-run tests failed on `E0061`
+in renders whose copy takes one argument. It now reads the signature: a copy
+returning `i32` cannot carry bytes back and vetoes the fold; a copy without the
+`input` arm still carries the two rc helpers and leaves `__sh_cap_bytes` alone,
+because that helper has stdin to feed.
+
+Measured: 15 of 556 renders move, 541 are byte-identical, helper 345,740 →
+341,719 B (lines 9,041 → 8,963), scaffold 407,662 → **403,641 B** (3,434 →
+**3,413 bp**), mean_bp 2,631 → 2,627, and median_bp 1,932, p90, `over50`, max,
+root and body all unchanged. Per carrier the saving is 115–140 B rather than the
+modelled 360–430: the `Command` construction and the `from_utf8_lossy` tail stay,
+and those are the part that was never duplication.
+
 **A `mktemp` name is drawn, not spelled out (v225).**
 `__sh_mktemp` was the biggest helper in the corpus per carrier — 821 B on average
 over 50 renders — and almost all of it went into the *draw*: a 62-character
