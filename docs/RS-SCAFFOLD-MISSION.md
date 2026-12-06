@@ -778,6 +778,41 @@ helper region has now returned 98 KB of it (468,003 → 370,479 B) — and the r
 are 4.9 KB in 11 renders (`__sh_fnmatch`) and smaller, so the next lever is the
 body again, not the helpers.
 
+**`__sh_mktemp`'s two switches fold the same way: 50 renders lose an arm they
+never reach (v215).** The helper carried a parameter per switch — `dir: bool`
+(which of `File::create_new` / `fs::create_dir` the uniqueness loop retries) and
+`tmpl: &str` (an explicit template, with `$TMPDIR/tmp.XXXXXXXXXX` standing in for
+`""`) — and the corpus almost never varies a switch inside one render: the 50
+calling renders make 83 calls, 72 of them pass `""` (48 `false, ""` and 24
+`true, ""`) and all 11 real templates pass `false`. So 42 renders are
+all-empty-template and 41 of those agree on `dir` too. The pass reads both
+switches from the call sites themselves — `mktemp_call_span`/`mktemp_args` are
+one parser shared by the veto and the rewrite, so a signature can only lose a
+parameter whose argument every call has already dropped, and any shape the
+parser does not model (`mktemp -u`, the delegated sites) bails the render. What
+survives: both switches used keeps the original signature, template-only is
+`(tmpl: &str)`, dir-only is `(dir: bool)`, and neither is `()`.
+
+Two traps, both the kind the earlier folds hit. The rewriter reused the *first*
+call's `dir` for every call, so a render where only the template folded emitted
+`__sh_mktemp(false)` at a `-d` site (`000__04h_complex_examples.rs`) — each call
+now keeps its own `d`. And the postcondition asked whether `dir` still appears in
+the whole render, which is true of `mktemp -d` under `print!("dir")`, where `dir`
+is printed text rather than the parameter; the veto has to read the helper BODY,
+the only scope the parameter is live in.
+
+Measured (same tree, only this pass added; `/tmp/re6` against `/tmp/re0`): 50 of
+the 556 renders change; helpers 370,479 → **364,984 B**, body 777,542 → 776,855
+(the 72 dropped arguments), scaffold 440,720 → **435,225 B** (36.18 →
+**35.91 %**), mean 2,866 → **2,858 bp**, median 2,459 → **2,457**, `over50` 146 →
+**145**; p90 6,989 and max 9,559 unchanged (the max render does not call the
+helper). Every row fell, so no pin needed the v205 exception. Gates:
+rs-scaffold/census/helper/prelude `--gate` all 0 with the pins recorded
+downward; `rs-compile` 540/0/16; `fail-rs` **545/4/7** (the same four);
+determinism A==B==C==D, 0 leaks; unit tests 268 in `rust_backend::` (two new: the
+five fold shapes including the mixed renders, and a compile-and-run of the
+folded file and directory against bash).
+
 ## 5. What landed (M0)
 
 - `harness/rs-scaffold.sh` (new) — the three-region classifier, basis-point

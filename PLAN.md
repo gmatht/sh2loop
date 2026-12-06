@@ -585,6 +585,26 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v215: **`__sh_mktemp`'s template and `dir` arms fold from its call sites — helpers 370,479 → 364,984 B,
+>   scaffold 36.18 → 35.91 %, mean 2,866 → 2,858 bp, median 2,459 → 2,457, over50 146 → 145.** IMPLEMENTED in
+>   `sh2perl` (`src/rust_backend.rs`, `fold_mktemp_arms`). The helper carried one parameter per switch: `dir: bool`
+>   picks `File::create_new` or `fs::create_dir` in the uniqueness loop, and `tmpl: &str` is the explicit template
+>   (`""` meaning `$TMPDIR/tmp.XXXXXXXXXX`). Survey of the 50 calling renders: 83 calls, 72 pass `""` (48 `false, ""`,
+>   24 `true, ""`), all 11 real templates pass `false` — so 42 renders are all-empty-template and 41 of those agree on
+>   `dir`. Both switches are read from the call sites by ONE parser (`mktemp_call_span` + `mktemp_args`, shared by the
+>   veto and the rewrite), so a signature can only lose a parameter every call has already dropped, and any unmodelled
+>   shape (`mktemp -u` and the other delegated sites) bails the whole render. Signatures that survive: both switches
+>   (original), `(tmpl: &str)`, `(dir: bool)`, `()`.
+>
+>   **Two traps, one per earlier class.** The rewriter reused the first call's `dir` for every call, so a render where
+>   only the template folded emitted `__sh_mktemp(false)` at a `-d` site (`000__04h_complex_examples.rs`); each call
+>   now emits its own `d`. And the postcondition scanned the whole render for `dir`, which `mktemp -d` under
+>   `print!("dir")` satisfies with printed text — the veto reads the helper BODY, the one scope where the parameter is
+>   live. Gates: rs-scaffold/census/helper/prelude `--gate` all 0 with the pins recorded downward (helper_bytes
+>   370,479 → 364,984, scaffold 440,720 → 435,225, median 2,459 → 2,457, mean 2,866 → 2,858, over50 146 → 145);
+>   `rs-compile` 540/0/16; `fail-rs` **545/4/7** (the same four); determinism A==B==C==D, 0 leaks; unit tests 268
+>   (two new: the five fold shapes including the mixed renders, and a compile-and-run of the folded file and directory
+>   against bash).
 > - v214: **`__sh_exec_child`'s stdout pump and its whole `out` tuple fold when nothing captures — helpers 403,803 →
 >   370,479 B (−504.9 B a render in 66), scaffold 38.13 → 36.18 %, mean 2,994 → 2,866 bp, over50 155 → 146.**
 >   IMPLEMENTED in `sh2perl` (`src/rust_backend.rs`, `strip_dead_child_stdout`). Same principle as v211, one arm
