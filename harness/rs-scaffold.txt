@@ -28,19 +28,33 @@
 # bp), mean_bp 2,858 -> 2,854, over50 145 -> 144, max_bp 9,559 -> 9,558;
 # median_bp 2,457 and p90 6,989 unchanged, root 70,241 unchanged. Every gated
 # row fell or held, so no share row needed an exception.
-# census: 556 renders, root 70241 B, helpers 363004 B, body 775522 B, scaffold 433245 B (35.84%), median 2457 bp, 144 over 50%, max 9558 bp (case-command-subst-pattern)
+# SHARE-ROW RECORD, 2026-12-06 (v221, the outfile fold's leftover blank line).
+# `strip_dead_outfile_cell` runs after `compact_prelude`, so the cell it
+# deletes stands as one line among the statics of the render's single
+# `thread_local!` block. It emptied that line in place, and the line's newline
+# was the only thing left of it: a blank line inside the macro in 67 of the 556
+# renders (the residual named at the end of v219, when the round still had to be
+# byte-identical). The line now goes WHOLE, which costs the pass its closing
+# double-blank tidy -- dead twice over, since `compact_prelude` already
+# collapses `\n\n\n` and deleting a line cannot make one, and 556 renders came
+# out byte-identical with it disabled. root_bytes 70,241 -> 70,174, root_lines
+# 2,363 -> 2,296, scaffold 433,245 -> 433,178 B (3,584 -> 3,583 bp),
+# scaffold_lines 11,617 -> 11,550; helper_bytes 363,004, body 775,522,
+# mean_bp 2,854, median_bp 2,457, p90 6,989, over50 144 and max_bp 9,558 all
+# unchanged, so only the two lowered rows needed recording.
+# census: 556 renders, root 70174 B, helpers 363004 B, body 775522 B, scaffold 433178 B (35.84%), median 2457 bp, 144 over 50%, max 9558 bp (case-command-subst-pattern)
 width 556
-gated root_bytes 70241
+gated root_bytes 70174
 gated helper_bytes 363004
-gated scaffold_bytes 433245
+gated scaffold_bytes 433178
 gated median_bp 2457
 gated mean_bp 2854
 gated over50 144
 gated max_bp 9558
 info body_bytes 775522
 info body_lines 13422
-info root_lines 2363
+info root_lines 2296
 info helper_lines 9254
-info scaffold_lines 11617
+info scaffold_lines 11550
 info p90_bp 6989
 info max_render case-command-subst-pattern

@@ -585,6 +585,27 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v221: **the blank line the outfile fold left inside `thread_local!` blocks is gone: 67 renders lose one byte
+>   each, no other byte moves.** `strip_dead_outfile_cell` runs after `compact_prelude`, so the `__SH_OUTFILE_TL`
+>   declaration it deletes stands as one line among the statics of the render's single block; the pass emptied that
+>   line in place (`l.replace(decl, "")`) and the newline was all that was left of it — a blank line inside the macro
+>   in 67 of the 556 renders, the residual v219 left standing because that round had to keep the output
+>   byte-identical. The line now goes WHOLE, `continue`d past exactly like the save/restore pair above it.
+>   That costs the pass its closing double-blank tidy, and the tidy was measured dead twice over before it was
+>   removed: it cannot fire by construction (`compact_prelude` already collapses `\n\n\n`, and a deleted line cannot
+>   make one), and all 556 renders came out byte-identical with it disabled — the measurement was required, since the
+>   tidy existed only to collapse the remnant this round removes. Measured: `diff -rq` against a same-tree baseline
+>   moves exactly 67 files, and every hunk is one deleted blank line (a `difflib` opcode scan: 67 line deletions,
+>   0 other hunks; corpus 1,208,833 → 1,208,766 B). Row: root 70,241 → **70,174** B, root_lines 2,363 → 2,296,
+>   scaffold 433,245 → **433,178** B, scaffold_lines 11,617 → 11,550, corpus share 3,584 → **3,583 bp**; helpers
+>   363,004, body 775,522, mean 2,854 bp, median 2,457, p90 6,989, over50 144, max 9,558 all unchanged, so the pins
+>   were re-recorded with only the two lowered rows moving and the record beside them. Gates, on the same binary that
+>   rendered the dump: rs-scaffold/census/helper/prelude `--gate` all 0 (census 164,071 hits, helper 8,313 lines,
+>   prelude region **70,174** B); `rs-compile` 540/0/16; `fail-rs` 542/7/7 (the same seven); determinism 556 programs,
+>   A==B==C==D, 0 leaks; `rust_backend::` 272 unit tests pass, including one new (the outfile cell takes its line and
+>   newline with it). The crate-wide `--lib` run is red in 57 tests, none of them in `rust_backend::` and none in a
+>   module that can reach the changed pass — it is private to `rust_backend` and the rs pipeline is its only caller —
+>   they are other backends' front-end work (estree lowering, `c_backend`, fish/zsh/zig/go/python, `shir` ranges).
 > - v220: **`strip_dead_child_stdin`'s bail list audited the same way: 4 spellings → 2, 0 of the 556 renders change.**
 >   Its veto refuses a render that still feeds a child through a stdin cell, and it named four spellings for that.
 >   Two of them, `__SH_STDIN.lock().unwrap().replace(` and its `_PATH` twin, occur nowhere in the emitter — the only

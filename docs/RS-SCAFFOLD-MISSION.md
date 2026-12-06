@@ -926,8 +926,9 @@ is gone and the pass runs once, after the last fold. And the stdin fold's
 in-block blank tidy never removed a byte: 0 of 551 pre-pass renders had a blank
 line inside a `thread_local!` block (the block is assembled with no blanks in
 it), while the blank lines that DO appear in 67 renders come from the outfile
-fold emptying a declaration line afterwards, and are left alone here because
-this round kept the output byte-identical. Three word-boundary scans became one:
+fold emptying a declaration line afterwards — a round that is allowed to move
+bytes takes them, and the next one did (v221, below). Three word-boundary scans
+became one:
 `mentions_name` is deleted, and the pruner's local `word` closure — a second copy
 of the same two-sided check with a start offset instead of a split — now calls
 `mentions_word`.
@@ -976,6 +977,46 @@ every row is the same to the byte (helpers 363,004 B, scaffold 433,245 B =
 Gates: rs-scaffold/census/helper/prelude `--gate` all 0 (census 164,071 hits,
 helper 8,313 lines, prelude region 70,241 B); `rs-compile` 540/0/16; `fail-rs`
 542/7/7; determinism A==B==C==D, 0 leaks; unit tests 271.
+
+**The outfile fold's leftover blank line is gone: 67 renders lose one byte each,
+and no other byte moves (v221).** `strip_dead_outfile_cell` runs after
+`compact_prelude`, so the `__SH_OUTFILE_TL` declaration it deletes stands as one
+line among the statics of the render's single `thread_local!` block. The pass
+emptied that line in place, and the newline was all that was left of it: a blank
+line inside the macro in 67 of the 556 renders — the residual v219 left standing
+because that round had to keep the output byte-identical, and recorded as such.
+The line now goes whole, `continue`d past exactly like the save/restore pair the
+same loop already skips.
+
+That costs the pass its closing double-blank tidy, and the tidy was measured dead
+twice over before it was removed. It cannot fire by construction: the region
+reaches this pass with no two blanks in a row (`compact_prelude` collapses
+`\n\n\n`), and deleting a line cannot create one. And it never fired in
+practice: with it disabled, all 556 renders came out byte-identical. The
+measurement mattered, because the tidy's only job was to collapse the very
+remnant this round removes — a check that is dead only because the code above it
+changed is not dead code until somebody has looked at both sides.
+
+Measured: `diff -rq` against a baseline rendered at this same tree state moves
+exactly 67 files, and every hunk is one deleted blank line — a `difflib` opcode
+scan finds 67 line deletions, 0 other hunks, and the corpus goes
+1,208,833 → 1,208,766 B. Row: root 70,241 → **70,174** B, root_lines 2,363 →
+2,296, scaffold 433,245 → **433,178** B, scaffold_lines 11,617 → 11,550, corpus
+share 3,584 → **3,583 bp**; helpers 363,004, body 775,522, mean 2,854 bp, median
+2,457, p90 6,989, `over50` 144 and max 9,558 are unchanged, so the pins were
+re-recorded with only the two lowered rows moving, and the record sits beside
+them.
+
+Gates, on the same binary that rendered the dump: rs-scaffold/census/helper/
+prelude `--gate` all 0 (census 164,071 hits, helper 8,313 lines, prelude region
+**70,174** B); `rs-compile` 540/0/16; `fail-rs` 542/7/7 (the same seven);
+determinism 556 programs, A==B==C==D, 0 leaks. `rust_backend::` runs 272 unit
+tests green, one of them new: the outfile cell takes its line and newline with
+it. The crate-wide `--lib` run is red in 57 tests, all outside `rust_backend::`
+and all in modules that cannot reach this pass — it is private to
+`rust_backend`, and the rs pipeline is its only caller; they are other backends'
+front-end work (estree lowering, `c_backend`, fish/zsh/zig/go/python, `shir`
+ranges).
 
 ## 5. What landed (M0)
 
