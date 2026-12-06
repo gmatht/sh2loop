@@ -1,17 +1,12 @@
-fn __sh_capture_rc(cmd: &str) -> (String, i32) {
+fn __sh_capture_rc(cmd: &str) -> String {
     let mut c = std::process::Command::new("bash");
-    c.arg("-c").arg(cmd);
-    c.stdout(std::process::Stdio::piped());
-    c.stdin(std::process::Stdio::inherit());
-    let Ok(mut ch) = c.spawn() else { return (String::new(), 1) };
+    c.args(["-c", cmd]).stdout(std::process::Stdio::piped());
+    let Ok(mut ch) = c.spawn() else { return String::new() };
     let mut out = Vec::new();
-    if let Some(mut so) = ch.stdout.take() {
-        let _ = std::io::Read::read_to_end(&mut so, &mut out);
-    }
-    let rc = ch.wait().map(|s| s.code().unwrap_or(1)).unwrap_or(1);
-    let mut s = String::from_utf8_lossy(&out).to_string();
-    while s.ends_with('\n') { s.pop(); }
-    (s, rc)
+    if let Some(mut so) = ch.stdout.take() { let _ = std::io::Read::read_to_end(&mut so, &mut out); }
+    let _ = ch.wait();
+    let s = String::from_utf8_lossy(&out).trim_end_matches('\n').to_string();
+    s
 }
 
 fn __sh_fnmatch(pat: &str, s: &str) -> bool {
@@ -47,7 +42,7 @@ fn __sh_fnmatch(pat: &str, s: &str) -> bool {
                 if t.is_empty() { return false; }
                 let mut j = 1;
                 let neg = j < p.len() && (p[j] == '!' || p[j] == '^');
-                if neg { j += 1; }
+                j += neg as usize;
                 let mut matched = false;
                 let mut first = true;
                 while j < p.len() && (p[j] != ']' || first) {
@@ -153,7 +148,7 @@ fn __sh_fnmatch(pat: &str, s: &str) -> bool {
 
 fn main() -> std::process::ExitCode {
     let __sh_case0 = std::env::var("prev").unwrap_or_default();
-    if __sh_fnmatch(&(format!("{}", __sh_capture_rc(&"echo \"foo|bar\"").0)).trim_end_matches('\n').to_string(), &__sh_case0) {
+    if __sh_fnmatch(&(format!("{}", __sh_capture_rc(&"echo \"foo|bar\""))).trim_end_matches('\n').to_string(), &__sh_case0) {
         print!("matched\n");
     } else {
     }
