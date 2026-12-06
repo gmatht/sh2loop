@@ -585,6 +585,21 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v220: **`strip_dead_child_stdin`'s bail list audited the same way: 4 spellings → 2, 0 of the 556 renders change.**
+>   Its veto refuses a render that still feeds a child through a stdin cell, and it named four spellings for that.
+>   Two of them, `__SH_STDIN.lock().unwrap().replace(` and its `_PATH` twin, occur nowhere in the emitter — the only
+>   occurrences in the tree were the veto lines themselves — and neither cell has that form: both are
+>   `Mutex<Option<…>>` the emitter only ever assigns through `DerefMut` (`*CELL.lock().unwrap() = Some(…)`, plus the
+>   save/restore write-back of the pair around a redirect). The two `*… = ` prefixes that remain match, over the 556
+>   renders, exactly the 18 and the 12 that store to those cells, so the coarse prefix set is exact in practice, and a
+>   veto that also matches a restore can only cost a fold, never correctness. The sibling
+>   `strip_unwritten_prelude_cells` needed nothing: v219 had already replaced its three-spellings-per-cell list with a
+>   per-line mention bail plus the shared `restores_taken` predicate, and `.set(` / `.replace(` / `= Some(` / `.push(`
+>   now appear nowhere in `src/` as a veto (the remaining `.replace(` hits are `String::replace` in other passes).
+>   Measured: `diff -rq` against the v219 dump is empty over all 556 renders, every row identical to the byte
+>   (helpers 363,004 B, scaffold 433,245 B = 35.84 %, mean 2,854 bp, median 2,457, over50 144), pins untouched. Gates:
+>   rs-scaffold/census/helper/prelude `--gate` all 0; `rs-compile` 540/0/16; `fail-rs` 542/7/7; determinism
+>   A==B==C==D, 0 leaks; unit tests 271.
 > - v219: **the prelude-cell fold family reviewed as one: `strip_unwritten_prelude_cells` 115 → 76 lines,
 >   `strip_dead_outfile_cell` 88 → 79, `prune_folded_cell_remnants` 94 → 81, 0 of the 556 renders change.**
 >   The three passes walk the same cell lines in sequence and each carried its own answer to one question — is this

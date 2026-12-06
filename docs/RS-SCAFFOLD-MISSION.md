@@ -946,6 +946,37 @@ empty over all 556 renders, and every row is the same to the byte (helpers
 A==B==C==D, 0 leaks; unit tests 271 (one new: a store is not a save/restore
 pair, in both passes).
 
+**The sibling fold's bail list audited the same way: 4 → 2 spellings, 0 of the 556
+renders change (v220).** `strip_dead_child_stdin` vetoes a render that still feeds
+a child through a stdin cell, and it named four spellings for that. Two of them —
+`__SH_STDIN.lock().unwrap().replace(` and its `_PATH` twin — occur nowhere in the
+emitter: the only occurrences in the tree were the veto lines themselves, and
+neither cell has that form at all, since both are `Mutex<Option<…>>` the emitter
+only ever assigns through `DerefMut`. What remains is the two
+`*… .lock().unwrap() = ` prefixes, and over the 556 renders those match exactly
+the 18 and the 12 that store to the two cells, so the set is exact in practice.
+
+A veto is the one place where being too broad is free — it can only keep a render
+unchanged — so it does not need the store/restore distinction the two cell folds
+gained in v219; matching a save/restore write-back alongside the store costs a
+fold and nothing else. What it must not do is name a spelling that can never
+occur, because that entry is dead code that still looks like a safety net.
+
+`strip_unwritten_prelude_cells` had nothing left to audit: v219 replaced its
+three-spellings-per-cell list with the per-line mention bail plus the shared
+`restores_taken` predicate, so `.set(`, `.replace(`, `= Some(` and `.push(` now
+appear nowhere in `src/` as a veto — the remaining `.replace(` hits are
+`String::replace` calls in unrelated passes. That is the shape the campaign
+wants: a fold keyed to the LINE it deletes, not to a census of spellings an
+emitter might one day produce.
+
+Measured: `diff -rq` against the v219 dump is empty over all 556 renders, and
+every row is the same to the byte (helpers 363,004 B, scaffold 433,245 B =
+35.84 %, mean 2,854 bp, median 2,457, `over50` 144), so the pins stand untouched.
+Gates: rs-scaffold/census/helper/prelude `--gate` all 0 (census 164,071 hits,
+helper 8,313 lines, prelude region 70,241 B); `rs-compile` 540/0/16; `fail-rs`
+542/7/7; determinism A==B==C==D, 0 leaks; unit tests 271.
+
 ## 5. What landed (M0)
 
 - `harness/rs-scaffold.sh` (new) — the three-region classifier, basis-point
