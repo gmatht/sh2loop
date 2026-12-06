@@ -146,3 +146,11 @@ redirect-all	-	"'command' '-v'
 058_advanced_bash_idioms	-	__sh_bash\(
 parse-standalone-redirect	+	__sh_or0 := __sh_cap_fd\(
 parse-standalone-redirect	-	__sh_bash\(
+# M6d `${VAR:-$(cmd)}`: a default that is one literal command substitution is
+# a value — `$(pwd)` reads the logical `$PWD` (no child), a literal external is
+# a `__sh_cap`; a builtin default (`$(echo ~)`) keeps the shell text.
+062_05_nested_command_substitution	+	os\.environ\.get\("PWD", os\.getcwd\(\)\)
+062_05_nested_command_substitution	-	__sh_bash\(
+062_12_complex_string_interpolation	+	__sh_cap\(\["whoami"\]
+062_hard_to_lex	+	os\.environ\.get\("PWD", os\.getcwd\(\)\)
+062_hard_to_lex	+	__sh_cap\(\["whoami"\]

@@ -655,9 +655,37 @@
 # Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 85 checks
 # 0 failed, determinism A!=B 0 / A!=C 0; run_spec 20 tests, w7 29.
 
+# M6d (W7 `${VAR:-$(cmd)}` defaults, 2026-12-06): the parser keeps a
+# parameter default as shell TEXT (`param(":-", "PWD", "$(pwd)")`), and the
+# renderer replayed it as `bash -c "echo <default>"`. A default that is ONE
+# literal command substitution is a value instead — and it is the one place a
+# capture's status is never observable (bash sets `$?` from the enclosing
+# word), which is what makes `$(pwd)` → the logical `$PWD` sound here where a
+# bare `$(pwd)` lift was measured and reverted. New shared
+# `shir_passes/param_default.rs` (`ParamDefault::{WorkingDir, Argv}`, 3 unit
+# tests: the mapping plus quoting/glob/expansion/sequence/path/builtin
+# refusals); the renderer spells `WorkingDir` as
+# `os.environ.get("PWD", os.getcwd())` and `Argv` as `__sh_cap([...])`.
+# Moved (4 of the 7 defaults, 3 programs, bash-vs-python stdout AND status
+# identical): 062_05_nested_command_substitution (`$(pwd)`, and the program
+# loses `__sh_bash` entirely), 062_12_complex_string_interpolation
+# (`$(whoami)`), 062_hard_to_lex (`$(pwd)`, `$(whoami)`).
+# NOT moved, and why: `${HOME:-$(echo ~)}` in 062_12/062_hard_to_lex is
+# `echo` (a builtin, not a program) over bash's tilde rule, so it keeps the
+# `bash -c "echo …"` text — a default must not fork twice, and `~` expands
+# before `echo` runs.
+# Measured: bashReentry 62 -> 58, bashText 55 -> 54, bashSeams 117 -> 112
+# (helper 81 -> 76), lines 25,606 -> 25,596, bytes 843,021 -> 842,629,
+# helperLines 13,039 -> 13,030, idiomDebt 1,230 -> 1,225, predecl 387 -> 386,
+# fstrings 859 -> 858; helperDefs 847 unchanged (062_05's `__sh_bash` def goes,
+# its `__sh_cap` arrives).
+# Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 90 checks
+# 0 failed, determinism A!=B 0 / A!=C 0; param_default 3 tests, w7 32,
+# run_spec 20.
+
 programs 549
-lines 25606
-bytes 843021
+lines 25596
+bytes 842629
 rcZero 299
 rcOther 297
 rcStores 588
@@ -666,18 +694,18 @@ helperDefs 847
 helperSites 2020
 unusedHelpers 3
 preambleCost.helperDefs 847
-preambleCost.helperLines 13039
+preambleCost.helperLines 13030
 scalar 0
 atoi 184
 atoiInt 0
-predecl 387
-predeclScaffold 206
+predecl 386
+predeclScaffold 205
 predeclBinding 181
 strNumInit 9
 whileLoops 103
 rangeLoops 41
 sysExit 127
-fstrings 859
+fstrings 858
 concatStr 0
 lineComments 0
 chrCalls 301
@@ -686,13 +714,13 @@ dupImports 0
 todo 63
 todoFiles 41
 fnValue 0
-bashReentry 62
+bashReentry 58
 shellTextArgv 15
-bashText 55
-bashSeams 117
-idiomDebt 1230
-body.lines 12567
-body.bytes 393962
+bashText 54
+bashSeams 112
+idiomDebt 1225
+body.lines 12566
+body.bytes 393744
 body.rcZero 254
 body.rcOther 204
 body.rcStores 450
@@ -701,8 +729,8 @@ body.helperSites 990
 body.scalar 0
 body.atoi 82
 body.atoiInt 0
-body.predecl 387
-body.predeclScaffold 206
+body.predecl 386
+body.predeclScaffold 205
 body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
@@ -714,13 +742,13 @@ body.lineComments 0
 body.chrCalls 151
 body.todo 63
 body.fnValue 0
-body.bashReentry 25
+body.bashReentry 22
 body.shellTextArgv 15
 body.bashText 15
-body.bashSeams 40
-body.idiomDebt 953
-helper.lines 13039
-helper.bytes 449059
+body.bashSeams 37
+body.idiomDebt 949
+helper.lines 13030
+helper.bytes 448885
 helper.rcZero 45
 helper.rcOther 93
 helper.rcStores 138
@@ -736,14 +764,14 @@ helper.strNumInit 0
 helper.whileLoops 77
 helper.rangeLoops 23
 helper.sysExit 24
-helper.fstrings 69
+helper.fstrings 68
 helper.concatStr 0
 helper.lineComments 0
 helper.chrCalls 150
 helper.todo 0
 helper.fnValue 0
-helper.bashReentry 37
+helper.bashReentry 36
 helper.shellTextArgv 0
-helper.bashText 40
-helper.bashSeams 77
-helper.idiomDebt 277
+helper.bashText 39
+helper.bashSeams 75
+helper.idiomDebt 276
