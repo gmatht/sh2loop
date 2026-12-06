@@ -756,77 +756,107 @@
 # 0 failed, determinism A!=B 0 / A!=C 0; fs_predicate 3 tests, run_spec 22,
 # w7 38 (four consecutive runs).
 
+# M6h a simple command's argv may carry a VALUE (2026-12-06): `run_spec`
+# demanded a literal argv, so `$(cat "$f" 2>/dev/null)`, `$(cat "$f"
+# 2>/dev/null || echo (empty))`, `$(stat -c%s "$f" 2>/dev/null || wc -c
+# 0<"$f")` and `$(pgrep -P "$pid" x 2>/dev/null || true)` all fell back to a
+# `bash -c` capture. A value word is ONE word, which is exactly the spelling a
+# plain capture already uses (`__sh_cap(["cat", f])`), so the verdict now
+# carries the words as expressions and the renderer prints them the same way
+# (`__sh_cap_fd(["cat", tmpf], __sh_env(), "/dev/null")`). The head stays
+# literal, and a builtin head still demands literal words — bash's `echo` and
+# a system echo differ for options, so a value could be `-n`. A `~` word is
+# fine because the FRONTEND expands it to the `HOME` read before this pass.
+# Moved: 000__04h_complex_examples (its `ls -1 *.sh examples/*.sh
+# 2>/dev/null` now splices the glob words), grep_p, heredoc-redirects-same-line,
+# keyword-in-arg, parse-heredoc-redirect-chain, realpath-cmdsub — every one
+# byte-identical to bash on stdout/stderr/exit (000__04h's bash-only
+# "No such file or directory" diagnostic is a pre-existing gap: the old render
+# omits it too).
+# Refusals unchanged: a compound `;`/subshell body, a heredoc-in-capture, the
+# arithmetic `printf` text, `wait`/`unset -n` (builtin heads with redirects).
+# Measured: bashReentry 58 -> 50 (body 22 -> 17), bashText 50 -> 46 (body 11 ->
+# 10), bashSeams 108 -> 96. The capture helpers are a COST: helperDefs 841 ->
+# 846, helperLines 12,963 -> 13,038, lines 25,458 -> 25,533, bytes 837,016 ->
+# 839,593, fstrings 855 -> 856, and idiomDebt 1,213 -> 1,228 because the new
+# `__sh_cap_fd` bodies carry their own `__sh_rc` stores. Reported, not hidden:
+# 12 seams retired for 75 preamble lines in the programs that now take a value
+# argv.
+# Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 117 checks
+# 0 failed, determinism A!=B 0 / A!=C 0; run_spec 22, w7 40 (four consecutive
+# runs); full lib suite 57 pre-existing reds, identical set.
+
 programs 549
-lines 25458
-bytes 837016
-rcZero 297
-rcOther 290
-rcStores 579
+lines 25533
+bytes 839593
+rcZero 303
+rcOther 306
+rcStores 601
 ranFlags 22
-helperDefs 841
-helperSites 2007
+helperDefs 846
+helperSites 2012
 unusedHelpers 3
-preambleCost.helperDefs 841
-preambleCost.helperLines 12963
+preambleCost.helperDefs 846
+preambleCost.helperLines 13038
 scalar 0
 atoi 184
 atoiInt 0
-predecl 383
-predeclScaffold 202
+predecl 384
+predeclScaffold 203
 predeclBinding 181
 strNumInit 9
 whileLoops 103
 rangeLoops 41
 sysExit 127
-fstrings 855
+fstrings 856
 concatStr 0
 lineComments 0
-chrCalls 297
+chrCalls 303
 chrPrintable 0
 dupImports 0
 todo 62
 todoFiles 41
 fnValue 0
-bashReentry 58
-shellTextArgv 11
-bashText 50
-bashSeams 108
-idiomDebt 1213
+bashReentry 50
+shellTextArgv 10
+bashText 46
+bashSeams 96
+idiomDebt 1228
 body.lines 12495
-body.bytes 390912
-body.rcZero 253
+body.bytes 391169
+body.rcZero 254
 body.rcOther 201
-body.rcStores 446
+body.rcStores 447
 body.helperDefs 0
 body.helperSites 982
 body.scalar 0
 body.atoi 82
 body.atoiInt 0
-body.predecl 383
-body.predeclScaffold 202
+body.predecl 384
+body.predeclScaffold 203
 body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
 body.rangeLoops 18
 body.sysExit 103
-body.fstrings 789
+body.fstrings 790
 body.concatStr 0
 body.lineComments 0
 body.chrCalls 147
 body.todo 62
 body.fnValue 0
-body.bashReentry 22
-body.shellTextArgv 11
-body.bashText 11
-body.bashSeams 33
-body.idiomDebt 942
-helper.lines 12963
-helper.bytes 446104
-helper.rcZero 44
-helper.rcOther 89
-helper.rcStores 133
-helper.helperDefs 841
-helper.helperSites 1025
+body.bashReentry 17
+body.shellTextArgv 10
+body.bashText 10
+body.bashSeams 27
+body.idiomDebt 939
+helper.lines 13038
+helper.bytes 448424
+helper.rcZero 49
+helper.rcOther 105
+helper.rcStores 154
+helper.helperDefs 846
+helper.helperSites 1030
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -840,11 +870,11 @@ helper.sysExit 24
 helper.fstrings 66
 helper.concatStr 0
 helper.lineComments 0
-helper.chrCalls 150
+helper.chrCalls 156
 helper.todo 0
 helper.fnValue 0
-helper.bashReentry 36
+helper.bashReentry 33
 helper.shellTextArgv 0
-helper.bashText 39
-helper.bashSeams 75
-helper.idiomDebt 271
+helper.bashText 36
+helper.bashSeams 69
+helper.idiomDebt 289

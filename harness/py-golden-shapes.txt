@@ -181,3 +181,18 @@ test-operator-S	-	\["test",
 # must not turn a false comparison into `(False or 1)`.
 dollar-positional-arithmetic	+	\(str\(n\) == str\(
 dollar-positional-arithmetic	-	str\(n\) == str\(.*or 1
+# M6h: a simple command's argv may carry VALUES, the same one-word spelling a
+# plain capture already uses, so `2>` and `||` no longer fall back to shell
+# text to keep up with a `"$var"` word. A literal head is still required, and
+# a builtin head (`echo`) still demands literal words.
+000__04h_complex_examples	+	__sh_cap_fd\(\["ls", "-1"
+000__04h_complex_examples	-	'ls' '-1'
+grep_p	+	__sh_cap_fd\(\["pgrep"
+grep_p	-	__sh_bash\("'pgrep' '-P'
+heredoc-redirects-same-line	+	__sh_cap_fd\(\["cat", tmpf\]
+heredoc-redirects-same-line	-	__sh_bash\("'cat'
+keyword-in-arg	+	__sh_cap_fd\(\["stat", "-c%s", tmpf\]
+keyword-in-arg	-	__sh_bash\("'stat' '-c%s'
+parse-heredoc-redirect-chain	+	__sh_cap_fd\(\["cat", tmpf\]
+realpath-cmdsub	+	__sh_cap_fd\(\["cat"
+realpath-cmdsub	-	__sh_bash\(
