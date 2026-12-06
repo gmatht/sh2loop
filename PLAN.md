@@ -585,6 +585,18 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v217: **`strip_dead_child_stdout` reviewed for its own sake: 81 → 52 lines, 0 of the 556 renders change.**
+>   IMPLEMENTED in `sh2perl` (`src/rust_backend.rs`). Five protections it did not need: the capture veto was six
+>   write spellings, but two never occur in the corpus and four are about the FILE cell, which needs no veto — a file
+>   redirect keeps the `|| __SH_OUTFILE_TL…` condition and so never matches the OUT-only `STDOUT` line the pass keys
+>   on (one spelling is left: `*__SH_OUT.lock().unwrap() = `, the capture set); the precondition's call-site and sink
+>   counts are already answered by the postcondition (every call site must have become the tail call); the
+>   postcondition re-checked the collection line it had just deleted and a sink call that can only exist behind the
+>   call-site line it also checks; and the two return-type replaces collapse to one (`(Vec<u8>, i32)` is the child's
+>   signature and no other helper's). Measured: `diff -rq` against v216's dump is empty, every row identical to the
+>   byte (helpers 363,004 B, scaffold 433,245 B, mean 2,854 bp, median 2,457, over50 144), pins untouched. Gates:
+>   rs-scaffold/census/helper/prelude `--gate` all 0; `rs-compile` 540/0/16; `fail-rs` **542/7/7** (the same seven);
+>   determinism A==B==C==D, 0 leaks; unit tests 270 (the fold test gained the file-redirect case).
 > - v216: **`__sh_capture_rc`'s status half folds when no capture site records `$?` — helpers 364,984 → 363,004 B,
 >   scaffold 435,225 → 433,245 B (3,590 → 3,584 bp), mean 2,858 → 2,854 bp, over50 145 → 144, max 9,559 → 9,558.**
 >   IMPLEMENTED in `sh2perl` (`src/rust_backend.rs`, `fold_capture_status`). The helper pair returns `(String, i32)`;

@@ -854,6 +854,28 @@ extra reds over v215's 545/4/7 (`012_process_substitution`,
 to this round's baseline and fail on it too, so they predate the fold and come
 from an unrelated in-flight change; all 32 renders this round changed pass.
 
+**`strip_dead_child_stdout` reviewed for its own sake: 81 → 52 lines, 0 of the
+556 renders change (v217).** Five protections it carried that it did not need.
+The capture veto was six write spellings; two of them never occur anywhere in
+the corpus, and four are about the FILE cell, which needs no veto at all: a
+render that redirects to a file keeps the `|| __SH_OUTFILE_TL…` condition, so it
+never matches the OUT-only `STDOUT` line this pass keys on. What is left is the
+single spelling the emitter has for a capture set
+(`*__SH_OUT.lock().unwrap() = `), which is now the whole veto, with that
+reasoning written beside it. The precondition counted call sites and sink lines
+— the postcondition ("every call site must have become the tail call") already
+answers both. The postcondition re-checked the collection line the rewrite had
+just deleted, and the sink call, which can only exist behind the call-site line
+it also checks. And the two return-type replaces are one: `(Vec<u8>, i32)` is
+the child's signature and no other helper's. Measured: `diff -rq` against v216's
+dump is empty and every row is the same to the byte (helpers 363,004 B, scaffold
+433,245 B = 35.84 %, mean 2,854 bp, median 2,457, `over50` 144), so the pins
+stand untouched. The fold test gained one case: a file-redirect variant of the
+helper is returned unchanged, pinning the subsumption that replaced the four
+file-cell vetoes. Gates: rs-scaffold/census/helper/prelude `--gate` all 0;
+`rs-compile` 540/0/16; `fail-rs` **542/7/7** (the same seven as before the
+review); determinism A==B==C==D, 0 leaks; unit tests 270.
+
 ## 5. What landed (M0)
 
 - `harness/rs-scaffold.sh` (new) — the three-region classifier, basis-point
