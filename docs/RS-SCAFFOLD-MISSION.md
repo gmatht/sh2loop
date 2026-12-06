@@ -1056,6 +1056,57 @@ and the `use std::process::Stdio;` line that arm was the last unqualified use of
 `over50` 144, max 9,558, root 70,174 and body 775,522 are unchanged, so the pins
 were re-recorded with the three lowered rows moving.
 
+**A sink reached only from inside a capture has no stdout arm (v227).**
+
+The 98 renders whose capture arm is live each keep a three-line dispatcher —
+the store arm, a 71 B write, and the cell they share — 21.9 kB of scaffold
+across a population whose median render is under two kilobytes, where a helper
+is the largest single thing in the output. Two spellings were measured before
+anything was emitted.
+
+*A `&str`/`print!` sink* does not hold. 14 of the 98 hand `__sh_sink`
+`__sh_spawn`'s `Vec<u8>`, which is child output, not text; and `print!` panics
+when stdout is a closed pipe where `write_all`'s ignored `Result` carries on, so
+the arm would change behaviour on `prog | head` as well as on the U+F800..=F8FF
+marker bytes `__sh_out_bytes` exists to preserve. Even where it applies the
+saving is 33 B of helper (the capture arm has to spell `s.as_bytes()`), against
+`write_all` behind a root `use std::io::Write` at 11 B.
+
+*Capture-aware call sites* do not hold either, and the reason is the call graph.
+193 sink call sites sit in the 98 renders; only 8 renders have one directly in
+`main`. The rest are in `__sh_print_words`, `__sh_puts` and `__sh_spawn*`, whose
+own capture state is whatever their callers give them — exactly the "call-site
+property, not a body property" the sink table is built on. Inlining the append
+at a site costs 72 B against a 105 B arm shared by every call, so it is a loss
+from the second call site on.
+
+What does hold is reachability. Where every path into the sink starts inside a
+capture window (`*__SH_OUT… = Some(Vec::new())` through `let __sh_captured =
+…take()`), the store arm returns on every call and the write is dead code.
+`fold_capture_only_sink` walks the rendered text to say so and drops the write
+and the `return;` the arm no longer needs. Only the LAST arm may go: the
+`__SH_OUTFILE_TL` arm is checked before the capture arm, so a redirect nested
+inside a capture still lands in its file.
+
+The walk is conservative by construction — a missed fold costs bytes, a wrong
+one loses output — so every guard vetoes the whole render: a closure (a stored
+body, `let err_text = |__e| …`, can be called out of the window it was written
+in; that one guard accounts for 14 of the near-misses), a bare function name (a
+fn pointer), a sink call from a function with no verified call site (a call in
+`main` IS a call site and must sit in a window), and any path reached from
+outside a window. 22 of 556 renders move, 534 are byte-identical, helper_bytes
+341,719 → 340,091 and scaffold 403,641 → 402,013 B. Both long-line rows fall
+(`longLine` 437, `longLineBytes` 160,404 → 159,594): the pass deletes lines and
+adds none. Median_bp stays 1,932 — the moved renders all sit above it, so this
+round buys bytes, not share.
+
+The larger version of the same idea is a render-time verdict: `SinkContext`
+already classifies a function's sink context, and a third state — capture-only —
+would remove the dispatcher outright rather than one arm (≈6.7 kB). It needs the
+indirection-aware fixpoint `analyze_fn_sink_contexts` deliberately refuses (it
+marks calls inside a body "unclassifiable" and lets the conservative default
+stand), so it is recorded here as a seam, not attempted.
+
 **The capture helpers ride on `__sh_exec_child` (v226).**
 `__sh_capture_rc`, `__sh_capture_rc_argv` and `__sh_cap_bytes` each spawn a
 child, take its piped stdout, read it to the end and reap it — 300–500 B apiece

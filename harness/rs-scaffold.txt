@@ -13,6 +13,29 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
+# SHARE-ROW RECORD, 2026-12-07 (v227, a capture-only sink's write is dead code).
+# The 98 renders whose capture arm is live all keep the same dispatcher -- store
+# arm, 71 B write, cell -- and no spelling of the write is shorter: `write_all`
+# with an import nets 11 B and `print!` would panic on EPIPE where the write
+# ignores the error, and 14 of the 98 hand the sink `__sh_spawn`'s bytes, which
+# are not a str. What keeps the write alive is not the helper's body but its
+# CALL GRAPH: the sink is called from `__sh_print_words` / `__sh_puts` /
+# `__sh_spawn`, and whether one of those runs under a capture is a property of
+# its callers. Where every path to a sink call starts inside a capture window
+# (`= Some(Vec::new())` through `let __sh_captured = ...take()`) the store arm
+# returns first on every call, so the write can never run; the emitter walks the
+# rendered text and drops the write plus the `return;` it no longer needs. Only
+# the LAST arm may go -- `__SH_OUTFILE_TL` is checked before the capture arm, so
+# a redirect nested inside a capture still lands in its file. The walk vetoes a
+# whole render on any closure (a stored body can be called out of the window it
+# was written in), on a bare function name (a fn pointer), on a sink call made
+# from a function with no verified call site (a `main`-level call IS a call
+# site), and on any path reached from outside a window. 22 of 556 renders move
+# and 534 are byte-identical.
+# helper_bytes 341,719 -> 340,091, helper_lines 8,963 -> 8,941, scaffold 403,641
+# -> 402,013 B (3,413 -> 3,403 bp), mean_bp 2,627 -> 2,621; median_bp 1,932, p90
+# 6,974, over50 135, max_bp 9,558, root 61,922, body 779,027 unchanged, and both
+# long-line rows DOWN (longLine 437, longLineBytes 159,594).
 # SHARE-ROW RECORD, 2026-12-07 (v226, capture plumbing rides on exec_child).
 # `__sh_capture_rc`, `__sh_capture_rc_argv` and `__sh_cap_bytes` each spawned a
 # child, took its piped stdout, read it to the end and reaped it in their own
@@ -136,16 +159,16 @@
 # census: 556 renders, root 61922 B, helpers 341719 B, body 779027 B, scaffold 403641 B (34.13%), median 1932 bp, 135 over 50%, max 9558 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 61922
-gated helper_bytes 341719
-gated scaffold_bytes 403641
+gated helper_bytes 340091
+gated scaffold_bytes 402013
 gated median_bp 1932
-gated mean_bp 2627
+gated mean_bp 2621
 gated over50 135
 gated max_bp 9558
 info body_bytes 779027
 info body_lines 13494
 info root_lines 2058
-info helper_lines 8963
-info scaffold_lines 11021
+info helper_lines 8941
+info scaffold_lines 10999
 info p90_bp 6974
 info max_render case-command-subst-pattern

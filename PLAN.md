@@ -585,6 +585,24 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v227: **a `__sh_sink` that is only ever reached from inside a capture has no stdout arm: helper 341,719 → 340,091 B.**
+>   The 98 renders whose capture arm is live all carry one dispatcher — store arm, 71 B write, cell — and no spelling
+>   of the write is shorter: `write_all` behind a root `use std::io::Write` nets 11 B over the full path, while the
+>   `print!` forms are not byte-exact (14 of the 98 hand the sink `__sh_spawn`'s bytes, which are not a str, and
+>   `print!` panics on EPIPE where the write ignores the error). What keeps the write alive is the call graph, not
+>   the body: the sink is called from `__sh_print_words` / `__sh_puts` / `__sh_spawn`, so whether a site runs under a
+>   capture is a property of its CALLERS. Inlining the append per site was measured and rejected — 72 B against a
+>   105 B shared arm is a loss at any render with two call sites, and the calls sit in helpers, not in `main`. Where
+>   every path to a sink call starts inside a capture window (`= Some(Vec::new())` through `let __sh_captured =
+>   …take()`) the store arm returns first on every call and the write can never run: `fold_capture_only_sink` walks
+>   the rendered text's call graph and drops the write plus the `return;` the arm no longer needs, keeping the
+>   `__SH_OUTFILE_TL` arm (it is checked first, so a redirect nested inside a capture still lands in its file).
+>
+>   Vetoes are whole-render: any closure (a stored body can be called out of the window it was written in —
+>   `let err_text = |__e| …` is in 14 of the near-misses), a bare function name (fn pointer), a sink call made from a
+>   function with no verified call site (a `main`-level call IS a call site), and any path reached from outside a
+>   window. 22 of 556 renders move and 534 are byte-identical; the pass only deletes lines, so `longLine` cannot rise
+>   (437, `longLineBytes` 160,404 → 159,594). Median_bp stays 1,932 — the moved renders sit above the median.
 > - v226: **the capture helpers ride on `__sh_exec_child` instead of re-spelling it: scaffold 407,662 → 403,641 B.**
 >   `__sh_capture_rc` (479 B), `__sh_capture_rc_argv` (570 B) and `__sh_cap_bytes` (599 B) each spawn a child, take
 >   its piped stdout, read it to the end and reap it in their own full-path spelling, while `__sh_exec_child` already
