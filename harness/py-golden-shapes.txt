@@ -122,3 +122,20 @@ complex-command-substitution	+	__sh_pipe_in\(\("hi"\), \[\["gzip"\]\], __out=ope
 # rides `__errs` (None for the stages that do not redirect) and its fd 1
 # replaces the captured read end with `__out`, one `open(...)` each.
 064_15_complex_pipeline_multiple_redirects	+	__errs=\[None, None, None, open\("errors.log", "w"\)\], __out=open\("users.txt", "w"\)
+# M6 heredoc payload: an interpolating heredoc body is a stdin EXPRESSION
+# (`run_spec::heredoc_payload` — `getVar` reads for `$name`/`${name}`/`$1`/
+# `$?`), so `__sh_here(argv, payload)` replaces the `bash -c "cmd <<…"` line.
+# Only a body that needs a parser (`$( … )`, backticks, `${v:-d}`) keeps the
+# shell text.
+parse-heredoc-eof-unexpected	+	__sh_here\(\["cat"\], f"{VAR} more {VAR2} text
+parse-heredoc-eof-unexpected	-	__HEREDOC__
+parse-heredoc-paren	+	__sh_here\(\["cat"\], f"\{\(sys\.argv\[1\]
+parse-heredoc-paren	-	__HEREDOC__
+parse-unterminated-heredoc	+	__sh_here\(\["cat"\], f"hello world
+parse-unterminated-heredoc	-	__sh_bash\(|__HEREDOC__
+# M6 `command -v`: a PATH lookup is a VALUE (`__sh_which`), not a
+# `["bash", "-c", …]` argv word — the `if !` reads the helper's rc.
+double-bracket-and-chain	+	__sh_which\(\["ls"\]\)
+double-bracket-and-chain	-	"'command' '-v'
+redirect-all	+	__sh_which\(\["nonexistent"\]\)
+redirect-all	-	"'command' '-v'

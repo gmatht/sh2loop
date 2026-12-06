@@ -543,23 +543,101 @@
 # bashSeams 134 (body 47 = 30 reentry + 17 text, helper 87). Every other
 # counter in this block is unchanged.
 
+# Heredoc payload as a value (2026-12-05, W7 seam): a heredoc body that bash
+# would only interpolate is now a stdin EXPRESSION in `run_spec`
+# (`StdinPayload::Heredoc`, built by `run_spec::heredoc_payload`) instead of a
+# `cmd <<__HEREDOC__` line handed to `bash -c`. The payload builder accepts
+# literal text, `$name`/`${name}`, the ONE-digit positionals (`$12` = `${1}2`,
+# bash's rule), the specials the renderer reads natively (`$?`, `$#`, `$@`,
+# `$*`, `$-`, `$0`) and the escapes a heredoc processes (`\$`, `` \` ``, `\\`,
+# `\`+newline). It declines — keeping the shell text — a command substitution
+# (`$( … )`), arithmetic, a backtick, `$!`, and any `${v<op>…}` form: those
+# need a parser, and a wrong acceptance is a wrong answer.
+# Moved (3 programs, all with bash-vs-python stdout AND status identical):
+# parse-heredoc-eof-unexpected (`${VAR} more ${VAR2} text`),
+# parse-heredoc-paren (`$1`), parse-unterminated-heredoc (`$?`). Those three
+# no longer emit `__sh_env`/`__sh_bash` at all, which is where the line drop
+# comes from (one ~20-line bash preamble each, replaced by the 8-line
+# `__sh_here`). bashReentry 72 -> 66 (body 30 -> 27, helper 42 -> 39 = the
+# three `def __sh_bash(` lines); bashText 62 -> 59 (helper 45 -> 42, the
+# template's own `["bash", "-c",` line); bashSeams 134 -> 125 (body 44).
+# NOT moved, and why: heredoc-binary-data (a dynamic command WORD — the argv
+# is not literal), parse-heredoc-redirect-chain (`2>&1` + `>file`, the
+# order-dependent merge this cut refuses), parse-heredoc-dollar-at (`readarray`
+# is a bash builtin, not a program). A heredoc CAPTURE (`$(cat <<EOF …)`) keeps
+# its old path on purpose: `cat` folded to a literal with NO process, and a
+# `__sh_cap` spawn there was a regression (5 programs, +22 lines) caught before
+# commit.
+# Cost side, reported rather than assumed: predecl 390 -> 387 (3 fewer
+# `__sh_names` scaffolds), rcStores 576 -> 577 (the heredoc statement's own
+# status is now real — the old text path lost it), body rcOther 203 -> 204,
+# body f-strings 787 -> 790 (`__sh_here` payload), helper lines 13,057 ->
+# 12,997, helper bytes 450,514 -> 447,220, total lines 25,632 -> 25,566 and
+# bytes 844,427 -> 840,919. idiomDebt 1,229 -> 1,221 (body 956 -> 951 =
+# -3 reentry -1 predecl +1 store; helper 273 -> 270 = -3 reentry).
+# Gates: fail-py 549 pass / 0 fail / 7 skip (unchanged), py-static --strict 0
+# findings / shape 77 checks 0 failed, determinism A!=B 0 / A!=C 0.
+
+# `command -v` as a resolution (2026-12-05, W7 seam): `command -v NAME…`
+# was shell TEXT (`__sh_cap(["bash", "-c", "'command' '-v' …"])`), one bash
+# re-entry per program for a PATH lookup. It is now `__sh_which([names])` in
+# both spellings — the statement path (`if ! command -v x >/dev/null`) and a
+# `$(command -v x)` in word position, which the captureWords arms field-split
+# like any other captured text. `__sh_which` is the existing helper for
+# `type`/`which`: the PATH path for an external, the NAME for a builtin or
+# function, nothing for a miss with rc 1 — `command -v`'s contract. `-V`
+# prints a DESCRIPTION, not a path, so it keeps the shell line (the helper
+# accepted `-V` before this cut and no longer does).
+# Moved: redirect-all (`command -v nonexistent`) and double-bracket-and-chain
+# (`command -v ls`), each bash-vs-python identical on stdout and status.
+# bashText 59 -> 57 (body 17 -> 15), bashSeams 125 -> 123 (body 44 -> 42),
+# shellTextArgv 17 -> 15. Cost side, reported: helperDefs 844 -> 846 (both
+# programs now carry `__sh_which`, ~15 lines each: total lines 25,566 ->
+# 25,591, bytes 840,919 -> 842,413), rcStores 577 -> 579 and idiomDebt
+# 1,221 -> 1,223 (the helper records `$?` — that is what the `if !` reads;
+# the old text path took the status from the child bash). predecl, todo and
+# every other class are flat.
+#
+# Review pass (same day): `__sh_which` was 16 emitted lines and its status
+# was "1 if ANY name missed". Bash's contract is the opposite — `command -v
+# a b` exits 0 when ANY name resolved (a miss beside a hit still prints the
+# hit and exits 0; measured). The `__miss` flag went and the store became
+# `0 if __o else 1`: 5 helper lines fewer per program, so 25,606 -> 25,591
+# lines and 842,749 -> 842,413 bytes over the three programs that carry the
+# helper, rcZero 293 -> 296 / rcOther 294 -> 291 (still one store each).
+# `is_capture_text` now carries the `(` clause, so both captureWords arms ask
+# one predicate instead of repeating `|| x.starts_with('(')`; the two
+# comments that still promised a `-V` helper path were corrected.
+# NOT moved, and why the rest of the 15 is not one shape: 000__04a/999_pwd
+# are `$(pwd)` (a builtin CAPTURE — `os.getcwd()` carries no exit status and
+# `sh2_redirect` gates its `||` on `__sh_rc`, so that lift changed
+# 000__03/000__04e stdout by one line: measured, then reverted);
+# 018_grep_params is `echo … > file` inside an `&&` chain; 000__04h has a
+# GLOB and `2>`; 012/042/083 are process-substitution `__ps_tmp` chains;
+# complex-pipe-subshell and parse-multi-command-while-condition are `;`
+# chains; lex-dot-in-var/parse-dot-after-var are a bare `command` with
+# redirects; parse-ef-test-operator needs `-ef` (M6b's FsPredicate);
+# parse-dollar-paren-or/-pipe spell an assignment as a capture.
+# Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 81 checks 0
+# failed, determinism A!=B 0 / A!=C 0.
+
 programs 549
-lines 25632
-bytes 844427
-rcZero 293
+lines 25591
+bytes 842413
+rcZero 296
 rcOther 291
-rcStores 576
+rcStores 579
 ranFlags 22
-helperDefs 847
-helperSites 2018
+helperDefs 846
+helperSites 2017
 unusedHelpers 3
-preambleCost.helperDefs 847
-preambleCost.helperLines 13057
+preambleCost.helperDefs 846
+preambleCost.helperLines 13023
 scalar 0
 atoi 182
 atoiInt 0
-predecl 390
-predeclScaffold 209
+predecl 387
+predeclScaffold 206
 predeclBinding 181
 strNumInit 9
 whileLoops 103
@@ -568,52 +646,52 @@ sysExit 127
 fstrings 859
 concatStr 0
 lineComments 0
-chrCalls 296
+chrCalls 298
 chrPrintable 0
 dupImports 0
 todo 63
 todoFiles 41
 fnValue 0
-bashReentry 72
-shellTextArgv 17
-bashText 62
-bashSeams 134
-idiomDebt 1229
-body.lines 12575
-body.bytes 393913
+bashReentry 66
+shellTextArgv 15
+bashText 57
+bashSeams 123
+idiomDebt 1223
+body.lines 12568
+body.bytes 393616
 body.rcZero 252
-body.rcOther 203
-body.rcStores 447
+body.rcOther 204
+body.rcStores 448
 body.helperDefs 0
 body.helperSites 988
 body.scalar 0
 body.atoi 80
 body.atoiInt 0
-body.predecl 390
-body.predeclScaffold 209
+body.predecl 387
+body.predeclScaffold 206
 body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
 body.rangeLoops 18
 body.sysExit 103
-body.fstrings 787
+body.fstrings 790
 body.concatStr 0
 body.lineComments 0
 body.chrCalls 151
 body.todo 63
 body.fnValue 0
-body.bashReentry 30
-body.shellTextArgv 17
-body.bashText 17
-body.bashSeams 47
-body.idiomDebt 956
-helper.lines 13057
-helper.bytes 450514
-helper.rcZero 41
-helper.rcOther 88
-helper.rcStores 129
-helper.helperDefs 847
-helper.helperSites 1030
+body.bashReentry 27
+body.shellTextArgv 15
+body.bashText 15
+body.bashSeams 42
+body.idiomDebt 951
+helper.lines 13023
+helper.bytes 448797
+helper.rcZero 44
+helper.rcOther 87
+helper.rcStores 131
+helper.helperDefs 846
+helper.helperSites 1029
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -624,14 +702,14 @@ helper.strNumInit 0
 helper.whileLoops 77
 helper.rangeLoops 23
 helper.sysExit 24
-helper.fstrings 72
+helper.fstrings 69
 helper.concatStr 0
 helper.lineComments 0
-helper.chrCalls 145
+helper.chrCalls 147
 helper.todo 0
 helper.fnValue 0
-helper.bashReentry 42
+helper.bashReentry 39
 helper.shellTextArgv 0
-helper.bashText 45
-helper.bashSeams 87
-helper.idiomDebt 273
+helper.bashText 42
+helper.bashSeams 81
+helper.idiomDebt 272
