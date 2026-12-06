@@ -683,23 +683,48 @@
 # 0 failed, determinism A!=B 0 / A!=C 0; param_default 3 tests, w7 32,
 # run_spec 20.
 
+# M6e `echo … > file` in an `&&`/`||` operand (2026-12-06): the operand is
+# `redirect(Arrow[builtin echo words], [fd-1 w/a file])`, and it lowered to
+# `sh2_redirect(__sh_cap(["bash","-c","'echo' 'text'"]), …)` — shell TEXT for
+# a run that needs none, plus a stub TODO. `/bin/echo` IS the program for a
+# literal argv (no option, no backslash — `execable_echo_argv`), and
+# `__sh_redirect_run` already takes the argv and the fd table, so the operand
+# becomes `__sh_redirect_run(["echo", "text"], [(1, "w", path)])`. Two things
+# follow: the capture's newline stripping no longer reaches the FILE (bash's
+# `echo` writes it), and the stub marker goes away.
+# Moved: 018_grep_params (`mkdir -p d && echo "subfile content" > d/f`), whose
+# `grep -r` then reads a file that actually holds the text.
+# Refusals: any option (`echo -n`, where a capture's strip coincidentally
+# matches), a backslash word, a non-literal word, a non-echo head, and any
+# redirect other than ONE fd-1 `w`/`a` FILE target (`2>`, `>&1`, `<>`).
+# The `call("redirect")` fallback for every other shape is the SAME `sh2_stub`
+# it was before, so no other program's marker or shape moved.
+# Measured: bashText 54 -> 53, bashSeams 112 -> 111 (bashReentry unchanged at
+# 58), shellTextArgv 15 -> 14, TODO 63 -> 62, lines 25,596 -> 25,546, bytes
+# 842,629 -> 839,914, body.lines 12,566 -> 12,495, helperLines 13,030 ->
+# 13,051 (the `__sh_redirect_run` def plus the `__sh_env` it depends on, in
+# one program), rcStores 588 -> 579, chrCalls 301 -> 297, idiomDebt 1,225 ->
+# 1,215, helperSites 2,020 -> 2,018, predecl 386 -> 385.
+# Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 92 checks
+# 0 failed, determinism A!=B 0 / A!=C 0; run_spec 21 tests, w7 35.
+
 programs 549
-lines 25596
-bytes 842629
-rcZero 299
-rcOther 297
-rcStores 588
+lines 25546
+bytes 839914
+rcZero 297
+rcOther 290
+rcStores 579
 ranFlags 22
 helperDefs 847
-helperSites 2020
+helperSites 2018
 unusedHelpers 3
 preambleCost.helperDefs 847
-preambleCost.helperLines 13030
+preambleCost.helperLines 13051
 scalar 0
 atoi 184
 atoiInt 0
-predecl 386
-predeclScaffold 205
+predecl 385
+predeclScaffold 204
 predeclBinding 181
 strNumInit 9
 whileLoops 103
@@ -708,29 +733,29 @@ sysExit 127
 fstrings 858
 concatStr 0
 lineComments 0
-chrCalls 301
+chrCalls 297
 chrPrintable 0
 dupImports 0
-todo 63
+todo 62
 todoFiles 41
 fnValue 0
 bashReentry 58
-shellTextArgv 15
-bashText 54
-bashSeams 112
-idiomDebt 1225
-body.lines 12566
-body.bytes 393744
-body.rcZero 254
-body.rcOther 204
-body.rcStores 450
+shellTextArgv 14
+bashText 53
+bashSeams 111
+idiomDebt 1215
+body.lines 12495
+body.bytes 390778
+body.rcZero 253
+body.rcOther 201
+body.rcStores 446
 body.helperDefs 0
-body.helperSites 990
+body.helperSites 987
 body.scalar 0
 body.atoi 82
 body.atoiInt 0
-body.predecl 386
-body.predeclScaffold 205
+body.predecl 385
+body.predeclScaffold 204
 body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
@@ -739,21 +764,21 @@ body.sysExit 103
 body.fstrings 790
 body.concatStr 0
 body.lineComments 0
-body.chrCalls 151
-body.todo 63
+body.chrCalls 147
+body.todo 62
 body.fnValue 0
 body.bashReentry 22
-body.shellTextArgv 15
-body.bashText 15
-body.bashSeams 37
-body.idiomDebt 949
-helper.lines 13030
-helper.bytes 448885
-helper.rcZero 45
-helper.rcOther 93
-helper.rcStores 138
+body.shellTextArgv 14
+body.bashText 14
+body.bashSeams 36
+body.idiomDebt 944
+helper.lines 13051
+helper.bytes 449136
+helper.rcZero 44
+helper.rcOther 89
+helper.rcStores 133
 helper.helperDefs 847
-helper.helperSites 1030
+helper.helperSites 1031
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -774,4 +799,4 @@ helper.bashReentry 36
 helper.shellTextArgv 0
 helper.bashText 39
 helper.bashSeams 75
-helper.idiomDebt 276
+helper.idiomDebt 271

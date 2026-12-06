@@ -154,3 +154,8 @@ parse-standalone-redirect	-	__sh_bash\(
 062_12_complex_string_interpolation	+	__sh_cap\(\["whoami"\]
 062_hard_to_lex	+	os\.environ\.get\("PWD", os\.getcwd\(\)\)
 062_hard_to_lex	+	__sh_cap\(\["whoami"\]
+# M6e `echo … > file` as an `&&`/`||` operand (018_grep_params): the builtin
+# is a real program and the runtime takes the fd table, so the operand no
+# longer becomes a `bash -c` capture (which also lost echo's newline).
+018_grep_params	+	__sh_redirect_run\(\["echo", "subfile content"\], \[\(1, "w"
+018_grep_params	-	'echo' 'subfile content'
