@@ -13,6 +13,26 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
+# SHARE-ROW RECORD, 2026-12-07 (v225, a mktemp name drawn instead of spelled).
+# `__sh_mktemp` was 833 B of helper on 50 renders -- the largest single helper in
+# the corpus by size-per-carrier -- for a 62-character alphabet loop fed by a
+# PID/nanotime PRNG: 10 X's meant ten divisions and ten pushes per draw, for a
+# name whose only requirement is that nothing else on the machine already holds
+# it. The uniqueness mktemp(1) promises comes from the atomic create, not from
+# the draw, so the loop now takes its name from `n` mixed into the process id and
+# masked to the width the template asks for: `temp_dir()` for the root (the
+# function that reads `$TMPDIR`), one `format!` per draw, no PRNG. The mask is
+# what keeps the shape honest -- a one-X template must not yield a two-character
+# name -- and it is also what lets a small pool exhaust: the collision test fills
+# a 16-name pool and the helper still returns "" instead of inventing a longer
+# name. 50 of 556 renders move and 506 are byte-identical. helper_bytes 359,490 ->
+# 345,740, helper_lines 9,191 -> 9,041, the folded form 745 -> 486 B per carrier,
+# scaffold 421,412 -> 407,662 B (3,510 -> 3,434 bp), mean_bp 2,654 -> 2,631,
+# median_bp 1,981 -> 1,932, over50 136 -> 135; root 61,922, body 779,027, p90
+# 6,974, max_bp 9,558, longLine 437 and longLineBytes 159,594 unchanged. The
+# half-the-bytes estimate did not survive the full path spellings the helper
+# registry uses (`std::env::temp_dir()`, `u64::MAX`), and it does not need to: the
+# row that moved is the one measured.
 # SHARE-ROW RECORD, 2026-12-07 (v224, a sink whose store arm can never fire).
 # `__sh_sink` was 224 B of helper on 116 of 556 renders for one
 # `if let Some(o) = __SH_OUT... { o.extend_from_slice(b); return; }` over a single
@@ -95,19 +115,19 @@
 # 433,178 -> 431,993 B (3,583 -> 3,577 bp), mean_bp 2,854 -> 2,852; median_bp
 # 2,457, p90 6,989, over50 144, max_bp 9,558, root 70,174 and body 775,522
 # unchanged.
-# census: 556 renders, root 61922 B, helpers 359490 B, body 779027 B, scaffold 421412 B (35.10%), median 1981 bp, 136 over 50%, max 9558 bp (case-command-subst-pattern)
+# census: 556 renders, root 61922 B, helpers 345740 B, body 779027 B, scaffold 407662 B (34.35%), median 1932 bp, 135 over 50%, max 9558 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 61922
-gated helper_bytes 359490
-gated scaffold_bytes 421412
-gated median_bp 1981
-gated mean_bp 2654
-gated over50 136
+gated helper_bytes 345740
+gated scaffold_bytes 407662
+gated median_bp 1932
+gated mean_bp 2631
+gated over50 135
 gated max_bp 9558
 info body_bytes 779027
 info body_lines 13494
 info root_lines 2058
-info helper_lines 9191
-info scaffold_lines 11249
+info helper_lines 9041
+info scaffold_lines 11099
 info p90_bp 6974
 info max_render case-command-subst-pattern

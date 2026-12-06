@@ -585,6 +585,27 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v225: **a `mktemp` name is drawn, not spelled out: helper 833 → 486 B, scaffold 421,412 → 407,662 B, median_bp
+>   1,981 → 1,932.** `__sh_mktemp` was the largest helper in the corpus by size per carrier — 821 B on average across
+>   50 renders — for a 62-character alphabet loop fed by a PID/nanotime PRNG. Ten X's meant ten divisions, ten
+>   `push`es and a `String` reallocation per draw, for a name whose only requirement is that nothing else on the machine
+>   already holds it. The uniqueness `mktemp(1)` promises comes from the atomic create, not from the draw, so the body
+>   is now `std::env::temp_dir()` for the root (the function that reads `$TMPDIR`, replacing a hand-spelled lookup),
+>   one `format!` per draw from `n` mixed into the process id, and the same atomic `create_dir` / `File::create_new`
+>   retry. The draw is masked to the width the template asked for — a one-X template must not yield a two-character
+>   name — which is also what lets a small pool exhaust and return `""` instead of inventing a longer name; the
+>   existing collision test drives exactly that pool and failed the first version, which had no mask.
+>
+>   Measured: `diff -rq` moves exactly the 50 carriers and 506 renders are byte-identical. helper 359,490 → 345,740
+>   (lines 9,191 → 9,041), scaffold 407,662 B = 3,434 bp, mean_bp 2,654 → 2,631, median_bp 1,981 → 1,932, `over50`
+>   136 → 135; root 61,922, body 779,027, p90 6,974, max 9,558, longLine 437 and longLineBytes 159,594 unchanged.
+>   Gates: `rs-scaffold.sh --gate` 0, `rs-idiom-census.sh --gate` 0 (163,363 hits, every metric flat or lower),
+>   `rust-helper-budget --gate` 0 (8,108 of 8,313 lines), `rust-prelude-budget --gate` 0, `rs-compile.sh` 540 / 0 / 16,
+>   `rs-determinism.sh` A==B==C==D with 0 leaks, `rs-matchers.sh` 18/18, `fail-rs` 542 / 7 / 7 with its compile sweep
+>   at 556 / 0 / 0. `rust_backend::` unit tests 280, two of them rewritten from the old spelling to the property they
+>   test (`"TMPDIR"` → `std::env::temp_dir()`). Files: `sh2perl`, `harness/rs-scaffold.txt`,
+>   `docs/RS-SCAFFOLD-MISSION.md`, this entry.
+>
 > - v224: **a `__sh_sink` whose capture arm can never fire is just its write, and one called once is not a helper at all:
 >   scaffold 424,520 → 421,412 B, median_bp 2,120 → 1,981.** `__sh_sink` was 224 B of helper on 116 of 556 renders
 >   for `if let Some(o) = __SH_OUT… { o.extend_from_slice(b); return; }` over a single `write_all`, and 10 of the 20

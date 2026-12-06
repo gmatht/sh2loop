@@ -1056,6 +1056,33 @@ and the `use std::process::Stdio;` line that arm was the last unqualified use of
 `over50` 144, max 9,558, root 70,174 and body 775,522 are unchanged, so the pins
 were re-recorded with the three lowered rows moving.
 
+**A `mktemp` name is drawn, not spelled out (v225).**
+`__sh_mktemp` was the biggest helper in the corpus per carrier — 821 B on average
+over 50 renders — and almost all of it went into the *draw*: a 62-character
+alphabet, a PID/nanotime PRNG, and ten divisions and pushes for a ten-X default
+template. That is a lottery for a name whose only requirement is that nothing
+else on the machine already holds it.
+
+The uniqueness `mktemp(1)` promises is enforced by the atomic create, not by the
+randomness: `create_dir` / `File::create_new` fail on an existing name and the
+loop draws again. So the body is now `std::env::temp_dir()` for the root (the
+function that reads `$TMPDIR`, replacing a hand-spelled lookup), one `format!`
+per draw from the loop index mixed into the process id, and the same retry. The
+folded form drops from 745 to 486 B.
+
+One detail the corpus insisted on. The first version drew a plain counter, so a
+one-X template could produce `p.10` — a two-character name where the template
+allowed one. The existing collision test builds a sixteen-name pool, fills all
+but one, and expects the helper to find the free name and then, with the pool
+full, to return `""`; the unmasked draw invented a longer name and succeeded
+instead. Masking the draw to the template's width restores the shape, and with
+it the exhaustion, and that is the version that ships.
+
+Measured: 50 of 556 renders move, 506 are byte-identical, helper 359,490 →
+345,740 B (lines 9,191 → 9,041), scaffold 421,412 → **407,662 B** (3,510 →
+**3,434 bp**), mean_bp 2,654 → **2,631**, median_bp 1,981 → **1,932**, `over50`
+136 → 135, with root, body, p90, max, `longLine` and `longLineBytes` unchanged.
+
 **A sink whose store arm can never fire is just its write (v224).**
 `__sh_sink` was the largest helper left for the least code: 224 B on 116 of 556
 renders, for one `if let Some(o) = __SH_OUT… { o.extend_from_slice(b); return; }`
