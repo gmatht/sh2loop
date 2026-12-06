@@ -876,6 +876,24 @@ file-cell vetoes. Gates: rs-scaffold/census/helper/prelude `--gate` all 0;
 `rs-compile` 540/0/16; `fail-rs` **542/7/7** (the same seven as before the
 review); determinism A==B==C==D, 0 leaks; unit tests 270.
 
+**`strip_dead_outfile_cell` reviewed the same way: 95 → 88 lines, 0 of the
+556 renders change (v218).** Its write veto listed five spellings; the emitter
+produces one. Both redirect forms (`>` and `>>`) store through
+`__SH_OUTFILE_TL.with(|v| *v.borrow_mut() = Some(…)`, so that line is the veto
+now and the loop around it is gone. `.set(` and `.replace(` are `Cell` API the
+`thread_local!` handle does not have; `*__SH_OUTFILE_TL.lock().unwrap() =` is
+the `Mutex` spelling this cell never had; and `… = std::fs::File` is subsumed by
+the `Some` one, because the cell holds an `Option`, so every store wraps its
+file. Nothing else can slip through the fold either: the only write the pass's
+own shapes cover is the save/restore line, which writes back the `None` it took,
+and any unmodelled line still returns the render untouched. Measured: `diff -rq`
+against a baseline dump rendered at this same tree state is empty and every row
+is the same to the byte (helpers 363,004 B, scaffold 433,245 B = 35.84 %, mean
+2,854 bp, median 2,457, `over50` 144), so the pins stand untouched. Gates:
+rs-scaffold/census/helper/prelude `--gate` all 0 (census 164,071 hits, helper
+8,313 lines, prelude region 70,241 B); `rs-compile` 540/0/16; `fail-rs`
+**542/7/7** (the same seven); determinism A==B==C==D, 0 leaks; unit tests 270.
+
 ## 5. What landed (M0)
 
 - `harness/rs-scaffold.sh` (new) — the three-region classifier, basis-point

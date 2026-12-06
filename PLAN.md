@@ -585,6 +585,17 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v218: **`strip_dead_outfile_cell` veto audit: 95 → 88 lines, 0 of the 556 renders change.** Its write
+>   veto listed five spellings; the emitter produces one — both redirect forms store through
+>   `__SH_OUTFILE_TL.with(|v| *v.borrow_mut() = Some(…)`, and that line is now the whole veto. `.set(`/`.replace(`
+>   are `Cell` API the `thread_local!` handle does not have, `*__SH_OUTFILE_TL.lock().unwrap() =` is a `Mutex`
+>   spelling this cell never had, and `… = std::fs::File` is subsumed by the `Some` one (the cell holds an
+>   `Option`, so every store wraps its file). The only write the pass's own shapes cover is the save/restore line,
+>   which writes back the `None` it took; any unmodelled line still returns the render untouched. Measured:
+>   `diff -rq` against this round's baseline is empty, every row identical to the byte (helpers 363,004 B,
+>   scaffold 433,245 B, mean 2,854 bp, median 2,457, over50 144), pins untouched. Gates:
+>   rs-scaffold/census/helper/prelude `--gate` all 0; `rs-compile` 540/0/16; `fail-rs` **542/7/7**; determinism
+>   A==B==C==D, 0 leaks; unit tests 270.
 > - v217: **`strip_dead_child_stdout` reviewed for its own sake: 81 → 52 lines, 0 of the 556 renders change.**
 >   IMPLEMENTED in `sh2perl` (`src/rust_backend.rs`). Five protections it did not need: the capture veto was six
 >   write spellings, but two never occur in the corpus and four are about the FILE cell, which needs no veto — a file
