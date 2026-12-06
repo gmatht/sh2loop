@@ -585,6 +585,27 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v216: **`__sh_capture_rc`'s status half folds when no capture site records `$?` — helpers 364,984 → 363,004 B,
+>   scaffold 435,225 → 433,245 B (3,590 → 3,584 bp), mean 2,858 → 2,854 bp, over50 145 → 144, max 9,559 → 9,558.**
+>   IMPLEMENTED in `sh2perl` (`src/rust_backend.rs`, `fold_capture_status`). The helper pair returns `(String, i32)`;
+>   only a site that stores `__sh_res` reads the status (3 of the corpus's 94 sites, 68 destructure for `__sh_ch`
+>   alone and 23 take `.0`), so the tuple, the `s.code()` call behind it and the per-site wrapper are dead elsewhere.
+>   Each helper is read through one span parser (quoted args skipped) and folded only when every one of ITS sites
+>   discards the status; a storing site or any unmodelled shape keeps the tuple. `ch.wait()` stays as
+>   `let _ = ch.wait();` — the child has to be reaped — so the fold drops the arithmetic and the tuple, never the wait.
+>
+>   **The guard the first measurement forced.** Folding all 60 foldable renders RAISED `mean_bp` 2,858 → 2,860 while
+>   every file got shorter: the share is scaffold/(scaffold+body), so in a two-line body the −49 B call-site wrapper
+>   can outweigh the −68 B of status lines in the scaffold. `fold_one_capture` now computes `scaffold_share_bp` on
+>   both texts (cut exactly like `harness/rs-scaffold.sh`, `10000*s/t` floored) and returns the original when its fold
+>   would raise the render's share; 28 small renders (readlink_flags, uname-in-qx, …) keep the tuple and are
+>   byte-identical to v215, 32 fold. Gates: rs-scaffold/census/helper/prelude `--gate` all 0 with the pins recorded
+>   downward (helper_bytes 363,004, scaffold 433,245, mean 2,854, over50 144, max 9,558; median 2,457 flat);
+>   `rs-compile` 540/0/16; determinism A==B==C==D, 0 leaks; unit tests 270 (two new: the folded helper compiled and
+>   run against bash; the two keep-the-tuple reasons). `fail-rs` 542/7/7 at this tree — the three extra reds over
+>   v215's 545/4/7 (`012_process_substitution`, `042_process_substitution_advanced`, `051_primes`) have
+>   byte-identical renders to this round's baseline and fail on it too, so they predate the fold; every changed
+>   render passes.
 > - v215: **`__sh_mktemp`'s template and `dir` arms fold from its call sites — helpers 370,479 → 364,984 B,
 >   scaffold 36.18 → 35.91 %, mean 2,866 → 2,858 bp, median 2,459 → 2,457, over50 146 → 145.** IMPLEMENTED in
 >   `sh2perl` (`src/rust_backend.rs`, `fold_mktemp_arms`). The helper carried one parameter per switch: `dir: bool`

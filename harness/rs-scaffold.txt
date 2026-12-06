@@ -13,28 +13,31 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
-# SHARE-ROW RECORD, 2026-12-05 (RS-SCAFFOLD M1, helper-ARM folds, `__sh_mktemp`).
-# The helper's template default (`tmpl.is_empty()` -> `$TMPDIR/tmp.XXXXXXXXXX`)
-# folds when every call in a render passes "" (42 of the 50 calling renders) and
-# its `-d`/plain creation switch folds when every call agrees on `dir` (41 of
-# those); the signature loses the parameter and each call loses the argument, in
-# 50 of the 556 renders. helper_bytes 370,479 -> 364,984, scaffold 440,720 ->
-# 435,225 B (3,618 -> 3,591 bp), mean_bp 2,866 -> 2,858, median_bp 2,459 ->
-# 2,457, over50 146 -> 145, p90 6,989 and max_bp 9,559 unchanged (the max render
-# does not call the helper). Every row fell, so no share row needed the v205
-# exception. One veto trap, the v212/v213 kind: the postcondition must read the
-# helper BODY (where the parameter is live), not the render — the whole-text
-# scan refused `mktemp -d` under `print!("dir")`, where `dir` is printed text.
-# census: 556 renders, root 70241 B, helpers 364984 B, body 776853 B, scaffold 435225 B (35.91%), median 2457 bp, 145 over 50%, max 9559 bp (case-command-subst-pattern)
+# SHARE-ROW RECORD, 2026-12-06 (RS-SCAFFOLD M1, helper-ARM folds, `__sh_capture_rc`).
+# The status half of `__sh_capture_rc` / `__sh_capture_rc_argv` — the
+# `(String, i32)` tuple, the `s.code()` call behind it and the per-site
+# `let (__sh_ch, __sh_res) = …; __sh_ch` wrapper — folds in the 32 renders whose
+# capture sites never record `$?`. 91 of the corpus's 94 sites are already that
+# shape (68 destructure for `__sh_ch` alone, 23 take `.0` at the call); the 3
+# that store `__sh_res` keep the half for their helper. `ch.wait()` STAYS (the
+# child must be reaped), so only the arithmetic and the tuple go. Folded per
+# helper and per render, and only where the render's own share FALLS: in 28
+# small renders the call-site wrapper is the larger fraction of a tiny body, so
+# they keep the tuple and stay byte-identical to v215. helper_bytes 364,984 ->
+# 363,004, body 776,855 -> 775,522, scaffold 435,225 -> 433,245 B (3,590 -> 3,584
+# bp), mean_bp 2,858 -> 2,854, over50 145 -> 144, max_bp 9,559 -> 9,558;
+# median_bp 2,457 and p90 6,989 unchanged, root 70,241 unchanged. Every gated
+# row fell or held, so no share row needed an exception.
+# census: 556 renders, root 70241 B, helpers 363004 B, body 775522 B, scaffold 433245 B (35.84%), median 2457 bp, 144 over 50%, max 9558 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 70241
-gated helper_bytes 364984
-gated scaffold_bytes 435225
+gated helper_bytes 363004
+gated scaffold_bytes 433245
 gated median_bp 2457
-gated mean_bp 2858
-gated over50 145
-gated max_bp 9559
-info body_bytes 776853
+gated mean_bp 2854
+gated over50 144
+gated max_bp 9558
+info body_bytes 775522
 info body_lines 13422
 info root_lines 2363
 info helper_lines 9254

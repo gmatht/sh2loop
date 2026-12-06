@@ -813,6 +813,47 @@ determinism A==B==C==D, 0 leaks; unit tests 268 in `rust_backend::` (two new: th
 five fold shapes including the mixed renders, and a compile-and-run of the
 folded file and directory against bash).
 
+**`__sh_capture_rc`'s status half folds when no site records `$?` (v216).** The
+helper pair returns `(String, i32)` — the text and the status — and only a site
+that stores `__sh_res` into the register reads the second half; a site that
+destructures and uses `__sh_ch` alone, or takes `.0` at the call, leaves the
+tuple's second element, the `s.code()` call behind it and the per-site wrapper
+dead. The corpus is overwhelmingly the second shape: 68 of the 94 sites
+destructure for the text, 23 take `.0`, and 3 store. The pass reads each
+helper's sites with one span parser (quoted arguments skipped, so a `format!`
+literal cannot unbalance the scan), folds a helper only when every one of its
+sites discards the status, and bails on any shape it does not model — a
+`__SH_RC.store(__sh_res, …)` site keeps the tuple for that helper. `ch.wait()`
+survives as `let _ = ch.wait();` (the child has to be reaped, and
+`__sh_capture` already discards its status the same way), so the fold removes
+the arithmetic and the tuple, never the wait.
+
+The first measurement was a surprise: 60 renders have a foldable shape, but
+folding all of them *raised* `mean_bp` 2,858 → 2,860 while every file got
+shorter. A share is `scaffold/(scaffold+body)`, so removing the call-site
+wrapper (−49 B a site) from a two-line body moves the ratio the wrong way when
+the helper's four status lines (−68 B) are a smaller fraction of the scaffold:
+28 of the 60 renders were like that, all of them small (`readlink_flags`,
+`uname-in-qx`, `qx-var-builtin-uname`, …). The fold now carries the gate's own
+arithmetic (`scaffold_share_bp`, cut exactly where the harness cuts) and
+declines a helper whose fold would raise that render's share, so 32 renders
+fold and the other 28 stay byte-identical to v215.
+
+Measured (same tree, only this pass added; `/tmp/re216c` against
+`/tmp/r216base`): helpers 364,984 → **363,004 B**, body 776,855 → 775,522 (the
+wrappers at the folded sites), scaffold 435,225 → **433,245 B** (3,590 →
+**3,584 bp**), mean 2,858 → **2,854 bp**, `over50` 145 → **144**, max 9,559 →
+**9,558**; median 2,457, p90 6,989 and root 70,241 unchanged. Every gated row
+fell or held. Gates: rs-scaffold/census/helper/prelude `--gate` all 0 with the
+pins recorded downward; `rs-compile` 540/0/16; determinism A==B==C==D, 0 leaks;
+unit tests 270 in `rust_backend::` (two new: the folded helper compiled and run
+against bash, and the two reasons to keep the tuple — a `$?` read, and a share
+the fold would raise). `fail-rs` at this tree state is **542/7/7**: the three
+extra reds over v215's 545/4/7 (`012_process_substitution`,
+`042_process_substitution_advanced`, `051_primes`) have byte-identical renders
+to this round's baseline and fail on it too, so they predate the fold and come
+from an unrelated in-flight change; all 32 renders this round changed pass.
+
 ## 5. What landed (M0)
 
 - `harness/rs-scaffold.sh` (new) — the three-region classifier, basis-point
