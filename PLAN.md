@@ -585,6 +585,28 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v223: **a cell that nothing but `main` can name is a `let` in `main`, not a root `static`: root 70,174 → 62,701
+>   B, median_bp 2,457 → 2,120.** Root was 65 % `static` declarations (45,461 B in 675 lines) and the median render is
+>   tiny — rank 278 is 769 B of total output — so on a small program the whole gated region is one or two declarations
+>   of 40–100 B and one byte there is worth 7–16 bp. A render that defines no helper function has no way to reach a
+>   cell except through its own body, so every cell it declares is main-local in fact; the `static` / `thread_local!`
+>   spelling is what put those bytes in the root. `fold_body_only_cells_into_main` (the last pass, after
+>   `fold_capture_status`) turns each such declaration into `let NAME: TY = VAL;` at the top of `main`, expands each
+>   `NAME.with(|v| …)` call to the same expression on the `let` — innermost first, and parenthesised only where the
+>   body binds looser than a method call, which the render-and-compile test caught as `x.borrow().len() as i64`
+>   followed by `.to_string()` — and drops the `#![allow(non_upper_case_globals)]` / `#[allow(…)]` lines the statics
+>   needed. Vetoed whole-render: a `fn` before `main` or nested inside it (a nested fn cannot capture a local),
+>   `thread::spawn` / `std::thread::scope` / `move ||` (a cell that outlives the `let`), a root line or a `.with(`
+>   call it does not model, and a cell the body never names. Measured: `diff -rq` moves exactly 51 of 556 renders and
+>   the other 505 are byte-identical; 8 helper-free renders that declare cells keep them, each for a stated reason
+>   (5 nest a `fn` in `main`, 1 spawns a thread, 1's root is a shape the pass does not model, 1 names no cell). Rows:
+>   root 70,174 → **62,701** B (root_lines 2,296 → 2,082), helper 361,819 B and helper_lines 9,238 unchanged, body
+>   775,522 → 778,606 (+3,084: the locals live where they belong, and the body is not gated), scaffold 431,993 →
+>   **424,520** B, corpus share 3,577 → **3,528 bp** (35.28 %), mean_bp 2,852 → **2,706**, median_bp 2,457 →
+>   **2,120**; p90 6,989, over50 144 and max 9,558 unchanged, so the pins were re-recorded with the four lowered rows
+>   moving. Two existing tests pinned the old spelling as a proxy for the property they test and now assert the
+>   property: the escaping loop var's write-back (`*__SHV_n.borrow_mut() = n.to_string()`) and the mutated array's
+>   owned home (`__SHV_xs: RefCell<Vec<String>>`), neither of which the storage class was ever the point of.
 > - v222: **the stdin fold's post-condition was a whole-render scan; scoped to the three helpers it edits, it folds 4
 >   more renders.** `strip_dead_child_stdin` refuses a rewrite that leaves `data` or `input` behind and asked that of
 >   the whole render — so a render that also carries `__sh_cap_bytes`, a helper with an `input` of its own that spawns

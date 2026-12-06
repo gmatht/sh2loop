@@ -1056,6 +1056,44 @@ and the `use std::process::Stdio;` line that arm was the last unqualified use of
 `over50` 144, max 9,558, root 70,174 and body 775,522 are unchanged, so the pins
 were re-recorded with the three lowered rows moving.
 
+**A cell only `main` can see is a `let` in `main`, not a root `static` (v223).**
+Root was 65 % declarations — 45,461 B of `static` in 675 lines — and the median
+render is tiny (rank 278 is 769 B of output, four of the twelve renders around it
+carry no helper at all), so on a small program the gated region is one or two
+declarations of 40–100 B and each byte there is worth 7–16 bp. That is the
+opposite of the helper arithmetic: a 300 B helper fold on an 8 kB render is worth
+nothing to this row, a 40 B declaration on a 769 B render is worth 500.
+
+The observation the pass rests on is structural: a render that defines no helper
+function has no way to reach a cell except through its own body. Every cell it
+declares is main-local in fact, and `static` / `thread_local!` is only how the
+module root spells it. `fold_body_only_cells_into_main` (last pass, after
+`fold_capture_status`, so it rewrites the text that ships) turns each such
+declaration into `let NAME: TY = VAL;` at the top of `main`, expands each
+`NAME.with(|v| …)` call to the same expression on the `let` innermost-first, and
+drops the `#![allow(non_upper_case_globals)]` / `#[allow(…)]` lines the statics
+had needed.
+
+Two rules came out of the corpus rather than from design. The expansion must
+parenthesise a body that binds looser than a method call — `.with(|v|
+v.borrow().len() as i64).to_string()` expands to `(__SHV_arr.borrow().len() as
+i64).to_string()`, and without the parentheses rustc reads `as i64.to_string()`;
+the render-and-compile test found it, the row simulation could not. And the veto
+list is what makes the lowering sound rather than merely byte-cheap: a `fn`
+before `main` or nested inside it (a nested fn cannot capture a local), a
+`thread::spawn` / `std::thread::scope` / `move ||` (a cell that outlives the
+`let`), a root line or a `.with(` call the pass does not model, and a cell the
+body never names all leave the render exactly as it was. The 8 helper-free
+renders that still declare cells are each one of those, and the pass says which.
+
+Measured: `diff -rq` against the same-tree baseline moves exactly 51 of 556
+renders, and the other 505 are byte-identical. Root 70,174 → **62,701** B
+(root_lines 2,296 → 2,082), helper 361,819 B unchanged, body 775,522 →
+778,606 B (the locals live where they belong; the body is not gated), scaffold
+431,993 → **424,520** B, corpus share 3,577 → **3,528 bp**, mean_bp 2,852 →
+**2,706**, median_bp 2,457 → **2,120**; p90 6,989, over50 144 and max 9,558
+unchanged.
+
 ## 5. What landed (M0)
 
 - `harness/rs-scaffold.sh` (new) — the three-region classifier, basis-point

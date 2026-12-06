@@ -13,6 +13,22 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
+# SHARE-ROW RECORD, 2026-12-07 (v223, a cell only `main` can name).
+# Root was 65 % `static` declarations (45,461 B in 675 lines) and the median
+# render is 769 B of output, so on a small program the whole gated region is one
+# or two 40-100 B declarations and a byte there is worth 7-16 bp. A render that
+# defines no helper function cannot reach a cell except through its own body, so
+# `fold_body_only_cells_into_main` turns each declaration into a `let` at the top
+# of `main` -- expanding each `NAME.with(|v| ...)` call to the same expression on
+# it -- and drops the allow attributes the statics needed. A `fn` before or
+# inside `main`, a thread spawn / `move` closure, a root line or `.with(` call
+# the pass does not model, and a cell the body never names each veto the render
+# whole. 51 of 556 renders move and 505 are byte-identical. root_bytes 70,174 ->
+# 62,701, root_lines 2,296 -> 2,082, scaffold 431,993 -> 424,520 B (3,577 ->
+# 3,528 bp), mean_bp 2,852 -> 2,706, median_bp 2,457 -> 2,120; helper_bytes
+# 361,819 and helper_lines 9,238 unchanged, body 775,522 -> 778,606 (the locals
+# are body, and body is info), p90 6,989, over50 144 and max_bp 9,558 unchanged,
+# so the four lowered rows are the ones recorded.
 # SHARE-ROW RECORD, 2026-12-06 (RS-SCAFFOLD M1, helper-ARM folds, `__sh_capture_rc`).
 # The status half of `__sh_capture_rc` / `__sh_capture_rc_argv` — the
 # `(String, i32)` tuple, the `s.code()` call behind it and the per-site
@@ -59,17 +75,17 @@
 # unchanged.
 # census: 556 renders, root 70174 B, helpers 361819 B, body 775522 B, scaffold 431993 B (35.78%), median 2457 bp, 144 over 50%, max 9558 bp (case-command-subst-pattern)
 width 556
-gated root_bytes 70174
+gated root_bytes 62701
 gated helper_bytes 361819
-gated scaffold_bytes 431993
-gated median_bp 2457
-gated mean_bp 2852
+gated scaffold_bytes 424520
+gated median_bp 2120
+gated mean_bp 2706
 gated over50 144
 gated max_bp 9558
-info body_bytes 775522
-info body_lines 13422
-info root_lines 2296
+info body_bytes 778606
+info body_lines 13492
+info root_lines 2082
 info helper_lines 9238
-info scaffold_lines 11534
+info scaffold_lines 11320
 info p90_bp 6989
 info max_render case-command-subst-pattern
