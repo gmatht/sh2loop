@@ -585,6 +585,28 @@ Covers three related work items:
 >   three stale expectations were rewritten to assert the new, sound verdict, with the reason in each comment.
 >   Files: `sh2perl` `8f028e81`, `harness/rs-scaffold.txt`, `docs/RS-SCAFFOLD-MISSION.md`, this entry. M2 files unstaged.
 >
+> - v219: **the prelude-cell fold family reviewed as one: `strip_unwritten_prelude_cells` 115 → 76 lines,
+>   `strip_dead_outfile_cell` 88 → 79, `prune_folded_cell_remnants` 94 → 81, 0 of the 556 renders change.**
+>   The three passes walk the same cell lines in sequence and each carried its own answer to one question — is this
+>   line a STORE or a RESTORE? `strip_unwritten_prelude_cells` listed three write spellings per cell,
+>   `strip_dead_outfile_cell` one (`WRITE`, v218), `prune_folded_cell_remnants` its own word-boundary scan. Measured
+>   over the 551 programs that render (five are parse-error fixtures): each cell has exactly ONE store spelling in the
+>   emitter — `= Some(…)` for both stdin cells (18 and 12 renders) and `push(` for `__SH_TRAPS` (2) — so of the nine
+>   listed spellings, six never occur. The finding is that no list is needed: a store and a restore take the same
+>   prefix and differ in the VALUE, since a restore writes back the bare name its save line took (`= __oldin;`) while
+>   every store writes an expression. That is now one shared `restores_taken` predicate, so v218's `= Some` veto goes
+>   as well and a future store spelling is caught by the passes' own mention bail instead of by a list somebody has to
+>   keep in step with the emitter. Two duplications went with it: `prune_folded_cell_remnants` ran TWICE per render
+>   (inside `strip_unwritten_prelude_cells`, then again at the call site — the call site's is the one that sees the
+>   `|| false` the outfile fold manufactures), and the stdin fold's in-block blank tidy never fired (0 of 551 pre-pass
+>   renders had a blank line inside a `thread_local!` block). Three word-boundary scans became one (`mentions_name`
+>   deleted; prune's local `word` closure now calls `mentions_word`). The five fused doc blocks attached to
+>   `mentions_name` — prose for the outfile pass, the stdin fold and `fold_tail_register` — now sit on the items they
+>   document, and the two stale counts in them were re-measured (21 of 182 renders write the outfile cell, 18 of 178
+>   write `__SH_STDIN`). Measured: `diff -rq` against this round's baseline is empty, every row identical to the byte
+>   (helpers 363,004 B, scaffold 433,245 B, mean 2,854 bp, median 2,457, over50 144), pins untouched. Gates:
+>   rs-scaffold/census/helper/prelude `--gate` all 0; `rs-compile` 540/0/16; `fail-rs` 542/7/7; determinism
+>   A==B==C==D, 0 leaks; unit tests 271 (one new: a store is not a save/restore pair, in both passes).
 > - v218: **`strip_dead_outfile_cell` veto audit: 95 → 88 lines, 0 of the 556 renders change.** Its write
 >   veto listed five spellings; the emitter produces one — both redirect forms store through
 >   `__SH_OUTFILE_TL.with(|v| *v.borrow_mut() = Some(…)`, and that line is now the whole veto. `.set(`/`.replace(`

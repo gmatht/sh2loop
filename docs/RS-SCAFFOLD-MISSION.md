@@ -894,6 +894,58 @@ rs-scaffold/census/helper/prelude `--gate` all 0 (census 164,071 hits, helper
 8,313 lines, prelude region 70,241 B); `rs-compile` 540/0/16; `fail-rs`
 **542/7/7** (the same seven); determinism A==B==C==D, 0 leaks; unit tests 270.
 
+**The prelude-cell fold family reviewed as one: 115 / 88 / 94 → 76 / 79 / 81 lines, 0
+of the 556 renders change (v219).** `strip_unwritten_prelude_cells`,
+`strip_dead_outfile_cell` and `prune_folded_cell_remnants` walk the same cell
+lines in sequence, and each carried its own answer to one question — is this
+line a store or a restore? The stdin fold listed three write spellings per cell,
+the outfile fold one (v218's `WRITE`), and the remnant pruner had a word-boundary
+scan of its own. Measured over the 551 programs that render (five are parse-error
+fixtures, and a stage dump of the text each pass receives makes the counts
+direct): every cell has exactly ONE store spelling in the emitter — `= Some(…)`
+for `__SH_STDIN` (18 of the 178 renders that declare it) and `__SH_STDIN_PATH`
+(12 of 155), `push(` for `__SH_TRAPS` (2 of 28) — so six of the nine listed
+spellings never occur, and the outfile cell is written in 21 of the 182 renders
+that declare it (which also answers the doc's old "NONE writes it").
+
+The finding is that no list was needed in the first place. A store and a restore
+take the same prefix; they differ in the VALUE: a restore writes back the bare
+name its save line took (`= __oldin;`, `… = __cap_oldout);`) and every store
+writes an expression. One shared `restores_taken` predicate now makes that
+distinction, so the outfile fold's `= Some` veto goes as well, and a store
+spelling the emitter grows later is caught by each pass's own mention bail — the
+render comes back untouched — instead of by a list that has to be kept in step
+with the emitter. That is the stronger property: the old lists were load-bearing
+because both restores were deleted by SHAPE, so a store that matched the shape
+was silently taken for a restore.
+
+Two duplications went with it. `prune_folded_cell_remnants` ran twice per render
+— once inside `strip_unwritten_prelude_cells`, once at the call site — and only
+the second sees the `|| false` the outfile fold manufactures, so the inner call
+is gone and the pass runs once, after the last fold. And the stdin fold's
+in-block blank tidy never removed a byte: 0 of 551 pre-pass renders had a blank
+line inside a `thread_local!` block (the block is assembled with no blanks in
+it), while the blank lines that DO appear in 67 renders come from the outfile
+fold emptying a declaration line afterwards, and are left alone here because
+this round kept the output byte-identical. Three word-boundary scans became one:
+`mentions_name` is deleted, and the pruner's local `word` closure — a second copy
+of the same two-sided check with a start offset instead of a split — now calls
+`mentions_word`.
+
+The five doc blocks fused in front of `mentions_name` (prose for the outfile
+pass, the stdin fold and `fold_tail_register`, one after another with no item of
+their own) now sit on the items they document, and the stale counts in them were
+re-measured rather than carried over.
+
+Measured: `diff -rq` against a baseline dump rendered at this same tree state is
+empty over all 556 renders, and every row is the same to the byte (helpers
+363,004 B, scaffold 433,245 B = 35.84 %, mean 2,854 bp, median 2,457, `over50`
+144), so the pins stand untouched. Gates: rs-scaffold/census/helper/prelude
+`--gate` all 0 (census 164,071 hits, helper 8,313 lines, prelude region 70,241 B);
+`rs-compile` 540/0/16; `fail-rs` **542/7/7** (the same seven); determinism
+A==B==C==D, 0 leaks; unit tests 271 (one new: a store is not a save/restore
+pair, in both passes).
+
 ## 5. What landed (M0)
 
 - `harness/rs-scaffold.sh` (new) — the three-region classifier, basis-point
