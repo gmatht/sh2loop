@@ -934,6 +934,62 @@
 # f-string: `__sh_unset("ref", "ref")` contains `f"` inside `ref",`.
 # Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 117 checks
 # 0 failed, determinism A!=B 0 / A!=C 0; run_spec 22, w7 40.
+# Counter correction: `bashReentry` counts call sites (2026-12-07). The pattern
+# `__sh_bash\(` matches three shapes and only one of them is a reentry site: the
+# helper's DEFINITION (21 programs), an argument PASS-THROUGH inside
+# `__sh_pipe_status` (`r = __sh_bash(text, pos, env)` — it re-enters with exactly
+# its CALLER's text, so the site belongs to the caller; 5 programs), and a real
+# call. The counter summed all three, so the mission's own target was measured
+# against the preamble it names: the tree that reported 50 had 21 call sites,
+# and the M6i tree reported 42 where 12 were statement-level sites (16 if a
+# helper's own reentry counts, 4 of those). It is the same defect M6a found in
+# `__sh_bash_in(` — a counter reading its own definition — and it changes no
+# render: a measurement fix applied to every number from here on.
+# The counter is now three classes that still partition the pattern, so nothing
+# is hidden: `bashReentry` 12 (statement-level call sites — the metric),
+# `bashReentryHelper` 4 (call sites inside a `def __sh_` block, i.e. a helper
+# that re-enters bash with text of its own: `__sh_pipe_status`'s PIPESTATUS
+# capture, `__sh_ps_run`) and `bashReentryPreamble` 26 (21 definitions + 5
+# pass-throughs). 12 + 4 + 26 = 42 = the old figure, so the split can be checked
+# against any earlier reading. `bashSeams` sums the three reentry classes with
+# `bashText`, which is why it falls 85 -> 59 with no seam retired, and
+# `helper.bashReentry` reads 4 instead of 30.
+# On the corrected metric the M6 arc is: statement-level `bashReentry` 60 (the
+# mission's start) -> 12, `__sh_bash(` occurrences 50 -> 16, `__sh_bash_in(`
+# call sites 26 -> 1, `__sh_bash(` definitions 21 programs' worth -> the same
+# 21 (the M6a-M6i cuts removed five whole programs' helpers, not the defs of
+# the ones that still fork). `bashSeams` 123 -> 59.
+#
+# Counter correction: `helperSites` and `bashText` count call sites
+# (2026-12-07). The same defect the block above fixed in `bashReentry`, in two
+# more counters — each measured against the rendered corpus rather than assumed.
+# `helperSites` 2,005 was 1,163 CALL SITES + 842 `def __sh_` lines: the pattern
+# `__sh_[a-z_0-9]+\(` cannot tell a call from a definition, so 42% of what the
+# W6 target (<=1,600 sites) was read against was its own preamble. A call inside
+# a helper still counts (a helper calling a helper is the cost the counter
+# names), so the split is two classes: `helperSites` 1,163 (body 979, helper
+# 184) + `helperSitesPreamble` 842. The definitions are also `helperDefs`, and
+# the census cross-checks the two readings instead of trusting the arithmetic.
+# `bashText` 43 was 10 body sites + 12 helper call sites + 21 implementation
+# lines. The 21 are the `subprocess.run(["bash", "-c", full], …)` line inside
+# `def __sh_bash`, one per program that forks: that runs whatever TEXT IT IS
+# GIVEN, so it is the seam's mechanism, not a site — and it was half the
+# helper-side reading. The 12 are real seams in other helpers (`__sh_eval` 9,
+# `__sh_expand` 2, `__sh_bash_in` 1 — a helper that re-enters bash with text of
+# its own). Two classes: `bashText` 22 (body 10 + helper 12) +
+# `bashTextPreamble` 21.
+# `bashSeams`, the gate's seam term, now sums CALL SITES only: 12 + 4 + 22 = 38
+# (body 22, helper 16) where it read 59, and `helper.bashSeams` 37 -> 16. No
+# render changed — this is a re-basing, and each class still partitions its old
+# pattern, so every earlier reading can be rebuilt from this block:
+# helperSites 1,163 + 842 = 2,005; bashText 22 + 21 = 43; bashReentry unchanged
+# at 12 + 4 + 26 = 42. The census asserts both partitions and exits 5 if one
+# stops holding, so the classes cannot drift from the pattern they claim to
+# cover.
+# On the corrected metric W6's site target is met: 1,163 call sites, 979 of them
+# in body scope. The M5h row's "helperSites 2,096 against the <=1,600 target"
+# was 1,177 calls + 919 definitions on that tree — the target was never as far
+# away as the counter said.
 #
 programs 549
 lines 25467
@@ -943,7 +999,8 @@ rcOther 307
 rcStores 602
 ranFlags 22
 helperDefs 842
-helperSites 2005
+helperSites 1163
+helperSitesPreamble 842
 unusedHelpers 3
 preambleCost.helperDefs 842
 preambleCost.helperLines 12974
@@ -966,10 +1023,13 @@ dupImports 0
 todo 62
 todoFiles 41
 fnValue 0
-bashReentry 42
+bashReentry 12
+bashReentryHelper 4
+bashReentryPreamble 26
 shellTextArgv 10
-bashText 43
-bashSeams 85
+bashText 22
+bashTextPreamble 21
+bashSeams 38
 wordSplitSites 88
 wordSplitWords 115
 body.wordSplitSites 88
@@ -978,7 +1038,7 @@ helperShareBps 5094
 helperShareMaxBps 9022
 helperMajority 198
 helperLinesMax 381
-idiomDebt 1220
+idiomDebt 1190
 body.lines 12493
 body.bytes 390628
 body.rcZero 254
@@ -1013,7 +1073,7 @@ helper.rcZero 49
 helper.rcOther 105
 helper.rcStores 154
 helper.helperDefs 842
-helper.helperSites 1026
+helper.helperSites 184
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -1030,8 +1090,8 @@ helper.lineComments 0
 helper.chrCalls 156
 helper.todo 0
 helper.fnValue 0
-helper.bashReentry 30
+helper.bashReentry 4
 helper.shellTextArgv 0
-helper.bashText 33
-helper.bashSeams 63
-helper.idiomDebt 286
+helper.bashText 12
+helper.bashSeams 16
+helper.idiomDebt 256

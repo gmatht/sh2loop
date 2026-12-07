@@ -4,8 +4,9 @@ Status: **M0, M1/M1b, M2/M2b, M3/M3b, M4, M5 (W5 text), M5b (preamble
 gate), M5c (literal-glob lowering), M5d (emission spelling), M5e (static
 gate), M5f (declared globals), M5g (latent-name arms), M5h (W6
 containers), M5i (W0 census view), M5j (W5 3.12 floor), M5k (golden
-shape pins), M6a (W7 herestrings) and M6b (W7 file predicates) landed;
-M6c is the measured residue and M7 open** (2026-12-04) —
+shape pins), M6a (W7 herestrings), M6b (W7 file predicates), M6c-M6i
+(W7 residue) and M6j (census correction: the seam counters count call
+sites) landed; M7 open** (2026-12-07) —
 `rcStores` 897 → 555 against a ≤150 target (helper-side 201 → 113, and the
 rest is W7's register; the 509 of M5e was the store counter missing the
 helper spelling, not 46 fewer stores — §2 census v6); `predecl` 777 →
@@ -27,7 +28,9 @@ verdicts on the list idioms: `helperSites` 2,101 → 2,096 (the 4 native grows
 retire 3 `__sh_arr_add` definitions), `whileLoops` 112 → 104 (body 34 → 26 —
 eight `while read` scaffolds become `for`), lines 26,122 → 26,059, bytes
 884,016 → 881,760. W6's ≤1,600 helper-site target is **not** reached and is
-not a container count: the remaining sites are W7's process seams. §3
+not a container count: the remaining sites are W7's process seams
+(M6j re-based `helperSites` to call sites: 1,163, so the corrected metric
+is met).
 W2/W3/W5/W6 count what stands. The output
 floor is **Python 3.12** (§2, PEP 701), which legalises 21 of those 22
 `concatStr` lines; the gate change it permits is W5's next measured step.
@@ -764,8 +767,9 @@ renders, runs bash AND python3, compares stdout/exit, then asserts the shape).
 | M5k | W0 gate: the goldens' hand-read, made mechanical | **done**: `harness/py-golden-shapes.txt` (20 `+`/`-` pins over 010_substring_loop, 055_factorize, 063_09) checked by `py-static.sh` against every render; a moved pin is a red (`MISSING`/`PRESENT`, exit 1) even with all counters flat, a malformed pin exits 2, and `--prefix` counts unrendered goldens as skipped; negative-controlled with `PY_SHAPES`; no renderer change and no counter moved |
 | M6a | W7: a herestring into a literal argv is one `__sh_here` run | **done**: `run_spec` shared verdict + herestring arm; `__sh_bash_in` call sites 16 → **11**, helperDefs 919 → 917, helperSites 2,096 → 2,088, lines 26,604 → 26,537, bytes 881,465 → 877,574; the command's status is now recorded (`rcStores` 555 → 557); 4 witnesses (render + bash-vs-python3 + shape) |
 | M6b | W7: `-nt/-ot/-ef/-O/-G/-N` natively | **done**: `fs_predicate` shared verdict + guarded `os.path`/`os.stat` spellings; the six `__sh_bash("[ a -nt b ]")` seams are gone, `bashReentry` 116 → **109**, idiomDebt 1,317 → 1,310; 4 new shape pins, one bash-vs-python witness (missing file, same inode, mtime order) |
-| M6c | W7 residue: pipeline-stage fds, grouped-herestring captures | **done** (with M6d–M6i): the `||` status branch, a pipeline stage reading fd 0 from a file, `${VAR:-$(cmd)}` defaults, `echo … > file` operands, `$(pwd)`/`$(basename …)` captures and a value argv are runs now — `bashReentry` 66 → **42**, `bashText` 57 → 43, `bashSeams` 123 → 85, `__sh_bash(` call sites 21 → **16**, `__sh_bash_in(` call sites 26 → **1**, `idiomDebt` 1,223 → 1,220; the mission's ≤90 target is met, and the counter it was said to miss now sees the one remaining text site |
-| M6i | W7: the last three helper-free seam classes | **done**: `echo … 2>file` as an Output statement, `wait`/`unset -n` with a single `2>/dev/null` through their builtin arms (`unset -n NAME` unsets the nameref target), and a heredoc whose head word is a value on `__sh_here`; `run_spec` gained the builtin-head verdict that prints the same bytes for a literal argv and lost the duplicate `branch` flag. `bashReentry` 50 → **42** (body 17 → 12), helperDefs 846 → 842, helperLines −64, lines −66, idiomDebt 1,228 → 1,220, three programs stop emitting `__sh_bash`; `expansion-text` stays blocked because the IR erases bare-vs-quoted tilde (needs a frontend marker, not a renderer fold) |
+| M6c | W7 residue: pipeline-stage fds, grouped-herestring captures | **done** (with M6d–M6i): the `||` status branch, a pipeline stage reading fd 0 from a file, `${VAR:-$(cmd)}` defaults, `echo … > file` operands, `$(pwd)`/`$(basename …)` captures and a value argv are runs now — statement-level `bashReentry` 27 → **12**, `bashText` 57 → 43, `bashSeams` 123 → **59**, `__sh_bash(` call sites 21 → **16** (12 statements + 4 inside helpers), `__sh_bash_in(` call sites 26 → **1**, `idiomDebt` 1,223 → 1,220; the ≤90 target is met on either reading (the totals the M6 logs quote, 66 → 42, also counted the helper's own definition and pass-through — see the census correction in the pins), and the counter it was said to miss now sees the one remaining text site |
+| M6i | W7: the last three helper-free seam classes | **done**: `echo … 2>file` as an Output statement, `wait`/`unset -n` with a single `2>/dev/null` through their builtin arms (`unset -n NAME` unsets the nameref target), and a heredoc whose head word is a value on `__sh_here`; `run_spec` gained the builtin-head verdict that prints the same bytes for a literal argv and lost the duplicate `branch` flag. `bashReentry` 17 → **12** statement-level call sites (42 on the pre-correction counter, which also counted the definition and the pass-through), helperDefs 846 → 842, helperLines −64, lines −66, idiomDebt 1,228 → 1,220, three programs stop emitting `__sh_bash`; `expansion-text` stays blocked because the IR erases bare-vs-quoted tilde (needs a frontend marker, not a renderer fold) |
+| M6j | W7 census correction: the seam counters count call sites | **done** (2026-12-07, same re-basing as the M6i one): `helperSites` 2,005 → **1,163** call sites (preamble 842 = `helperDefs`), `bashText` 43 → **22** call sites (preamble 21 = the `def __sh_bash` implementation line), `bashSeams` 59 → **38**; the three reentry classes and the two new partitions each still partition their old pattern (12+4+26 = 42, 1,163+842 = 2,005, 22+21 = 43) and the census asserts each partition (exit 5), so no render changed |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
 † `rcStores` in the M5b–M5e rows is pre-census-v6: the counter matched only `__sh_rc = ` and so misses the 46 helper stores written `globals()["__sh_rc"] = …`; add 46 to compare with M5f's 555 (M5b's 506 reads 552, M5e's 509 reads 555).
@@ -1225,7 +1229,7 @@ addition is a new analysis function nothing else calls).
 What W6 still owns: `helperSites` 2,096 against the ≤1,600 target. The
 remaining body sites (994) are dominated by process seams (`__sh_bash`,
 `__sh_pipe_in`, `__sh_cap*`) and the glob/param helpers — W7's RunSpec, not a
-container fold. Comprehensions were not attempted: the corpus has no
+container fold (2026-12-07 re-basing: the same tree's `helperSites` 2,096 was 1,177 call sites + 919 `def __sh_` lines; M6j re-based the counter to call sites, 1,163 + 842 = 2,005). Comprehensions were not attempted: the corpus has no
 `for`-loop that only appends (`append_to_store` already rewrote those to
 indexed stores), so a comprehension emitter would have had no witness.
 
