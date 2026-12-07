@@ -1056,6 +1056,75 @@ and the `use std::process::Stdio;` line that arm was the last unqualified use of
 `over50` 144, max 9,558, root 70,174 and body 775,522 are unchanged, so the pins
 were re-recorded with the three lowered rows moving.
 
+**A one-line helper called once is not an abstraction (v230).**
+
+v224 inlined `__sh_sink` at its single call site *when the write was the whole
+body*. The clause "is a write" was hiding a rule that needs nothing new: a `fn
+__sh_*` before `fn main` whose body is exactly one line — signature, one body
+line, `}` at column 0 — and whose name occurs twice in the file (the signature
+and the one call) is a name for an expression, not an abstraction. 80 of them
+fold across 70 of 556 renders; the other 486 are byte-identical.
+
+```
+-fn __sh_wq(ws: &[&str]) -> String {
+-    ws.iter().map(|w| __sh_q(w)).collect::<Vec<_>>().join(" ")
+-}
+ ...
+-    let _ = __sh_run(&__sh_wq(&__sh_cat(&[vec!["rm".to_string()], __sh_glob("file_*.txt")])...));
++    let _ = (__sh_spawn(&((&__sh_cat(&[vec!["rm".to_string()], __sh_glob("file_*.txt")])...).join(" "))));
+```
+
+`__sh_puts` 24, `__sh_run` 19, `__sh_run_argv` 15, `__sh_ret_rc` 10, `__sh_wq` 9,
+`__sh_cat` 3. Post-main user functions are skipped by construction (`fn __sh_*`
+before `fn main`), so the `#[allow(dead_code)]` helpers of a user's shell
+functions are never touched.
+
+The soundness argument is one count, not a list of shapes: **every parameter
+must be named exactly once in the body** (`ident_hits(body, p) == 1`). An
+argument that reads a cell, calls a helper or runs a `$(...)` is therefore
+evaluated once and lands once — nothing is duplicated and no side effect crosses
+a `;`. The same count vetoes `__sh_div` and `__sh_mod`, whose bodies name `b`
+twice (`if b == 0 { … } else { a / b }`, 9 carriers), without the pass knowing
+what arithmetic is. A substituted argument takes parentheses only in postfix
+position (`p.` / `p[`), where the call's own brackets do not delimit it:
+
+```rust
+    __sh_puts("test output\n");                     // s.as_bytes()
+    __sh_sink(("test output\n").as_bytes());        // v230
+```
+
+An expression body gets one outer `(<body>)` (`match … { … }` parses fine as a
+`let` initialiser, but not as a `}`-terminated statement); a statement body —
+ends with `;`, or starts `if` / `for` / `while` / `loop` / `let` — inlines only
+where the call *is* the statement, and it takes the call's `;` with the body's.
+
+Two guards, both dictated by what the pins measure rather than by taste. The
+**200-byte row**: a line that would cross it and grow is left alone — the corpus
+has 810 B of `longLineBytes` in hand over 437 of 438 rows, and the dense
+`println!` call sites are exactly where an inline would spend it. That is also
+why the median does not move while p90 falls: the fold reaches the long tail,
+not the densest renders. The **root row**: only a file's first helper moves it
+(the bytes before the first `fn `), and the definition leaves together with the
+blank line under it, so root holds at 58,717 B. The one render that would break
+that — `sync-loop-function-call`, whose only helper sits under no other `fn`, so
+removing it would hand the `#[allow(non_upper_case_globals)]` above `fn main` to
+the root row (root +33 B while the helper row fell 101) — keeps its helper.
+
+Rows: helper 335,480 → **329,729** B (helper_lines 8,799 → 8,479), scaffold
+394,197 → **388,446** B (3,359 → 3,321 bp), mean_bp 2,489 → **2,448**, p90
+6,966 → **6,868**; median_bp 1,026, root 58,717, `over50` 135, max 9,558,
+both long-line rows and body_lines are unchanged, so the pins were re-recorded
+with only the rows that moved. Body 779,465 → 781,061 (+1,596, ungated: the
+substituted body text now sits at the call it was written for). Helper budget
+48 helpers / 910 instances / 7,663 lines, within 8,313; prelude region 58,717,
+within 147,570; idiom census 163,357 within 164,294.
+
+Five test expectations pinned the helper's *name* in a render rather than the
+property they were about — "the captured echo routes through the sink",
+"the bare command was not collapsed away", "the forwarding call kept no `None`
+argument". Each now asserts the sink / spawn it is really about, with the reason
+in a comment.
+
 **A positional vector nothing reassigns is not a cell (v229).**
 
 `__SH_ARGV` is a module-root `Mutex<Vec<String>>`, and `__sh_arg(i)` /

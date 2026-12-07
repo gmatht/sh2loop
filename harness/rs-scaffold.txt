@@ -13,6 +13,39 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
+# SHARE-ROW RECORD, 2026-12-08 (v230, a one-line helper called once inlines at
+# its call).
+# v224 folded `__sh_sink` at its single call site when the write was the whole
+# body; this is the same fold with the "is a write" part dropped. The shape is
+# narrow enough to check by hand: a `fn __sh_*` before `fn main`, a body of
+# exactly one line, and exactly two occurrences of `name(` in the file (the
+# signature and the one call). 80 definitions go: `__sh_puts` 24, `__sh_run`
+# 19, `__sh_run_argv` 15, `__sh_ret_rc` 10, `__sh_wq` 9, `__sh_cat` 3, across 70
+# of 556 renders — the other 486 are byte-identical.
+# Every parameter must appear exactly ONCE in the body (`ident_hits(body, p) ==
+# 1`). That single count is the soundness argument: an argument that names a
+# cell, a call or a `$(...)` is evaluated once and lands once, so nothing is
+# duplicated and no side effect moves. It is also what vetoes `__sh_div` and
+# `__sh_mod`, whose bodies name `b` twice (9 carriers). A substituted argument
+# takes parentheses only in postfix position (`p.` / `p[`); elsewhere the call's
+# own brackets already delimit it. An expression body gets one outer `(<body>)`;
+# a statement body (ends with `;`, or starts `if`/`for`/`while`/`loop`/`let`)
+# inlines only where the call IS the statement.
+# Two guards keep the fold inside what the pins measure. The 200-byte row: a
+# line that would cross it and grow is left alone (`longLineBytes` has 810 B in
+# hand corpus-wide), which is why the dense `println!` call sites keep their
+# helper — both long-line rows are flat at 437 / 159,594 B. The root row: only
+# the file's FIRST helper moves it, and the definition goes with the blank line
+# under it, so root holds at 58,717 B; the one case that would break it — a
+# render whose only helper has `#[allow(non_upper_case_globals)]` above
+# `fn main`, where the attribute line would become the new root tail and grow
+# `root_bytes` by 33 while the helper row fell 101 — is left alone.
+# Rows: helper 335,480 -> 329,729 B (helper_lines 8,799 -> 8,479), scaffold
+# 394,197 -> 388,446 B (3,359 -> 3,321 bp), mean_bp 2,489 -> 2,448, p90 6,966 ->
+# 6,868; median_bp 1,026, root 58,717, over50 135, max 9,558 unchanged; body
+# 779,465 -> 781,061 (+1,596, ungated: the substituted body text now sits at the
+# call). helper budget: 48 helpers / 910 instances / 7,663 lines, within 8,313;
+# prelude region 58,717, within 147,570.
 # SHARE-ROW RECORD, 2026-12-08 (v229, argv is a `main` binding when nothing
 # reassigns it).
 # `__SH_ARGV` is a module-root `Mutex<Vec<String>>` because `__sh_arg` / `__sh_argv`
@@ -209,16 +242,16 @@
 # census: 556 renders, root 58717 B, helpers 335480 B, body 779465 B, scaffold 394197 B (33.59%), median 1026 bp, 135 over 50%, max 9558 bp (case-command-subst-pattern)
 width 556
 gated root_bytes 58717
-gated helper_bytes 335480
-gated scaffold_bytes 394197
+gated helper_bytes 329729
+gated scaffold_bytes 388446
 gated median_bp 1026
-gated mean_bp 2489
+gated mean_bp 2448
 gated over50 135
 gated max_bp 9558
-info body_bytes 779465
+info body_bytes 781061
 info body_lines 13496
 info root_lines 1972
-info helper_lines 8799
-info scaffold_lines 10771
-info p90_bp 6966
+info helper_lines 8479
+info scaffold_lines 10451
+info p90_bp 6868
 info max_render case-command-subst-pattern
