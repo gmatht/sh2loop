@@ -5,10 +5,6 @@ static __SH_OUT: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 
 fn __sh_q(s: &str) -> String { format!("'{}'", s.replace('\'', "'\\''")) }
 
-fn __sh_puts(s: &str) {
-    __sh_sink(s.as_bytes());
-}
-
 fn __sh_exec_child(mut c: std::process::Command, input: Option<&[u8]>) -> (Vec<u8>, i32) {
     use std::io::{Read, Write};
     use std::process::Stdio;
@@ -53,7 +49,7 @@ fn main() -> std::process::ExitCode {
     {
     let __sh_savedout = __SH_OUT.lock().unwrap().take();
     *__SH_OUT.lock().unwrap() = Some(Vec::new());
-    __sh_puts("test\n");
+    __sh_sink(("test\n").as_bytes());
     __sh_pbuf0 = __SH_OUT.lock().unwrap().take().unwrap();
     *__SH_OUT.lock().unwrap() = __sh_savedout;
 }
