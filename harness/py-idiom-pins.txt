@@ -893,29 +893,71 @@
 # and 6 sites in four classes the list did not name (simple-redirect,
 # expansion-text, pipeline, pipestatus).
 #
+# M6i the last three helper-free seam classes (2026-12-07): the item-9 costing
+# put four classes in PASS; this takes three of them and leaves the fourth with
+# its reason. `echo … 2>file` is an Output statement now (`open(p,
+# "w").close()` then the statement) because the echo fold already ran — the
+# redirect was the whole job. `wait`/`unset -n` with a single `2>/dev/null`
+# reach their native builtin arms because discarding a builtin's stderr is
+# exactly nothing to do; `unset -n NAME` unsets the nameref TARGET, which is
+# what bash does, and the old spelling would have unset a variable literally
+# named `-n`. A heredoc whose head word is a VALUE (`"$prog" -E - <<'EOF'`)
+# rides `__sh_here` the way `"$@"` already did. `run_spec` gained the one
+# verdict it lacked (a builtin head that prints the same bytes for a literal
+# argv) and lost the duplicate `branch` flag, so a statement, a `||` side and a
+# capture ask one question.
+# Still refused, unchanged: a compound body, a `2>` on a non-discard target, a
+# pipeline stage, and a non-literal word on a builtin head (`readarray` must
+# not be exec'd as a program).
+# Moved: 070_gnuisms_thorough, grep_p, typeset-cmdsub, sync-direct-call-await,
+# heredoc-binary-data — byte-identical to bash on stdout/stderr/exit.
+# expansion-text stays BLOCKED, and not for cost: the IR erases bare-vs-quoted
+# tilde (`echo ~` and `echo "~"` reach the renderer as the same DoubleQuoted
+# word), so a renderer fold cannot be exact. It needs a frontend quoting marker
+# or a `~`->`HOME`-read rewrite, and is reported rather than faked.
+# Measured: bashReentry 50 -> 42 (body 17 -> 12), bashText 46 -> 43 (body 10 ->
+# 10, helper 36 -> 33), bashSeams 96 -> 85 (body 27 -> 22), `__sh_bash(` call
+# sites 21 -> 16 and `__sh_bash_in(` call sites 26 -> 1 (parse-heredoc-dollar-at
+# still needs the text path), helperDefs 846 -> 842, helperLines 13,038 ->
+# 12,974, lines 25,533 -> 25,467, bytes 839,593 -> 835,942, helperShareBps
+# 5106 -> 5094, helperMajority 200 -> 198, idiomDebt 1,228 -> 1,220. So the
+# four-class cost forecast (7 sites, -14 lines) held: no seam bought preamble.
+# Three counters move UP, all explained, none of them idiom debt: rcStores 601
+# -> 602 / rcOther 306 -> 307 is heredoc-binary-data recording the run's status
+# (`__sh_rc = __sh_here(…)` before its `sys.exit(__sh_rc)`), which the old
+# `sys.stdout.write(__sh_bash(…).stdout.decode())` path DROPPED — the plan's
+# rc_effect routing, and a correctness fix. wordSplitSites 87 -> 88 /
+# wordSplitWords 114 -> 115 is the new `__sh_here([PROG, …])` value head
+# counted by the quote-blind exposure counter (see the word-splitting block);
+# the word is quoted in the source, so this one is exposure on paper only.
+# body.fstrings 790 -> 791 is a false positive of the `f"` tally, not a new
+# f-string: `__sh_unset("ref", "ref")` contains `f"` inside `ref",`.
+# Gates: fail-py 549/0/7, py-static --strict 0 findings / shape 117 checks
+# 0 failed, determinism A!=B 0 / A!=C 0; run_spec 22, w7 40.
+#
 programs 549
-lines 25533
-bytes 839593
+lines 25467
+bytes 835942
 rcZero 303
-rcOther 306
-rcStores 601
+rcOther 307
+rcStores 602
 ranFlags 22
-helperDefs 846
-helperSites 2012
+helperDefs 842
+helperSites 2005
 unusedHelpers 3
-preambleCost.helperDefs 846
-preambleCost.helperLines 13038
+preambleCost.helperDefs 842
+preambleCost.helperLines 12974
 scalar 0
 atoi 184
 atoiInt 0
-predecl 384
-predeclScaffold 203
+predecl 383
+predeclScaffold 202
 predeclBinding 181
 strNumInit 9
 whileLoops 103
 rangeLoops 41
 sysExit 127
-fstrings 856
+fstrings 855
 concatStr 0
 lineComments 0
 chrCalls 303
@@ -924,54 +966,54 @@ dupImports 0
 todo 62
 todoFiles 41
 fnValue 0
-bashReentry 50
+bashReentry 42
 shellTextArgv 10
-bashText 46
-bashSeams 96
-wordSplitSites 87
-wordSplitWords 114
-body.wordSplitSites 87
-body.wordSplitWords 114
-helperShareBps 5106
+bashText 43
+bashSeams 85
+wordSplitSites 88
+wordSplitWords 115
+body.wordSplitSites 88
+body.wordSplitWords 115
+helperShareBps 5094
 helperShareMaxBps 9022
-helperMajority 200
+helperMajority 198
 helperLinesMax 381
-idiomDebt 1228
-body.lines 12495
-body.bytes 391169
+idiomDebt 1220
+body.lines 12493
+body.bytes 390628
 body.rcZero 254
-body.rcOther 201
-body.rcStores 447
+body.rcOther 202
+body.rcStores 448
 body.helperDefs 0
-body.helperSites 982
+body.helperSites 979
 body.scalar 0
 body.atoi 82
 body.atoiInt 0
-body.predecl 384
-body.predeclScaffold 203
+body.predecl 383
+body.predeclScaffold 202
 body.predeclBinding 181
 body.strNumInit 9
 body.whileLoops 26
 body.rangeLoops 18
 body.sysExit 103
-body.fstrings 790
+body.fstrings 791
 body.concatStr 0
 body.lineComments 0
 body.chrCalls 147
 body.todo 62
 body.fnValue 0
-body.bashReentry 17
+body.bashReentry 12
 body.shellTextArgv 10
 body.bashText 10
-body.bashSeams 27
-body.idiomDebt 939
-helper.lines 13038
-helper.bytes 448424
+body.bashSeams 22
+body.idiomDebt 934
+helper.lines 12974
+helper.bytes 445314
 helper.rcZero 49
 helper.rcOther 105
 helper.rcStores 154
-helper.helperDefs 846
-helper.helperSites 1030
+helper.helperDefs 842
+helper.helperSites 1026
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -982,14 +1024,14 @@ helper.strNumInit 0
 helper.whileLoops 77
 helper.rangeLoops 23
 helper.sysExit 24
-helper.fstrings 66
+helper.fstrings 64
 helper.concatStr 0
 helper.lineComments 0
 helper.chrCalls 156
 helper.todo 0
 helper.fnValue 0
-helper.bashReentry 33
+helper.bashReentry 30
 helper.shellTextArgv 0
-helper.bashText 36
-helper.bashSeams 69
-helper.idiomDebt 289
+helper.bashText 33
+helper.bashSeams 63
+helper.idiomDebt 286
