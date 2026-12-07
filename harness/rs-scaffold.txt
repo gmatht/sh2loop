@@ -13,19 +13,19 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
-# census: 556 renders, root 58717 B, helpers 314012 B, body 781061 B, scaffold 372729 B (32.58%), median 1026 bp, 135 over 50%, max 9478 bp (at-in-test)
+# census: 556 renders, root 58717 B, helpers 301222 B, body 781061 B, scaffold 359939 B (31.55%), median 1026 bp, 135 over 50%, max 9478 bp (at-in-test)
 width 556
 gated root_bytes 58717
-gated helper_bytes 314012
-gated scaffold_bytes 372729
+gated helper_bytes 301222
+gated scaffold_bytes 359939
 gated median_bp 1026
-gated mean_bp 2437
+gated mean_bp 2428
 gated over50 135
 gated max_bp 9478
 info body_bytes 781061
 info body_lines 13496
 info root_lines 1972
-info helper_lines 8479
-info scaffold_lines 10451
+info helper_lines 7836
+info scaffold_lines 9808
 info p90_bp 6860
 info max_render at-in-test

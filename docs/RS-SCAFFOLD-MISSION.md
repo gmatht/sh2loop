@@ -1160,6 +1160,46 @@ lines, never drop one a pattern uses. The idiom census stays inside its
 164,294 allowance (163,351 hits; `longLine` 437/438, `longLineBytes`
 159,594/160,404 — the fold removes three long lines, it adds none).
 
+**A `$'...'` operand and a nocasematch literal are pattern text (v232).**
+
+v231 folded the three `$(echo "pattern")` case patterns but left three carriers
+shipping all thirteen arms for a *literal*: `realpath-cmdsub` (`*$'\x00'*`),
+`038_pattern_matching_nocase` (`"foo".to_lowercase()` under `nocasematch`) and
+`010_pattern_matching`'s nocasematch literal. The gap was two rules:
+
+* `operand_literal` refused any operand containing `$`, which rejects the
+  ANSI-C `$'...'` quoting that is *fully* literal (no expansion). It now
+  unescapes a wholly `$'...'` operand and, for a word, scans for `$'...'`
+  spans, unescaping each and refusing a bare `$var`/`$(` outside them. So
+  `*$'\x00'*` becomes the text `*...NUL*...`, which `of_pattern`'s existing
+  NUL truncation folds to `*`.
+* the `[[ ]]` nocasematch path forced `arms_pat = None`, so even a static
+  `"foo"` recorded no arms. It records `rhs_lit` there too: the case fold
+  lowercases pattern and subject together, so the metacharacter structure —
+  and therefore the arms — are unchanged.
+
+Rows: helper 314,012 → **301,222** B, scaffold 372,729 → **359,939**,
+mean_bp 2,437 → **2,428**, p90 6,860 → **6,830**; median_bp 1,026,
+`over50` 135, max_bp 9,478 flat. Three of the eleven carriers fold
+(`realpath-cmdsub` 5,835 → 596, `038` 5,835 → 596, `010` 5,835 → 3,523 —
+it still carries other extglob patterns, so it keeps the extglob arm). The
+11-def fnmatch row is 38,694 → **25,904** B (from 54,411 before v231). The
+two carriers left at 5,835 are correct to: `dollar-positional-arithmetic`
+(`__sh_res`/`__sh_pattern`, a runtime pattern) and `parse-redirect-in-case-pattern`
+(`$(_docker_to_extglob "$subcommands")`, a function call) — their pattern
+text is not determined by the source. 553 of 556 renders are byte-identical;
+the three movers are the three folds.
+
+The three new folds were each built and run against the prior render and are
+`PASS` in the fail-rs corpus log (which builds them through the Cargo project
+— the two that need the `regex` crate do not standalone-compile, so a
+standalone md5 comparison is not a valid check for them). Gates:
+`rs-compile` 540/0/16, `rs-matchers` 18/18, `rs-determinism` 0/0,
+`fail-rs` 542/7/7 (same seven pre-existing), `rs-idiom-census`
+163,347/164,294 (`longLine` 437/438, `longLineBytes` 159,594/160,404),
+`rust-helper-budget` 7,020/8,313, `rust-prelude-budget` region
+58,717/147,570. New unit guard: `ansi_c_nul_pattern_folds_to_a_bare_star`.
+
 **A positional vector nothing reassigns is not a cell (v229).**
 
 `__SH_ARGV` is a module-root `Mutex<Vec<String>>`, and `__sh_arg(i)` /
