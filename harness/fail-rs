@@ -175,6 +175,24 @@ if ! RS_COMPILE_EXAMPLES="$EX" "$ROOT/harness/rs-compile.sh" --quiet --cargo; th
 else
   echo "FAIL-RS compile-only sweep: every corpus render type-checks"
 fi
+# MATCHER DIFFERENTIAL: the sweep above types every render but proves nothing
+# about WHICH walker a pattern takes, or that the walker answers as the engine
+# does. `harness/rs-matchers.sh` runs the tests that do (generated tier corpora
+# against `__sh_fnmatch`, the renderer's tier choice and every rendered tier
+# against bash, the engine's arm sizing). It is wired HERE, not only as a
+# standalone script, because this is the gate a rust worker runs and those
+# tests live in no other harness gate — a walker edit could otherwise land
+# green (`rs-compile` only type-checks, `rs-determinism` only proves the
+# render is a pure function). The prop is `cargo test --lib`; it needs the
+# crate's test build, which is why it is the last arm and not a per-example one.
+matcher_bad=0
+if ! "$ROOT/harness/rs-matchers.sh" >"$OUT/matchers.log" 2>&1; then
+  matcher_bad=1
+  echo "FAIL-RS matcher differential: FAILED (log: $OUT/matchers.log)"
+  command grep -E '^(rs-matchers:|test rust_backend::tests::.*FAILED$)' "$OUT/matchers.log" | head -10
+else
+  echo "FAIL-RS matcher differential: $(tail -1 "$OUT/matchers.log")"
+fi
 # Exit reflects the verdict: the known reds above (2 as of 2026-10-21)
 # mean exit 1 TODAY — honest, and it is what lets a caller detect a 3rd.
-[ "$f" = 0 ] && [ "$compile_bad" = 0 ]
+[ "$f" = 0 ] && [ "$compile_bad" = 0 ] && [ "$matcher_bad" = 0 ]

@@ -1423,20 +1423,21 @@ case "$MODEL" in
     ;;
   counted_arith_forinit)
     # The +1 step gate: all three spellings (IncDec, +=, Bin+).
-    sgrep -q "fn counter_update" \
-      || fail "counter_update gate not found in source"
+    # The step spellings now live in counted_while_forinit.rs
+    # (step_of + arith_step's delta/+=/Bin+ spellings).
+    step_src="$root/sh2perl/src/$SRCDIR/counted_while_forinit.rs"
+    command grep -q "fn step_of" "$step_src" \
+      || fail "step_of gate not found in source"
     echo "guard step gate: PRESENT"
-    sgrep -q '\*delta == 1' \
+    command grep -q '\*delta == 1' "$step_src" \
       || fail "IncDec one-gate not found in source"
     echo "guard IncDec one-gate: PRESENT"
-    sgrep -q 'op == "+="' \
+    command grep -q 'op == "+="' "$step_src" \
       || fail "+= spelling not found in source"
     echo "guard += spelling: PRESENT"
-    sgrep -q 'Bin { op, lhs, rhs } if op ==' \
+    command grep -q 'Bin { op, lhs, rhs } if op ==' "$step_src" \
       || fail "Bin+ spelling not found in source"
     echo "guard Bin+ spelling: PRESENT"
-    ;;
-  counted_arith_forinit)
     # The Arith-cond mention gate + the status veto.
     sgrep -q "fn arith_mentions" \
       || fail "arith_mentions gate not found in source"
@@ -1546,9 +1547,10 @@ case "$MODEL" in
     echo "guard stmt lowering: PRESENT"
     ;;
   counted_while_forinit)
-    # The counter-step gate (both spellings, nonzero literal).
-    sgrep -q "fn counter_step" \
-      || fail "counter_step gate not found in source"
+    # The counter-step gate (both spellings, nonzero literal). The
+    # step gate now lives in `step_of` (the step spellings moved there).
+    sgrep -q "fn step_of" \
+      || fail "step_of gate not found in source"
     echo "guard counter step: PRESENT"
     # The body veto (writes/escapes) and the status-read veto.
     sgrep -q "fn writes_or_escapes" \

@@ -1,0 +1,12 @@
+# generated-code warning budget: SHRINK-ONLY.
+# Read by ./harness/rust-warning-census.sh --gate; written by
+# --write-budget, which refuses to raise any number, so the only way
+# to change it is to fix warnings and record the lower count.
+# Identifiers in backticks are normalised to `_`; a warning kind the
+# file does not list is capped at 0.
+total 12
+kind 1 unnecessary braces around `_` condition
+kind 3 unused import: `_`
+kind 0 unused variable: `_`
+kind 8 value assigned to `_` is never read
+kind 0 variable does not need to be mutable

@@ -1,0 +1,165 @@
+# emitted-PRELUDE weight budget for --target rs: SHRINK-ONLY.
+# Read by ./harness/rust-prelude-budget.sh --gate; written by
+# --write-budget, which refuses to raise any number, so the only way
+# to change it is to make an emission smaller and record the lower
+# count.
+# Region = the lines before the first top-level `fn `: module-root
+# `use`s, `static`s and the per-name `thread_local!` statics that
+# hold shell variables. A row is keyed by the DECLARED NAME
+# (`static:<NAME>`, `other:<line>`), so a spelling change keeps its
+# row; <max-bytes> is the longest that entry gets in any one render, so a
+# one-render variant cannot hide. `region` is the whole block, blanks
+# included, and is the number a prelude change must lower. An entry may
+# take on renders only while `region` falls.
+# census: 556 renders, 148 entries (145 gated), 2550 declarations, 150531 bytes, region 147570 bytes
+# Gated rows: region, total bytes, and every declaration's max bytes.
+# `use:` rows are measured in the census but have no row here: a
+# grouped import line's width is a grouping choice, and its bytes are
+# inside `region`. The line count is likewise reported, not gated.
+region 556 147570
+total 150531
+entry 182 127 static:__SH_OUTFILE_TL
+entry 361 47 static:__SH_RC
+entry 178 84 static:__SH_STDIN
+entry 155 78 static:__SH_STDIN_PATH
+entry 181 60 static:__SH_OUT
+entry 78 66 static:__SH_PIPESTATUS
+entry 128 33 allow:fnmain
+entry 41 85 static:__SH_ARGV
+entry 93 34 other:#![allow(non_upper_case_globals)]
+entry 45 66 static:__SH_ARITH_WORD_FAIL
+entry 14 146 static:__SHV_i
+entry 26 73 static:__SHV_d
+entry 28 64 static:__SH_TRAPS
+entry 99 16 other:thread_local-brace
+entry 26 60 static:__SH_ARITH_ERR
+entry 9 146 static:__SHV_x
+entry 16 81 static:__SHV___ps_tmp0
+entry 20 60 static:__SH_RET
+entry 7 152 static:__SHV_array
+entry 7 146 static:__SHV_n
+entry 12 81 static:__SHV___ps_tmp1
+entry 29 33 other:#[allow(non_upper_case_globals)]
+entry 6 151 static:__SHV_result
+entry 6 149 static:__SHV_file
+entry 4 162 static:__SHV___sh2_casesubj_0_
+entry 7 89 static:__SH_BGTHREADS
+entry 4 149 static:__SHV_line
+entry 4 148 static:__SHV_var
+entry 4 146 static:__SHV_a
+entry 4 146 static:__SHV_f
+entry 6 81 static:__SH_BG
+entry 6 81 static:__SHV___ps_tmp2
+entry 6 76 static:__SHV_tmpf
+entry 3 146 static:__SHV_y
+entry 5 81 static:__SHV___ps_tmp3
+entry 5 73 static:__SHV_j
+entry 2 151 static:__SHV_RESULT
+entry 2 150 static:__SHV_maybe
+entry 2 148 static:__SHV_VAR
+entry 3 98 static:__SHV_matrix
+entry 4 73 static:__SHV_k
+entry 2 144 static:__SHV_IFS
+entry 3 96 static:__SHV_info
+entry 3 82 static:__SHV_tmp_stderr
+entry 3 82 static:__SHV_tmp_stdout
+entry 3 81 static:__SHV_numbers
+entry 3 79 static:__SHV_files
+entry 3 77 static:__SHV_arr
+entry 99 2 other:close-brace
+entry 2 99 static:__SHV_options
+entry 2 98 static:__SHV_config
+entry 2 95 static:__SHV_map
+entry 2 89 static:__SHV___sh2_casesubj_1_
+entry 2 84 static:__SHV_first_half
+entry 2 83 static:__SHV_last_half
+entry 2 82 static:__SHV___sh2_tc0_
+entry 2 81 static:__SHV_LOG_LEVEL
+entry 2 81 static:__SHV___ps_tmp4
+entry 2 81 static:__SHV___ps_tmp5
+entry 2 80 static:__SHV_middle
+entry 2 79 static:__SHV_lines
+entry 2 78 static:__SHV_args
+entry 2 78 static:__SHV_param1
+entry 2 77 static:__SHV_cmd
+entry 2 77 static:__SHV_DEBUG
+entry 1 154 static:__SHV_dest_root
+entry 2 77 static:__SHV_flags
+entry 1 154 static:__SHV_new_value
+entry 1 154 static:__SHV_outer_var
+entry 2 77 static:__SHV_shell
+entry 2 77 static:__SHV_value
+entry 2 76 static:__SHV_home
+entry 2 76 static:__SHV_pass
+entry 2 76 static:__SHV_user
+entry 1 151 static:__SHV_dryrun
+entry 1 151 static:__SHV_LIST
+entry 2 75 static:__SHV_arg
+entry 2 75 static:__SHV_gid
+entry 2 75 static:__SHV_key
+entry 2 75 static:__SHV_uid
+entry 2 75 static:__SHV_z
+entry 1 149 static:__SHV_arch
+entry 1 149 static:__SHV_dead
+entry 1 149 static:__SHV_LANG
+entry 1 149 static:__SHV_word
+entry 2 74 static:__SHV_f1
+entry 2 74 static:__SHV_f2
+entry 1 148 static:__SHV_msg
+entry 2 58 static:__SHV_counter
+entry 2 50 static:__SH_BGPID
+entry 1 97 static:__SHV_assoc
+entry 1 94 static:__SHV_aa
+entry 1 94 static:__SHV_INTERPRETER_UNDER_TEST
+entry 1 89 static:__SHV___sh2_casesubj_2_
+entry 1 88 static:__SHV___sh2_casepat_0_
+entry 1 83 static:__SHV_singlearr
+entry 1 82 static:__SHV_global_var
+entry 1 82 static:__SHV_input_file
+entry 1 81 static:__SHV_extension
+entry 1 81 static:__SHV_letters
+entry 1 81 static:__SHV_lowercase
+entry 1 81 static:__SHV___ps_tmp6
+entry 1 81 static:__SHV_SHELL_VAR
+entry 1 80 static:__SHV_basename
+entry 1 80 static:__SHV_conffile
+entry 1 80 static:__SHV_filename
+entry 1 80 static:__SHV_greeting
+entry 1 80 static:__SHV_longline
+entry 1 80 static:__SHV_myexport
+entry 1 80 static:__SHV_original
+entry 1 80 static:__SHV_primes
+entry 1 80 static:__SHV_sorted
+entry 1 79 static:__SHV_TTY_DEV
+entry 1 79 static:__SHV_words
+entry 1 78 static:__SHV_output
+entry 1 78 static:__SHV_stdout
+entry 1 77 static:__SHV_BGPID
+entry 1 77 static:__SHV_file1
+entry 1 77 static:__SHV_file2
+entry 1 77 static:__SHV_iface
+entry 1 77 static:__SHV_plain
+entry 1 77 static:__SHV_rovar
+entry 1 76 static:__SHV_name
+entry 1 76 static:__SHV_ref_
+entry 1 76 static:__SHV_VAR2
+entry 1 75 static:__SHV_dev
+entry 1 75 static:__SHV_num
+entry 1 75 static:__SHV_pkg
+entry 1 75 static:__SHV_sum
+entry 1 74 static:__SHV_lc
+entry 1 74 static:__SHV_uc
+entry 1 73 static:__SHV_b
+entry 1 73 static:__SHV_c
+entry 1 73 static:__SHV_e
+entry 1 73 static:__SHV_g
+entry 1 73 static:__SHV_h
+entry 1 73 static:__SHV_l
+entry 1 73 static:__SHV_L
+entry 1 73 static:__SHV_m
+entry 1 73 static:__SHV_p
+entry 1 60 static:__SHV_max_lines
+entry 1 60 static:__SHV_printtest
+entry 1 56 static:__SHV_comb2
+entry 1 56 static:__SHV_count
+entry 1 55 static:__SHV_comb

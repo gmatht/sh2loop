@@ -45,6 +45,23 @@ gl_corpus_dir() {  # <workspace> <backend>
   if [ -d "$wt/examples" ]; then printf '%s\n' "$wt/examples"; else printf '%s/sh2perl/examples\n' "$1"; fi
 }
 
+# A backend's set directory is STABLE: sets/<backend>/, overwritten in place by
+# every round, so the tree holds one render per backend and a round's commit is
+# exactly its rendering diff. Identity lives in the set (STAMP.tsv) and in the
+# record's INDEX.tsv row, both tracked, so `git log -p sets/rust/STAMP.tsv`
+# still answers "which sh2perl made this render".
+gl_setdir() {   # <record-root> <backend>
+  printf '%s/sets/%s\n' "$1" "$(gl_lang "$2")"
+}
+
+# Round identity, used as INDEX.tsv's set_id and STAMP.tsv's first line:
+# <utc-stamp>-<sha7>-<backend>. The stamp can be supplied so that one nightly
+# round of fifteen backends shares ONE id instead of fifteen timestamps a
+# second apart ("what did the box render on Dec 1" then has a key).
+gl_round_id() {  # <backend> <sh2perl-sha7> [<utc-stamp>]
+  printf '%s-%s-%s\n' "${3:-$(date -u +%Y%m%dT%H%M%SZ)}" "${2:-nosha}" "$(gl_lang "$1")"
+}
+
 # Renderer for a backend: the worktree's shir_render (what the gates use) when
 # it exists, else the shared CLI. Echoes "<kind>\t<path>".
 gl_renderer() {   # <workspace> <backend>
@@ -114,6 +131,105 @@ gl_corpus_sha() {   # <dir>
   ( cd "$1" && ls -1 -- *.sh 2>/dev/null | LC_ALL=C sort | while read -r f; do
       printf '%s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$f"
     done ) | sha256sum | awk '{print $1}'
+}
+
+# Newest pre-stable round directory of a backend at a revision
+# ("sets/<utc>-<sha7>-<backend>"). `ls-tree` does NOT expand wildcard
+# pathspecs, so the directory is picked from the top level by name; the round
+# ids sort chronologically.
+gl_legacy_dir_at() {   # <record-root> <commit> <backend>
+  local root="${1:-}" c="${2:-HEAD}" b
+  b="$(gl_lang "$3")"
+  [ -n "$root" ] && git -C "$root" rev-parse --git-dir >/dev/null 2>&1 || return 0
+  git -C "$root" ls-tree --name-only "$c" -- sets/ 2>/dev/null \
+    | sed 's#/$##' \
+    | awk -F/ -v b="$b" 'NF == 2 && $2 ~ ("-" b "$")' \
+    | LC_ALL=C sort | tail -1
+}
+
+# The previous round's set directory AS COMMITTED (HEAD), for a backend: the
+# stable sets/<backend>/ when it exists, else the newest pre-stable round
+# directory. The caller reads a field out of that copy; the working tree's
+# version is already the new round by the time anything asks.
+gl_prev_set_dir() {   # <record-root> <backend>
+  local root="${1:-}" b
+  b="$(gl_lang "$2")"
+  [ -n "$root" ] && git -C "$root" rev-parse --git-dir >/dev/null 2>&1 || return 0
+  if git -C "$root" cat-file -e "HEAD:sets/$b/STAMP.tsv" 2>/dev/null; then
+    printf 'sets/%s\n' "$b"; return 0
+  fi
+  # Pre-stable rounds have render.json + MANIFEST.tsv but no STAMP.tsv, so the
+  # key is the manifest (every set ever written has one).
+  gl_legacy_dir_at "$root" HEAD "$b"
+}
+
+# One field of the previous round's STAMP.tsv. This is how a round learns the
+# BASE of the range its diff spans: STAMP.tsv records only the tip sha, and the
+# set is one path overwritten in place, so the previous sha exists only in git.
+gl_prev_stamp_field() {   # <record-root> <backend> <key>
+  local dir v
+  dir="$(gl_prev_set_dir "${1:-}" "$2")"
+  [ -n "$dir" ] || { printf '\n'; return 0; }
+  v="$(git -C "$1" show "HEAD:$dir/STAMP.tsv" 2>/dev/null \
+    | awk -F'\t' -v k="$3" '$1 == k { print $2; exit }')"
+  [ -n "$v" ] && { printf '%s\n' "$v"; return 0; }
+  # a pre-stable round only has render.json, which names the same identity
+  case "$3" in
+    sh2perl_sha) git -C "$1" show "HEAD:$dir/render.json" 2>/dev/null \
+      | sed -n 's/^  "sh2perl_worktree_sha": "\([^"]*\)".*/\1/p' ;;
+  esac
+}
+
+# Render fingerprint: one hash of WHAT the set renders — name, sha256 and
+# status of every example. Two rounds with the same fingerprint are a
+# heartbeat: the record advanced, the text did not. Status is in the hash
+# because a refused and an errored example both carry sha "-", and only the
+# status (with its sidecar message) tells them apart.
+gl_manifest_fingerprint() {   # <manifest>
+  [ -s "${1:-}" ] || { printf '%s\n' '-'; return 0; }
+  awk -F'\t' '{ printf "%s\t%s\t%s\n", $1, $2, $4 }' "$1" | sha256sum | awk '{ print $1 }'
+}
+
+# Total rendered bytes (the size of one backend's whole render).
+# Committer date of a record commit, in UTC. Round ids are UTC, and a
+# local-time date column would file a 23:30Z round under the next day.
+gl_commit_date() {   # <record-root> <commit>
+  local ts
+  ts="$(git -C "$1" show -s --format=%ct "$2" 2>/dev/null)"
+  [ -n "$ts" ] && date -u -d "@$ts" +%F
+}
+
+gl_manifest_bytes() {   # <manifest>
+  [ -s "${1:-}" ] || { printf '0\n'; return 0; }
+  awk -F'\t' '{ s += $3 } END { printf "%d\n", s + 0 }' "$1"
+}
+
+# Compare two manifests example by example: same name with the same sha256 and
+# status did not change. Prints "changed<TAB>unchanged<TAB>added<TAB>removed".
+gl_manifest_delta() {   # <old-manifest> <new-manifest>
+  local a="${1:-}" b="${2:-}"
+  [ -f "$a" ] || a=/dev/null
+  [ -f "$b" ] || b=/dev/null
+  awk -F'\t' -v a="$a" '
+    FILENAME == a { old[$1] = $2 "\t" $4; next }
+    { new[$1] = 1
+      if (!($1 in old)) added++
+      else if (old[$1] != $2 "\t" $4) changed++
+      else same++ }
+    END { for (k in old) if (!(k in new)) removed++
+          printf "%d\t%d\t%d\t%d\n", changed, same, added, removed }
+  ' "$a" "$b"
+}
+
+# Names whose render (or status) differs between the two manifests, sorted.
+gl_manifest_changed_names() {   # <old-manifest> <new-manifest>
+  local a="${1:-}" b="${2:-}"
+  [ -f "$a" ] || a=/dev/null
+  [ -f "$b" ] || b=/dev/null
+  awk -F'\t' -v a="$a" '
+    FILENAME == a { old[$1] = $2 "\t" $4; next }
+    { if (!($1 in old) || old[$1] != $2 "\t" $4) print $1 }
+  ' "$a" "$b" | LC_ALL=C sort
 }
 
 # json-escape a string (paths, branch names)

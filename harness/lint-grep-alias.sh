@@ -34,7 +34,8 @@ else
       ls tests/coreutils/* 2>/dev/null | command grep -v '\.md$'
       ls harness/check_ast.pl harness/rust-warning-census.sh \
          harness/render-snapshot.sh harness/parked-work.sh \
-         harness/rs-determinism.sh harness/core-requests-queue.pl 2>/dev/null
+         harness/rs-determinism.sh harness/rs-matchers.sh \
+         harness/core-requests-queue.pl 2>/dev/null
     } | command grep -v -e 'lint-grep-alias.sh' -e '\.md$'
   )
 fi
