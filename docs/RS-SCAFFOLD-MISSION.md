@@ -1125,6 +1125,41 @@ property they were about — "the captured echo routes through the sink",
 argument". Each now asserts the sink / spawn it is really about, with the reason
 in a comment.
 
+**A `$(...)` case pattern is text, not a value (v231).**
+
+v195 sized `__sh_fnmatch` from the program's static patterns, but a `$(…)`
+pattern was opaque by construction: the pattern text is a run-time value to the
+renderer, so all thirteen arms were emitted even when the command was a literal
+`echo pattern`. v231 recovers the text in the one safe shape — a single simple
+command with no variable, pipe, redirect or nested substitution, whose arguments
+are literals (single-quoted always; double-quoted only when they cannot expand
+for `$`/backtick/backslash). `echo` is the one command folded; `printf` /
+`test` / `[` stay opaque because a builtin's stdout is not always its argv.
+The recovered text feeds the same `FnmatchNeed` reader v195 built, and the
+engine's own NUL truncation (`pat.split('\0').next()`) is applied to it, so
+`*` + NUL + `*` is exactly `*` and needs no arm at all.
+
+Rows: helper 329,729 → **314,012** B, mean_bp 2,448 → **2,363**, p90 6,868 →
+**6,819**, max_bp 9,558 → **9,478** (at-in-test); median_bp 926 flat, root
+38,426, `over50` 126, scaffold 352,438, body 788,560. Three of the eleven
+carriers fold (`case-command-subst-pattern`, `case-pattern-dollar-paren`,
+`local-declare-redirect`, each 5,835 → 596 B, 5,239 saved each, 15,717 total);
+the other eight are byte-identical — five carry runtime/format-built patterns
+that stay opaque (`realpath-cmdsub`'s `format!`, `dollar-positional-arithmetic`,
+`parse-redirect-in-case-pattern`'s `__sh2_casepat_N` hoist, `010` / `038`'s
+runtime pattern) and three were already the smallest engines. 553 of 556 renders
+are byte-identical; the three that move were verified by compiling both and
+diffing stdout/status, and by `rs-compile` 540/0/16, `fail-rs` 542/7/7 (the
+same seven pre-existing), `rs-matchers` 18/18, `rs-determinism` 0 diffs/0
+leaks.
+
+The fold is exact by construction, not by a shape allowlist that could be
+wrong: only patterns whose text is fully determined by the source are recovered,
+and every refused form falls back to `None` = every arm, which can only cost
+lines, never drop one a pattern uses. The idiom census stays inside its
+164,294 allowance (163,351 hits; `longLine` 437/438, `longLineBytes`
+159,594/160,404 — the fold removes three long lines, it adds none).
+
 **A positional vector nothing reassigns is not a cell (v229).**
 
 `__SH_ARGV` is a module-root `Mutex<Vec<String>>`, and `__sh_arg(i)` /
