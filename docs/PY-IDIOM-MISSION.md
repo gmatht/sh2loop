@@ -598,6 +598,34 @@ explicitly rejects the node.
   and `preambleCost` (census v7).
 - `harness/py-idiom-pins.txt` — the recorded baseline above.
 - `harness/py-determinism.sh` — A/B/C render comparison (new).
+- `harness/py-idiom-census.sh --check` — the pinned counters compared with a
+  fresh census; exit 4 names every move (`GROWTH` first), so a cut that spends
+  the preamble must regenerate the block deliberately.
+- `harness/py-cut-weigh.sh` — weighs a *pending* cut: seams retired against
+  lines, helper lines and `idiomDebt` added (rules A–C fail, D–E warn, budget
+  5 lines/seam). Audited on M6h: FAIL B at 6.25 lines/seam. `--selftest` runs
+  six synthetic cuts with known verdicts.
+- `harness/py-seam-cost.sh` — the remaining W7 classes, measured and priced:
+  classifies every real `__sh_bash()` call site (21 in 20 programs, not the 50
+  lines that include the helper's own definition) by the shell text of the call
+  itself rather than the emitted Python around it, prices each class's helper
+  per program, and runs the projection through `py-cut-weigh.sh`. When the
+  table was first taken: 21 seams, +171 lines, FAIL B, with the 7 sites in the
+  four helper-free classes retiring for −14 lines. Three of those four classes
+  have since been rendered natively (simple `2>` runs, `wait`/`unset -n`, the
+  literal heredoc — uncommitted in `sh2perl`), so the same script now
+  classifies 16 sites and only `expansion-text` (2 seams, −4 lines) passes.
+- `harness/py-census-bless.sh` — regenerates the pins' numeric block from a
+  census: structural block detection, key-set verification (exit 3), value-only
+  rewrite (narrative/order/final-newline preserved), `--check` for byte-level
+  reproduction, `--strict-new` for unpinned counters, `--selftest` 8 states.
+  Wired into `py-idiom-census.sh --check`, which now reuses the census it has
+  already rendered.
+- `harness/submodule-reach.sh` — the `sh2perl` gitlink against the submodule's
+  `origin/<branch>`: `pushed` / `ahead` / `diverged` / `unknown`, with
+  `--fetch` for the live ref and `--selftest` over four scratch-repo states.
+  The stale-`origin/main` + unpushed-pin breakage that needed a merge commit
+  this thread is exactly what it reports.
 - `sh2perl/src/python_backend.rs` — `Render::homed` (fed by the shared
   verdict), the `local i=0` int declaration, bare homed reads in
   `expr_as_num` / `interp_part`, the write-side `__sh_atoi` boundary

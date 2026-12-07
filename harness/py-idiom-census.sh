@@ -37,6 +37,13 @@
 #   ./harness/py-idiom-census.sh --quiet    one summary line
 #   ./harness/py-idiom-census.sh --json     machine-readable counters
 #                                           (flat totals + body/helper)
+#   ./harness/py-idiom-census.sh --check    compare every counter in
+#                                           harness/py-idiom-pins.txt with a
+#                                           fresh census; exit 4 naming each
+#                                           move (GROWTH first). This is what
+#                                           makes the preamble budget bite:
+#                                           a cut that grows helper lines must
+#                                           regenerate the pins deliberately.
 #   ./harness/py-idiom-census.sh --top N    also list the N programs that own
 #                                           the most body rcStores + predecl
 #                                           bindings, with their helper cost
@@ -67,11 +74,12 @@ CLI="${OTRANSPILERL_BIN:-$ROOT/otranspilerl/target/debug/otranspilerl-cli}"
 EX="$ROOT/sh2perl/examples"
 [ -x "$CLI" ] || { echo "py-idiom-census: CLI missing: $CLI" >&2; exit 2; }
 
-quiet=0; json=0; by_program=0; top=0; prefix=""
+quiet=0; json=0; by_program=0; top=0; check=0; prefix=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --quiet) quiet=1 ;;
     --json) json=1 ;;
+    --check) json=1; check=1 ;;
     --by-program) by_program=1 ;;
     --top) shift; top="${1:-}" ;;
     --top=*) top="${1#--top=}" ;;
@@ -255,6 +263,118 @@ bash_seams=$((bash_reentry + bash_text))
 bash_seams_body=$((bash_reentry_body + bash_text_body))
 bash_seams_helper=$((bash_reentry_helper + bash_text_helper))
 tally fstrings 'f"'
+# ── the word-splitting exposure (a MODEL limitation, not a seam) ──────
+# The frontend hands the renderer an expansion as ONE word whether or not it is
+# quoted: `cat $f` and `cat "$f"` both emit `["cat", f]`, so an unquoted value
+# is never field-split and an unquoted pattern is never globbed. That is a
+# documented limitation of the model (pinned by
+# `python_backend/word_split_tests.rs`), not a shell seam and not debt — but
+# every run that hands a program a NON-LITERAL word is a site whose behaviour
+# would change if splitting were implemented, so the exposure is counted on its
+# own: `wordSplitSites` (call sites carrying at least one value word) and
+# `wordSplitWords` (the value words themselves). Counted, never summed into
+# `idiomDebt`.
+split_counts() {
+  python3 - "$@" <<'SPLITPY'
+import re, sys
+RUN = re.compile(r'__sh_(?:cap|cap_fd|cap_file|exec|run_status|here|redirect_run)\(\s*\[')
+def elements(line, start):
+    depth, out, cur = 0, [], ''
+    for ch in line[start:]:
+        if ch in '([{':
+            depth += 1
+        elif ch in ')]}':
+            if depth == 0:
+                break
+            depth -= 1
+        if ch == ',' and depth == 0:
+            out.append(cur.strip())
+            cur = ''
+        else:
+            cur += ch
+    out.append(cur.strip())
+    return [w for w in out if w]
+sites = values = 0
+for path in sys.argv[1:]:
+    try:
+        text = open(path, encoding='utf-8', errors='replace').read()
+    except OSError:
+        continue
+    for line in text.split('\n'):
+        for m in RUN.finditer(line):
+            vs = [w for w in elements(line, m.end())
+                  if not w.startswith(('"', "'", '*'))]
+            if vs:
+                sites += 1
+                values += len(vs)
+print(sites, values)
+SPLITPY
+}
+read -r split_sites split_words <<<"$(split_counts "${ALL[@]}")"
+read -r split_sites_body split_words_body <<<"$(split_counts "${BODY[@]}")"
+read -r split_sites_helper split_words_helper <<<"$(split_counts "${HELPER[@]}")"
+# ── preamble budget (W7's other cost, per program) ────────────────────
+# A helper is a cost, not debt: `helperLines`/`helperDefs` measure it in
+# aggregate, but nothing measured it PER PROGRAM, so a program could become
+# 90% preamble and every gate still passed (the M6h cut spent +75 lines of it
+# to retire 12 seams and nothing objected). Three numbers make that visible:
+# `helperShareBps` (helper lines as 1/100 of a percent of all emitted lines),
+# `helperShareMaxBps` + `helperShareWorst` (the worst single program), and
+# `helperMajority` (programs whose helper lines exceed their own body lines).
+# Inlining was measured and REFUSED as a mechanism: the single-use helpers are
+# large (`__sh_pipe_in` 41 lines, `__sh_exec` 20, `__sh_rm` 14 with a
+# recursive-flag branch) and inlining one would duplicate that logic inside a
+# body — the opposite of the reviewability this metric exists to protect. The
+# budget is the lever; `--check` is what makes growth fail.
+preamble_stats() {
+  python3 - "$@" <<'PREAMBLEPY'
+import os, re, sys
+DEF = re.compile(r'^def __sh_\w+\(')
+share_total = []
+worst = ('', 0)
+majority = 0
+lines_helper = 0
+lines_all = 0
+for path in sys.argv[1:]:
+    try:
+        text = open(path, encoding='utf-8', errors='replace').read()
+    except OSError:
+        continue
+    rows = text.split('\n')
+    if rows and rows[-1] == '':
+        rows = rows[:-1]
+    inside = False
+    helper = 0
+    for row in rows:
+        if DEF.match(row):
+            inside = True
+        elif row and not row[0].isspace():
+            inside = False
+        if inside:
+            helper += 1
+    total = len(rows)
+    lines_helper += helper
+    lines_all += total
+    if not total:
+        continue
+    bps = (10000 * helper) // total
+    share_total.append((bps, os.path.basename(path)))
+    if helper > worst[1]:
+        worst = (os.path.basename(path), helper)
+    if helper > total - helper:
+        majority += 1
+share_bps = (10000 * lines_helper) // lines_all if lines_all else 0
+worst_bps = max((b for b, _ in share_total), default=0)
+worst_share = min(share_total, default=(0, ''))[1]
+for bps, name in share_total:
+    if bps == worst_bps:
+        worst_share = name
+        break
+print(share_bps, majority, worst_bps, worst_share, worst[1])
+PREAMBLEPY
+}
+read -r helper_share_bps helper_majority helper_share_max helper_share_worst helper_lines_max \
+  <<<"$(preamble_stats "${ALL[@]}")"
 tally concat '\+ str\('
 tally ran '__sh_ran[0-9]'
 # ── emission spelling (docs/PY-IDIOM-MISSION.md M5d) ────────────────
@@ -314,7 +434,7 @@ debt_body=$((predecl_body + strnum_body + rc_stores_body + scalar_body + atoi_bo
 debt_helper=$((debt - debt_body))
 
 if [ "$json" = 1 ]; then
-  cat <<EOF
+  json_text=$(cat <<EOF
 {"programs": $rendered, "emitFailed": $failed, "bashRejected": $unparseable,
  "lines": $lines, "bytes": $bytes,
  "rcZero": $rc_zero, "rcOther": $rc_other, "rcStores": $rc_stores, "ranFlags": $ran,
@@ -328,6 +448,10 @@ if [ "$json" = 1 ]; then
  "chrCalls": $chr_calls, "chrPrintable": $chr_printable, "dupImports": $dup_imports,
  "todo": $todo, "todoFiles": $todo_files, "fnValue": $fnvalue, "bashReentry": $bash_reentry,
  "shellTextArgv": $shell_text_argv, "bashText": $bash_text, "bashSeams": $bash_seams,
+ "wordSplitSites": $split_sites, "wordSplitWords": $split_words,
+ "helperShareBps": $helper_share_bps, "helperShareMaxBps": $helper_share_max,
+ "helperShareWorst": "$helper_share_worst", "helperLinesMax": $helper_lines_max,
+ "helperMajority": $helper_majority,
  "idiomDebt": $debt,
  "body": {"lines": $lines_body, "bytes": $bytes_body,
   "rcZero": $rc_zero_body, "rcOther": $rc_other_body, "rcStores": $rc_stores_body, "ranFlags": $ran_body,
@@ -340,6 +464,7 @@ if [ "$json" = 1 ]; then
   "chrCalls": $chr_calls_body,
   "todo": $todo_body, "fnValue": $fnvalue_body, "bashReentry": $bash_reentry_body,
   "shellTextArgv": $shell_text_argv_body, "bashText": $bash_text_body, "bashSeams": $bash_seams_body,
+  "wordSplitSites": $split_sites_body, "wordSplitWords": $split_words_body,
   "idiomDebt": $debt_body},
  "helper": {"lines": $lines_helper, "bytes": $bytes_helper,
   "rcZero": $rc_zero_helper, "rcOther": $rc_other_helper, "rcStores": $rc_stores_helper, "ranFlags": $ran_helper,
@@ -352,8 +477,54 @@ if [ "$json" = 1 ]; then
   "chrCalls": $chr_calls_helper,
   "todo": $todo_helper, "fnValue": $fnvalue_helper, "bashReentry": $bash_reentry_helper,
   "shellTextArgv": $shell_text_argv_helper, "bashText": $bash_text_helper, "bashSeams": $bash_seams_helper,
+  "wordSplitSites": $split_sites_helper, "wordSplitWords": $split_words_helper,
   "idiomDebt": $debt_helper}}
 EOF
+  )
+  [ "$check" = 1 ] || printf '%s\n' "$json_text"
+  if [ "$check" = 1 ]; then
+    printf '%s\n' "$json_text" > "$work/census.json"
+    python3 - "$ROOT/harness/py-idiom-pins.txt" "$work/census.json" <<'CHECKPY'
+import json, re, sys
+pins = open(sys.argv[1]).read().split("\n")
+now = json.load(open(sys.argv[2]))
+bad = []
+for line in pins:
+    m = re.match(r"^([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*) (\d+)$", line)
+    if not m:
+        continue
+    key, pinned = m.group(1), int(m.group(2))
+    value = now
+    for part in key.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    if value is None:
+        continue
+    if isinstance(value, bool) or not isinstance(value, int):
+        continue
+    if value != pinned:
+        bad.append((key, pinned, value))
+if bad:
+    print("py-idiom-census --check: %d pinned counter(s) moved (regenerate the block deliberately):" % len(bad))
+    for key, pinned, value in bad:
+        mark = "GROWTH" if value > pinned else "down"
+        print("  %-28s pinned %-7d now %-7d %s" % (key, pinned, value, mark))
+    sys.exit(4)
+print("py-idiom-census --check: pins match (%d counters)" % sum(1 for l in pins if re.match(r"^[A-Za-z][A-Za-z0-9_.]* \d+$", l)))
+CHECKPY
+    rc=$?
+    [ "$rc" = 0 ] || exit "$rc"
+    # Second verdict on the same census: does blessing the pins from it
+    # reproduce the committed file byte-for-byte, with the same keys? That
+    # catches what the comparison above cannot — a counter line that no longer
+    # parses is skipped silently there, and a blessing that would drop keys is
+    # exactly the hand-editing mistake this gate exists to make impossible.
+    if ! bless_out=$("$ROOT/harness/py-census-bless.sh" --check --census "$work/census.json" \
+                       --pins "$ROOT/harness/py-idiom-pins.txt" 2>&1); then
+      printf '%s\n' "$bless_out"
+      exit 4
+    fi
+    exit 0
+  fi
   exit 0
 fi
 
@@ -369,9 +540,11 @@ if [ "$quiet" = 0 ]; then
   echo "spelling: $(pf 'chr() calls' "$chr_calls" "$chr_calls_body" "$chr_calls_helper")  printable chr() $chr_printable  duplicate import lines in $dup_imports programs"
   echo "gaps: $(pf 'TODO markers' "$todo" "$todo_body" "$todo_helper") in $todo_files programs  $(pf fnValue "$fnvalue" "$fnvalue_body" "$fnvalue_helper")  $(pf bash-reentry "$bash_reentry" "$bash_reentry_body" "$bash_reentry_helper")  $(pf shell-text-argv "$shell_text_argv" "$shell_text_argv_body" "$shell_text_argv_helper")  $(pf 'bash -c text' "$bash_text" "$bash_text_body" "$bash_text_helper")  $(pf 'bash seams' "$bash_seams" "$bash_seams_body" "$bash_seams_helper")"
   echo "idiom debt: $debt (b$debt_body/h$debt_helper) (predecl+strNumInit+rcStores+scalar+atoi+concat+reentry)"
+  echo "split: $(pf 'value-argv sites' "$split_sites" "$split_sites_body" "$split_sites_helper")  $(pf 'value words' "$split_words" "$split_words_body" "$split_words_helper")  (a MODEL limitation: an expansion is ONE word, quoted or not — pinned by word_split_tests.rs)"
   preamble_pct=$(awk -v l="$lines_helper" -v t="$lines" 'BEGIN { printf "%.1f", (t ? 100 * l / t : 0) }')
   preamble_per=$(awk -v d="$helper_defs" -v l="$lines_helper" 'BEGIN { printf "%.1f", (d ? l / d : 0) }')
   echo "preamble cost: $helper_defs helper defs, $lines_helper helper lines ($preamble_pct% of $lines emitted lines, $preamble_per lines/def) — a cost, not debt"
+  echo "preamble share: $(( helper_share_bps / 100 )).$(( helper_share_bps % 100 ))% of emitted lines  worst $helper_share_worst $(( helper_share_max / 100 )).$(( helper_share_max % 100 ))%  majority-preamble programs $helper_majority  (a helper is a cost; --check fails when this grows unbudgeted)"
   if [ "$by_program" = 1 ] || [ "$top" -gt 0 ]; then
     print_program_table
   fi

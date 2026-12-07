@@ -786,6 +786,113 @@
 # 0 failed, determinism A!=B 0 / A!=C 0; run_spec 22, w7 40 (four consecutive
 # runs); full lib suite 57 pre-existing reds, identical set.
 
+# Word splitting: a MODEL limitation, now measured (2026-12-06, item 3 of the
+# follow-up list). The frontend hands the renderer an expansion as ONE word
+# whether or not it is quoted — `cat $f` and `cat "$f"` both emit
+# `["cat", f]` — so an unquoted value is never field-split and an unquoted
+# pattern is never globbed. M6h made `run_spec` rely on that same spelling for
+# `2>`/`||` runs, which widened the surface but did NOT introduce the rule:
+# `__sh_cap`, `for w in $f` and `printf %s $f` all already shared it.
+# Pinned by `python_backend/word_split_tests.rs` (5 tests): quoted values
+# agree with bash exactly; unquoted values and patterns assert the CURRENT,
+# WRONG output with bash's answer beside it, so a fix flips them deliberately
+# and an accidental change in either direction is a red; the `2>` shape is
+# checked against the plain capture it must agree with.
+# `wordSplitSites`/`wordSplitWords` count the exposure — runs that hand a
+# program a non-literal, non-splice word — so a future cut cannot widen it
+# without the pin moving. 87 sites / 114 words, all body. NOT summed into
+# `idiomDebt` (it is a model limitation, not a shell seam) and no render
+# changed: `bashReentry` 50, `bashSeams` 96, `todo` 62 all stand.
+# Gates on this tree: fail-py 549/0/7, py-static --strict shape 117/0,
+# determinism 0/0; word_split_tests 5, w7 40, run_spec 22.
+
+# Preamble budget, measured per program and enforced (2026-12-06, item 4 of the
+# follow-up list). A helper is a cost, not debt, but nothing measured it PER
+# PROGRAM: a program could be 90% preamble and every gate passed. The M6h cut
+# spent +75 preamble lines to retire 12 seams and no counter objected, which is
+# exactly the trade this block now makes visible.
+# Measured: helperShareBps 5106 (51.6% of all emitted lines are helper bodies),
+# helperShareMaxBps 9022 (000__07_find_path_commands: 90.2%), helperMajority
+# 200/549 programs whose helper lines exceed their own body lines, and
+# helperLinesMax 381 for the largest single preamble.
+# Inlining single-use helpers was measured and REFUSED as the mechanism: the
+# single-use population is dominated by large helpers (`__sh_pipe_in` 41 lines,
+# `__sh_exec` 20, `__sh_rm` 14 with a recursive-flag branch, `__sh_cap` 13), so
+# inlining would duplicate that logic inside a body — the opposite of the
+# reviewability this counter exists to protect. Measured on this tree: 569
+# single-use defs, 8,286 lines, of which 5,870 (71%) sit in defs of 13+ lines —
+# where a def IS the readable form. The inlinable tail is small defs
+# (`__sh_param_or` 2 lines, `__sh_arith_operand` 3) whose bodies are control
+# flow, not expressions, so there is no mechanical win left there either.
+# `harness/py-idiom-census.sh --check` is the enforcement: it compares every
+# pinned counter against a fresh census and exits 4 listing each move (GROWTH
+# first), so a cut that grows the preamble must regenerate this block
+# deliberately instead of landing silently. `--check` on this tree: 96
+# counters match.
+#
+# Cut selection, weighed (2026-12-06, item 5 of the follow-up list).
+# `harness/py-cut-weigh.sh` compares the PINNED counters with a fresh census and
+# judges the trade before the pins are regenerated: seams retired against lines,
+# helper lines and idiomDebt added. Rules: (A) lines grew with no seam retired,
+# (B) more than `--budget` lines (default 5) per seam retired, (C) debt grew
+# with no seam retired -> exit 4; (D) debt grew while seams were retired and
+# (E) preamble grew while seams were retired -> WARN printed beside the win.
+# Audited against real data: M6h (58 -> 50 reentry, 50 -> 46 text, 12 seams
+# retired, +75 lines, +15 debt) is a FAIL on rule B at 6.25 lines/seam, with D
+# and E reported - the exact trade this gate exists to refuse next time.
+# `--selftest` is six synthetic cuts with known verdicts (3 pass, 3 fail) so the
+# tripwire is seen firing, and the working tree vs these pins is a PASS (0/0).
+#
+# Blessing, made a script (2026-12-06, item 8 of the follow-up list).
+# Every cut ended with an ad-hoc `python3 - <<'PY'` that rewrote this block. It
+# was unversioned, indentation-sensitive and blind: it never checked WHICH keys
+# it touched, so a blessing that dropped a counter looked exactly like one that
+# did not. `harness/py-census-bless.sh` replaces it — it locates the block
+# structurally (first counter line to EOF, no line numbers), refuses on a
+# missing/mistyped key set (exit 3) or a malformed/duplicated line (exit 2),
+# rewrites only values (narrative, order and the absent final newline are
+# preserved), and offers `--check`, which rebuilds this file in memory from a
+# census and compares bytes.
+# `py-idiom-census.sh --check` now runs that comparison on the census it already
+# rendered, so "bless from this census reproduces the committed pins" is a gate
+# rather than a hope. Negative controls, both real: a value drift is exit 4
+# naming the counter, and a pin line with a trailing space — invisible to the
+# counter comparison, which skips what it cannot parse and reports 99 counters —
+# is exit 4 from the blessing instead. `--selftest` is 8 states, all seen.
+# Six census counters remain unpinned by history (bashRejected, emitFailed,
+# body/helper.ranFlags, helper.wordSplit{Sites,Words}); `--strict-new` is the
+# switch that makes a new unpinned counter a failure once they are pinned.
+#
+# The remaining W7 seam classes, costed and deferred (2026-12-06, item 9 —
+# explicitly the lowest-value item). Measured on the rendered corpus: 50
+# `__sh_bash(` occurrences are 24 `def __sh_bash` + 5 internal calls + **21 real
+# call sites in 20 programs** — the mission's seam count was counting its own
+# preamble. `harness/py-seam-cost.sh` classifies those 21 and prices each class
+# by (est. helper lines x programs emitting) - (2 preamble lines saved where the
+# class empties a program), then runs the item-5 gate on the projection.
+#   capture-sequence    4 sites  4 progs  +40  10.00/seam  FAIL B
+#   subshell-group      2        2        +24  12.00      FAIL B
+#   subshell-pipeline   2        2        +24  12.00      FAIL B
+#   pipeline            1        1         +6   6.00      FAIL B
+#   heredoc-expanding   1        1         +7   7.00      FAIL B
+#   arith-printf        3        3        +84  28.00      FAIL B
+#   heredoc-literal     1        1         -2  -2.00      PASS (__sh_here fits)
+#   simple-redirect     2        2         -4  -2.00      PASS (__sh_cap, M6c)
+#   builtin-redirect    2        2         -4  -2.00      PASS (builtin arm)
+#   expansion-text      2        2         -4  -2.00      PASS (tilde in cmdsub)
+#   pipestatus          1        1         +0     -       UNPRICED (a feature)
+# The whole remaining surface — 21 seams — prices at +171 lines (8.14/seam) and
+# FAILS B, which is the plan's own conclusion measured: <=8 reentry lines left,
+# each bought with preamble. The seven sites in the four PASS classes retire for
+# -14 lines and are the ones worth taking (simple 2> runs, $(echo ~), wait/unset
+# -n, a literal heredoc); every rather-than-that class needs a new sequencing /
+# subshell / expansion / arithmetic helper at 6.0-28.0 lines per seam, against a
+# 5-line budget. Plan estimates vs measurement: `;` sequences 5 -> 4 (+2
+# subshell groups that also sequence), heredoc-in-capture 3 -> 1 expanding + 1
+# literal, arith printf 3 = 3, builtin+redirect 2 = 2, subshell pipelines 2 = 2,
+# and 6 sites in four classes the list did not name (simple-redirect,
+# expansion-text, pipeline, pipestatus).
+#
 programs 549
 lines 25533
 bytes 839593
@@ -821,6 +928,14 @@ bashReentry 50
 shellTextArgv 10
 bashText 46
 bashSeams 96
+wordSplitSites 87
+wordSplitWords 114
+body.wordSplitSites 87
+body.wordSplitWords 114
+helperShareBps 5106
+helperShareMaxBps 9022
+helperMajority 200
+helperLinesMax 381
 idiomDebt 1228
 body.lines 12495
 body.bytes 391169
