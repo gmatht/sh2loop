@@ -967,25 +967,30 @@
 # `__sh_[a-z_0-9]+\(` cannot tell a call from a definition, so 42% of what the
 # W6 target (<=1,600 sites) was read against was its own preamble. A call inside
 # a helper still counts (a helper calling a helper is the cost the counter
-# names), so the split is two classes: `helperSites` 1,163 (body 979, helper
-# 184) + `helperSitesPreamble` 842. The definitions are also `helperDefs`, and
-# the census cross-checks the two readings instead of trusting the arithmetic.
+# names), so the split is now three classes, mirroring `bashReentry`:
+# `helperSites` 979 (body-scope call sites — the metric), `helperSitesHelper`
+# 184 (call sites inside a `def __sh_` block, i.e. a helper that invokes the
+# pattern with text of its own), and `helperSitesPreamble` 842 (the
+# `def __sh_` lines). 979 + 184 + 842 = 2,005 = the old figure, so the split
+# can be checked against any earlier reading; the definitions are also
+# `helperDefs`, and the census cross-checks the two readings instead of
+# trusting the arithmetic.
 # `bashText` 43 was 10 body sites + 12 helper call sites + 21 implementation
 # lines. The 21 are the `subprocess.run(["bash", "-c", full], …)` line inside
 # `def __sh_bash`, one per program that forks: that runs whatever TEXT IT IS
 # GIVEN, so it is the seam's mechanism, not a site — and it was half the
 # helper-side reading. The 12 are real seams in other helpers (`__sh_eval` 9,
 # `__sh_expand` 2, `__sh_bash_in` 1 — a helper that re-enters bash with text of
-# its own). Two classes: `bashText` 22 (body 10 + helper 12) +
-# `bashTextPreamble` 21.
-# `bashSeams`, the gate's seam term, now sums CALL SITES only: 12 + 4 + 22 = 38
-# (body 22, helper 16) where it read 59, and `helper.bashSeams` 37 -> 16. No
-# render changed — this is a re-basing, and each class still partitions its old
-# pattern, so every earlier reading can be rebuilt from this block:
-# helperSites 1,163 + 842 = 2,005; bashText 22 + 21 = 43; bashReentry unchanged
-# at 12 + 4 + 26 = 42. The census asserts both partitions and exits 5 if one
-# stops holding, so the classes cannot drift from the pattern they claim to
-# cover.
+# its own). Three classes: `bashText` 10 (body scope, the metric),
+# `bashTextHelper` 12, and `bashTextPreamble` 21.
+# `bashSeams`, the gate's seam term, now sums the call-site classes only:
+# 12 + 4 + 10 + 12 = 38 (body 22, helper 16) where it read 59, and
+# `helper.bashSeams` 37 -> 16. No render changed — this is a re-basing, and
+# each class still partitions its old pattern, so every earlier reading can
+# be rebuilt from this block: helperSites 979 + 184 + 842 = 2,005;
+# bashText 10 + 12 + 21 = 43; bashReentry unchanged at 12 + 4 + 26 = 42.
+# The census asserts both partitions and exits 5 if one stops holding, so
+# the classes cannot drift from the pattern they claim to cover.
 # On the corrected metric W6's site target is met: 1,163 call sites, 979 of them
 # in body scope. The M5h row's "helperSites 2,096 against the <=1,600 target"
 # was 1,177 calls + 919 definitions on that tree — the target was never as far
@@ -999,7 +1004,8 @@ rcOther 307
 rcStores 602
 ranFlags 22
 helperDefs 842
-helperSites 1163
+helperSites 979
+helperSitesHelper 184
 helperSitesPreamble 842
 unusedHelpers 3
 preambleCost.helperDefs 842
@@ -1022,12 +1028,28 @@ chrPrintable 0
 dupImports 0
 todo 62
 todoFiles 41
+todoRedirect 23
+todoShopt 14
+todoInt 4
+todoSplit 3
+todoBlock 3
+todoArrayItems 3
+todoGetVar 2
+todoArrow 2
+todoArith 2
+todoUc 1
+todoStrHasSuffix 1
+todoPipeline 1
+todoParam 1
+todoLc 1
+todoCapture 1
 fnValue 0
 bashReentry 12
 bashReentryHelper 4
 bashReentryPreamble 26
 shellTextArgv 10
-bashText 22
+bashText 10
+bashTextHelper 12
 bashTextPreamble 21
 bashSeams 38
 wordSplitSites 88
@@ -1061,6 +1083,21 @@ body.concatStr 0
 body.lineComments 0
 body.chrCalls 147
 body.todo 62
+body.todoRedirect 23
+body.todoShopt 14
+body.todoInt 4
+body.todoSplit 3
+body.todoBlock 3
+body.todoArrayItems 3
+body.todoGetVar 2
+body.todoArrow 2
+body.todoArith 2
+body.todoUc 1
+body.todoStrHasSuffix 1
+body.todoPipeline 1
+body.todoParam 1
+body.todoLc 1
+body.todoCapture 1
 body.fnValue 0
 body.bashReentry 12
 body.shellTextArgv 10
@@ -1089,6 +1126,21 @@ helper.concatStr 0
 helper.lineComments 0
 helper.chrCalls 156
 helper.todo 0
+helper.todoRedirect 0
+helper.todoShopt 0
+helper.todoInt 0
+helper.todoSplit 0
+helper.todoBlock 0
+helper.todoArrayItems 0
+helper.todoGetVar 0
+helper.todoArrow 0
+helper.todoArith 0
+helper.todoUc 0
+helper.todoStrHasSuffix 0
+helper.todoPipeline 0
+helper.todoParam 0
+helper.todoLc 0
+helper.todoCapture 0
 helper.fnValue 0
 helper.bashReentry 4
 helper.shellTextArgv 0

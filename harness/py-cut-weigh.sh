@@ -34,12 +34,13 @@
 #   E  helper lines grew while seams were retired (the M6h shape: paid in
 #      preamble, which is a cost, not debt — but it is still paid)
 #
-# `seam` = `bashSeams` (statement-level `bashReentry` + `bashReentryHelper`
-# + `bashText`; the call-site counters already include the call sites inside
-# `def __sh_` helpers, so no separate helper class is needed for them), the
-# mission's own target: a site that moves from `__sh_bash(` to a
-# `bash -c` argv is not a win, so the two are weighed together and both
-# are printed separately.
+# `seam` = `bashSeams` (the call-site classes of all three patterns: the
+# statement-level `bashReentry` + `bashReentryHelper` + `bashText` +
+# `bashTextHelper`. Each pattern is also split into metric/helper/preamble
+# classes that partition the pattern, but bashSeams is the call-site sum only
+# (excluding the preamble classes), so a change inside a helper class can lower
+# bashSeams (e.g. dropping a `__sh_bash(` inside a helper) while the demand for
+# those halves goes up inside the helper).
 #
 # Exit: 0 pass (or WARN only), 4 FAIL, 2 cannot measure (no CLI, bad JSON).
 set -u

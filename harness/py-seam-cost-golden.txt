@@ -1,0 +1,15 @@
+# harness/py-seam-cost-golden.txt — py-seam-cost classifier counts.
+#
+# Format: <class><TAB><sites><TAB><programs>, one line per class the
+# classifier reports (classes with zero sites are not listed).
+# `--check` compares the live classifier output against this file:
+# a class missing from either side, or a wrong sites/programs count,
+# is a red (exit 1); a malformed line is exit 2.
+capture-sequence	4	4
+subshell-group	2	2
+subshell-pipeline	2	2
+pipeline	1	1
+heredoc-expanding	1	1
+arith-printf	3	3
+expansion-text	2	2
+pipestatus	1	1

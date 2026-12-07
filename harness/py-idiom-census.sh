@@ -25,26 +25,31 @@
 # meaning.
 #
 # Three counters measure a PATTERN, and every one of those patterns also
-# matches its own preamble. `bashReentry` (`__sh_bash\(`) matched the helper's
-# definition and its argument pass-through; `helperSites`
+# matches its own preamble and its own helper-scope call sites. `bashReentry`
+# (`__sh_bash\(`) matched the helper's definition and its argument
+# pass-through; `helperSites`
 # (`__sh_[a-z_0-9]+\(`) matched 842 `def __sh_` lines out of 2,005; `bashText`
 # (`["bash", "-c",`) matched the implementation line inside `def __sh_bash`,
 # one per program that still forks. Each is now split into the CLASS its target
-# is about and the preamble it was silently counted against:
+# is about, the same three-way shape `bashReentry` already has:
 #
 #   bashReentry           + bashReentryHelper   + bashReentryPreamble
-#   helperSites           +                     helperSitesPreamble
-#   bashText              +                     bashTextPreamble
+#   helperSites           + helperSitesHelper   + helperSitesPreamble
+#   bashText              + bashTextHelper      + bashTextPreamble
 #
-# and the classes partition the old pattern, so any earlier reading can be
-# rebuilt from the pins (`bashReentry` 12 + 4 + 26 = 42; `helperSites` 1,163 +
-# 842 = 2,005; `bashText` 22 + 21 = 43). The body/helper halves are the
-# same split by scope. The script ASSERTS each partition and exits 5 if one
-# stops holding, because a counter that reads its own preamble cannot be
+# the classes partition the old pattern, so any earlier reading can be
+# rebuilt from the pins (`bashReentry` 12 + 4 + 26 = 42; `helperSites` 979 +
+# 184 + 842 = 2,005; `bashText` 10 + 12 + 21 = 43). The body/helper halves are
+# the same split by scope. The script ASSERTS each partition and exits 5 if
+# one stops holding, because a counter that reads its own preamble cannot be
 # re-based quietly.
 #
 # `programs`, `emitFailed`, `bashRejected`, `todoFiles`, `unusedHelpers`
 # and `dupImports` are per-file / per-helper-set facts and stay unscoped.
+#
+# Per-class TODO counters (`todoRedirect`, `todoShopt`, …) partition
+# `todo`: each stub of the form `# TODO(unsupported): <note> → sh2.<class>`
+# is counted under `<class>`.
 #
 # `chrCalls` / `chrPrintable` measure the spelling rule in
 # `shir_passes::char_lit`: a PRINTABLE `chr(N)` is emitted as a string
@@ -246,16 +251,19 @@ tally helper_defs '^def __sh_'
 # `helperSites` counts CALL SITES, not the preamble the ≤1,600 target is read
 # against. The pattern `__sh_[a-z_0-9]+\(` matches a call and a `def __sh_`
 # line alike, so at M6i the 2,005 it reported was 1,163 calls + 842
-# definitions (42% its own preamble). Splitting it needs no third class the way
-# `bashReentry` did: a call inside a helper is still a call site — a helper
-# calling a helper is exactly the cost this counter names — so the split is two
-# classes that partition the pattern:
-#   helperSites           call sites, body + helper scope  (the metric)
-#   helperSitesPreamble   the `def __sh_` lines, one per helper per program
-# The definitions are already counted as `helperDefs`, so the two independent
-# readings are cross-checked rather than assumed: a `def __sh_` line that
-# stopped matching the call pattern (a name with a character outside
-# `[a-z_0-9]`, say) would otherwise shrink the metric with no counter moving.
+# definitions (42% its own preamble). Like `bashReentry`, the counter is now
+# three classes that mirror it and still partition the pattern:
+#   helperSites           call sites, body scope  (the metric)
+#   helperSitesHelper    call sites inside a `def __sh_` block
+#   helperSitesPreamble  the `def __sh_` lines, one per helper per program
+# A call inside a helper is still a call site — a helper calling a helper is
+# the cost the counter names — so it gets its own class instead of being
+# folded into the metric.
+# The definitions are already counted as `helperDefs`, so the two
+# independent readings are cross-checked rather than assumed: a
+# `def __sh_` line that stopped matching the call pattern (a name with a
+# character outside `[a-z_0-9]`, say) would otherwise shrink the classes
+# with no counter moving.
 # One awk pass, so a definition line is classified once (`next`) even though it
 # also contains `__sh_*(`.
 helper_sites_split() { # paths... -> "calls defs"
@@ -268,18 +276,35 @@ tally helper_sites_raw '__sh_[a-z_0-9]+\('
 read -r helper_sites helper_sites_preamble <<<"$(helper_sites_split "${ALL[@]}")"
 read -r helper_sites_body hsh_body_defs <<<"$(helper_sites_split "${BODY[@]}")"
 read -r helper_sites_helper hsh_helper_defs <<<"$(helper_sites_split "${HELPER[@]}")"
-if [ "$((helper_sites + helper_sites_preamble))" != "$helper_sites_raw" ] \
-   || [ "$helper_sites_preamble" != "$helper_defs" ] \
-   || [ "$hsh_helper_defs" != "$helper_defs" ] \
-   || [ "$hsh_body_defs" != 0 ] \
-   || [ "$((helper_sites_body + helper_sites_helper))" != "$helper_sites" ]; then
+helper_sites=$helper_sites_body
+if { failed=false
+  [ "$((helper_sites + helper_sites_helper + helper_sites_preamble))" != "$helper_sites_raw" ] && { failed=true; echo "  metric $helper_sites + helper $helper_sites_helper + preamble $helper_sites_preamble != raw $helper_sites_raw" >&2; }
+  [ "$helper_sites_preamble" != "$helper_defs" ] && { failed=true; echo "  preamble $helper_sites_preamble != helperDefs $helper_defs" >&2; }
+  [ "$hsh_helper_defs" != "$helper_defs" ] && { failed=true; echo "  helper-side defs $hsh_helper_defs != helperDefs $helper_defs" >&2; }
+  [ "$hsh_body_defs" != 0 ] && { failed=true; echo "  body defs $hsh_body_defs != 0" >&2; }
+  [ "$failed" = true ]; }; then
   echo "py-idiom-census: helperSites split does not partition its pattern" >&2
-  echo "  calls $helper_sites + preamble $helper_sites_preamble != raw $helper_sites_raw" >&2
-  echo "  preamble $helper_sites_preamble / helper-side $hsh_helper_defs / helperDefs $helper_defs" >&2
   exit 5
 fi
 tally todo 'TODO\(unsupported\)'
 todo_files=$(files_with 'TODO\(unsupported\)')
+# Per-class TODO(unsupported) census: every stub of the form
+# `# TODO(unsupported): <note> → sh2.<class>` is counted under <class>,
+# so the per-class counts partition the `todo` total.
+todo_classes="redirect shopt int split block arrayItems getVar arrow arith uc strHasSuffix pipeline param lc capture"
+for c in $todo_classes; do
+  cap="${c^}"
+  tally "todo$cap" "TODO\(unsupported\): .*→ sh2\.$c"
+done
+sum_classes=0
+for c in $todo_classes; do
+  cap="${c^}"
+  sum_classes=$((sum_classes + todo$cap))
+done
+if [ "$sum_classes" != "$todo" ]; then
+  echo "py-idiom-census: TODO class counts ($sum_classes) do not sum to todo ($todo)" >&2
+  exit 5
+fi
 tally fnvalue 'sh2_fnValue'
 # `bashReentry` counts CALL SITES — not the counter's own preamble. The pattern
 # `__sh_bash\(` matches three kinds of line: the helper's definition
@@ -341,13 +366,14 @@ BASH_TEXT='^[^#]*\["bash", "-c",'
 # them hand bash text this program authored — the helper's own
 # `subprocess.run(["bash", "-c", full], …)` line runs whatever TEXT IT IS
 # GIVEN, so it is the seam's mechanism, not a site (one per program that forks;
-# 21 at M6i, i.e. half the helper-side reading). Two classes partition the
-# pattern:
-#   bashText           call sites, body + helper scope (the metric; 22)
+# 21 at M6i, i.e. half the helper-side reading). Like `bashReentry`, the
+# counter is now three classes that mirror it and still partition the pattern:
+#   bashText           call sites, body scope  (the metric)
+#   bashTextHelper    call sites inside a `def __sh_` block
 #   bashTextPreamble  the `__sh_bash` implementation line (21)
-# body + helper are the two classes `body.bashText`/`helper.bashText` report;
-# the flat `bashText` is the sum of those two, so `bashText` no longer moves
-# when the preamble appears or disappears but still covers every call site.
+# body + helper are the two call-site classes `body.bashText`/`helper.bashText`
+# report; the flat `bashText` is the metric (body scope), so it no longer
+# moves when the helper class or the preamble appears or disappears.
 bash_text_split() { # paths... -> "body helper preamble"
   cat "$@" 2>/dev/null | awk '
     /^def __sh_/ { helper = 1; inbash = ($0 ~ /^def __sh_bash\(/); next }
@@ -361,17 +387,17 @@ bash_text_split() { # paths... -> "body helper preamble"
 }
 bash_text_raw=$(count "$BASH_TEXT")
 read -r bash_text_body bash_text_helper bash_text_preamble <<<"$(bash_text_split "${ALL[@]}")"
-bash_text=$((bash_text_body + bash_text_helper))
-if [ "$((bash_text + bash_text_preamble))" != "$bash_text_raw" ]; then
+bash_text=$bash_text_body
+if [ "$((bash_text + bash_text_helper + bash_text_preamble))" != "$bash_text_raw" ]; then
   echo "py-idiom-census: bashText split does not partition its pattern" >&2
-  echo "  body $bash_text_body + helper $bash_text_helper + preamble $bash_text_preamble != raw $bash_text_raw" >&2
+  echo "  metric $bash_text + helper $bash_text_helper + preamble $bash_text_preamble != raw $bash_text_raw" >&2
   exit 5
 fi
-# The two spellings together: the mission's "no shell text in the body"
+# The call-site classes together: the mission's "no shell text in the body"
 # target is about this sum, since a site is one or the other, and a site
 # that moves from `__sh_bash(` to a `bash -c` argv must not read as a win.
-# Each term is now its call sites only, preamble excluded.
-bash_seams=$((bash_reentry + bash_reentry_helper + bash_text))
+# Each call-site term is its call sites only, preamble excluded.
+bash_seams=$((bash_reentry + bash_reentry_helper + bash_text + bash_text_helper))
 bash_seams_body=$((bash_reentry_body + bash_text_body))
 bash_seams_helper=$((bash_reentry_helper + bash_text_helper))
 tally fstrings 'f"'
@@ -551,7 +577,8 @@ if [ "$json" = 1 ]; then
  "lines": $lines, "bytes": $bytes,
  "rcZero": $rc_zero, "rcOther": $rc_other, "rcStores": $rc_stores, "ranFlags": $ran,
  "helperDefs": $helper_defs, "helperSites": $helper_sites,
- "helperSitesPreamble": $helper_sites_preamble, "unusedHelpers": $unused_helpers,
+ "helperSitesHelper": $helper_sites_helper, "helperSitesPreamble": $helper_sites_preamble,
+ "unusedHelpers": $unused_helpers,
  "preambleCost": {"helperDefs": $helper_defs, "helperLines": $lines_helper},
  "scalar": $scalar, "atoi": $atoi, "atoiInt": $atoi_int,
  "predecl": $predecl, "predeclScaffold": $predecl_scaffold, "predeclBinding": $predecl_binding,
@@ -560,9 +587,11 @@ if [ "$json" = 1 ]; then
  "fstrings": $fstrings, "concatStr": $concat, "lineComments": $line_comments,
  "chrCalls": $chr_calls, "chrPrintable": $chr_printable, "dupImports": $dup_imports,
  "todo": $todo, "todoFiles": $todo_files, "fnValue": $fnvalue, "bashReentry": $bash_reentry,
+ "todoRedirect": $todoRedirect, "todoShopt": $todoShopt, "todoInt": $todoInt, "todoSplit": $todoSplit, "todoBlock": $todoBlock, "todoArrayItems": $todoArrayItems, "todoGetVar": $todoGetVar, "todoArrow": $todoArrow, "todoArith": $todoArith, "todoUc": $todoUc, "todoStrHasSuffix": $todoStrHasSuffix, "todoPipeline": $todoPipeline, "todoParam": $todoParam, "todoLc": $todoLc, "todoCapture": $todoCapture,
  "bashReentryHelper": $bash_reentry_helper, "bashReentryPreamble": $bash_reentry_preamble,
  "shellTextArgv": $shell_text_argv, "bashText": $bash_text,
- "bashTextPreamble": $bash_text_preamble, "bashSeams": $bash_seams,
+ "bashTextHelper": $bash_text_helper, "bashTextPreamble": $bash_text_preamble,
+ "bashSeams": $bash_seams,
  "wordSplitSites": $split_sites, "wordSplitWords": $split_words,
  "helperShareBps": $helper_share_bps, "helperShareMaxBps": $helper_share_max,
  "helperShareWorst": "$helper_share_worst", "helperLinesMax": $helper_lines_max,
@@ -578,6 +607,7 @@ if [ "$json" = 1 ]; then
   "fstrings": $fstrings_body, "concatStr": $concat_body, "lineComments": $line_comments_body,
   "chrCalls": $chr_calls_body,
   "todo": $todo_body, "fnValue": $fnvalue_body, "bashReentry": $bash_reentry_body,
+  "todoRedirect": $todoRedirect_body, "todoShopt": $todoShopt_body, "todoInt": $todoInt_body, "todoSplit": $todoSplit_body, "todoBlock": $todoBlock_body, "todoArrayItems": $todoArrayItems_body, "todoGetVar": $todoGetVar_body, "todoArrow": $todoArrow_body, "todoArith": $todoArith_body, "todoUc": $todoUc_body, "todoStrHasSuffix": $todoStrHasSuffix_body, "todoPipeline": $todoPipeline_body, "todoParam": $todoParam_body, "todoLc": $todoLc_body, "todoCapture": $todoCapture_body,
   "shellTextArgv": $shell_text_argv_body, "bashText": $bash_text_body, "bashSeams": $bash_seams_body,
   "wordSplitSites": $split_sites_body, "wordSplitWords": $split_words_body,
   "idiomDebt": $debt_body},
@@ -591,6 +621,7 @@ if [ "$json" = 1 ]; then
   "fstrings": $fstrings_helper, "concatStr": $concat_helper, "lineComments": $line_comments_helper,
   "chrCalls": $chr_calls_helper,
   "todo": $todo_helper, "fnValue": $fnvalue_helper, "bashReentry": $bash_reentry_helper,
+  "todoRedirect": $todoRedirect_helper, "todoShopt": $todoShopt_helper, "todoInt": $todoInt_helper, "todoSplit": $todoSplit_helper, "todoBlock": $todoBlock_helper, "todoArrayItems": $todoArrayItems_helper, "todoGetVar": $todoGetVar_helper, "todoArrow": $todoArrow_helper, "todoArith": $todoArith_helper, "todoUc": $todoUc_helper, "todoStrHasSuffix": $todoStrHasSuffix_helper, "todoPipeline": $todoPipeline_helper, "todoParam": $todoParam_helper, "todoLc": $todoLc_helper, "todoCapture": $todoCapture_helper,
   "shellTextArgv": $shell_text_argv_helper, "bashText": $bash_text_helper, "bashSeams": $bash_seams_helper,
   "wordSplitSites": $split_sites_helper, "wordSplitWords": $split_words_helper,
   "idiomDebt": $debt_helper}}
@@ -664,7 +695,7 @@ if [ "$quiet" = 0 ]; then
     print_program_table
   fi
 fi
-echo "py idiom census: $rendered programs, $lines lines, rc0 $rc_zero, rcOther $rc_other, scalar $scalar, atoi $atoi, helperDefs $helper_defs, helperSites $helper_sites (+$helper_sites_preamble def lines), todo $todo/$todo_files, lineComments $line_comments, bashReentry $bash_reentry (+$bash_reentry_helper in helpers, $bash_reentry_preamble preamble), shellTextArgv $shell_text_argv, bashText $bash_text (+$bash_text_helper in helpers, $bash_text_preamble preamble), bashSeams $bash_seams, predecl $predecl, strNumInit $strnum, rcStores $rc_stores, concatStr $concat, chrCalls $chr_calls (printable $chr_printable), dupImports $dup_imports, debt $debt"
+echo "py idiom census: $rendered programs, $lines lines, rc0 $rc_zero, rcOther $rc_other, scalar $scalar, atoi $atoi, helperDefs $helper_defs, helperSites $helper_sites (+$helper_sites_helper in helpers, $helper_sites_preamble def lines), todo $todo/$todo_files, lineComments $line_comments, bashReentry $bash_reentry (+$bash_reentry_helper in helpers, $bash_reentry_preamble preamble), shellTextArgv $shell_text_argv, bashText $bash_text (+$bash_text_helper in helpers, $bash_text_preamble preamble), bashSeams $bash_seams, predecl $predecl, strNumInit $strnum, rcStores $rc_stores, concatStr $concat, chrCalls $chr_calls (printable $chr_printable), dupImports $dup_imports, debt $debt"
 if [ "$quiet" = 1 ]; then
   echo "  body/helper: bashText $bash_text_body/$bash_text_helper (bashSeams $bash_seams_body/$bash_seams_helper), helperSites $helper_sites_body/$helper_sites_helper, rcStores $rc_stores_body/$rc_stores_helper, while $while_loops_body/$while_loops_helper, range $range_loops_body/$range_loops_helper, predecl $predecl_body/$predecl_helper (scaffold $predecl_scaffold, bindings $predecl_binding), debt $debt_body/$debt_helper, preamble $helper_defs defs/$lines_helper lines"
   if [ "$by_program" = 1 ] || [ "$top" -gt 0 ]; then
