@@ -1056,6 +1056,55 @@ and the `use std::process::Stdio;` line that arm was the last unqualified use of
 `over50` 144, max 9,558, root 70,174 and body 775,522 are unchanged, so the pins
 were re-recorded with the three lowered rows moving.
 
+**A positional vector nothing reassigns is not a cell (v229).**
+
+`__SH_ARGV` is a module-root `Mutex<Vec<String>>`, and `__sh_arg(i)` /
+`__sh_argv()` read it. Both the cell and the reader exist because the renderer
+emits them *before* it knows who will call them: a function body cannot see a
+local, so argv has to live at module level, and the seed line
+(`*__SH_ARGV.lock().unwrap() = std::env::args().skip(1).collect();`) exists to
+fill it at start-up. Four moving parts — cell, import, seed, one-line `fn` — to
+express what bash calls `$1`.
+
+For a program that never runs `set --` and never shifts, none of it has a reason
+to outlive the first command. The reader is called from `main` and nowhere else,
+so the whole chain collapses into one binding beside the reads:
+
+```rust
+    let __sh_arg = |i: usize| std::env::args().nth(i + 1).unwrap_or_default();
+```
+
+Every call site stays exactly as written — `nth(i + 1)` is the same offset the
+seeded vector's `.get(i)` used, since argv[0] is the program — and the binding
+reads `std::env::args()` itself, so no positional copy survives either. The
+`use std::sync::Mutex;` that the cell was the only user of goes with it, as does
+its `Mutex` member inside a compacted `use std::sync::{…}` group (a lone
+survivor is written compacted, since `sync::{atomic::{…}}` is an
+`unused_braces` warning).
+
+The veto is a **mention count**, not a list of write spellings. The cell is named
+exactly by its declaration, the seed line and one line in the reader's body, and
+anything else returns the render byte for byte: `set --` (a second assignment),
+`shift` (a `drain`, which shifts on `__SH_ARGV.lock()`), the save/restore wrapper
+the renderer puts around a function that reassigns argv. Four spellings mean the
+same thing and a count cannot miss one — "the source has no `set --`" could. A
+reader that a helper calls is vetoed as well, because a `main` binding is out of
+that helper's reach.
+
+Measured: 35 of the 40 carriers fold and 521 renders are byte-identical (the 5
+that stay are the four reassigning ones and the one whose reader a post-`main`
+function calls). root 61,922 → 58,717 B, helper 338,791 → 335,480 B, scaffold
+400,713 → 394,197 B (3,396 → 3,359 bp), root_lines 2,058 → 1,972, helper_lines
+8,941 → 8,799; **median_bp 1,932 → 1,026**, mean_bp 2,618 → 2,489, p90 6,974 →
+6,966, with over50 135, max_bp 9,558 and both long-line rows (437 / 159,594)
+unchanged. Body grows 438 B, which is ungated and is exactly what 35 closures in
+place of 35 cells and readers costs.
+
+The unplanned half: on 2 renders (`005_args`, `parse-dollars-in-string`) the argv
+reader was the render's last helper, so removing it lets v223's "a cell only
+`main` touches is a `let`" fold reach a render that had a helper — `__SHV_a` and
+`__SHV_i` each follow their reader into `main` in the same emission.
+
 **The three newest passes re-read with fresh eyes (v228).**
 
 This round was a review, not a discovery, so it began by counting what the
