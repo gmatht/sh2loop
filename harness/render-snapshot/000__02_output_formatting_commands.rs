@@ -67,7 +67,7 @@ fn __sh_run_traps() {
 
 fn __sh_mktemp() -> String {
     let t = format!("{}/tmp.XXXXXXXXXX", std::env::temp_dir().display());
-    let base = t.trim_end_matches('X'); let nx = match t.len() - base.len() { 0 => 10, n => n };
+    let base = t.trim_end_matches('X'); let nx = t.len() - base.len();
     let mask = if nx >= 16 { u64::MAX } else { (1u64 << (4 * nx)) - 1 };
     for n in 0..100000u64 {
         let s = format!("{}{:0w$x}", base, (n.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ std::process::id() as u64) & mask, w = nx);
