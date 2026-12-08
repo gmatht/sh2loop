@@ -51,9 +51,13 @@
 # `body_bytes` is deliberately NOT gated: a body may grow — a helper call in
 # place of a 1 KB inline expansion grows the body it is inside while shrinking
 # the scaffold around it — and the mission's own rule is to judge an emission
-# by the class it removes, not by one number. `--write-pins` refuses (exit 2) to
-# raise any GATED row, so the only way to change this file is to emit less
-# scaffolding and record the lower count.
+# by the class it removes, not by one number. The share rows (median_bp,
+# mean_bp) are scaffold/(scaffold+body), so a body shrink can lift them; the
+# gate therefore allows a share row to rise when the ungated body shrank and no
+# scaffold byte row rose (the denominator moved, not the scaffold), and still
+# rejects it when the body grew or any scaffold byte row rose. `--write-pins`
+# refuses (exit 2) to raise any GATED row, so the only way to change this file
+# is to emit less scaffolding and record the lower count.
 #
 # A render that fails to emit is reported as EMITFAIL and left out (that is a
 # `fail-rs`/`rs-compile` red, not scaffold weight); the width row makes the
@@ -163,7 +167,26 @@ if [ "$selftest" = 1 ]; then
   make_a 0
   "$0" --dump="$st/dump" --gate --pins="$P" >/dev/null 2>&1 && ok "gate quiet on a shrunken scaffold" || bad "gate fired on a shrunken scaffold"
 
-  [ "$fail" = 0 ] && say "PASS (5 controls, 1 direction green)" || say "FAILED"
+  # 6. the exception's boundary: the body may shrink and lift a share, but a
+  #    scaffold byte row that grows must stay red even with the body shrunk.
+  #    Pin a one-helper / three-body-line dump, then grow a helper to two and
+  #    shrink the body to one line: scaffold must rise while body falls, and
+  #    the gate must still be red (the denominator does not excuse it).
+  {
+    printf 'use std::sync::Mutex;\n\nstatic __SH_RC: i32 = 0;\n\n'
+    printf 'fn __sh_h0(x: i32) -> i32 {\n    x + 0\n}\n\n'
+    printf 'fn main() -> std::process::ExitCode {\n    print!("{}", 1);\n    println!("a");\n    println!("b");\n    println!("c");\n    std::process::ExitCode::SUCCESS\n}\n'
+  } > "$st/dump/a.rs"
+  "$0" --dump="$st/dump" --write-pins --pins="$P" >/dev/null 2>&1
+  {
+    printf 'use std::sync::Mutex;\n\nstatic __SH_RC: i32 = 0;\n\n'
+    printf 'fn __sh_h0(x: i32) -> i32 {\n    x + 0\n}\n\n'
+    printf 'fn __sh_h1(x: i32) -> i32 {\n    x + 1\n}\n\n'
+    printf 'fn main() -> std::process::ExitCode {\n    print!("{}", 1);\n    println!("a");\n    std::process::ExitCode::SUCCESS\n}\n'
+  } > "$st/dump/a.rs"
+  "$0" --dump="$st/dump" --gate --pins="$P" >/dev/null 2>&1 && bad "gate excused a grown helper by a shrunken body" || ok "gate stays red when helper grows and body shrinks"
+
+  [ "$fail" = 0 ] && say "PASS (6 controls, 1 direction green)" || say "FAILED"
   exit "$fail"
 fi
 
@@ -264,6 +287,29 @@ over=0
 if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
   : > "$tmp/bad"; : > "$tmp/good"
   b_width=""
+  # Read the ungated body and the scaffold byte rows from the pins so a share
+  # row can be judged in context (see the header above).
+  p_body=""; p_scaf=""; p_root=""; p_help=""
+  if [ -f "$pins_file" ]; then
+    while IFS= read -r line; do
+      case "$line" in '' | '#'*) continue ;; esac
+      case "$line" in
+        "info body_bytes "*) p_body=${line#info body_bytes } ;;
+        "gated scaffold_bytes "*) p_scaf=${line#gated scaffold_bytes } ;;
+        "gated root_bytes "*) p_root=${line#gated root_bytes } ;;
+        "gated helper_bytes "*) p_help=${line#gated helper_bytes } ;;
+      esac
+    done < "$pins_file"
+  fi
+  # A share rise is the denominator moving (body shrank, every scaffold byte
+  # row within pin) only when BOTH hold; otherwise it is a real rise.
+  body_shrank=0; scaf_rise=0
+  if [ -n "$p_body" ] && [ "$bodyb" -lt "$p_body" ]; then body_shrank=1; fi
+  if [ -n "$p_scaf" ] && [ "$scafb" -gt "$p_scaf" ]; then scaf_rise=1; fi
+  if [ -n "$p_root" ] && [ "$rootb" -gt "$p_root" ]; then scaf_rise=1; fi
+  if [ -n "$p_help" ] && [ "$helpb" -gt "$p_help" ]; then scaf_rise=1; fi
+  share_body_explained=0
+  if [ "$body_shrank" = 1 ] && [ "$scaf_rise" = 0 ]; then share_body_explained=1; fi
   if [ -f "$pins_file" ]; then
     while IFS= read -r line; do
       case "$line" in '' | '#'*) continue ;; esac
@@ -280,8 +326,15 @@ if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
           read -r name cap <<< "$rest"
           got=$(val_of "$name")
           if [ "$got" -gt "${cap:-0}" ]; then
-            over=1
-            printf '  %s > %s  %s\n' "$got" "$cap" "$name" >> "$tmp/bad"
+            # A share row (median_bp/mean_bp) that rose while the ungated
+            # body shrank and every scaffold byte row stayed within pin is
+            # the denominator moving, not the scaffold: allow and say so.
+            if [ "$share_body_explained" = 1 ] && { [ "$name" = median_bp ] || [ "$name" = mean_bp ]; }; then
+              printf '  %s > %s  %s (allowed: body %s -> %s B shrank, scaffold rows within pin)\n' "$got" "$cap" "$name" "$p_body" "$bodyb" >> "$tmp/good"
+            else
+              over=1
+              printf '  %s > %s  %s\n' "$got" "$cap" "$name" >> "$tmp/bad"
+            fi
           elif [ "$got" -lt "${cap:-0}" ]; then
             printf '  %s < %s  %s\n' "$got" "$cap" "$name" >> "$tmp/good"
           fi
