@@ -51,13 +51,15 @@
 # `body_bytes` is deliberately NOT gated: a body may grow — a helper call in
 # place of a 1 KB inline expansion grows the body it is inside while shrinking
 # the scaffold around it — and the mission's own rule is to judge an emission
-# by the class it removes, not by one number. The share rows (median_bp,
-# mean_bp) are scaffold/(scaffold+body), so a body shrink can lift them; the
-# gate therefore allows a share row to rise when the ungated body shrank and no
-# scaffold byte row rose (the denominator moved, not the scaffold), and still
-# rejects it when the body grew or any scaffold byte row rose. `--write-pins`
-# refuses (exit 2) to raise any GATED row, so the only way to change this file
-# is to emit less scaffolding and record the lower count.
+# by the class it removes, not by one number. Every share row (median_bp,
+# mean_bp, max_bp, over50) is scaffold/(scaffold+body), so a body shrink can
+# lift any of them; the gate therefore allows a share row to rise when the
+# ungated body shrank and no scaffold byte row rose (the denominator moved, not
+# the scaffold), and still rejects it when the body grew or any scaffold byte
+# row rose. The same rule decides --write-pins: it refuses (exit 2) to raise a
+# byte row unconditionally, and lets a share row rise only under that same
+# body-shrank-with-scaffold-within-pin condition -- it does not blanket-refuse
+# every GATED row, so this file can be re-recorded when the body itself moved.
 #
 # A render that fails to emit is reported as EMITFAIL and left out (that is a
 # `fail-rs`/`rs-compile` red, not scaffold weight); the width row makes the
@@ -186,7 +188,29 @@ if [ "$selftest" = 1 ]; then
   } > "$st/dump/a.rs"
   "$0" --dump="$st/dump" --gate --pins="$P" >/dev/null 2>&1 && bad "gate excused a grown helper by a shrunken body" || ok "gate stays red when helper grows and body shrinks"
 
-  [ "$fail" = 0 ] && say "PASS (6 controls, 1 direction green)" || say "FAILED"
+  # 7. max_bp is a share row too: with the scaffold byte-identical and the body
+  #    shrunk, max_bp rises (the heaviest render got a smaller denominator) and
+  #    the gate must stay quiet. This is the case the two-row list used to miss.
+  {
+    printf 'use std::sync::Mutex;\n\nstatic __SH_RC: i32 = 0;\n\n'
+    printf 'fn __sh_h0(x: i32) -> i32 { x + 0 }\n\n'
+    printf 'fn main() -> std::process::ExitCode {\n    print!("{}", 1);\n'
+    i=0
+    while [ "$i" -lt 12 ]; do printf '    println!("a");\n'; i=$((i + 1)); done
+    printf '    std::process::ExitCode::SUCCESS\n}\n'
+  } > "$st/dump/a.rs"
+  "$0" --dump="$st/dump" --write-pins --pins="$P" >/dev/null 2>&1
+  {
+    printf 'use std::sync::Mutex;\n\nstatic __SH_RC: i32 = 0;\n\n'
+    printf 'fn __sh_h0(x: i32) -> i32 { x + 0 }\n\n'
+    printf 'fn main() -> std::process::ExitCode {\n    print!("{}", 1);\n'
+    i=0
+    while [ "$i" -lt 2 ]; do printf '    println!("a");\n'; i=$((i + 1)); done
+    printf '    std::process::ExitCode::SUCCESS\n}\n'
+  } > "$st/dump/a.rs"
+  "$0" --dump="$st/dump" --gate --pins="$P" >/dev/null 2>&1 && ok "gate quiet when only the body shrinks (max_bp share lift)" || bad "gate fired on a body-only shrink that lifted max_bp"
+
+  [ "$fail" = 0 ] && say "PASS (7 controls, 2 directions green)" || say "FAILED"
   exit "$fail"
 fi
 
@@ -308,8 +332,15 @@ if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
   if [ -n "$p_scaf" ] && [ "$scafb" -gt "$p_scaf" ]; then scaf_rise=1; fi
   if [ -n "$p_root" ] && [ "$rootb" -gt "$p_root" ]; then scaf_rise=1; fi
   if [ -n "$p_help" ] && [ "$helpb" -gt "$p_help" ]; then scaf_rise=1; fi
+  # Every share row is scaffold/(scaffold+body) and moves with the same
+  # denominator: median_bp, mean_bp, max_bp and over50. A rise in any of them
+  # while the ungated body shrank and every scaffold byte row stayed within pin
+  # is the denominator moving, not the scaffold. The same predicate applies to
+  # all four, so a body-only shrink that lifts the heaviest render's share is
+  # allowed rather than mistaken for a scaffold regression.
   share_body_explained=0
   if [ "$body_shrank" = 1 ] && [ "$scaf_rise" = 0 ]; then share_body_explained=1; fi
+  is_share_row() { case "$1" in median_bp | mean_bp | max_bp | over50) return 0 ;; *) return 1 ;; esac; }
   if [ -f "$pins_file" ]; then
     while IFS= read -r line; do
       case "$line" in '' | '#'*) continue ;; esac
@@ -326,10 +357,11 @@ if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
           read -r name cap <<< "$rest"
           got=$(val_of "$name")
           if [ "$got" -gt "${cap:-0}" ]; then
-            # A share row (median_bp/mean_bp) that rose while the ungated
-            # body shrank and every scaffold byte row stayed within pin is
-            # the denominator moving, not the scaffold: allow and say so.
-            if [ "$share_body_explained" = 1 ] && { [ "$name" = median_bp ] || [ "$name" = mean_bp ]; }; then
+            # A share row (median_bp/mean_bp/max_bp/over50) that rose while
+            # the ungated body shrank and every scaffold byte row stayed
+            # within pin is the denominator moving, not the scaffold: allow
+            # and say so.
+            if [ "$share_body_explained" = 1 ] && is_share_row "$name"; then
               printf '  %s > %s  %s (allowed: body %s -> %s B shrank, scaffold rows within pin)\n' "$got" "$cap" "$name" "$p_body" "$bodyb" >> "$tmp/good"
             else
               over=1
@@ -354,10 +386,17 @@ if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
       exit 2
     fi
     {
-      echo "# emitted-SCAFFOLDING pins for --target rs: SHRINK-ONLY."
-      echo "# Read by ./harness/rs-scaffold.sh --gate; written by --write-pins,"
-      echo "# which refuses to raise any gated number, so the only way to change"
-      echo "# this file is to emit less scaffolding and record the lower count."
+      echo "# emitted-SCAFFOLDING pins for --target rs: SHRINK-ONLY, with the"
+      echo "# share exception the gate applies. Read by --gate; written by"
+      echo "# --write-pins, which refuses to raise a byte row unconditionally and"
+      echo "# lets a share row rise only when the body shrank with every scaffold"
+      echo "# byte row within pin (the same rule --gate uses). The only way to"
+      echo "# lower these numbers is to emit less scaffolding."
+      echo "#"
+      echo "# These are the POST-printClone measurement: the share pins move with"
+      echo "# the ungated body, so re-recording after a body change (printClone,"
+      echo "# a helper refactor) moves median_bp/mean_bp with it and is a change"
+      echo "# of the body, not of the scaffold -- record it as such."
       echo "#"
       echo "# root     lines before the first top-level \`fn \` (use lines, statics,"
       echo "#          per-name thread_local! statics)"

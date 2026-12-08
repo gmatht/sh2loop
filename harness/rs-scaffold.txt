@@ -1,7 +1,14 @@
-# emitted-SCAFFOLDING pins for --target rs: SHRINK-ONLY.
-# Read by ./harness/rs-scaffold.sh --gate; written by --write-pins,
-# which refuses to raise any gated number, so the only way to change
-# this file is to emit less scaffolding and record the lower count.
+# emitted-SCAFFOLDING pins for --target rs: SHRINK-ONLY, with the
+# share exception the gate applies. Read by --gate; written by
+# --write-pins, which refuses to raise a byte row unconditionally and
+# lets a share row rise only when the body shrank with every scaffold
+# byte row within pin (the same rule --gate uses). The only way to
+# lower these numbers is to emit less scaffolding.
+#
+# These are the POST-printClone measurement: the share pins move with
+# the ungated body, so re-recording after a body change (printClone,
+# a helper refactor) moves median_bp/mean_bp with it and is a change
+# of the body, not of the scaffold -- record it as such.
 #
 # root     lines before the first top-level `fn ` (use lines, statics,
 #          per-name thread_local! statics)
@@ -13,19 +20,19 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
-# census: 556 renders, root 58717 B, helpers 301222 B, body 781061 B, scaffold 359939 B (31.55%), median 1026 bp, 135 over 50%, max 9478 bp (at-in-test)
+# census: 556 renders, root 58717 B, helpers 301106 B, body 778982 B, scaffold 359823 B (31.60%), median 1028 bp, 135 over 50%, max 9478 bp (at-in-test)
 width 556
 gated root_bytes 58717
-gated helper_bytes 301222
-gated scaffold_bytes 359939
-gated median_bp 1026
-gated mean_bp 2428
+gated helper_bytes 301106
+gated scaffold_bytes 359823
+gated median_bp 1028
+gated mean_bp 2430
 gated over50 135
 gated max_bp 9478
-info body_bytes 781061
+info body_bytes 778982
 info body_lines 13496
 info root_lines 1972
-info helper_lines 7836
-info scaffold_lines 9808
-info p90_bp 6860
+info helper_lines 7832
+info scaffold_lines 9804
+info p90_bp 6830
 info max_render at-in-test

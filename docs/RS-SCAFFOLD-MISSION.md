@@ -1561,3 +1561,40 @@ scaffold, so it can only be read as a scaffold regression when the scaffold
 moved. The byte rows that *do* measure the scaffold stay hard-gated; the two
 share rows are gated only against their own history and the body they were
 recorded with.
+
+## 8. max_bp is a share row too, and the pins were re-recorded with the body (v234)
+
+v233 allowed a share row to rise when the body shrank and the scaffold stayed
+within pin, but named only `median_bp` and `mean_bp`. `max_bp` and `over50` are
+the same ratio `scaffold/(scaffold+body)` — `max_bp` over the heaviest render,
+`over50` counting renders above 5,000 bp — so a body-only shrink lifts them too
+and v233's gate rejected a legitimate denominator move. Reproduced: with the
+scaffold byte-identical (helper 37 B / scaffold 86 B at pin) and the body
+shrinking 20 → 2 lines, `max_bp` went 1,527 → 3,891 and `--gate` reported
+`EXCEEDED` with "a render may not carry more scaffolding than it did".
+
+The gate now applies ONE predicate to all four share rows
+(`median_bp | mean_bp | max_bp | over50`): a rise is allowed when the ungated
+body shrank and every scaffold byte row stayed within pin. `--write-pins`
+follows the same rule rather than blanket-refusing GATED rows — it refuses to
+raise a byte row unconditionally, and lets a share row rise under that same
+condition. The script header and the pins file header were corrected to say
+this, since both previously claimed a blanket `--write-pins` refusal that the
+new behaviour does not have.
+
+A seventh selftest control pins the case: pin a constant-scaffold dump, shrink
+the body so `max_bp` rises, and require the gate quiet. It was added after
+mutation-checking against the old predicate, which fails it; the new one passes.
+A control for the opposite direction (helper grew, body shrank) is unchanged and
+still red.
+
+The pins were re-recorded to the current post-printClone measurement: helper
+301,106 B, scaffold 359,823 B, body 778,982 B, median 1,028 bp, mean 2,430 bp.
+The old `median_bp 1,026` / `mean_bp 2,428` / `body 781,061` rows were the pre-printClone
+caps and are replaced, not layered. `--gate` is now clean with no
+`(allowed: …)` lines, and the pins file header states the values are the
+post-printClone measurement tied to the new gate.
+
+Verified on the committed code (`cargo test --lib rust_backend` 300/0; the full
+`cargo test --lib` reports the pre-existing 57 non-rust failures and no
+`rust_backend` failure).
