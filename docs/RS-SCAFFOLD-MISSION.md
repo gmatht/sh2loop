@@ -1527,3 +1527,37 @@ unchanged.
 | M4 | W3: helper extraction | `longLineBytes` ≤60,000 | |
 | M5 | W5: `--runtime module` + full-corpus cargo gate | module mode removes the scaffold entirely | |
 | M6 | W6: prelude spelling, decision on the map shape | `root_bytes` ≥25% down, or an explicit "not worth it" | |
+
+## 7. The scaffold gate records a share, so a body shrink moves it (v233)
+
+The printClone peel (bb1eca68: 350 → 133 print-argument clones) shrank the
+ungated `body_bytes` by 2,079 B while scaffold fell or held (helpers
+301,222 → 301,106 B, scaffold 359,939 → 359,823 B). A share is
+`scaffold/(scaffold+body)`, so the denominator shrinking lifted `median_bp`
+1,026 → 1,028 and `mean_bp` 2,428 → 2,430 by two each. The shrink-only gate
+read that as a scaffold regression and rejected the finished, verified printClone
+work.
+
+The gate now judges a share row in context: a rise is allowed only when the
+ungated body shrank **and** every scaffold byte row (root, helper, scaffold)
+stayed within its pin — the denominator moved, not the scaffold. Any scaffold
+byte row that grows still fails hard, and `--write-pins` still refuses to raise
+the record (exit 2). A sixth selftest control pins the boundary: pin a
+one-helper / three-body-line dump, then grow a helper to two and shrink the body
+to one line — scaffold rises while body falls, and the gate must stay red.
+
+Measured on the committed tree (d90e499db): the corpus gate is green
+(556 renders, scaffold 359,823 B, median 1,028 bp, mean 2,430 bp); the pins in
+`harness/rs-scaffold.txt` are untouched (median 1,026 / mean 2,428 / body
+781,061 remain valid caps); all six selftest controls pass; `--write-pins`
+still exits 2 on a genuine scaffold rise. The other shrink-only gates stay
+green (census 163,082 / 164,294; helper 48 / 7,017 / 8,313; prelude 58,717 /
+147,570), and the behaviour gates are unchanged: `rs-compile` 540/0/16,
+`fail-rs` 540 pass / 9 known pre-existing fail / 7 skip, `rs-determinism` 0
+diffs / 0 leaks, `rust_backend` unit tests 300 / 0 failed.
+
+The rule the change encodes: a share is a ratio of the ungated body to the
+scaffold, so it can only be read as a scaffold regression when the scaffold
+moved. The byte rows that *do* measure the scaffold stay hard-gated; the two
+share rows are gated only against their own history and the body they were
+recorded with.
