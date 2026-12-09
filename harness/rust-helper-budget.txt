@@ -9,13 +9,13 @@
 # emission; the totals use each render's own body size, so they are
 # exact. A helper the file does not list is NEW; its row is written
 # here, which only succeeds while the corpus totals do not rise.
-# census: 557 renders, 46 helpers, 858 instances, 6857 helper lines
-total 858 6857
+# census: 557 renders, 46 helpers, 850 instances, 6621 helper lines
+total 850 6621
 helper 149 17 __sh_exec_child
 helper 11 136 __sh_fnmatch
 helper 123 7 __sh_spawn
-helper 50 11 __sh_mktemp
 helper 109 5 __sh_sink
+helper 50 8 __sh_mktemp
 helper 50 8 __sh_spawn_argv
 helper 30 12 __sh_capture_rc_argv
 helper 45 8 __sh_print_words
@@ -24,14 +24,13 @@ helper 3 63 __sh_fn_capture
 helper 4 33 __sh_match_class
 helper 16 7 __sh_regex
 helper 28 4 __sh_run_traps
-helper 9 12 __sh_cap_bytes
 helper 3 31 __sh_match_class_ch
 helper 7 13 __sh_match_simple
 helper 28 3 __sh_wq
 helper 3 26 __sh_dirname_args
 helper 69 1 __sh_q
 helper 2 34 __sh_match_esc
-helper 8 7 __sh_glob
+helper 8 6 __sh_glob
 helper 2 24 __sh_replace
 helper 4 11 __sh_catf
 helper 6 7 __sh_atoi
@@ -47,6 +46,7 @@ helper 4 6 __sh_strippre
 helper 6 3 __sh_cat
 helper 5 3 __sh_arg
 helper 5 3 __sh_div
+helper 1 12 __sh_cap_bytes
 helper 4 3 __sh_mod
 helper 3 4 __sh_pow
 helper 2 6 __sh_stripsuf
