@@ -228,7 +228,11 @@ while IFS= read -r f; do
       if ($after =~ /^\)/ && $seg =~ /(?:format|print|println|eprint|eprintln|write|writeln|panic)!\("[^"]*",\s*$/) { $display++; next }
     }
     my $mkloop = () = /__sh_mkloop/g;
-    my $match_spawn = () = /match\s+[^;]{0,200}?\.spawn\(\)\s*\{/g;
+    # body scope for match_spawn too: it names the spawn-match shape in
+    # CALLER code (v117); a helper body own spawn-match is the engine.
+    my $mpos = index($_, "\nfn main"); $mpos = 0 if $mpos < 0;
+    my $mbody = substr($_, $mpos);
+    my $match_spawn = () = $mbody =~ /match\s+[^;]{0,200}?\.spawn\(\)\s*\{/g;
     my $format_ident = () = /format!\("\{\}",\s*&?[A-Za-z_]\w*\)/g;
     my $vec_char = () = /Vec<char>/g;
     # --- body-scoped metrics: only the text from `fn main` on ---------------
@@ -356,7 +360,7 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
       d_cap=$(cap_of delegator); st_cap=$(cap_of spawnTotal)
       [ -n "$st_cap" ] && [ "$st_cap" != 0 ] || st_cap=382
       d_now=$(v_of delegator); st_now=$(v_of spawnTotal)
-      sc_now=$(v_of spawnCall); sa_now=$(v_of spawnArgv)
+      sc_now=$(v_of spawnCall); sa_now=$(v_of spawnArgv); bash_now=$(v_of bashSpawn)
       sc_cap=$(cap_of spawnCall); sa_cap=$(cap_of spawnArgv)
       if [ -n "$d_cap" ] && [ -n "$st_cap" ] && [ -n "$sc_cap" ] && [ -n "$sa_cap" ]; then
         d_fall=$((d_cap - d_now))
@@ -366,6 +370,27 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
           : > "$tmp/rename_ok"
           printf '  delegator %s -> %s (fall %s covers spawnCall +%s spawnArgv +%s; spawnTotal %s <= %s) RENAMED\n' \
             "$d_cap" "$d_now" "$d_fall" "$sc_rise" "$sa_rise" "$st_now" "$st_cap" > "$tmp/rename_ok"
+        fi
+      fi
+    fi
+    # The Phase 3 conversion receipt: bash-string spawns (`spawnCall`,
+    # the `bash -c` form) converted to the argv form (`spawnArgv`, direct
+    # `Command::new(argv0).args(...)`). The argv row RISES by exactly the
+    # converted sites while the string row FALLS by at least as much and
+    # the family total (`spawnTotal`) falls. When that arithmetic holds,
+    # the argv rise is a conversion paid for by the string fall, not new
+    # spawns; `spawnArgv` is excused. `spawnTotal` must FALL (strictly)
+    # here: a pure rename holds it level, a conversion with dropped
+    # redirect/pipeline wrappers lowers it. Every other row keeps the
+    # plain rule, and `match_spawn` is now body-scoped (see the counter).
+    if [ -f "$census_file" ]; then
+      sc_cap2=$(cap_of spawnCall); sa_cap2=$(cap_of spawnArgv); st_cap2=$(cap_of spawnTotal); bs_cap2=$(cap_of bashSpawn)
+      if [ -n "$sc_cap2" ] && [ -n "$sa_cap2" ] && [ -n "$st_cap2" ]; then
+        sc_fall=$((sc_cap2 - sc_now)); sa_rise2=$((sa_now - sa_cap2)); [ "$sa_rise2" -lt 0 ] && sa_rise2=0
+        if [ "$sc_fall" -ge "$sa_rise2" ] && [ "$sa_rise2" -gt 0 ] && [ "$st_now" -lt "$st_cap2" ] && [ -n "$bs_cap2" ] && [ "$bash_now" -le "$bs_cap2" ]; then
+          : > "$tmp/convert_ok"
+          printf '  spawnCall %s -> %s (fall %s covers spawnArgv +%s; spawnTotal %s < %s; bashSpawn %s <= %s) CONVERTED\n' \
+            "$sc_cap2" "$sc_now" "$sc_fall" "$sa_rise2" "$st_now" "$st_cap2" "$bash_now" "$bs_cap2" > "$tmp/convert_ok"
         fi
       fi
     fi
@@ -388,6 +413,12 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
     # covers: clear it (the receipt line is printed below, and the same
     # receipt gates --gate). Recompute `over` from what remains.
     remaining=$(command grep -v -e 'spawnCall' -e 'spawnArgv' "$tmp/bad" | wc -l | tr -d ' ')
+    if [ "$remaining" = 0 ]; then over=0; : > "$tmp/bad"; fi
+  fi
+  if [ -s "$tmp/convert_ok" ] && { [ "$over" = 1 ] || [ "$rebaseline" = 1 ]; }; then
+    # Phase 3: only the spawnArgv rise is excused, and only because the
+    # spawnCall fall covers it with spawnTotal strictly down (see above).
+    remaining=$(command grep -v -e 'spawnArgv' "$tmp/bad" | wc -l | tr -d ' ')
     if [ "$remaining" = 0 ]; then over=0; : > "$tmp/bad"; fi
   fi
   if [ "$write_census" = 1 ]; then
@@ -418,6 +449,9 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
       if [ -s "$tmp/rename_ok" ]; then
         printf '# phase2-rename receipt: %s\n' "$(command grep -v '^$' "$tmp/rename_ok" | sed 's/^ *//')"
       fi
+      if [ -s "$tmp/convert_ok" ]; then
+        printf '# phase3-convert receipt: %s\n' "$(command grep -v '^$' "$tmp/convert_ok" | sed 's/^ *//')"
+      fi
       printf '# census: %d renders, %d metrics, %d idiom hits\n' \
         "$renders" "$(printf '%s\n' $METRICS | wc -l | tr -d ' ')" "$t_total"
       printf 'census %d\n' "$renders"
@@ -427,6 +461,8 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
     } > "$census_file.tmp" && mv "$census_file.tmp" "$census_file"
     echo "rs-idiom-census: recorded $t_total idiom hits over $renders renders in $census_file"
     [ -s "$tmp/rename_ok" ] && cat "$tmp/rename_ok"
+  [ -s "$tmp/convert_ok" ] && cat "$tmp/convert_ok"
+    [ -s "$tmp/convert_ok" ] && cat "$tmp/convert_ok"
     [ -s "$tmp/new" ] && sed 's/^ */rs-idiom-census: /' "$tmp/new"
     exit 0
   fi
