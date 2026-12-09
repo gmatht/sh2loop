@@ -16,8 +16,16 @@
 #   ./harness/rs-scaffold.sh --each          include by_render in --json
 #   ./harness/rs-scaffold.sh <prefix>        only examples whose name starts with <prefix>
 #   ./harness/rs-scaffold.sh --dump=DIR      weigh an existing render dump
-#   ./harness/rs-scaffold.sh --gate          fail if a gated number rose
+#   ./harness/rs-scaffold.sh --gate          fail if a gated number rose (exit 1)
 #   ./harness/rs-scaffold.sh --write-pins    record the measurement (shrink-only)
+#   ./harness/rs-scaffold.sh --verbose       with --gate/--write-pins: one line
+#                                          per gated row (measured, pinned, and
+#                                          the rule that fired: within pin,
+#                                          lowered, excused share lift, or
+#                                          EXCEEDED). A green --gate is then
+#                                          auditable without reading the pins
+#                                          file. --json stays pure JSON, and
+#                                          --verbose is a no-op in report mode.
 #   ./harness/rs-scaffold.sh --pins=FILE     use another pin file
 #   ./harness/rs-scaffold.sh --selftest      negative controls for the gate itself
 #
@@ -69,13 +77,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI="${OTRANSPILERL_BIN:-$ROOT/otranspilerl/target/debug/otranspilerl-cli}"
 EX="$ROOT/sh2perl/examples"
 
-quiet=0; json=0; each=0; prefix=""; dump=""; top=0
+quiet=0; json=0; each=0; verbose=0; prefix=""; dump=""; top=0
 gate=0; write_pins=0; pins_file=""; selftest=0
 for a in "$@"; do
   case "$a" in
     --quiet) quiet=1 ;;
     --json) json=1 ;;
     --each) each=1 ;;
+    --verbose) verbose=1 ;;
     --dump=*) dump="${a#--dump=}" ;;
     --top=*) top="${a#--top=}" ;;
     --gate) gate=1 ;;
@@ -210,7 +219,31 @@ if [ "$selftest" = 1 ]; then
   } > "$st/dump/a.rs"
   "$0" --dump="$st/dump" --gate --pins="$P" >/dev/null 2>&1 && ok "gate quiet when only the body shrinks (max_bp share lift)" || bad "gate fired on a body-only shrink that lifted max_bp"
 
-  [ "$fail" = 0 ] && say "PASS (7 controls, 2 directions green)" || say "FAILED"
+  # 8. --verbose must print the audit table on a green gate: every gated row
+  #    with its measured value, the cap and the rule that fired. A green --gate
+  #    is auditable only if that table appears; without it the flag is silent.
+  "$0" --dump="$st/dump" --gate --verbose --pins="$P" > "$st/vout" 2>&1
+  vrc=$?
+  v_ok=0
+  [ "$vrc" = 0 ] || v_ok=0
+  command grep -q 'audit (measured < pinned, row, rule)' "$st/vout" && v_ok=1
+  # every gated row in the pins file must appear in the audit table. Rows are
+  # printed as "<measured> < <cap>  <name><pad><rule>", so match on the name
+  # followed by whitespace, not on two exact spaces.
+  for row in root_bytes helper_bytes scaffold_bytes median_bp mean_bp over50 max_bp; do
+    command grep -Eq " $row[[:space:]]" "$st/vout" || v_ok=0
+  done
+  [ "$v_ok" = 1 ] && ok "--verbose prints the per-row audit on a green gate" || bad "--verbose audit table incomplete or missing"
+
+  # 9. --verbose on a red gate must still show the table (the audit is not
+  #    only printed on the green path).
+  make_a 3   # helper grows: must be red
+  "$0" --dump="$st/dump" --gate --verbose --pins="$P" > "$st/vred" 2>&1
+  vrc=$?
+  [ "$vrc" = 1 ] || bad "--verbose red gate exited $vrc, wanted 1"
+  command grep -q 'audit (measured < pinned, row, rule)' "$st/vred" && ok "--verbose prints the audit table on a red gate" || bad "--verbose audit table missing on a red gate"
+
+  [ "$fail" = 0 ] && say "PASS (9 controls, 2 directions green)" || say "FAILED"
   exit "$fail"
 fi
 
@@ -309,8 +342,58 @@ val_of() { awk -v k="$1" '$2 == k { print $3; found = 1 } END { if (!found) prin
 # --- shrink-only pins -------------------------------------------------------
 over=0
 if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
-  : > "$tmp/bad"; : > "$tmp/good"
+  : > "$tmp/bad"; : > "$tmp/good"; : > "$tmp/rise"
   b_width=""
+  # A fall is reported "lowered"; a rise the gate excused is reported
+  # "allowed to rise". They are different outcomes and must not share a
+  # prefix, or an allowed rise reads as a lowering.
+  report_moves() {
+    [ -s "$tmp/good" ] && sed 's/^ */rs-scaffold: lowered /' "$tmp/good"
+    [ -s "$tmp/rise" ] && sed 's/^ */rs-scaffold: allowed to rise /' "$tmp/rise"
+  }
+  # --verbose prints, for every gated row, the measured value, the pin it is
+  # held to and the rule that fired. That makes a green --gate auditable
+  # without opening the pins file: the table is the same rows the gate read,
+  # with the outcome attached. A share row above its cap is allowed only under
+  # the body-shrank rule; anything else above cap is 'EXCEEDED'.
+  verbose_audit() {
+    printf 'rs-scaffold: audit (measured < pinned, row, rule)\n'
+    printf '  %s < %s  width  %s renders (corpus anchor; may not fall)\n' \
+      "$renders" "${b_width:-none}" "$renders"
+    if [ -f "$pins_file" ]; then
+      while IFS= read -r line; do
+        case "$line" in '' | '#'*) continue ;; esac
+        key=${line%% *}; rest=${line#* }
+        case "$key" in
+          gated)
+            read -r name cap <<< "$rest"
+            got=$(val_of "$name")
+            rule="within pin"
+            if [ "$got" -gt "${cap:-0}" ]; then
+              if [ "$share_body_explained" = 1 ] && is_share_row "$name"; then
+                rule="excused share lift (body $p_body -> $bodyb B shrank, scaffold rows within pin)"
+              else
+                rule="EXCEEDED"
+              fi
+            elif [ "$got" -lt "${cap:-0}" ]; then
+              rule="lowered"
+            fi
+            printf '  %s < %s  %-14s %s\n' "$got" "$cap" "$name" "$rule"
+            ;;
+        esac
+      done < "$pins_file"
+    elif [ "$write_pins" = 1 ]; then
+      # First record (or a pins file with no value for a row): there is no
+      # prior cap, so there is nothing to rise or fall against. Show the
+      # measured value and say this is the cap now being written.
+      printf '  (first record: %s renders; each value below becomes the cap)\n' "$renders"
+    else
+      # No pins file and no write-pins: the gate has nothing to compare, so
+      # say so instead of printing a table of empty caps.
+      printf '  (no pins file: %s renders measured; no cap to audit against)\n' "$renders"
+    fi
+  }
+
   # Read the ungated body and the scaffold byte rows from the pins so a share
   # row can be judged in context (see the header above).
   p_body=""; p_scaf=""; p_root=""; p_help=""
@@ -362,7 +445,7 @@ if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
             # within pin is the denominator moving, not the scaffold: allow
             # and say so.
             if [ "$share_body_explained" = 1 ] && is_share_row "$name"; then
-              printf '  %s > %s  %s (allowed: body %s -> %s B shrank, scaffold rows within pin)\n' "$got" "$cap" "$name" "$p_body" "$bodyb" >> "$tmp/good"
+              printf '  %s > %s  %s (allowed: body %s -> %s B shrank, scaffold rows within pin)\n' "$got" "$cap" "$name" "$p_body" "$bodyb" >> "$tmp/rise"
             else
               over=1
               printf '  %s > %s  %s\n' "$got" "$cap" "$name" >> "$tmp/bad"
@@ -385,13 +468,14 @@ if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
       echo "rs-scaffold: emit less scaffolding; the pins only ever shrink" >&2
       exit 2
     fi
+    [ "$verbose" = 1 ] && verbose_audit
     {
       echo "# emitted-SCAFFOLDING pins for --target rs: SHRINK-ONLY, with the"
       echo "# share exception the gate applies. Read by --gate; written by"
-      echo "# --write-pins, which refuses to raise a byte row unconditionally and"
-      echo "# lets a share row rise only when the body shrank with every scaffold"
-      echo "# byte row within pin (the same rule --gate uses). The only way to"
-      echo "# lower these numbers is to emit less scaffolding."
+      echo "# --write-pins under the rule the script header states (a byte row is"
+      echo "# refused to rise unconditionally; a share row may rise when the body"
+      echo "# shrank with every scaffold row within pin). The only way to lower"
+      echo "# these numbers is to emit less scaffolding."
       echo "#"
       echo "# These are the POST-printClone measurement: the share pins move with"
       echo "# the ungated body, so re-recording after a body change (printClone,"
@@ -415,17 +499,22 @@ if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
       awk '$1 == "width" || $1 == "gated" || $1 == "info"' "$tmp/vals"
     } > "$pins_file.tmp" && mv "$pins_file.tmp" "$pins_file"
     echo "rs-scaffold: recorded $renders renders into $pins_file (scaffold $scafb B, median $median_bp bp)"
-    [ -s "$tmp/good" ] && sed 's/^ */rs-scaffold: lowered /' "$tmp/good"
+    report_moves
     exit 0
   fi
   if [ "$over" = 1 ]; then
+    # --verbose on a red run must still show the table, so the audit reads the
+    # same rows as the EXCEEDED list: which rows exceeded and which stayed
+    # within pin.
+    [ "$verbose" = 1 ] && verbose_audit
     echo "rs-scaffold EXCEEDED ($pins_file):"
     cat "$tmp/bad"
     echo "rs-scaffold: a render may not carry more scaffolding than it did (shrink-only)"
     exit 1
   fi
+  [ "$verbose" = 1 ] && verbose_audit
   echo "rs-scaffold: $renders renders, scaffold $scafb B (median $median_bp bp), within the ${b_width:-unrecorded}-render pins"
-  [ -s "$tmp/good" ] && sed 's/^ */rs-scaffold: lowered /' "$tmp/good"
+  report_moves
   exit 0
 fi
 

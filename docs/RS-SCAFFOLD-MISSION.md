@@ -1562,6 +1562,11 @@ moved. The byte rows that *do* measure the scaffold stay hard-gated; the two
 share rows are gated only against their own history and the body they were
 recorded with.
 
+**Superseded by §8.** §8 extends the predicate to `max_bp` and `over50` and
+re-records the pins with the body; the "two share rows" and the "still refuses
+to raise the record" wording above describe the two-row gate v233 shipped and
+do not describe the current one.
+
 ## 8. max_bp is a share row too, and the pins were re-recorded with the body (v234)
 
 v233 allowed a share row to rise when the body shrank and the scaffold stayed
@@ -1598,3 +1603,53 @@ post-printClone measurement tied to the new gate.
 Verified on the committed code (`cargo test --lib rust_backend` 300/0; the full
 `cargo test --lib` reports the pre-existing 57 non-rust failures and no
 `rust_backend` failure).
+
+**Report output (review fix).** A move the gate excused and a genuine fall were
+both printed through one `lowered` prefix, so an allowed rise read as
+`lowered 3891 > 2092` — a rise labelled a lowering, contradicting the
+shrink-only rule it was enforcing. Falls now print `lowered` and excused rises
+print `allowed to rise` (`$tmp/rise` vs `$tmp/good`, both via one
+`report_moves`); the generated pins header points at the script header instead
+of restating the rule. The gate's verdicts and exit codes are unchanged; only
+the label of an allowed move is corrected.
+
+## 9. --verbose makes a green --gate auditable per row (v235)
+
+v234 let a share row rise when the ungated body shrank and every scaffold byte
+row stayed within pin. That is correct, but a green `--gate` printed only a
+total and a list of `lowered` rows. The operator could not see which rows were
+held at pin, which moved, and which share rises were excused versus real, without
+opening the pins file and matching values by eye.
+
+`--verbose` adds that audit on the gate paths. For every `gated` row it prints
+the measured value, the cap, the row name and the rule that fired:
+
+- `within pin` — the measured value is at or below the cap;
+- `lowered` — the measured value is below the cap;
+- `excused share lift` — a share row (`median_bp`, `mean_bp`, `max_bp`,
+  `over50`) is above its cap but allowed because the ungated body shrank and
+  every scaffold byte row stayed within pin (the denominator moved, not the
+  scaffold);
+- `EXCEEDED` — a byte row or an unexplained share rise, which the gate then
+  refuses.
+
+The same table is printed by `--write-pins` before it records, so a re-record
+that lifts a share shows the lift and its reason at the moment it happens.
+`--verbose` is a no-op in report mode and does not touch `--json`, which stays
+pure JSON (no audit text is prepended, so parsers do not break).
+
+Exit codes are unchanged and are the same with and without `--verbose`: a green
+gate is 0, a red gate is 1, and `--write-pins` refusing a rise is 2. On a red
+gate the audit table is printed too, so the offending rows are named in the same
+output as the `EXCEEDED` list.
+
+Two selftest controls pin the new behaviour: one requires `--verbose` on a green
+gate to print a row for every gated row (`root_bytes` … `max_bp`), and one
+requires a red `--verbose` gate to exit 1 and still print the table. The control
+count is now nine.
+
+Verified: the real 556-render corpus gate is green with the full audit
+(`556 < 556 width`, every byte row and every share row `within pin`, exit 0),
+and a run against a tightened `helper_bytes 301000` cap is red with exit 1 and
+the row named (`301106 < 301000 helper_bytes EXCEEDED`). `--write-pins` still
+exits 2 on that rise. `--json --verbose` parses as one JSON object.
