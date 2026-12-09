@@ -49,6 +49,17 @@ if [ "${1:-}" = "--check" ]; then CHECK=1; SRC="$root/sh2perl/src/transforms/i32
 if [ "${2:-}" = "--check" ]; then CHECK=1; fi
 OUT="$root/sh2perl/proofs/verus/i32_bounds_sync.rs"
 
+# 2026-12-09: `i32_bounds_sync.rs` is now a HAND-WRITTEN, verified model
+# (bound_range / bound_sound), registered through verus-sync-coverage.sh. This
+# extractor still generates the TRANSCRIPT shape in --check mode, but it must
+# never overwrite the model. Refuse unless the file still carries the
+# GENERATED header this script writes.
+if [ -f "$OUT" ] && ! command grep -q '^// GENERATED from sh2perl/src/transforms/i32_provable.rs @' "$OUT"; then
+  echo "verus-sync: REFUSING to overwrite $OUT — it is a hand-written model now (no GENERATED header)." >&2
+  echo "verus-sync: the gate entries for i32_bounds_sync live in verus-sync-coverage.sh since 2026-12-09." >&2
+  exit 1
+fi
+
 [ -f "$SRC" ] || { echo "verus-sync: no source: $SRC" >&2; exit 1; }
 
 python3 - "$SRC" <<'PYEOF' > "${OUT_TMP:-/dev/stdout}"

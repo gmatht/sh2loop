@@ -69,6 +69,40 @@ my %NON_TRANSFORM = (
     'metric'           => { why => 'sh2.* tally (the commit signal), no rewrite', evidence => 'unregistered' },
     'transform'        => { why => 'trait scaffolding for passes, no rewrite', evidence => 'unregistered' },
     'interval'         => { why => 'interval ANALYSIS (numeric ranges), no program rewrite', evidence => 'unregistered' },
+
+    # 2026-12-09: the generated pin-test modules are `#[cfg(test)]`
+    # `#[path]` includes (gen_pin_tests.py output), not passes. They carry
+    # no `transform()` and are never registered.
+    'affix_pin_tests'          => { why => 'generated pin tests (gen_pin_tests.py) for affix_strip_fold; test-only module, no rewrite', evidence => 'unregistered' },
+    'bc_float_pin_tests'       => { why => 'generated pin tests for bc_float_clean; test-only module, no rewrite', evidence => 'unregistered' },
+    'cnn_pin_tests'            => { why => 'generated pin tests for the capture-node fold; test-only module, no rewrite', evidence => 'unregistered' },
+    'cp_pin_tests'             => { why => 'generated pin tests for copy_propagation; test-only module, no rewrite', evidence => 'unregistered' },
+    'cv_pin_tests'             => { why => 'generated pin tests for the const-value fold; test-only module, no rewrite', evidence => 'unregistered' },
+    'grep_pin_tests'           => { why => 'generated pin tests for the grep folds; test-only module, no rewrite', evidence => 'unregistered' },
+    'native_pin_tests'         => { why => 'generated pin tests for the native-statement folds; test-only module, no rewrite', evidence => 'unregistered' },
+    'text_capture_pin_tests'   => { why => 'generated pin tests for text_capture_fold; test-only module, no rewrite', evidence => 'unregistered' },
+    'uae_terminators_pin_tests'=> { why => 'generated pin tests for unreachable_after_exit; test-only module, no rewrite', evidence => 'unregistered' },
+
+    # 2026-12-09: the shIR decision/analysis helpers added by the backends.
+    # Each exposes a pure decision (a verdict, a parse, a spelling) that a
+    # renderer consumes; none walks a program to rewrite it, and none is in
+    # `transforms::all()`.
+    'arith_text'       => { why => 'shared parser/expander for `(( … ))` text; pure functions, consumed by loop_range and the python printer', evidence => 'unregistered' },
+    'bad_substitution' => { why => 'refusal predicate (`slice_is_refused`): decides whether bash would reject the expansion; no rewrite', evidence => 'unregistered' },
+    'char_lit'         => { why => 'python-source spelling helper (`chr(N)` -> literal); rewrites emitted TEXT, not the shIR', evidence => 'unregistered' },
+    'child_env'        => { why => 'environment-need ANALYSIS (`analyze` -> EnvNeed); the renderer decides how to build the child env', evidence => 'unregistered' },
+    'dead_predecl'     => { why => 'line predicates for dropping a zero-value runtime global nothing reads; renderer-side text helper, no shIR rewrite', evidence => 'unregistered' },
+    'decl_defaults'    => { why => 'program-level default-binding census (`names`), driven by used_before_decl; a set, not a rewrite', evidence => 'unregistered' },
+    'fs_predicate'     => { why => 'table mapping the six test flags (`-nt`/`-ot`/`-ef`/`-O`/`-G`/`-N`) to predicates; the renderer spells them', evidence => 'unregistered' },
+    'glob_match'       => { why => 'fnmatch-equivalence DECISION for glob patterns (`can_lower`); the renderer performs the lowering', evidence => 'unregistered' },
+    'loop_range'       => { why => 'loop-range/sole-counter ANALYSIS (`range_of`, `sole_loop_counters`); consumers emit `range()`', evidence => 'unregistered' },
+    'param_default'    => { why => 'parse of a one-command-substitution parameter default (`ParamDefault`); the renderer decides how to print it', evidence => 'unregistered' },
+    'py_globals'       => { why => 'python-source helper that inserts `global name` lines; rewrites emitted TEXT, not the shIR', evidence => 'unregistered' },
+    'run_spec'         => { why => 'static-argv run-shape DECISION (`run_spec_parts`); the renderer prints the run', evidence => 'unregistered' },
+    'status_register'  => { why => 'verdict: are the emitted status stores dead (`stores_are_dead`); line-level, no shIR rewrite', evidence => 'unregistered' },
+    'status_site'      => { why => 'verdict: which statement a `$?` read observes (`bindings`); consumers inline the producer', evidence => 'unregistered' },
+    'status_reads_pin_tests'           => { why => 'generated pin tests (gen_pin_tests.py) for status_reads; test-only module, no rewrite', evidence => 'unregistered' },
+    'status_reads_liveness_pin_tests'  => { why => 'generated pin tests for the status liveness scan (status_reads_liveness_pin_tests); test-only module, no rewrite', evidence => 'unregistered' },
 );
 
 # Real rewrite laws with no proof yet — the measured backlog. Keep this list in
@@ -86,6 +120,11 @@ my %GAP = (
 # fold/aggregate models and the table models. Every value is a model file that
 # must exist under proofs/verus/.
 my %COVER = (
+    # 2026-12-09: the py-only `$(( … $(cmd) … ))` lift. It is registered in
+    # `transforms::all()`? No — it is a py-only post-transform called from
+    # `python_backend.rs`, so the model is the coverage claim (`bind_sound`,
+    # with the placeholder-freshness premise recorded in its scope).
+    'arith_cmdsub'          => 'arith_cmdsub.rs',
     'affix_strip_fold'      => 'list_folds.rs',
     'append_to_store'       => 'append_store.rs',
     'arith_identity'        => 'arith_identity.rs',

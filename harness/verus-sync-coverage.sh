@@ -36,13 +36,16 @@ OUT="${OUT_TMP:-/dev/stdout}"
 
 fail() { echo "verus-sync-coverage($MODEL): FATAL: $*" >&2; exit 1; }
 
-[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize|shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|shir_native_status_folds|shir_native_redirect|shir_native_quoting|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|shir_native_command_v|shir_native_command_noop_cond|shir_native_f1"
+[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize|shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|shir_native_status_folds|shir_native_redirect|shir_native_quoting|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|shir_native_command_v|shir_native_command_noop_cond|shir_native_f1|echo_fold_output|i32_bounds_sync|c_process_subst|arith_cmdsub|const_status_cond|array_len_fold|type_query|fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|frontend_int_lift|dead_store_elim|redundant_store_elim|direct_calls|text_filter_lift|frontend_capture_fold|fs_cmd_lift"
 # A model may span several source files (the P6 sweep groups folds by
 # family). model_srcs lists them; SRC is the first (legacy single-file
 # uses keep working).
 model_srcs() {
   case "$1" in
-    copy_propagation|function_purity|test_lowering) echo "$1" ;;
+    copy_propagation|function_purity|test_lowering|const_status_cond|array_len_fold|type_query|\
+    fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|\
+    frontend_int_lift|dead_store_elim|redundant_store_elim|text_filter_lift|\
+    frontend_capture_fold|fs_cmd_lift) echo "$1" ;;
     string_folds) echo "interp_fold default_empty_fold" ;;
     arith_folds) echo "arith_normalize bc_float_clean" ;;
     test_folds) echo "test_simplification" ;;
@@ -91,6 +94,10 @@ model_srcs() {
     loop_opt) echo "loop_opt" ;;
     restructure) echo "restructure" ;;
     optimize) echo "optimize" ;;
+    echo_fold_output) echo "echo_fold" ;;
+    i32_bounds_sync) echo "i32_provable" ;;
+    c_process_subst) echo "c_backend" ;;
+    arith_cmdsub) echo "arith_cmdsub" ;;
     c_decl_coverage) echo "c_backend" ;;
     *) fail "unknown model: $1" ;;
   esac
@@ -100,7 +107,8 @@ SRCS="$(model_srcs "$MODEL")"
 # analyses live in shir_passes/).
 model_dir() {
   case "$1" in
-    scc|used_before_decl|maskable|lifetime|numstr|numeric_observed|strip|lane_private|analysis|loop_opt|restructure|optimize|status_reads) echo "shir_passes" ;;
+    scc|used_before_decl|maskable|lifetime|numstr|numeric_observed|strip|lane_private|analysis|loop_opt|restructure|optimize|status_reads|echo_fold_output|\
+    frontend_int_lift|frontend_capture_fold) echo "shir_passes" ;;
     shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|\
     shir_native_status_folds|shir_native_redirect|shir_native_quoting|\
     shir_native_herestring|shir_native_files_invariant|shir_native_test_render|\
@@ -108,7 +116,7 @@ model_dir() {
     shir_native_command_v|shir_native_command_noop_cond|shir_native_f1) echo "transforms" ;;
     # c_backend.rs lives at the crate root (src/c_backend.rs), so the
     # dir part is empty — paths below collapse to src/<file>.rs.
-    c_decl_coverage) echo "" ;;
+    c_decl_coverage|c_process_subst) echo "" ;;
     *) echo "transforms" ;;
   esac
 }
@@ -577,6 +585,169 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     optimize:pin_const_gate_refuses) echo optimize:const_prop_folds_straight_line_arith_read ;;
     optimize:pin_export_guards) echo optimize:decl_guard_sees_both_shapes ;;
     optimize:pin_drop_agrees) echo optimize:dce_drops_never_read_store ;;
+    # echo_fold_output: the `Output` half of echo_fold. Every pin has a
+    # unit test in the pass's own suite (the fold table is exercised
+    # end-to-end there).
+    echo_fold_output:pin_literal_echo_folds) echo echo_fold:literal_echo_folds_to_output ;;
+    echo_fold_output:pin_flags_and_join) echo echo_fold:flags_and_join ;;
+    echo_fold_output:pin_dash_e_unescapes) echo echo_fold:dash_e_unescapes ;;
+    echo_fold_output:pin_dynamic_keeps_the_call) echo echo_fold:dynamic_output_keeps_the_expression ;;
+    echo_fold_output:pin_output_without_newline) echo echo_fold:output_without_newline_stays_without_one ;;
+    echo_fold_output:pin_echo_esc_rows) echo echo_fold:echo_esc_matches_bash_common_cases ;;
+    # i32_bounds_sync: the live estimator's bound/value law. The four pins
+    # ARE the source's four regression tests (the model restates them as
+    # obligations, so the tie is the test name, not a shape guess).
+    i32_bounds_sync:pin_overflow_compound_is_refused) echo i32_provable:overflow_compound_is_refused ;;
+    i32_bounds_sync:pin_in_range_compound_is_marked) echo i32_provable:in_range_compound_is_marked ;;
+    i32_bounds_sync:pin_composed_bound_over_i32_is_refused) echo i32_provable:composed_bound_over_i32_is_refused ;;
+    i32_bounds_sync:pin_node_predicate_agrees_with_statement_verdict) echo i32_provable:node_predicate_agrees_with_statement_verdict ;;
+    # c_process_subst: the fd-level renderer model. c_backend.rs has no
+    # unit suite for the procsub routing decisions (they are emitter text),
+    # so every pin is UNMIRRORED by design; the living tie is the guards.
+    c_process_subst:pin_*) echo UNMIRRORED ;;
+    # arith_cmdsub: every pin is one of the pass's OWN eight unit tests (the
+    # model restates the test as an obligation, so the tie is the test name).
+    arith_cmdsub:pin_one_capture_becomes_an_argument) echo arith_cmdsub:a_arithmetic_wc_capture_becomes_a_capture_argument ;;
+    arith_cmdsub:pin_two_substitutions_keep_their_order) echo arith_cmdsub:two_substitutions_keep_their_order ;;
+    arith_cmdsub:pin_compound_not_lifted) echo arith_cmdsub:a_compound_substitution_is_not_lifted ;;
+    arith_cmdsub:pin_stdout_redirect_not_lifted) echo arith_cmdsub:a_stdout_redirect_is_not_lifted ;;
+    arith_cmdsub:pin_unparsable_text_not_lifted) echo arith_cmdsub:a_text_the_native_parser_rejects_is_not_lifted ;;
+    arith_cmdsub:pin_nested_arith_not_a_splice) echo arith_cmdsub:nested_arithmetic_is_left_to_arith_bind ;;
+    arith_cmdsub:pin_array_operand_still_lifts) echo arith_cmdsub:an_array_element_operand_still_parses_natively ;;
+    arith_cmdsub:pin_style_survives) echo arith_cmdsub:the_str_style_survives ;;
+    arith_cmdsub:pin_placeholder_name_is_refused) echo arith_cmdsub:a_text_that_names_a_placeholder_is_not_lifted ;;
+    # const_status_cond: every pin is one of the pass's own unit tests.
+    const_status_cond:pin_until_false_infinite_with_status_inside) echo const_status_cond:until_false_becomes_an_infinite_loop_with_the_status_write_inside ;;
+    const_status_cond:pin_until_false_runs_twice) echo const_status_cond:until_false_becomes_an_infinite_loop_with_the_status_write_inside ;;
+    const_status_cond:pin_while_true_shape) echo const_status_cond:while_true_keeps_the_write_and_drops_the_call ;;
+    const_status_cond:pin_while_false_zero) echo const_status_cond:while_false_collapses_to_a_status_zero_statement ;;
+    const_status_cond:pin_if_negated_true_zero) echo const_status_cond:if_negated_true_collapses_to_status_zero ;;
+    const_status_cond:pin_if_true_then) echo const_status_cond:if_true_prefixes_the_then_branch ;;
+    const_status_cond:pin_if_false_else) echo const_status_cond:if_false_prefixes_the_else_branch ;;
+    const_status_cond:pin_elsifs_refused) echo const_status_cond:if_with_elsif_arms_is_refused ;;
+    const_status_cond:pin_words_refused) echo const_status_cond:a_condition_command_with_words_is_refused ;;
+    const_status_cond:pin_other_cond_untouched) echo const_status_cond:a_real_command_condition_is_left_alone ;;
+    # array_len_fold: the `#name[@]` / `#name[*]` length folds.
+    array_len_fold:pin_four_arg_folds) echo array_len_fold:hash_name_list_count_folds_to_array_len ;;
+    array_len_fold:pin_folded_counts_elements) echo array_len_fold:hash_name_list_count_folds_to_array_len ;;
+    array_len_fold:pin_three_arg_folds) echo array_len_fold:hash_name_three_arg_form_folds ;;
+    array_len_fold:pin_plain_name_kept) echo array_len_fold:plain_name_is_a_list_read_not_a_length ;;
+    array_len_fold:pin_numeric_offset_kept) echo array_len_fold:numeric_offset_is_a_substring_of_the_count ;;
+    array_len_fold:pin_non_empty_length_kept) echo array_len_fold:non_empty_length_is_kept ;;
+    array_len_fold:pin_non_ident_base_kept) echo array_len_fold:bare_hash_and_non_plain_bases_are_kept ;;
+    array_len_fold:pin_bad_arity_kept) echo array_len_fold:annotation_arity_is_kept ;;
+    # type_query: `type -t NAME` answers; everything else is kept.
+    type_query:pin_flag_refused) echo type_query:type_flag_forms_stay_unchanged ;;
+    type_query:pin_function_precedes_builtin) echo type_query:user_defined_type_shadows_everything ;;
+    type_query:pin_function_answers) echo type_query:type_of_defined_function_answers ;;
+    type_query:pin_builtin_answers) echo type_query:type_of_true_builtin_answers ;;
+    type_query:pin_external_no_claim) echo type_query:type_of_external_stays_unchanged ;;
+    type_query:pin_external_keeps_call) echo type_query:type_of_external_stays_unchanged ;;
+    type_query:pin_mixed_refuses) echo type_query:mixed_known_and_unknown_keeps_the_call ;;
+    type_query:pin_two_names_keep_order) echo type_query:type_inside_pipeline_and_redirect_rewrites_in_place ;;
+    type_query:pin_dynamic_refused) echo UNMIRRORED ;;
+    type_query:pin_empty_refused) echo UNMIRRORED ;;
+    # fbdev_gpu_elim: the consecutive-duplicate collapse. All seven pins are
+    # named tests in the pass's own module.
+    fbdev_gpu_elim:pin_removes_exact_duplicates) echo fbdev_gpu_elim:removes_exact_duplicates ;;
+    fbdev_gpu_elim:pin_keeps_different_ids) echo fbdev_gpu_elim:keeps_different_payloads ;;
+    fbdev_gpu_elim:pin_removes_a_run_of_three) echo fbdev_gpu_elim:removes_a_run_of_three ;;
+    fbdev_gpu_elim:pin_keeps_non_consecutive_duplicates) echo fbdev_gpu_elim:keeps_non_consecutive_duplicates ;;
+    fbdev_gpu_elim:pin_non_gpu_ops_untouched) echo fbdev_gpu_elim:non_gpu_ops_are_untouched ;;
+    fbdev_gpu_elim:pin_empty_list) echo fbdev_gpu_elim:handles_empty_list ;;
+    fbdev_gpu_elim:pin_is_idempotent) echo fbdev_gpu_elim:is_idempotent ;;
+    # capture_node_fold: the call-form -> Capture-node fold.
+    capture_node_fold:pin_folds_the_call_form) echo capture_node_fold:folds_the_call_form_to_the_node ;;
+    capture_node_fold:pin_idempotent) echo capture_node_fold:is_idempotent_on_the_node_form ;;
+    capture_node_fold:pin_refuses_capture_words) echo capture_node_fold:refuses_capture_words_the_word_split_spelling ;;
+    capture_node_fold:pin_refuses_status_body) echo capture_node_fold:refuses_a_body_that_reads_status ;;
+    capture_node_fold:pin_refuses_non_arrow) echo capture_node_fold:refuses_a_non_arrow_payload ;;
+    capture_node_fold:pin_folds_inside_interpolation) echo capture_node_fold:folds_nested_inside_an_interpolated_word ;;
+    # typeset_attrs: `declare -i` / case attributes.
+    typeset_attrs:pin_integer_attribute_is_arithmetic) echo typeset_attrs:integer_attribute_makes_later_assignments_arithmetic ;;
+    typeset_attrs:pin_other_variables_left_alone) echo typeset_attrs:other_variables_are_left_alone ;;
+    typeset_attrs:pin_non_attribute_typeset) echo typeset_attrs:a_non_attribute_typeset_records_nothing ;;
+    typeset_attrs:pin_expanded_rhs_refuses) echo typeset_attrs:an_expanded_rhs_refuses_rather_than_guessing ;;
+    typeset_attrs:pin_canonical_decimal_folds) echo typeset_attrs:a_canonical_decimal_integer_folds_to_the_literal ;;
+    typeset_attrs:pin_octal_refuses) echo typeset_attrs:an_octal_looking_integer_refuses_the_fold ;;
+    # cat_heredoc: a literal heredoc body -> Output.
+    cat_heredoc:pin_quoted_literal_heredoc_lifts) echo cat_heredoc:quoted_literal_heredoc_lifts_to_output ;;
+    cat_heredoc:pin_unquoted_body_without_expansion_lifts) echo cat_heredoc:unquoted_body_without_expansion_lifts ;;
+    cat_heredoc:pin_interpolating_body_with_expansion_refuses) echo cat_heredoc:interpolating_body_with_expansion_refuses ;;
+    cat_heredoc:pin_quoted_body_keeps_dollar_text) echo cat_heredoc:a_quoted_body_keeps_dollar_text ;;
+    cat_heredoc:pin_shape_refusals) echo cat_heredoc:heredoc_tabs_and_other_fds_refuse ;;
+    # stray_reserved_word: a bare `)` / `}` word is a syntax error.
+    stray_reserved_word:pin_prefix_survives_and_exits_2) echo stray_reserved_word:stray_parenclose_keeps_prefix_and_exits_2 ;;
+    stray_reserved_word:pin_braceclose_is_caught) echo stray_reserved_word:stray_braceclose_is_caught ;;
+    stray_reserved_word:pin_quoted_arg_untouched) echo stray_reserved_word:quoted_and_ordinary_words_are_untouched ;;
+    stray_reserved_word:pin_ordinary_command_untouched) echo stray_reserved_word:quoted_and_ordinary_words_are_untouched ;;
+    # fs_lift: `[ -f "$f" ]` -> a same-file test.
+    fs_lift:pin_quoted_vars_lift) echo fs_lift:quoted_vars_lift_to_same_file ;;
+    fs_lift:pin_literal_paths_lift) echo fs_lift:literal_paths_lift ;;
+    fs_lift:pin_minus_n_lifts_one_operand) echo fs_lift:minus_n_lifts_one_operand ;;
+    fs_lift:pin_refusals_keep_the_test_call) echo fs_lift:refusals_keep_the_test_call ;;
+    # frontend_int_lift: Str("42") of an A2-Int name -> Int(42). The module has
+    # five tests; the scope law (a statement the walk skips) and the whole-list
+    # law have no isolating test of their own.
+    frontend_int_lift:pin_int_literal_becomes_int) echo frontend_int_lift:an_int_typed_literal_becomes_an_int_node ;;
+    frontend_int_lift:pin_untyped_name_untouched) echo frontend_int_lift:an_untyped_literal_is_untouched ;;
+    frontend_int_lift:pin_literal_arith_folds) echo frontend_int_lift:a_literal_arithmetic_expression_folds_exactly ;;
+    frontend_int_lift:pin_overflow_refuses) echo frontend_int_lift:overflow_refuses ;;
+    frontend_int_lift:pin_float_refused) echo frontend_int_lift:a_float_spelling_is_not_an_int ;;
+    frontend_int_lift:pin_scope) echo UNMIRRORED ;;
+    frontend_int_lift:pin_list_preserves) echo UNMIRRORED ;;
+    # dead_store_elim: the module's tests are all keep-side boundaries (plus the
+    # shell-implicit keep); no test exercises a drop, an impure RHS, a
+    # twice-written name or the dynamic-write freeze.
+    dead_store_elim:pin_read_store_kept) echo dead_store_elim:case_pattern_read_keeps_store ;;
+    dead_store_elim:pin_implicit_kept) echo dead_store_elim:implicit_shell_var_store_is_never_dead ;;
+    dead_store_elim:pin_lone_store_drops) echo UNMIRRORED ;;
+    dead_store_elim:pin_impure_rhs_kept) echo UNMIRRORED ;;
+    dead_store_elim:pin_multi_write_kept) echo UNMIRRORED ;;
+    dead_store_elim:pin_dyn_freezes) echo UNMIRRORED ;;
+    # redundant_store_elim: two bug scenarios (pure-arith drop, array-index
+    # read) have no isolating test; the rest map to named tests.
+    redundant_store_elim:pin_basic_drop) echo redundant_store_elim:drops_store_with_no_read_between ;;
+    redundant_store_elim:pin_cascade_drops) echo redundant_store_elim:drops_store_overwritten_by_for_var ;;
+    redundant_store_elim:pin_bug1_se_rhs_kept) echo redundant_store_elim:keeps_store_read_via_arith ;;
+    redundant_store_elim:pin_bug3_srefs_read_keeps) echo redundant_store_elim:keeps_store_read_via_ext_node_field ;;
+    redundant_store_elim:pin_observer_keeps) echo redundant_store_elim:keeps_store_read_via_exec_arg ;;
+    redundant_store_elim:pin_bug1_pure_arith_drops) echo UNMIRRORED ;;
+    redundant_store_elim:pin_bug2_idx_read_keeps) echo UNMIRRORED ;;
+    # direct_calls: the module tests the fold and the redefinition refusal;
+    # the other five pins are model-internal refusal shapes.
+    direct_calls:pin_pure_defined_capture_folds) echo direct_calls:rewrites_capture_of_a_single_definition ;;
+    direct_calls:pin_redefined_kept) echo direct_calls:refuses_capture_of_a_redefined_function ;;
+    direct_calls:pin_folded_capture_value) echo UNMIRRORED ;;
+    direct_calls:pin_undefined_kept) echo UNMIRRORED ;;
+    direct_calls:pin_impure_body_kept) echo UNMIRRORED ;;
+    direct_calls:pin_other_arrow_shape_kept) echo UNMIRRORED ;;
+    direct_calls:pin_bare_call_kept) echo UNMIRRORED ;;
+    # text_filter_lift: the module tests the lift and the refusals; `echo -n`
+    # has no isolating test.
+    text_filter_lift:pin_static_literal_pipelines_lift) echo text_filter_lift:static_literal_pipelines_lift ;;
+    text_filter_lift:pin_refusals_keep_the_spawn) echo text_filter_lift:refusals_keep_the_spawn ;;
+    text_filter_lift:pin_echo_n_flag) echo UNMIRRORED ;;
+    # frontend_capture_fold: the module's four tests are the four verdict-kind
+    # pins; the nested-position pin has no isolating test.
+    frontend_capture_fold:pin_constant_echo_folds) echo frontend_capture_fold:a_constant_echo_capture_folds_to_its_output ;;
+    frontend_capture_fold:pin_variable_word_keeps_capture) echo frontend_capture_fold:a_variable_word_keeps_the_capture ;;
+    frontend_capture_fold:pin_real_command_keeps_capture) echo frontend_capture_fold:a_real_command_keeps_the_capture ;;
+    frontend_capture_fold:pin_flagged_echo_keeps_capture) echo frontend_capture_fold:an_echo_with_a_flag_keeps_the_capture ;;
+    frontend_capture_fold:pin_folds_nested_capture) echo UNMIRRORED ;;
+    # fs_cmd_lift: three named tests cover the accepted shapes, the refusals
+    # and the `offered` gate (the own-cleanup vs user-variable test); the
+    # plain-word hazard law, the separator, the walk reach and idempotence
+    # have no isolating test.
+    fs_cmd_lift:pin_plain_words_exclude_every_hazard) echo UNMIRRORED ;;
+    fs_cmd_lift:pin_the_accepted_shapes_lift) echo fs_cmd_lift:lifts_static_rm_mkdir_touch ;;
+    fs_cmd_lift:pin_an_accepted_shape_becomes_the_node) echo fs_cmd_lift:lifts_static_rm_mkdir_touch ;;
+    fs_cmd_lift:pin_the_refused_shapes_stay_exec) echo fs_cmd_lift:refuses_dynamic_and_unmodelled_shapes ;;
+    fs_cmd_lift:pin_a_refusal_is_the_identity) echo fs_cmd_lift:refuses_dynamic_and_unmodelled_shapes ;;
+    fs_cmd_lift:pin_the_separator_survives) echo UNMIRRORED ;;
+    fs_cmd_lift:pin_the_offered_gate) echo fs_cmd_lift:lifts_the_own_cleanup_but_not_a_user_variable ;;
+    fs_cmd_lift:pin_the_walk_reaches_every_position) echo UNMIRRORED ;;
+    fs_cmd_lift:pin_idempotent) echo UNMIRRORED ;;
     *) echo "" ;;
   esac
 }
@@ -1251,6 +1422,30 @@ case "$MODEL" in
       || fail "grep_matches constructor not found in source"
     echo "guard matches op: PRESENT"
     ;;
+  frontend_capture_fold)
+    # The fold walk and the verdict it applies.
+    sgrep -q "fn fold_expr(" || fail "fold_expr not found in source"
+    echo "guard fold_expr: PRESENT"
+    sgrep -q "fn fold_stmts(" || fail "fold_stmts not found in source"
+    echo "guard fold_stmts: PRESENT"
+    command grep -q "proof fn fold_preserves_value(" "$PRF" \
+      || fail "frontend_capture_fold's fold_preserves_value law not found in the model"
+    echo "guard law fold_preserves_value: PRESENT"
+    ;;
+  fs_cmd_lift)
+    # The plain-word gate, the offer gate and the tag-only walk.
+    sgrep -q "fn plain_word(" || fail "plain_word not found in source"
+    echo "guard plain_word: PRESENT"
+    sgrep -q "fn offered(" || fail "offered not found in source"
+    echo "guard offered: PRESENT"
+    sgrep -q "fn lift_stmt(" || fail "lift_stmt not found in source"
+    echo "guard lift_stmt: PRESENT"
+    sgrep -q "fn walk_stmts(" || fail "walk_stmts not found in source"
+    echo "guard walk_stmts: PRESENT"
+    command grep -q "proof fn the_walk_preserves_command_and_argv(" "$PRF" \
+      || fail "fs_cmd_lift's walk law not found in the model"
+    echo "guard law the_walk_preserves_command_and_argv: PRESENT"
+    ;;
   exec_call_fold)
     # The carrier-canonicalization gate: payload-free Exec in an arrow
     # body / pipeline stage -> the canonical exec call spelling.
@@ -1682,6 +1877,304 @@ case "$MODEL" in
     python3 "$root/harness/declcov-extract.py" "$SRC" \
       || fail "walker extraction failed (source outgrew the extractor — extend its FUNCS, do not hand-edit the baseline)"
     echo "guard decl-coverage walker chains: EXTRACTED"
+    ;;
+  echo_fold_output)
+    # The Output half of echo_fold: the constant-echo table and the -e
+    # decoder it shares with the backends.
+    sgrep -q "fn constant_echo(" \
+      || fail "constant_echo gate not found in source"
+    echo "guard constant-echo gate: PRESENT"
+    sgrep -q "fn fold_to_output(" \
+      || fail "fold_to_output not found in source"
+    echo "guard fold_to_output: PRESENT"
+    sgrep -q "fn echo_esc(" \
+      || fail "echo_esc table not found in source"
+    echo "guard echo_esc table: PRESENT"
+    sgrep -q "fn echo_esc_cut(" \
+      || fail "echo_esc_cut (the \\c truncation) not found in source"
+    echo "guard echo_esc_cut: PRESENT"
+    # The newline flag is separate from the text (the doubling bug).
+    sgrep -q "Baking" \
+      || fail "trailing-newline-not-baked note not found in source"
+    echo "guard newline flag separate: PRESENT"
+    # The word-joining rule and the leading-flag scan.
+    sgrep -q "fn fold_narrow(" \
+      || fail "fold_narrow walker not found in source"
+    echo "guard fold_narrow walker: PRESENT"
+    # The law's own names in the model.
+    command grep -q "proof fn pin_output_without_newline(" "$PRF" \
+      || fail "echo_fold_output's newline pin not found in the model"
+    echo "guard law pin_output_without_newline: PRESENT"
+    command grep -q "spec fn out_bytes(" "$PRF" \
+      || fail "echo_fold_output's printed-bytes model not found in the model"
+    echo "guard law out_bytes: PRESENT"
+    ;;
+  i32_bounds_sync)
+    # The LIVE estimator: both bound consts, the two entry points, the
+    # node-level predicate the C tier calls, and the composed ops.
+    sgrep -q "const I32_ABS_BOUND: i128" \
+      || fail "I32_ABS_BOUND const not found in source"
+    echo "guard i32 abs bound const: PRESENT"
+    sgrep -q "const LITERAL_ABS_BOUND: i128" \
+      || fail "LITERAL_ABS_BOUND const not found in source"
+    echo "guard literal abs bound const: PRESENT"
+    sgrep -q "fn arith_abs_bound(a: &ArithAst) -> Option<i128>" \
+      || fail "arith_abs_bound not found in source"
+    echo "guard arith_abs_bound: PRESENT"
+    sgrep -q "fn arith_is_i32(a: &ArithAst) -> bool" \
+      || fail "arith_is_i32 not found in source"
+    echo "guard arith_is_i32: PRESENT"
+    sgrep -q "pub fn exact_i32_bound" \
+      || fail "exact_i32_bound (renderer entry point) not found in source"
+    echo "guard exact_i32_bound: PRESENT"
+    sgrep -q "unsigned_abs" \
+      || fail "unsigned_abs leaf rule not found in source"
+    echo "guard unsigned_abs leaf rule: PRESENT"
+    sgrep -q "checked_add" \
+      || fail "checked_add composition not found in source"
+    echo "guard checked_add composition: PRESENT"
+    sgrep -q "checked_mul" \
+      || fail "checked_mul composition not found in source"
+    echo "guard checked_mul composition: PRESENT"
+    # The laws by name: a model that renames or drops them is drift even
+    # if a pin count happens to match.
+    command grep -q "proof fn bound_sound(" "$PRF" \
+      || fail "i32_bounds_sync's value law bound_sound not found in the model"
+    echo "guard law bound_sound: PRESENT"
+    command grep -q "proof fn bound_range(" "$PRF" \
+      || fail "i32_bounds_sync's range law bound_range not found in the model"
+    echo "guard law bound_range: PRESENT"
+    ;;
+  c_process_subst)
+    # The C backend's temp-file routing + cleanup decisions.
+    sgrep -q "fn ps_cleanup_tmps" \
+      || fail "ps_cleanup_tmps not found in source"
+    echo "guard ps_cleanup_tmps: PRESENT"
+    sgrep -q "fn emit_ps_cleanup(" \
+      || fail "emit_ps_cleanup not found in source"
+    echo "guard emit_ps_cleanup: PRESENT"
+    sgrep -q "fn emit_ps_cleanup_native" \
+      || fail "emit_ps_cleanup_native not found in source"
+    echo "guard emit_ps_cleanup_native: PRESENT"
+    sgrep -qF "__ps_tmp" \
+      || fail "__ps_tmp temp naming not found in source"
+    echo "guard __ps_tmp temp naming: PRESENT"
+    sgrep -qF "tmpfile()" \
+      || fail "tmpfile() temp creation not found in source"
+    echo "guard tmpfile() temp creation: PRESENT"
+    # The routing is an unlink-bearing rm; the model's residue law depends
+    # on it.
+    sgrep -q '"rm"' \
+      || fail "procsub cleanup rm not found in source"
+    echo "guard procsub cleanup rm: PRESENT"
+    # The bridge laws by name.
+    command grep -q "proof fn render_agrees_with_lower(" "$PRF" \
+      || fail "c_process_subst's bridge law render_agrees_with_lower not found in the model"
+    echo "guard law render_agrees_with_lower: PRESENT"
+    command grep -q "proof fn render_in_preserves_output(" "$PRF" \
+      || fail "c_process_subst's output law render_in_preserves_output not found in the model"
+    echo "guard law render_in_preserves_output: PRESENT"
+    ;;
+  arith_cmdsub)
+    # The py-only post-transform's entry point and its four decision steps.
+    sgrep -q "pub fn transform_program(prog: &mut IrProgram) -> usize" \
+      || fail "transform_program entry point not found in source"
+    echo "guard transform_program: PRESENT"
+    sgrep -q "fn lift_text(" \
+      || fail "lift_text (the text scan) not found in source"
+    echo "guard lift_text: PRESENT"
+    sgrep -q "fn capture_of(" \
+      || fail "capture_of (the run_spec gate) not found in source"
+    echo "guard capture_of: PRESENT"
+    sgrep -q "pub fn placeholder(i: usize) -> String" \
+      || fail "placeholder naming not found in source"
+    echo "guard placeholder: PRESENT"
+    sgrep -q "fn lift_args(" \
+      || fail "lift_args (Str -> Str + captures) not found in source"
+    echo "guard lift_args: PRESENT"
+    sgrep -q "crate::shir::parse_arith" \
+      || fail "the kept-lift parse_arith gate not found in source"
+    echo "guard parse_arith kept-lift gate: PRESENT"
+    sgrep -qF "run_spec::run_spec" \
+      || fail "the shared run_spec verdict not found in source"
+    echo "guard run_spec verdict: PRESENT"
+    # The placeholder-hygiene gate: without it a user variable named
+    # `__sh_acap{i}` is silently clobbered. This line IS the fix.
+    sgrep -qF 'text.contains("__sh_acap")' \
+      || fail "the __sh_acap placeholder-hygiene guard not found in source"
+    echo "guard __sh_acap hygiene: PRESENT"
+    # The laws by name: a model that renames or drops them is drift.
+    command grep -q "proof fn bind_sound(" "$PRF" \
+      || fail "arith_cmdsub's value law bind_sound not found in the model"
+    echo "guard law bind_sound: PRESENT"
+    command grep -q "spec fn lift_guarded(" "$PRF" \
+      || fail "arith_cmdsub's guarded transform (lift_guarded) not found in the model"
+    echo "guard law lift_guarded: PRESENT"
+    command grep -q "proof fn mutant_prefix_check_removed_diverges(" "$PRF" \
+      || fail "arith_cmdsub's pre-fix negative control not found in the model"
+    echo "guard law mutant_prefix_check_removed_diverges: PRESENT"
+    ;;
+  const_status_cond)
+    sgrep -q "fn status_const(" || fail "status_const not found in source"
+    echo "guard status_const: PRESENT"
+    sgrep -q "fn status_zero(" || fail "status_zero not found in source"
+    echo "guard status_zero: PRESENT"
+    sgrep -q "fn status_stmt(" || fail "status_stmt not found in source"
+    echo "guard status_stmt: PRESENT"
+    sgrep -q "pub fn transform(" || fail "transform entry point not found in source"
+    echo "guard transform: PRESENT"
+    command grep -q "spec fn rewrite_list(" "$PRF" \
+      || fail "const_status_cond's rewrite model not found in the model"
+    echo "guard law rewrite_list: PRESENT"
+    command grep -q "proof fn rewrite_cons(" "$PRF" \
+      || fail "const_status_cond's cons law not found in the model"
+    echo "guard law rewrite_cons: PRESENT"
+    ;;
+  array_len_fold)
+    sgrep -q "fn fold(" || fail "fold not found in source"
+    echo "guard fold: PRESENT"
+    sgrep -q "fn is_plain_ident(" || fail "is_plain_ident not found in source"
+    echo "guard is_plain_ident: PRESENT"
+    sgrep -q "pub fn transform(" || fail "transform entry point not found in source"
+    echo "guard transform: PRESENT"
+    command grep -q "proof fn fold_sound(" "$PRF" \
+      || fail "array_len_fold's fold_sound law not found in the model"
+    echo "guard law fold_sound: PRESENT"
+    ;;
+  type_query)
+    sgrep -q "fn type_call_answer(" || fail "type_call_answer not found in source"
+    echo "guard type_call_answer: PRESENT"
+    sgrep -q "fn collect_functions(" || fail "collect_functions not found in source"
+    echo "guard collect_functions: PRESENT"
+    sgrep -q "pub fn transform(" || fail "transform entry point not found in source"
+    echo "guard transform: PRESENT"
+    command grep -q "spec fn classify(" "$PRF" \
+      || fail "type_query's classify model not found in the model"
+    echo "guard law classify: PRESENT"
+    command grep -q "proof fn unclassified_refuses(" "$PRF" \
+      || fail "type_query's refusal law not found in the model"
+    echo "guard law unclassified_refuses: PRESENT"
+    ;;
+  fbdev_gpu_elim)
+    sgrep -q "fn as_gpu_op(" || fail "as_gpu_op not found in source"
+    echo "guard as_gpu_op: PRESENT"
+    sgrep -q "fn is_duplicate(" || fail "is_duplicate not found in source"
+    echo "guard is_duplicate: PRESENT"
+    sgrep -q "fn elim_vec(" || fail "elim_vec not found in source"
+    echo "guard elim_vec: PRESENT"
+    command grep -q "proof fn elim_preserves_vis(" "$PRF" \
+      || fail "fbdev_gpu_elim's elim_preserves_vis law not found in the model"
+    echo "guard law elim_preserves_vis: PRESENT"
+    ;;
+  capture_node_fold)
+    sgrep -q "pub fn run_program(" || fail "run_program not found in source"
+    echo "guard run_program: PRESENT"
+    sgrep -q "fn stmt_reads_exit_status(" || fail "stmt_reads_exit_status not found in source"
+    echo "guard stmt_reads_exit_status: PRESENT"
+    sgrep -q "fn expr_reads_exit_status(" || fail "expr_reads_exit_status not found in source"
+    echo "guard expr_reads_exit_status: PRESENT"
+    command grep -q "proof fn fold_preserves_output(" "$PRF" \
+      || fail "capture_node_fold's fold_preserves_output law not found in the model"
+    echo "guard law fold_preserves_output: PRESENT"
+    ;;
+  typeset_attrs)
+    sgrep -q "fn apply_attributes(" || fail "apply_attributes not found in source"
+    echo "guard apply_attributes: PRESENT"
+    sgrep -q "fn strict_int(" || fail "strict_int not found in source"
+    echo "guard strict_int: PRESENT"
+    sgrep -q "fn is_plain_name(" || fail "is_plain_name not found in source"
+    echo "guard is_plain_name: PRESENT"
+    command grep -q "proof fn rewrite_matches_bash(" "$PRF" \
+      || fail "typeset_attrs's rewrite_matches_bash law not found in the model"
+    echo "guard law rewrite_matches_bash: PRESENT"
+    ;;
+  cat_heredoc)
+    sgrep -q "fn literal_cat_heredoc(" || fail "literal_cat_heredoc not found in source"
+    echo "guard literal_cat_heredoc: PRESENT"
+    sgrep -q "fn body_has_expansion(" || fail "body_has_expansion not found in source"
+    echo "guard body_has_expansion: PRESENT"
+    sgrep -q "fn lift_stmt(" || fail "lift_stmt not found in source"
+    echo "guard lift_stmt: PRESENT"
+    command grep -q "proof fn lift_matches_bash(" "$PRF" \
+      || fail "cat_heredoc's lift_matches_bash law not found in the model"
+    echo "guard law lift_matches_bash: PRESENT"
+    ;;
+  stray_reserved_word)
+    sgrep -q "fn stray_reserved_word(" || fail "stray_reserved_word not found in source"
+    echo "guard stray_reserved_word: PRESENT"
+    sgrep -q "fn syntax_error_exit(" || fail "syntax_error_exit not found in source"
+    echo "guard syntax_error_exit: PRESENT"
+    sgrep -q "fn exec_name(" || fail "exec_name not found in source"
+    echo "guard exec_name: PRESENT"
+    command grep -q "proof fn truncation_is_load_bearing(" "$PRF" \
+      || fail "stray_reserved_word's truncation law not found in the model"
+    echo "guard law truncation_is_load_bearing: PRESENT"
+    ;;
+  fs_lift)
+    sgrep -q "fn offered(" || fail "offered not found in source"
+    echo "guard offered: PRESENT"
+    sgrep -q "fn var_read(" || fail "var_read not found in source"
+    echo "guard var_read: PRESENT"
+    sgrep -q "fn tokens(" || fail "tokens not found in source"
+    echo "guard tokens: PRESENT"
+    command grep -q "proof fn a_path_is_static(" "$PRF" \
+      || fail "fs_lift's a_path_is_static law not found in the model"
+    echo "guard law a_path_is_static: PRESENT"
+    ;;
+  frontend_int_lift)
+    sgrep -q "fn count_writes(" || fail "count_writes not found in source"
+    echo "guard count_writes: PRESENT"
+    sgrep -q "fn arith_is_int(" || fail "arith_is_int not found in source"
+    echo "guard arith_is_int: PRESENT"
+    sgrep -q "fn arith_eval(" || fail "arith_eval not found in source"
+    echo "guard arith_eval: PRESENT"
+    command grep -q "proof fn checked_is_exact(" "$PRF" \
+      || fail "frontend_int_lift's checked_is_exact law not found in the model"
+    echo "guard law checked_is_exact: PRESENT"
+    ;;
+  dead_store_elim)
+    sgrep -q "fn is_dynamic_write_call(" || fail "is_dynamic_write_call not found in source"
+    echo "guard is_dynamic_write_call: PRESENT"
+    sgrep -q "fn has_dynamic_write(" || fail "has_dynamic_write not found in source"
+    echo "guard has_dynamic_write: PRESENT"
+    sgrep -q "fn is_shell_implicit(" || fail "is_shell_implicit not found in source"
+    echo "guard is_shell_implicit: PRESENT"
+    command grep -q "proof fn purge_step_kept(" "$PRF" \
+      || fail "dead_store_elim's purge_step_kept law not found in the model"
+    echo "guard law purge_step_kept: PRESENT"
+    ;;
+  redundant_store_elim)
+    sgrep -q "fn drop_redundant(" || fail "drop_redundant not found in source"
+    echo "guard drop_redundant: PRESENT"
+    sgrep -q "fn scalar_pure_assign(" || fail "scalar_pure_assign not found in source"
+    echo "guard scalar_pure_assign: PRESENT"
+    sgrep -q "fn stmt_reads(" || fail "stmt_reads not found in source"
+    echo "guard stmt_reads: PRESENT"
+    command grep -q "proof fn drop_suffix(" "$PRF" \
+      || fail "redundant_store_elim's drop_suffix law not found in the model"
+    echo "guard law drop_suffix: PRESENT"
+    ;;
+  direct_calls)
+    sgrep -q "fn transform_stmt(" || fail "transform_stmt not found in source"
+    echo "guard transform_stmt: PRESENT"
+    sgrep -q "fn is_defined_pure_function(" || fail "is_defined_pure_function not found in source"
+    echo "guard is_defined_pure_function: PRESENT"
+    sgrep -q "fn extract_call(" || fail "extract_call not found in source"
+    echo "guard extract_call: PRESENT"
+    command grep -q "proof fn lemma_impure_rejected(" "$PRF" \
+      || fail "direct_calls's lemma_impure_rejected law not found in the model"
+    echo "guard law lemma_impure_rejected: PRESENT"
+    ;;
+  text_filter_lift)
+    sgrep -q "fn offered(" || fail "offered not found in source"
+    echo "guard offered: PRESENT"
+    sgrep -q "fn lift_stmt(" || fail "lift_stmt not found in source"
+    echo "guard lift_stmt: PRESENT"
+    sgrep -q "fn walk_stmt(" || fail "walk_stmt not found in source"
+    echo "guard walk_stmt: PRESENT"
+    command grep -q "proof fn accepted_stages_are_static(" "$PRF" \
+      || fail "text_filter_lift's accepted_stages_are_static law not found in the model"
+    echo "guard law accepted_stages_are_static: PRESENT"
     ;;
   *) fail "unknown model: $MODEL" ;;
 esac

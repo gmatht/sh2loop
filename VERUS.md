@@ -85,6 +85,9 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/c_checked_arith.rs` | **C generator**: `c_backend.rs` checked i64 tier (`tiered_i64_expr` / `tiered_store_general` + spec arm) | 38 verified, 0 errors | landed, gated — see `C_UB_PROOF.md` §13 |
 | `proofs/verus/c_arr_cap.rs` | **C generator**: `array_fixed_caps` / `array_cap()` sizing + the reset emitter's write guard | 13 verified, 0 errors | landed, gated — corpus scan `harness/c-arr-cap-scan.sh`: 555/563 examples rendered, 72 fixed tables, 0 bulk > cap, 0 at-cap above their bulk (see PLAN 2026-11-09) |
 | `proofs/verus/i32_emit.rs` | **verdict → render decision**: `transforms/i32_provable.rs` `arith_abs_bound`/`exact_i32_bound` over the C tier's fast path (`c_backend.rs` `tiered_i64_expr` + `plain_i64_expr`) | 20 verified, 0 errors | landed, gated — **measured inert** (0/896 corpus files reach it; see PLAN 2026-11-09) |
+| `proofs/verus/i32_bounds_sync.rs` | **the live i32 estimator**: `transforms/i32_provable.rs` `arith_abs_bound` / `arith_is_i32` / `exact_i32_bound` | 17 verified, 0 errors | landed 2026-12-09, gated — REPLACES the 2026-11-08 transcript, which kept `?`, the `cap` closure and `checked_*` verbatim and so never compiled. `bound_sound` (THEOREM OF RECORD): `bound(a) == Some(b) && ev(a) == Some(v)` implies `-b <= v <= b`, and `bound_range` gives `0 <= b < 2^31`, so an accepted subtree cannot overflow i32 at ANY intermediate node — the licence `i32_emit.rs`'s consumer relies on. Composition is load-bearing and pinned: three leaves under 2^30 multiply to 2^87 and are refused, two maximal literals add to `2^31-2` and are accepted, and `(2^30-1)*3` is refused by the `cap` (`mutant_cap_removed_breaks_range`). Negative controls: the cap-removed, op-swapped and identity mutants. Refused variants (`Var`/`Index`/`Assign`/`IncDec`/`Sizeof`/`Cast`) are outside the algebra by construction (every one answers `None`) |
+| `proofs/verus/c_process_subst.rs` | **C renderer**: `c_backend.rs`'s `__ps_tmp` temp routing + `ps_cleanup_tmps` / `emit_ps_cleanup` unlink, as the rendering of `transforms/process_subst.rs` | 16 verified, 0 errors | landed 2026-12-09, gated — REPLACES a stub that was one physical line of literal `\n` with undefined types (`ShIrStmt`, `SpecKind`, `C::temp_file_count()`), so it never compiled. `render_in_preserves_output` / `render_out_preserves_input`: for every byte sequence the consumer sees exactly the producer's bytes (and the producer the consumer's), the temp is unlinked and the status is `rm`'s 0; `render_agrees_with_lower` is the bridge to the shIR lowering's observable, which the sibling `process_subst.rs` model does not state. Negative controls: binding fd 1 for the consumer (the swap) reads EMPTY, a missing `rm -f` leaves residue, a write before `dup2` is dropped, and a producer reading before the consumer writes gets empty bytes. Scope: the routing decision tree, not the emitter's text |
+| `proofs/verus/arith_cmdsub.rs` | **py-only post-transform**: `transforms/arith_cmdsub.rs` `transform_program` / `lift_text` / `capture_of` / `lift_args` — `$(( … $(cmd) … ))` becomes an `arith` call with a `Capture` argument per substitution (called from `python_backend.rs:1304`) | 30 verified, 0 errors | landed 2026-12-09, strengthened the same day, gated — THEOREM OF RECORD `bind_sound`, with NO freshness premise: for every expression, variable environment and capture list covering its substitution sites, the transform either refuses (`lift_guarded == None`) or returns a rewrite with the same value, so the colliding input is inside the law in the refusal arm. The fix: `lift_text` refuses any arithmetic text containing `__sh_acap`, because the renderer binds `__sh_acap{i}` and a user variable of that name would be silently overwritten; the prefix test also covers names beyond the capture count. `guarded_implies_fresh` makes freshness a conclusion, not a premise; `arg_count_is_splices` ties the capture-argument count to the substitution count. Negative controls: swapped capture order (`2-3` becomes `3-2`), a forgotten counter that reuses placeholder 0 (`2+5` becomes `4`), a dropped operand, and the PRE-FIX control `mutant_prefix_check_removed_diverges` (user `__sh_acap0`: bash `100+3=103`, pre-fix lift `7+3=10`, fixed transform refuses). Pins: nine, all nine the pass's own unit tests, executed (9/9 PASS). Scope: the expression algebra and the three `capture_of` refusals; `run_spec`'s static-capturability law is not proved yet (no manifest for that module), and `$(( … ))` nested arithmetic is not a substitution |
 | `proofs/verus/c_dec_str.rs` | **C generator**: `_sh_ll2s` + the inline `size_t` itoa it emits | 26 verified, 0 errors | landed, gated — see `C_UB_PROOF.md` §14b |
 | `proofs/verus/c_width_store.rs` | **C generator**: `Width` + `width_of_var`/`effective_widths` store condition | 20 verified, 0 errors | landed, gated — see `C_UB_PROOF.md` §15 |
 | `proofs/verus/c_buf_copy.rs` | **C generator**: `buf_bound` + `emit_guarded_copy` store contract | 14 verified, 0 errors | landed, gated — see `C_UB_PROOF.md` §16 |
@@ -649,20 +652,22 @@ failure mode the exercise exists to catch.
 Per file: *fidelity pins* — properties checked against the running code
 before modelling (the `Declare`-keeps-itself census behavior, elim keep/drop
 examples, six purge scenarios); see the `*_pins` lemmas. *Pending:*
-`harness/verus-sync.sh` regenerates a SYNCED region from `i32_provable.rs` and
-fails loudly when the source outgrows its extractor patterns. Since 2026-11-08
-it is REGISTERED in the gate's `SYNCS` array (the only legacy 2-field entry, so
-it regenerates and diffs rather than pinning guards), and it is retargeted at
-the LIVE estimator: the two abs-bound consts (hoisted out of `arith_abs_bound`'s
-body), `arith_abs_bound`, `arith_is_i32`, and the `ArithAst` constructor list.
-`proofs/verus/i32_bounds_sync.rs` is committed, so the entry is green.
+`harness/verus-sync.sh` regenerated a SYNCED region from `i32_provable.rs` and
+failed loudly when the source outgrew its extractor patterns. The contract was
+a TRANSCRIPT, not paste-ready Verus: two mechanical rewrites (match-on-&str ->
+if-chains, `(pred).then_some(e)` -> explicit if), everything else verbatim —
+`?`, the `cap` closure and `checked_*` stayed as the source writes them. It
+never compiled, so it could not be a `MODELS` entry.
 
-Its contract is a TRANSCRIPT, not paste-ready Verus: two mechanical rewrites
-(match-on-&str -> if-chains, `(pred).then_some(e)` -> explicit if), everything
-else verbatim — `?`, the `cap` closure and `checked_*` stay as the source writes
-them, because translating those is proof work, not drift checking. For the
-region it covers, "the model matches the code" is mechanical: change any of
-those functions and the gate goes red until the baseline is regenerated.
+**Converted 2026-12-09.** `proofs/verus/i32_bounds_sync.rs` is now a real
+proved model (`bound_range` / `bound_sound`, 17 verified) and is registered the
+same way as every other model: a coverage manifest
+(`i32_bounds_sync_sync.txt`), a pin map onto the source's four regression
+tests, guards on the two bound consts and the three entry points, and a
+`MODELS` entry. The old 2-field `verus-sync.sh` gate entry is gone;
+the script stays as the historical extractor and REFUSES to overwrite the model
+(it checks for the GENERATED header). "The model matches the code" is now
+mechanical through the guards and executed pins, not through the transcript.
 
 **3. The obligations are not vacuous — every transform model has a checked mutant (38 mutants over 36 models), plus the C-generator mutants.**
 Interval with a wrong product corner: 4 verified, 1 error. `Assign` writing
@@ -778,6 +783,89 @@ honest after the modelling session ends:
 | `textop_folds` | 6 pins (strlen/case/substr/basename) | **partial** — strlen/case pins mirror named `text_ops.rs` tests; substr/basename pins are model-internal computations | 3/3 mapped PASS in committed sync baseline |
 | `not_folds` | 8 pins (double/single/consistency/flips/runtime) | **yes, all-but-one** — 7 pins mirror named `not_identity.rs` tests (folds_double_not, single_not_is_untouched, unbalanced_inner_not_is_refused, flips_negated_comparison, flips_ordering_comparisons); outer-inconsistency is model-internal | 7/7 mapped PASS in committed sync baseline |
 | `const_cmp_folds` | 9 pins (equal/ne/int/glob/style/mixed/dynamic/wrapped/globmatch) | **yes, all** — each pin mirrors a named `const_str_cmp_fold.rs` test (folds_equal_literals, folds_int_literals, refuses_glob_rhs, refuses_dynamic_and_mixed_operands, refuses_command_style, folds_globmatch_with_literal_pattern, folds_wrapped_exact_cond) | 9/9 mapped PASS in committed sync baseline |
+
+**2026-12-09 — three dormant models registered through coverage.**
+`array_len_fold`, `const_status_cond` and `type_query` had a `MODELS`
+count but no sync manifest, so only the obligation count tied them to the
+live source. Each now has a `SYNCS` entry, a regenerated
+`<model>_sync.txt`, source guards and every pin mapped to the pass's own
+unit tests: `array_len_fold` 8/8 executed, `const_status_cond` 10/10,
+`type_query` 8 executed + 2 UNMIRRORED by design (dynamic and empty
+operands have no isolating test). Regeneration is byte-identical apart
+from the `# source sha:` line the gate strips.
+
+**2026-12-09, tranche 2 — six more dormant models registered.** The same
+recipe, ranked by "pins that each have a named unit test": `fbdev_gpu_elim`
+(21 verified, 7/7 pins executed), `capture_node_fold` (20, 6/6),
+`typeset_attrs` (29, 6/6), `cat_heredoc` (13, 5/5),
+`stray_reserved_word` (14, 4/4) and `fs_lift` (26, 4/4). Every one has a
+`SYNCS` entry, a regenerated `<model>_sync.txt`, source guards on the
+symbols the model claims, and a pin map whose targets are the pass's own
+named tests. No pin is unmirrored in this tranche, so nothing is claimed
+without a test. Regeneration is byte-identical apart from the
+`# source sha:` line the gate strips.
+
+**2026-12-09, tranche 3 — five more models, with unmirrored pins recorded.**
+Where a unit suite does not cover a pin, the pin is marked UNMIRRORED in the
+manifest with its reason — never mapped to an unrelated test.
+`frontend_int_lift` (33 verified, 5 of 7 pins executed; the scope law and the
+whole-list law have no isolating test), `dead_store_elim` (45, 2 of 6 — the
+suite only tests keep-side boundaries, so the drop, impure-RHS, multi-write
+and dynamic-freeze pins are unmirrored), `redundant_store_elim` (53, 5 of 7 —
+the pure-arith drop and the array-index read have no isolating test),
+`direct_calls` (19, 2 of 7 — only the fold and the redefinition refusal are
+tested) and `text_filter_lift` (30, 2 of 3 — `echo -n` is untested). Same
+registration as the earlier tranches: `SYNCS` entry, installed manifest,
+source guards on the symbols the model claims, and byte-identical
+regeneration apart from the `# source sha:` line.
+
+**2026-12-09, tranche 4 — two more models, ranked by pins with a named test.**
+`frontend_capture_fold` (18 verified, 4 of 5 pins executed; the nested-position
+pin has no isolating test) and `fs_cmd_lift` (31, 5 of 9; the plain-word hazard
+law, the separator, the walk reach and idempotence have no isolating test) are
+now registered: `SYNCS` entry, installed manifest, source guards on
+`fold_expr`/`fold_stmts` and `plain_word`/`offered`/`lift_stmt`/`walk_stmts`,
+and a pin map that points only at tests in the pass's own module. Both
+regenerate byte-identically apart from the `# source sha:` line. The remaining
+candidate models with pins are left dormant on purpose: `cat_read` and `grep_o`
+have no unit suite at all, so a manifest for them would execute zero pins and
+read as green-by-absence, and `test_lowering_stmt` records its own pins as
+unmirrored. Dormant count: 30 of 149 model files (119 manifests).
+
+**2026-12-09, tranche 5 — the honestly-mappable set is exhausted.** The
+remaining 30 dormant model files were checked one by one against the ranking
+rule (a pin only counts when a named test in the pass's own module isolates
+it). No further model qualifies, so nothing is registered and the counts stay
+at 119 manifests and 30 dormant files. The skip list, with the reason for each
+candidate:
+
+- **Pin-bearing models with no isolating unit test (skipped: a manifest would
+execute zero rows, i.e. green-by-absence):** `cat_read` (5 pins; the module has
+no `#[test]`), `grep_o` (8 pins; no `#[test]`), `inline_pure_fns` (3 pins; no
+`#[test]`), `merge_init_assignments` (2 pins; no `#[test]`; the `elim_trio`
+manifest already records the same source as UNMIRRORED).
+- **Pin-bearing model whose source is gone:** `terminator_binop` (8 pins;
+`src/transforms/terminator_binop.rs` does not exist — the transform is parked,
+so no pin can execute).
+- **Pin-bearing model that declares its own pins unmirrored:**
+`test_lowering_stmt` (4 pins; its pin block says all four are UNMIRRORED in the
+source's own suite, so registering it would invent evidence).
+- **Pin-bearing model whose source is not a crate module and has no tests:**
+`builtin_lift` (5 pins; `src/transforms/builtin-lift.rs` is referenced nowhere
+in `src/transforms.rs`, so its tests would never compile, and it has none).
+- **Retired records, never counted (skipped):** `arr_load_fwd` (11 pins; source
+deleted 2026-11-09, verified only as a RETIRED entry), `interval` and
+`i32_bounds_exec` (retired, counted outside every total).
+- **Models with zero `pin_` obligations (skipped: the pin map has nothing to
+key on; adding pins would be new proof authoring, not registration):**
+`background_decide`, `bigint_range`, `dead_fn_elim`, `definedor_hoist`,
+`div_mod_pow2`, `fbdev_gpu`, `fbdev_gpu_batch`, `fbdev_gpu_calls`,
+`for_recovery`, `fuse_fill_consume`, `grep_pcre`, `i32_emit`,
+`loop_return_lift`, `scoped_hoist`, `shir_pipeline_native`, `split_inplace`,
+`string_accumulator`, `sync_ok_loops`, `text_ops_planner`, `word_boundary`.
+
+No model is registered without at least one executed pin row. The gate and the
+audit stay green on this state.
 
 **5. Compared with the Isabelle line, Verus is stronger per-lemma and weaker
 as a gate.** Isabelle's mirrors are also hand-duplicates ("mirrored

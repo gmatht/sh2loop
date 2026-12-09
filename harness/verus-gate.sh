@@ -847,6 +847,30 @@ MODELS=(
   # -> 36v/2e in splice_run_agrees; premise deleted from the law ->
   # 37v/1e. Baseline: strip_sync.txt.
   "strip.rs:38:40"
+  # echo_fold_output: the `Output` half of echo_fold (constant echo ->
+  # IrStmt::Output, with echo_esc as the shared `-e` table). 6 pins, all
+  # mapped to the pass's own unit tests; 31 verified.
+  "echo_fold_output.rs:31:40"
+  # i32_bounds_sync: the LIVE i32 estimator's value law. Replaced the
+  # 2026-11-08 transcript (which never compiled) with a real model:
+  # bound_range + bound_sound over the estimator's own decision tree,
+  # the source's four tests as pins, and four negative-control mutants.
+  "i32_bounds_sync.rs:17:40"
+  # c_process_subst: the C renderer's temp-file/dup2 routing, proved
+  # equivalent to the shIR process-subst lowering (fd-level model).
+  # Replaces a stub that was one line of literal `\n` with undefined
+  # types and never compiled. 16 verified.
+  "c_process_subst.rs:16:40"
+  # arith_cmdsub: the py-only `$(( … $(cmd) … ))` lift. `$( … )` inside the
+  # arith STRING becomes a Capture argument with an `__sh_acap{i}`
+  # placeholder, and the pass REFUSES a text that mentions `__sh_acap` (a
+  # user variable of that name would be clobbered). The law is bind_sound
+  # with NO freshness premise: for every input it either refuses or
+  # preserves the value. Four negative controls; the pre-fix divergence
+  # (user `__sh_acap0`, bash 103 vs lowered 10) is proved as
+  # mutant_prefix_check_removed_diverges. Nine pins, each the pass's own
+  # unit test. 30 verified.
+  "arith_cmdsub.rs:30:40"
   # Text->Int loop lift (Tier-1): a `for` over a LITERAL list of canonical
   # decimal strings, when the variable carries an INT verdict and the body
   # never reads it as text. THE LAW is a binding-agreement theorem —
@@ -1304,10 +1328,9 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:str_splice_fold:sh2perl/proofs/verus/str_splice_fold_sync.txt"
   "harness/verus-sync-coverage.sh:str_chop_cursor:sh2perl/proofs/verus/str_chop_cursor_sync.txt"
   "harness/verus-sync-coverage.sh:hoist_loop_invariants:sh2perl/proofs/verus/hoist_loop_invariants_sync.txt"
-  # (direct_calls / cat_read / grep_o have no sync baseline: their
-  # sources are suites-less, and a baseline without an executed pin
-  # would be green-by-absence. Their model pins are recorded UNMIRRORED
-  # in VERUS.md §(b).4. Re-add the three entries when a unit suite lands.)
+  # (cat_read / grep_o have no sync baseline: their sources are suites-less,
+  # and a baseline without an executed pin would be green-by-absence. Their
+  # model pins stay UNMIRRORED in VERUS.md §(b).4. Re-add when a suite lands.)
   # tern_dsr_gate_exp — gate expectation for ternary_desugar_sync.txt,
   # regenerated 2026-11-27: all 6 pins UNMIRRORED (by design — see VERUS.md §(b).4)
   "harness/verus-sync-coverage.sh:exec_call_fold:sh2perl/proofs/verus/exec_call_fold_sync.txt"
@@ -1322,18 +1345,43 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:loop_opt:sh2perl/proofs/verus/loop_opt_sync.txt"
   "harness/verus-sync-coverage.sh:restructure:sh2perl/proofs/verus/restructure_sync.txt"
   "harness/verus-sync-coverage.sh:optimize:sh2perl/proofs/verus/optimize_sync.txt"
-  # verus-sync.sh: the ONLY legacy (2-field) entry — it REGENERATES a synced
-  # region from src/ and diffs against the committed copy, instead of pinning
-  # guards. History worth keeping: it was written 2026-10-24, left unregistered
-  # ("nothing to sync"), and its target (`arith_bounds` + `within_i32` +
-  # I32_MIN/I32_MAX) was then DELETED from `transforms/i32_provable.rs` with
-  # nobody noticing. RETARGETED 2026-11-08 at the live estimator —
-  # `arith_abs_bound` / `arith_is_i32` plus their two hoisted bound consts — and
-  # `proofs/verus/i32_bounds_sync.rs` is now committed, so the entry is green.
-  # It emits a TRANSCRIPT (two mechanical rewrites; `?`, the `cap` closure and
-  # `checked_*` verbatim), which is enough to catch the source moving under the
-  # model, and check_sync compares the region rather than the sha line.
-  "harness/verus-sync.sh:sh2perl/proofs/verus/i32_bounds_sync.rs"
+  # i32_bounds_sync: REGISTERED THROUGH COVERAGE as of 2026-12-09. The old
+  # 2-field `verus-sync.sh` entry checked a TRANSCRIPT of `arith_abs_bound`
+  # that never compiled as Verus (it kept `?`, the `cap` closure and
+  # `checked_*` verbatim), so the model could not be a MODELS entry at all.
+  # The file is now a real proved model (bound_range / bound_sound) and its
+  # tie to the live source is the same pin/guard mechanism every other model
+  # uses. `harness/verus-sync.sh` stays in the tree as the historical
+  # extractor and refuses to overwrite a non-transcript file.
+  "harness/verus-sync-coverage.sh:i32_bounds_sync:sh2perl/proofs/verus/i32_bounds_sync_sync.txt"
+  "harness/verus-sync-coverage.sh:echo_fold_output:sh2perl/proofs/verus/echo_fold_output_sync.txt"
+  "harness/verus-sync-coverage.sh:c_process_subst:sh2perl/proofs/verus/c_process_subst_sync.txt"
+  "harness/verus-sync-coverage.sh:arith_cmdsub:sh2perl/proofs/verus/arith_cmdsub_sync.txt"
+  # 2026-12-09: dormant models registered through coverage (models that had a
+  # gate count but no manifest, so only the count tied them to the source).
+  # Each has every pin mapped to the pass's own unit tests, executed below.
+  "harness/verus-sync-coverage.sh:const_status_cond:sh2perl/proofs/verus/const_status_cond_sync.txt"
+  "harness/verus-sync-coverage.sh:array_len_fold:sh2perl/proofs/verus/array_len_fold_sync.txt"
+  "harness/verus-sync-coverage.sh:type_query:sh2perl/proofs/verus/type_query_sync.txt"
+  # 2026-12-09, tranche 2: six more dormant models registered end to end.
+  # Every pin is a named test in the pass's own file and is executed below.
+  "harness/verus-sync-coverage.sh:fbdev_gpu_elim:sh2perl/proofs/verus/fbdev_gpu_elim_sync.txt"
+  "harness/verus-sync-coverage.sh:capture_node_fold:sh2perl/proofs/verus/capture_node_fold_sync.txt"
+  "harness/verus-sync-coverage.sh:typeset_attrs:sh2perl/proofs/verus/typeset_attrs_sync.txt"
+  "harness/verus-sync-coverage.sh:cat_heredoc:sh2perl/proofs/verus/cat_heredoc_sync.txt"
+  "harness/verus-sync-coverage.sh:stray_reserved_word:sh2perl/proofs/verus/stray_reserved_word_sync.txt"
+  "harness/verus-sync-coverage.sh:fs_lift:sh2perl/proofs/verus/fs_lift_sync.txt"
+  # 2026-12-09, tranche 3: five more dormant models. Pins whose unit suite has
+  # no isolating test are recorded UNMIRRORED in the manifest, never mapped.
+  "harness/verus-sync-coverage.sh:frontend_int_lift:sh2perl/proofs/verus/frontend_int_lift_sync.txt"
+  "harness/verus-sync-coverage.sh:dead_store_elim:sh2perl/proofs/verus/dead_store_elim_sync.txt"
+  "harness/verus-sync-coverage.sh:redundant_store_elim:sh2perl/proofs/verus/redundant_store_elim_sync.txt"
+  "harness/verus-sync-coverage.sh:direct_calls:sh2perl/proofs/verus/direct_calls_sync.txt"
+  "harness/verus-sync-coverage.sh:text_filter_lift:sh2perl/proofs/verus/text_filter_lift_sync.txt"
+  # 2026-12-09, tranche 4: two more dormant models. Both map named tests in
+  # their own module and record the remaining pins UNMIRRORED — never invented.
+  "harness/verus-sync-coverage.sh:frontend_capture_fold:sh2perl/proofs/verus/frontend_capture_fold_sync.txt"
+  "harness/verus-sync-coverage.sh:fs_cmd_lift:sh2perl/proofs/verus/fs_cmd_lift_sync.txt"
   # c_decl_coverage: the FIRST TRANSCRIPTION model in this list — its
   # checker does not just pin guards, it EXTRACTS the modelled walker
   # arm chains (patterns + guards + callee sets) from c_backend.rs and
