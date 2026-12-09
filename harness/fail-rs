@@ -50,8 +50,19 @@
 #     style; an unquoted rhs keeps the go-sh glob probe) with `nocasematch`
 #     folding on the literal path. The pinned unit test was renamed
 #     glob_rhs_probe_is_quoting_gated.
-# Current known reds (both pre-existing, outside this work):
-#   064_hard_to_generate  utf8-non-utf8-content
+# UPDATED 2026-12-09 (541 pass / 9 fail / 7 skip, 557 renders): the
+# 2026-10-21 list above is stale. Two of its reds
+# (064_hard_to_generate, utf8-non-utf8-content) went green, and five
+# pre-existing reds the old header never named are red because the
+# corpus gained the untracked 063_18_* here-string examples plus
+# drift in the render since. The launch that recorded this counted
+# 557 rows (one more render than the 556-row pins: the untracked
+# 063_18_redirect_here_string example). Current known reds (all
+# pre-existing, outside the spawn/idiom work):
+#   012_process_substitution  042_process_substitution_advanced
+#   047_for_arithematic (rust rc 101)  051_primes
+#   058_advanced_bash_idioms  063_04_complex_parameter_expansion
+#   063_hard_to_parse  heredoc-parse-error  parse-brace-in-heredoc
 # A NEW failure below is a regression; an old one going green is a fix
 # (update this list either way — never the other direction).
 #

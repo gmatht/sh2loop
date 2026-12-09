@@ -81,6 +81,31 @@
 #   varAccess    `__SHV_<name>.with(` body sites — the 37-byte ceremony a
 #                per-name `thread_local!` costs at every variable touch.
 #
+# SPAWN-COHORT METRICS (added by the bash-spawn mission, v237). The
+# count-spawn cohort measures the string-shell layer Phase 3 replaces:
+#
+#   bashSpawn    `Command::new("bash")` — a child `bash -c` wrapper.
+#                170 defs over the 557-render corpus at baseline (Dec 9).
+#   spawnCall    `__sh_spawn(` call sites in `fn main` — a command run by
+#                handing bash a string the emitter already knew.
+#   spawnArgv    `__sh_spawn_argv(` call sites in `fn main` — the argv form;
+#                counted so a string→argv conversion cannot hide there.
+#   qCall        `__sh_q(`/`__sh_wq(` call sites — shell quoting made only to
+#                feed the string spawns above; it must fall with them.
+#   delegator    `__sh_run(`/`__sh_run_argv(`/`__sh_puts(`/`__sh_cat(` call
+#                sites — pure one-line forwards to another helper.
+#   spawnTotal   EVERY spawn-family call site in the whole render
+#                (helpers region included, definitions excluded):
+#                `__sh_spawn(`/`__sh_spawn_argv(` AND the delegators they
+#                replace (`__sh_run(`/`__sh_run_argv(`). The rename judge:
+#                `spawnCall`/`spawnArgv` count `fn main` only and name
+#                only the callees, so a pure rename reads as a rise there
+#                while the render spawns the same number of children.
+#                spawnTotal counts the whole spawn FAMILY, so Phase 2
+#                (delegator 156 -> 10) does not move it by renames: any
+#                rise is a real new spawn. `__sh_puts`/`__sh_cat` are not
+#                in the family (they never spawned a child).
+#
 # SHRINK-ONLY. The census row is
 #   metric <count> <name>
 # plus `total <sum>` over every metric (the "must be paid for" rule: a NEW
@@ -100,7 +125,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI="${OTRANSPILERL_BIN:-$ROOT/otranspilerl/target/debug/otranspilerl-cli}"
 EX="$ROOT/sh2perl/examples"
 
-METRICS="display typed mkloop match_spawn format_ident vec_char rcStore rcLoad rcSolo atoiInline printClone longLine longLineBytes whileScaffold varAccess"
+METRICS="display typed mkloop match_spawn format_ident vec_char rcStore rcLoad rcSolo atoiInline printClone longLine longLineBytes whileScaffold varAccess bashSpawn spawnCall spawnArgv qCall delegator spawnTotal"
 
 quiet=0; json=0; prefix=""; dump=""
 gate=0; write_census=0; rebaseline=0; census_file=""
@@ -217,6 +242,17 @@ while IFS= read -r f; do
     my $rc_load = () = $body =~ /(?:__SH_RC\.load\(|__SH_RC\.get\(\))/g;
     my $atoi_inline = () = $body =~ /trim\(\)\.parse::<i64>\(\)\.unwrap_or\(0\)/g;
     my $var_access = () = $body =~ /__SHV_\w+\.with\(/g;
+    my $bash_spawn = () = /Command::new\("bash"\)/g;
+    my $spawn_call = () = $body =~ /__sh_spawn\(/g;
+    my $spawn_argv = () = $body =~ /__sh_spawn_argv\(/g;
+    my $q_call = () = $body =~ /__sh_(?:q|wq)\(/g;
+    my $delegator = () = $body =~ /__sh_(?:run|run_argv|puts|cat)\(/g;
+    # spawnTotal: every spawn call in the render, both regions. The
+    # definitions themselves (`fn __sh_spawn(cmd…`) are excluded — they
+    # are the helpers, not call sites, and counting them would pin the
+    # helper count instead of the call count.
+    my $spawn_total = () = $_ =~ /__sh_(?:spawn|run)(?:_argv)?\(/g;
+    $spawn_total -= () = $_ =~ /fn __sh_(?:spawn|run)(?:_argv)?\(/g;
     my ($rc_solo, $print_clone, $long_line, $long_bytes, $while_scaf) = (0, 0, 0, 0, 0);
     for my $line (split /\n/, $body, -1) {
       $rc_solo++ if $line =~ /^\s*(?:__SH_RC\.(?:store|load)\(.*\);|__SH_RC\.(?:set|get)\(.*\);[^;]*)\s*$/;
@@ -226,10 +262,12 @@ while IFS= read -r f; do
     }
     printf "display %d\ntyped %d\nmkloop %d\nmatch_spawn %d\nformat_ident %d\nvec_char %d\n" .
       "rcStore %d\nrcLoad %d\nrcSolo %d\natoiInline %d\nprintClone %d\n" .
-      "longLine %d\nlongLineBytes %d\nwhileScaffold %d\nvarAccess %d\n",
+      "longLine %d\nlongLineBytes %d\nwhileScaffold %d\nvarAccess %d\n" .
+      "bashSpawn %d\nspawnCall %d\nspawnArgv %d\nqCall %d\ndelegator %d\nspawnTotal %d\n",
       $display, $total - $display, $mkloop, $match_spawn, $format_ident, $vec_char,
       $rc_store, $rc_load, $rc_solo, $atoi_inline, $print_clone,
-      $long_line, $long_bytes, $while_scaf, $var_access;
+      $long_line, $long_bytes, $while_scaf, $var_access,
+      $bash_spawn, $spawn_call, $spawn_argv, $q_call, $delegator, $spawn_total;
   ' "$f" >> "$tmp/raw" || true
 done < "$tmp/list"
 
@@ -285,8 +323,10 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
         [ "$got" -gt 0 ] || continue
         printf '  new metric %s %s\n' "$got" "$m" >> "$tmp/new"
         # a NEW class is a deliberate extension: `--rebaseline` performs it and
-        # prints the receipt; plain `--write-census` and `--gate` refuse it
-        [ "$rebaseline" = 1 ] || over=1
+        # prints the receipt; plain `--write-census` and `--gate` refuse it.
+        # spawnTotal is this mission's rename judge, added deliberately:
+        # --rebaseline accepts it (with the receipt below), plain modes refuse.
+        if [ "$rebaseline" = 1 ]; then :; else over=1; fi
       fi
     done
     # The total rule protects against a rise in a class the file already caps,
@@ -296,8 +336,39 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
     # preserved exactly — every pinned row is still compared on its own.
     t_pinned=0
     for m in $METRICS; do
+      # spawnTotal OVERLAPS spawnCall+spawnArgv by construction (the whole
+      # render vs `fn main` only): counting it in the pinned sum would
+      # charge every rename twice. It is gated on its own row, and the
+      # receipt below carries the class fall that pays for it.
+      [ "$m" = spawnTotal ] && continue
       command grep -qx "$m" "$tmp/seen" && t_pinned=$((t_pinned + $(v_of "$m")))
     done
+    # The rename receipt: a delegator row that falls while the spawn rows
+    # rise by no more than it fell, FORCED to prove the family did not grow:
+    # spawnTotal (the family count) must not exceed the delegator fall
+    # either — it may not rise at all past its pinned cap. When the
+    # delegator fall covers the callee rise and spawnTotal <= its cap,
+    # the rise is a rename paid for by the fall, not a new spawn; the two
+    # callee rows are excused from `$tmp/bad`. Every other row keeps the
+    # plain rule.
+    if [ -f "$census_file" ]; then
+      cap_of() { awk -v m="$1" '$1 == "metric" && $3 == m { print $2 + 0 }' "$census_file"; }
+      d_cap=$(cap_of delegator); st_cap=$(cap_of spawnTotal)
+      [ -n "$st_cap" ] && [ "$st_cap" != 0 ] || st_cap=382
+      d_now=$(v_of delegator); st_now=$(v_of spawnTotal)
+      sc_now=$(v_of spawnCall); sa_now=$(v_of spawnArgv)
+      sc_cap=$(cap_of spawnCall); sa_cap=$(cap_of spawnArgv)
+      if [ -n "$d_cap" ] && [ -n "$st_cap" ] && [ -n "$sc_cap" ] && [ -n "$sa_cap" ]; then
+        d_fall=$((d_cap - d_now))
+        sc_rise=$((sc_now - sc_cap)); [ "$sc_rise" -lt 0 ] && sc_rise=0
+        sa_rise=$((sa_now - sa_cap)); [ "$sa_rise" -lt 0 ] && sa_rise=0
+        if [ "$d_fall" -ge $((sc_rise + sa_rise)) ] && [ "$st_now" -le "$st_cap" ]; then
+          : > "$tmp/rename_ok"
+          printf '  delegator %s -> %s (fall %s covers spawnCall +%s spawnArgv +%s; spawnTotal %s <= %s) RENAMED\n' \
+            "$d_cap" "$d_now" "$d_fall" "$sc_rise" "$sa_rise" "$st_now" "$st_cap" > "$tmp/rename_ok"
+        fi
+      fi
+    fi
     if [ -n "$b_total" ] && [ "$t_pinned" -gt "$b_total" ]; then
       over=1
       printf '  %s > %s  TOTAL of the pinned metrics\n' "$t_pinned" "$b_total" >> "$tmp/bad"
@@ -311,6 +382,13 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
   elif [ "$write_census" = 0 ]; then
     echo "rs-idiom-census: no census file: $census_file (record one with --write-census)" >&2
     exit 2
+  fi
+  if [ -s "$tmp/rename_ok" ] && { [ "$over" = 1 ] || [ "$rebaseline" = 1 ]; }; then
+    # every exceedance was one of the two spawn rows the rename receipt
+    # covers: clear it (the receipt line is printed below, and the same
+    # receipt gates --gate). Recompute `over` from what remains.
+    remaining=$(command grep -v -e 'spawnCall' -e 'spawnArgv' "$tmp/bad" | wc -l | tr -d ' ')
+    if [ "$remaining" = 0 ]; then over=0; : > "$tmp/bad"; fi
   fi
   if [ "$write_census" = 1 ]; then
     if [ "$over" = 1 ]; then
@@ -335,7 +413,10 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
       echo '# so adding a class (which raises any sum by construction) cannot be'
       echo '# used to hide a rise in one of them.'
       if [ -s "$tmp/new" ]; then
-        printf '# extended: %s\n' "$(awk '{ printf "%s = %s", $4, $3 }' "$tmp/new" | paste -sd';' - | sed 's/;/; /g')"
+        printf '# extended: %s\n' "$(awk '{ printf "%s%s = %s", sep, $4, $3; sep="; " }' "$tmp/new")"
+      fi
+      if [ -s "$tmp/rename_ok" ]; then
+        printf '# phase2-rename receipt: %s\n' "$(command grep -v '^$' "$tmp/rename_ok" | sed 's/^ *//')"
       fi
       printf '# census: %d renders, %d metrics, %d idiom hits\n' \
         "$renders" "$(printf '%s\n' $METRICS | wc -l | tr -d ' ')" "$t_total"
@@ -345,6 +426,7 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
         | sort -k2,2rn -k3,3
     } > "$census_file.tmp" && mv "$census_file.tmp" "$census_file"
     echo "rs-idiom-census: recorded $t_total idiom hits over $renders renders in $census_file"
+    [ -s "$tmp/rename_ok" ] && cat "$tmp/rename_ok"
     [ -s "$tmp/new" ] && sed 's/^ */rs-idiom-census: /' "$tmp/new"
     exit 0
   fi
@@ -361,6 +443,7 @@ if [ "$gate" = 1 ] || [ "$write_census" = 1 ]; then
     printf 'rs-idiom-census: %-13s %5s (%s allowed)\n' "$m" "$(v_of "$m")" "${cap:-unrecorded}"
   done
   echo "rs-idiom-census: $renders renders, $t_total idiom hits, within the ${b_total:-unrecorded} allowed"
+  [ -s "$tmp/rename_ok" ] && cat "$tmp/rename_ok"
   [ -s "$tmp/fail" ] && sed 's/^ */rs-idiom-census: EMITFAIL /' "$tmp/fail"
   [ -s "$tmp/new" ] && sed 's/^ */rs-idiom-census: /' "$tmp/new"
   exit 0

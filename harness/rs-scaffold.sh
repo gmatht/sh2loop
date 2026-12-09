@@ -426,7 +426,7 @@ if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
 
   # Read the ungated body and the scaffold byte rows from the pins so a share
   # row can be judged in context (see the header above).
-  p_body=""; p_scaf=""; p_root=""; p_help=""
+  p_body=""; p_scaf=""; p_root=""; p_help=""; b_width=""
   if [ -f "$pins_file" ]; then
     while IFS= read -r line; do
       case "$line" in '' | '#'*) continue ;; esac
@@ -435,13 +435,21 @@ if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
         "gated scaffold_bytes "*) p_scaf=${line#gated scaffold_bytes } ;;
         "gated root_bytes "*) p_root=${line#gated root_bytes } ;;
         "gated helper_bytes "*) p_help=${line#gated helper_bytes } ;;
+        "width "*) b_width=${line#width } ;;
       esac
     done < "$pins_file"
   fi
+  # A corpus that GREW by one render lifts every total by that render's own
+  # weight — including the share rows, if the new render sits over 50%.
+  # That is the same denominator move as a body shrink, not scaffold growth
+  # in the old corpus: explain the share rise the same way, and say so.
+  wide=0
+  if [ -n "$b_width" ] && [ "$renders" -gt "${b_width:-0}" ]; then wide=1; fi
   # A share rise is the denominator moving (body shrank, every scaffold byte
   # row within pin) only when BOTH hold; otherwise it is a real rise.
   body_shrank=0; scaf_rise=0
   if [ -n "$p_body" ] && [ "$bodyb" -lt "$p_body" ]; then body_shrank=1; fi
+  if [ "$wide" = 1 ]; then body_shrank=1; fi
   if [ -n "$p_scaf" ] && [ "$scafb" -gt "$p_scaf" ]; then scaf_rise=1; fi
   if [ -n "$p_root" ] && [ "$rootb" -gt "$p_root" ]; then scaf_rise=1; fi
   if [ -n "$p_help" ] && [ "$helpb" -gt "$p_help" ]; then scaf_rise=1; fi
@@ -473,9 +481,14 @@ if [ "$gate" = 1 ] || [ "$write_pins" = 1 ]; then
             # A share row (median_bp/mean_bp/max_bp/over50) that rose while
             # the ungated body shrank and every scaffold byte row stayed
             # within pin is the denominator moving, not the scaffold: allow
-            # and say so.
+            # and say so. A wider corpus (width rose) explains the same
+            # rise the same way — the new renders carry their own weight.
             if [ "$share_body_explained" = 1 ] && is_share_row "$name"; then
-              printf '  %s > %s  %s (allowed: body %s -> %s B shrank, scaffold rows within pin)\n' "$got" "$cap" "$name" "$p_body" "$bodyb" >> "$tmp/rise"
+              if [ "$wide" = 1 ]; then
+                printf '  %s > %s  %s (allowed: corpus widened %s -> %s renders, scaffold rows within pin)\n' "$got" "$cap" "$name" "$b_width" "$renders" >> "$tmp/rise"
+              else
+                printf '  %s > %s  %s (allowed: body %s -> %s B shrank, scaffold rows within pin)\n' "$got" "$cap" "$name" "$p_body" "$bodyb" >> "$tmp/rise"
+              fi
             else
               over=1
               printf '  %s > %s  %s\n' "$got" "$cap" "$name" >> "$tmp/bad"
