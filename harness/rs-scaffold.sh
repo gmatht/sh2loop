@@ -72,6 +72,10 @@
 # A render that fails to emit is reported as EMITFAIL and left out (that is a
 # `fail-rs`/`rs-compile` red, not scaffold weight); the width row makes the
 # omission visible to `--gate`.
+#
+# A dump that yields NO render at all is a usage error, not a measurement: it
+# exits 2 and writes nothing. Recording an empty dump would write a width-0
+# pins file, and gating against that file is green on nothing.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI="${OTRANSPILERL_BIN:-$ROOT/otranspilerl/target/debug/otranspilerl-cli}"
@@ -235,6 +239,18 @@ if [ "$selftest" = 1 ]; then
   done
   [ "$v_ok" = 1 ] && ok "--verbose prints the per-row audit on a green gate" || bad "--verbose audit table incomplete or missing"
 
+  # 8b. an empty dump must be refused, not recorded: --write-pins on a dump
+  #     with no render must exit 2 and leave the pins file untouched, and
+  #     --gate must exit 2 instead of scoring a width-0 corpus as green.
+  mkdir -p "$st/empty"
+  "$0" --dump="$st/empty" --write-pins --pins="$P" >/dev/null 2>&1
+  rc=$?
+  [ "$rc" = 2 ] && ok "write-pins refuses an empty dump (exit 2, no width-0 record)" || bad "write-pins on an empty dump exited $rc, wanted 2"
+  command grep -q '^width 0' "$P" && bad "an empty dump recorded a width-0 pins file" || ok "empty dump wrote no pins file"
+  "$0" --dump="$st/empty" --gate --pins="$P" >/dev/null 2>&1
+  rc=$?
+  [ "$rc" = 2 ] && ok "gate refuses an empty dump (exit 2, not green on nothing)" || bad "gate on an empty dump exited $rc, wanted 2"
+
   # 9. --verbose on a red gate must still show the table (the audit is not
   #    only printed on the green path).
   make_a 3   # helper grows: must be red
@@ -243,7 +259,7 @@ if [ "$selftest" = 1 ]; then
   [ "$vrc" = 1 ] || bad "--verbose red gate exited $vrc, wanted 1"
   command grep -q 'audit (measured < pinned, row, rule)' "$st/vred" && ok "--verbose prints the audit table on a red gate" || bad "--verbose audit table missing on a red gate"
 
-  [ "$fail" = 0 ] && say "PASS (9 controls, 2 directions green)" || say "FAILED"
+  [ "$fail" = 0 ] && say "PASS (10 controls, 2 directions green)" || say "FAILED"
   exit "$fail"
 fi
 
@@ -274,6 +290,20 @@ else
   done
 fi
 renders=$(wc -l < "$tmp/list" | tr -d ' ')
+
+# A dump that yields no render at all must not be recordable or passable. An
+# empty dump is almost always a wrong --dump path or a total emit failure;
+# recording it writes a width-0 pins file, and gating against that pins file
+# is green on nothing. Exit 2 (a usage/tooling error) before any write.
+if [ "$renders" -eq 0 ]; then
+  if [ -n "$dump" ]; then
+    echo "rs-scaffold: no render in dump dir: $dump (check the path; an empty dump is a usage error)" >&2
+  else
+    echo "rs-scaffold: 0 renders from the corpus (every example failed to emit? see $tmp/fail)" >&2
+    [ -s "$tmp/fail" ] && sed 's/^/  /' "$tmp/fail" >&2
+  fi
+  exit 2
+fi
 
 # One record per render: `P <root_b> <helper_b> <body_b> <root_l> <helper_l> <body_l>`
 # st: 0 root (nothing but declarations seen yet) / 1 helpers / 2 body
