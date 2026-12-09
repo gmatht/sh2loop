@@ -11,16 +11,16 @@
 # receipt. The total rule covers the metrics this file already caps,
 # so adding a class (which raises any sum by construction) cannot be
 # used to hide a rise in one of them.
-# phase2-rename receipt: delegator 10 -> 10 (fall 0 covers spawnCall +0 spawnArgv +0; spawnTotal 323 <= 325) RENAMED
-# census: 557 renders, 21 metrics, 163741 idiom hits
+# phase2-rename receipt: delegator 10 -> 10 (fall 0 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 323) RENAMED
+# census: 557 renders, 21 metrics, 163739 idiom hits
 census 557
-total 163741
+total 163739
 metric 159253 longLineBytes
 metric 1025 varAccess
 metric 840 typed
 metric 436 longLine
 metric 358 rcStore
-metric 323 spawnTotal
+metric 322 spawnTotal
 metric 209 spawnCall
 metric 187 atoiInline
 metric 163 rcSolo
@@ -29,7 +29,7 @@ metric 148 whileScaffold
 metric 145 bashSpawn
 metric 133 printClone
 metric 133 rcLoad
-metric 112 spawnArgv
+metric 111 spawnArgv
 metric 110 vec_char
 metric 10 delegator
 metric 2 format_ident
