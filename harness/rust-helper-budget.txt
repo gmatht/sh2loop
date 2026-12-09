@@ -9,21 +9,20 @@
 # emission; the totals use each render's own body size, so they are
 # exact. A helper the file does not list is NEW; its row is written
 # here, which only succeeds while the corpus totals do not rise.
-# census: 557 renders, 46 helpers, 850 instances, 6621 helper lines
-total 850 6621
-helper 149 17 __sh_exec_child
+# census: 557 renders, 48 helpers, 797 instances, 6336 helper lines
+total 797 6336
+helper 135 17 __sh_exec_child
 helper 11 136 __sh_fnmatch
-helper 123 7 __sh_spawn
+helper 110 7 __sh_spawn
 helper 109 5 __sh_sink
 helper 50 8 __sh_mktemp
-helper 50 8 __sh_spawn_argv
 helper 30 12 __sh_capture_rc_argv
 helper 45 8 __sh_print_words
+helper 45 8 __sh_spawn_argv
 helper 34 10 __sh_capture_rc
 helper 3 63 __sh_fn_capture
 helper 4 33 __sh_match_class
 helper 16 7 __sh_regex
-helper 28 4 __sh_run_traps
 helper 3 31 __sh_match_class_ch
 helper 7 13 __sh_match_simple
 helper 28 3 __sh_wq
@@ -39,10 +38,12 @@ helper 2 19 __sh_cat_stmt
 helper 6 6 __sh_wait_all
 helper 1 35 __sh_echo_esc
 helper 3 11 __sh_match_simple_ch
+helper 3 11 __sh_native_sort
 helper 2 16 __sh_access
 helper 9 3 __sh_ret_rc
 helper 1 25 __sh_basename_args
 helper 4 6 __sh_strippre
+helper 2 11 __sh_native_sed
 helper 6 3 __sh_cat
 helper 5 3 __sh_arg
 helper 5 3 __sh_div
@@ -56,4 +57,5 @@ helper 1 10 __sh_case
 helper 1 10 __sh_glob_like
 helper 2 5 __sh_hostname
 helper 1 10 __sh_out_bytes
+helper 2 4 __sh_run_traps
 helper 1 4 __sh_samefile
