@@ -40,17 +40,23 @@
 # the stdin fallback does not need it). __sh_native_sort stays
 # 3 renders at 10 lines (its read closure is inlined, same line
 # count). Shrink-only.
-# census: 558 renders, 52 helpers, 773 instances, 5949 helper lines
-total 773 5949
-helper 123 15 __sh_exec_child
+# Lowered 2026-12-10 after the pipe/redirect lean slice (13 renders):
+# 773 -> 762 instances, 5949 -> 5886 lines; __sh_exec_child
+# 123 -> 120 renders, __sh_spawn 89 -> 86, __sh_capture_rc 28 -> 26,
+# __sh_q 47 -> 44, __sh_pipe_argv worst body 14 -> 15 lines (the
+# rewritten helper drops its reader thread; the remaining render's
+# longer body keeps the total down). Shrink-only.
+# census: 558 renders, 52 helpers, 762 instances, 5886 helper lines
+total 762 5886
+helper 120 15 __sh_exec_child
 helper 11 136 __sh_fnmatch
-helper 89 7 __sh_spawn
+helper 86 7 __sh_spawn
 helper 109 5 __sh_sink
 helper 50 8 __sh_mktemp
 helper 50 8 __sh_spawn_argv
 helper 30 12 __sh_capture_rc_argv
 helper 45 8 __sh_print_words
-helper 28 10 __sh_capture_rc
+helper 26 10 __sh_capture_rc
 helper 3 63 __sh_fn_capture
 helper 4 33 __sh_match_class
 helper 16 7 __sh_regex
@@ -60,12 +66,12 @@ helper 7 13 __sh_match_simple
 helper 3 26 __sh_dirname_args
 helper 2 34 __sh_match_esc
 helper 18 3 __sh_wq
-helper 47 1 __sh_q
+helper 44 1 __sh_q
 helper 8 6 __sh_glob
 helper 2 24 __sh_replace
 helper 4 11 __sh_catf
 helper 6 7 __sh_atoi
-helper 1 14 __sh_pipe_argv
+helper 1 15 __sh_pipe_argv
 helper 2 19 __sh_cat_stmt
 helper 6 6 __sh_wait_all
 helper 1 35 __sh_echo_esc

@@ -92,20 +92,32 @@
 # exec-child lean tail receipt (2026-12-10): 73 renders shrink
 # (net -5052 B vs batch 6), 0 grown; census total and every
 # metric hold at their batch-6 values (106910; spawnTotal 312).
+# pipe/redirect lean receipt (2026-12-10): 13 renders shrink
+# (net -2001 B vs exec-child tail), 0 grown; total 106910 ->
+# 106891 (-19), bashSpawn 118 -> 113, spawnCall 184 -> 181,
+# qCall 123 -> 118, spawnTotal 312 -> 309, varAccess 601 -> 593.
+# rcStore 348 -> 350 and rcSolo 164 -> 168 rise by exactly the
+# lean-block rc stores now inlined as `__SH_RC.set(...)` calls
+# in heredoc-with-braces, parse-heredoc-or-dangling and
+# heredoc-redirects-same-line (the same paid-for pattern as
+# batches 2/3/5); every other metric holds. 000__04a renders
+# from its committed source (another worker's uncommitted
+# example edit is not credited). Recorded by hand at exact
+# measured values (558 renders; n_walrus counted, not credited).
 census 558
-total 106910
+total 106891
 metric 103131 longLineBytes
 metric 813 typed
-metric 601 varAccess
-metric 348 rcStore
-metric 312 spawnTotal
+metric 593 varAccess
+metric 350 rcStore
+metric 309 spawnTotal
 metric 274 longLine
-metric 184 spawnCall
+metric 181 spawnCall
 metric 187 atoiInline
-metric 164 rcSolo
-metric 123 qCall
+metric 168 rcSolo
+metric 118 qCall
 metric 148 whileScaffold
-metric 118 bashSpawn
+metric 113 bashSpawn
 metric 133 printClone
 metric 136 rcLoad
 metric 126 spawnArgv

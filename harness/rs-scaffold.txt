@@ -53,19 +53,25 @@
 # helper_bytes 285287 -> 280235, scaffold_bytes 326629 -> 321577,
 # mean_bp 2284 -> 2273. root_bytes 41342, median_bp 1073,
 # over50 117, max_bp 9478 unchanged; body_bytes is info.
-# census: 558 renders, root 41342 B, helpers 280235 B, scaffold 321577 B (29.76%), median 1073 bp, 117 over 50%
+# Lowered 2026-12-10 after the pipe/redirect lean slice (13 renders):
+# root_bytes 41342 -> 41123, helper_bytes 280235 -> 277293,
+# scaffold_bytes 321577 -> 318416, median_bp 1073 -> 1061,
+# mean_bp 2273 -> 2253, over50 117 -> 116. max_bp unchanged;
+# body_bytes is info. n_walrus included in the live 558-render
+# count throughout; its own weight is unchanged.
+# census: 558 renders, root 41123 B, helpers 277293 B, scaffold 318416 B (29.53%), median 1061 bp, 116 over 50%
 width 558
-gated root_bytes 41342
-gated helper_bytes 280235
-gated scaffold_bytes 321577
-gated median_bp 1073
-gated mean_bp 2273
-gated over50 117
+gated root_bytes 41123
+gated helper_bytes 277293
+gated scaffold_bytes 318416
+gated median_bp 1061
+gated mean_bp 2253
+gated over50 116
 gated max_bp 9478
-info body_bytes 758701
-info body_lines 13937
-info root_lines 1437
-info helper_lines 6328
-info scaffold_lines 7765
+info body_bytes 759861
+info body_lines 13951
+info root_lines 1433
+info helper_lines 6259
+info scaffold_lines 7692
 info p90_bp 6552
 info max_render at-in-test
