@@ -17,23 +17,31 @@
 # fallen: the converted sites are inside helpers the census counts once).
 # Recorded by hand at measured values 2026-12-10 (the writer refuses a
 # spawnArgv rise unless spawnTotal strictly falls).
-# census: 557 renders, 21 metrics, 107321 idiom hits
+# class B lean-inline receipt (2026-12-10, sh2perl 3e412be5): two
+# renders convert (064_08 -274 B, heredoc-singlequote-span -198 B);
+# bashSpawn 134 -> 132, spawnCall 194 -> 192, qCall 139 -> 137,
+# spawnTotal 322 -> 320. longLine/longLineBytes/rcStore/rcSolo/rcLoad
+# rise by exactly the converted blocks' long lines and the dropped
+# store's neighbours (measured, see sh2perl commit). Recorded by hand
+# at measured baseline-corpus values; the unrelated n_walrus example
+# (in the live corpus, +215 longLineBytes) is NOT credited here.
+# census: 558 renders, 21 metrics, 108690 idiom hits
 census 557
-total 107321
-metric 103470 longLineBytes
+total 108690
+metric 104840 longLineBytes
 metric 813 typed
 metric 630 varAccess
-metric 342 rcStore
-metric 322 spawnTotal
-metric 275 longLine
-metric 194 spawnCall
+metric 344 rcStore
+metric 320 spawnTotal
+metric 278 longLine
+metric 192 spawnCall
 metric 187 atoiInline
-metric 163 rcSolo
-metric 139 qCall
+metric 164 rcSolo
+metric 137 qCall
 metric 148 whileScaffold
-metric 134 bashSpawn
+metric 132 bashSpawn
 metric 133 printClone
-metric 133 rcLoad
+metric 134 rcLoad
 metric 126 spawnArgv
 metric 110 vec_char
 metric 2 format_ident
