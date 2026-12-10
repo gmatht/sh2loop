@@ -66,7 +66,22 @@
 # longLineBytes 103673 -> 103411, longLine 276 -> 275, varAccess
 # 605 -> 601. No other metric moves. Recorded by hand at exact
 # measured values (558 renders; n_walrus counted, not credited).
-# census: 558 renders, 21 metrics, 107124 idiom hits
+# class B batch 6 receipt (2026-12-10): pipeline spawns and redirect
+# spawns convert to direct Rust where the shipped length strictly
+# falls (stage redirects incl. `2>` on any stage and last-stage `>`
+# in pipelines, the both-streams `> FILE 2>&1` block, `__sh_cap_bytes`
+# pipes, and smaller pipe blocks): 063_14_complex_redirects -407 B,
+# 104_pipeline_failure_var_capture -146 B, 063_11_complex_while_loop
+# -135 B, escaped-singlequote-in-doublequote -133 B; 0 grown.
+# bashSpawn 120 -> 118, spawnCall 186 -> 184, spawnTotal 314 -> 312,
+# qCall 133 -> 123, longLine 275 -> 274, longLineBytes 103336 ->
+# 103131, total 107124 -> 106910. rcStore 347 -> 348 and rcLoad 135
+# -> 136 rise by exactly the one preserved `__SH_RC.set(` plus its
+# `__ps_saved_rc = __SH_RC.get()` read in 063_14 (`$?` is read there,
+# so the store survives); paid for by the spawn-row falls (same rule
+# as batches 2 and 3). Recorded by hand at exact measured values
+# (558 renders; n_walrus counted, not credited).
+# census: 558 renders, 21 metrics, 106910 idiom hits
 # Lowered 2026-12-10 after the plain-string spawn block (3 renders):
 # total 107208 -> 107124, bashSpawn 123 -> 120, spawnCall 189 -> 186,
 # spawnTotal 317 -> 314, longLineBytes 103411 -> 103336. match_spawn
@@ -75,21 +90,21 @@
 # total 107220 -> 107208, bashSpawn 129 -> 123, qCall 133 -> 127.
 # longLineBytes/varAccess etc. unchanged. Shrink-only.
 census 558
-total 107124
-metric 103336 longLineBytes
+total 106910
+metric 103131 longLineBytes
 metric 813 typed
 metric 601 varAccess
-metric 347 rcStore
-metric 314 spawnTotal
-metric 275 longLine
-metric 186 spawnCall
+metric 348 rcStore
+metric 312 spawnTotal
+metric 274 longLine
+metric 184 spawnCall
 metric 187 atoiInline
 metric 164 rcSolo
-metric 133 qCall
+metric 123 qCall
 metric 148 whileScaffold
-metric 120 bashSpawn
+metric 118 bashSpawn
 metric 133 printClone
-metric 135 rcLoad
+metric 136 rcLoad
 metric 126 spawnArgv
 metric 110 vec_char
 metric 2 format_ident

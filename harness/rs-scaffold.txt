@@ -45,19 +45,23 @@
 # root_bytes 41395 -> 41394, helper_bytes 288379 -> 287294,
 # scaffold_bytes 329774 -> 328688, median_bp 1224 -> 1073,
 # mean_bp 2319 -> 2290, over50 119 -> 117. max_bp unchanged.
-# census: 558 renders, root 41394 B, helpers 287294 B, scaffold 328688 B (30.36%), median 1073 bp, 117 over 50%
+# Lowered 2026-12-10 after class B batch 6 (pipeline/redirect spawns
+# to direct Rust, 4 renders): root_bytes 41394 -> 41342,
+# helper_bytes 287294 -> 285287, scaffold_bytes 328688 -> 326629,
+# mean_bp 2290 -> 2284. median_bp/over50/max_bp unchanged.
+# census: 558 renders, root 41342 B, helpers 285287 B, scaffold 326629 B (30.09%), median 1073 bp, 117 over 50%
 width 558
-gated root_bytes 41394
-gated helper_bytes 287294
-gated scaffold_bytes 328688
+gated root_bytes 41342
+gated helper_bytes 285287
+gated scaffold_bytes 326629
 gated median_bp 1073
-gated mean_bp 2290
+gated mean_bp 2284
 gated over50 117
 gated max_bp 9478
-info body_bytes 754268
-info body_lines 13836
-info root_lines 1439
-info helper_lines 6634
-info scaffold_lines 8073
-info p90_bp 6676
+info body_bytes 758701
+info body_lines 13937
+info root_lines 1437
+info helper_lines 6475
+info scaffold_lines 7912
+info p90_bp 6573
 info max_render at-in-test
