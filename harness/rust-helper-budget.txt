@@ -82,7 +82,15 @@
 # above `fn main` into root, raising root_bytes ~33 B).
 # Shrink-only.
 # census: 558 renders, 52 helpers, 702 instances, 5488 helper lines
-total 694 5413
+total 692 5405
+# Lowered 2026-12-11 to measured values after the proc-id
+# inline slice (2 renders): 694 -> 692 instances, 5413 ->
+# 5405 lines; the __sh_uid row is removed (no renders emit
+# `__sh_uid`/`__sh_gid` any more: `__sh_access` binds both
+# reads once at its head). __sh_access worst body 16 -> 18
+# lines: the two 2-line bindings move into its head while
+# the two dead helper defs leave; corpus totals fall.
+# Shrink-only.
 helper 106 15 __sh_exec_child
 helper 11 136 __sh_fnmatch
 helper 78 7 __sh_spawn
@@ -110,7 +118,7 @@ helper 1 15 __sh_pipe_argv
 helper 1 35 __sh_echo_esc
 helper 3 11 __sh_match_simple_ch
 helper 3 11 __sh_native_sort
-helper 2 16 __sh_access
+helper 2 18 __sh_access
 helper 1 25 __sh_basename_args
 helper 4 6 __sh_strippre
 helper 2 11 __sh_native_sed
@@ -124,7 +132,6 @@ helper 4 3 __sh_mod
 helper 3 4 __sh_pow
 helper 12 1 __sh_readline
 helper 2 6 __sh_stripsuf
-helper 2 6 __sh_uid
 helper 1 11 __sh_split_ifs
 helper 1 10 __sh_case
 helper 1 10 __sh_glob_like

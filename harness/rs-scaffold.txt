@@ -67,19 +67,26 @@
 # live 558-render count throughout; its own weight is unchanged.
 width 558
 gated root_bytes 39658
-gated helper_bytes 257399
-gated scaffold_bytes 297057
+gated helper_bytes 257357
+gated scaffold_bytes 297015
 gated median_bp 775
-gated mean_bp 2081
+gated mean_bp 2061
 gated over50 101
 gated max_bp 9478
 info body_bytes 769853
 info body_lines 14065
 info root_lines 1430
-info helper_lines 5413
-info scaffold_lines 6843
+info helper_lines 5405
+info scaffold_lines 6835
 info p90_bp 6258
 info max_render at-in-test
+# Lowered 2026-12-11 to measured values after the proc-id
+# inline slice (2 renders): helper_bytes 257399 -> 257357,
+# scaffold_bytes 297057 -> 297015, mean_bp 2081 -> 2061,
+# helper_lines 5413 -> 5405, scaffold_lines 6843 -> 6835.
+# root_bytes/median_bp/over50/max_bp unchanged; body_bytes
+# is info. n_walrus included in the live 558-render count
+# throughout; its own weight is unchanged.
 # Lowered 2026-12-11 to measured values after the mktemp/format/
 # argv-block slice (75 renders): helper_bytes 272303 -> 267819,
 # scaffold_bytes 313423 -> 308939, scaffold_lines 7564 -> 7430,
