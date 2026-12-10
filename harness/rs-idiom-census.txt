@@ -89,6 +89,9 @@
 # Lowered 2026-12-10 after the capture-`<` block (6 renders):
 # total 107220 -> 107208, bashSpawn 129 -> 123, qCall 133 -> 127.
 # longLineBytes/varAccess etc. unchanged. Shrink-only.
+# exec-child lean tail receipt (2026-12-10): 73 renders shrink
+# (net -5052 B vs batch 6), 0 grown; census total and every
+# metric hold at their batch-6 values (106910; spawnTotal 312).
 census 558
 total 106910
 metric 103131 longLineBytes

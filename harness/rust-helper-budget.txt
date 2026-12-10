@@ -33,9 +33,16 @@
 # to direct Rust, 4 renders): 781 -> 773 instances, 6139 -> 6096
 # lines; __sh_exec_child 125 -> 123, __sh_spawn 91 -> 89,
 # __sh_wq 20 -> 18, __sh_q 49 -> 47. Shrink-only.
-# census: 558 renders, 52 helpers, 773 instances, 6096 helper lines
-total 773 6096
-helper 123 17 __sh_exec_child
+# Lowered 2026-12-10 after the exec-child lean tail (73 renders):
+# 773 -> 773 instances, 6096 -> 5949 lines; __sh_exec_child
+# 123 renders, worst body 17 -> 15 lines (wait_with_output tail
+# replaces the read block; the dead Read import is pruned where
+# the stdin fallback does not need it). __sh_native_sort stays
+# 3 renders at 10 lines (its read closure is inlined, same line
+# count). Shrink-only.
+# census: 558 renders, 52 helpers, 773 instances, 5949 helper lines
+total 773 5949
+helper 123 15 __sh_exec_child
 helper 11 136 __sh_fnmatch
 helper 89 7 __sh_spawn
 helper 109 5 __sh_sink
