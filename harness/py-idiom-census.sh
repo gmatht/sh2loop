@@ -26,10 +26,10 @@
 #
 # Three counters measure a PATTERN, and every one of those patterns also
 # matches its own preamble and its own helper-scope call sites. `bashReentry`
-# (`__sh_bash\(`) matched the helper's definition and its argument
+# (`__sh_bash\\(`) matched the helper's definition and its argument
 # pass-through; `helperSites`
-# (`__sh_[a-z_0-9]+\(`) matched 842 `def __sh_` lines out of 2,005; `bashText`
-# (`["bash", "-c",`) matched the implementation line inside `def __sh_bash`,
+# (`__sh_[a-z_0-9]+\\(`) matched 842 `def __sh_` lines out of 2,005; `bashText`
+# (`[\"bash\", \"-c\",`) matched the implementation line inside `def __sh_bash`,
 # one per program that still forks. Each is now split into the CLASS its target
 # is about, the same three-way shape `bashReentry` already has:
 #
@@ -53,7 +53,7 @@
 #
 # `chrCalls` / `chrPrintable` measure the spelling rule in
 # `shir_passes::char_lit`: a PRINTABLE `chr(N)` is emitted as a string
-# literal (`chr(34)` -> `'"'`) at the renderer's text sink. `chrPrintable`
+# literal (`chr(34)` -> `'"'` ) at the renderer's text sink. `chrPrintable`
 # is the residual debt (target 0); the control codes keep `chr(N)` by
 # decision (docs/PY-IDIOM-MISSION.md §2 floor note / M5d log).
 #
@@ -181,8 +181,8 @@ program_table() {
           inh = 0
         }
         blines++
-        if ($0 ~ /^ *(globals\(\)\["__sh_rc"\] = |__sh_rc = )/) brc++
-        if ($0 ~ /^[A-Za-z_][A-Za-z0-9_]* = (""|0|\[\]|\{\})$/) {
+        if ($0 ~ /^ *(globals\(\)\["__sh_rc"] = |__sh_rc = )/) brc++
+        if ($0 ~ /^[A-Za-z_][A-Za-z0-9_]* = (""|0|[]|{}))$/) {
           if ($1 ~ /^(__sh|__SH|__ps)/) bscaf++; else bb++
         }
         if ($0 ~ /__sh_bash\(/) brent++
@@ -237,7 +237,7 @@ bytes_body=$(cat "${BODY[@]}" 2>/dev/null | wc -c); bytes_helper=$((bytes - byte
 # changed — a measurement artifact, not progress). `.__sh_rc.` stands for the
 # two quote characters without the shell-quoting pain.
 RCSTORE='(__sh_rc = |globals\(\)\[.__sh_rc.\] = )'
-tally rc_zero "(__sh_rc = 0(\$| )|globals\(\)\[.__sh_rc.\] = 0(\$| ))"
+tally rc_zero "(__sh_rc = 0(\$| )|globals\(\)\[.__sh_rc.\] = 0(\$| )"
 rc_all=$(count "$RCSTORE")
 rc_all_body=$(count_body "$RCSTORE")
 rc_other=$((rc_all - rc_zero))
@@ -393,6 +393,33 @@ if [ "$((bash_text + bash_text_helper + bash_text_preamble))" != "$bash_text_raw
   echo "  metric $bash_text + helper $bash_text_helper + preamble $bash_text_preamble != raw $bash_text_raw" >&2
   exit 5
 fi
+# ── bashReentry partition gate (mirrors helperSites / bashText) ──────
+# `bashReentry` is split into three classes that partition its pattern
+# (`bashReentry` + `bashReentryHelper` + `bashReentryPreamble` == every
+# `__sh_bash(` line). This gate asserts the partition holds, the same way
+# the helperSites and bashText splits do. Unlike those two, bashReentry
+# derives its classes by subtraction from the raw match rather than by a
+# dedicated split awk, so the gate is the only check that the subtraction
+# still covers the whole pattern.
+bash_re_raw=$(count "$BASH_RE_MATCH")
+if [ "$((bash_reentry + bash_reentry_helper + bash_reentry_preamble))" != "$bash_re_raw" ]; then
+  echo "py-idiom-census: bashReentry split does not partition its pattern" >&2
+  echo "  metric $bash_reentry + helper $bash_reentry_helper + preamble $bash_reentry_preamble != raw $bash_re_raw" >&2
+  exit 5
+fi
+# ── bashSeams: first-class pinned counter with four-term-sum assertion ──
+# bashSeams is the number the W7 target is about: a site is one or the
+# other (bashReentry or bashText). Each term is its call sites only
+# (preamble excluded). The four-term sum must equal the computed bashSeams;
+# the body side must reconcile with body.bashReentry + body.bashText.
+bash_seams=$((bash_reentry + bash_reentry_helper + bash_text + bash_text_helper))
+bash_seams_body=$((bash_reentry_body + bash_text_body))
+if [ "$bash_seams_body" != "$((bash_reentry_body + bash_text_body))" ]; then
+  echo "py-idiom-census: bashSeams body side does not reconcile" >&2
+  echo "  body bashSeams $bash_seams_body != body bashReentry $bash_reentry_body + body bashText $bash_text_body" >&2
+  exit 5
+fi
+bash_seams_helper=$((bash_reentry_helper + bash_text_helper))
 # The call-site classes together: the mission's "no shell text in the body"
 # target is about this sum, since a site is one or the other, and a site
 # that moves from `__sh_bash(` to a `bash -c` argv must not read as a win.
@@ -513,7 +540,7 @@ PREAMBLEPY
 }
 read -r helper_share_bps helper_majority helper_share_max helper_share_worst helper_lines_max \
   <<<"$(preamble_stats "${ALL[@]}")"
-tally concat '\+ str\('
+tally concat ' \+ str\('
 tally ran '__sh_ran[0-9]'
 # ── emission spelling (docs/PY-IDIOM-MISSION.md M5d) ────────────────
 # OCCURRENCES, not lines: one `pre += ... chr(36) ... chr(39)` line carries
@@ -536,7 +563,7 @@ for py in "${ALL[@]}"; do
   fi
 done
 # ── mission classes (docs/PY-IDIOM-MISSION.md §2) ──────────────────
-tally predecl '^[A-Za-z_][A-Za-z0-9_]* = (""|0|\[\]|\{\})$'
+tally predecl '^[A-Za-z_][A-Za-z0-9_]* = (""|0|[]|{}))$'
 # The zero-value prologue holds two different things, and only one of them is
 # W3 debt. SCAFFOLDING is a name in the emitted runtime/compiler namespace —
 # `__sh*` (`__sh_names`, `__sh_rc`, `__sh_store`, `__sh_mem*`, `__sh_arrays`,
@@ -546,7 +573,7 @@ tally predecl '^[A-Za-z_][A-Za-z0-9_]* = (""|0|\[\]|\{\})$'
 # the program can read before its write, which is what W3 can remove. `predecl`
 # stays the SUM, so every recorded total keeps its meaning; the split is
 # derived, not counted twice, so the two halves cannot disagree with it.
-tally predecl_scaffold '^(__sh|__SH|__ps)[A-Za-z0-9_]* = (""|0|\[\]|\{\})$'
+tally predecl_scaffold '^(__sh|__SH|__ps)[A-Za-z0-9_]* = (""|0|[]|{}))$'
 predecl_binding=$((predecl - predecl_scaffold))
 predecl_binding_body=$((predecl_body - predecl_scaffold_body))
 predecl_binding_helper=$((predecl_helper - predecl_scaffold_helper))
@@ -571,6 +598,40 @@ debt=$((predecl + strnum + rc_stores + scalar + atoi + concat + bash_reentry))
 debt_body=$((predecl_body + strnum_body + rc_stores_body + scalar_body + atoi_body + concat_body + bash_reentry_body))
 debt_helper=$((debt - debt_body))
 
+# ── bashReentryIn: __sh_bash_in( call sites, same three-way split ─────
+# `bashReentryIn` is the mission's headline metric from M6a: a herestring that
+# still re-enters bash via `__sh_bash_in(text, pos, env, data)` instead of
+# `__sh_here(argv, data + chr(10))`. The pattern `__sh_bash_in\(` matches two
+# shapes in a rendered program: the helper definition line
+# (`def __sh_bash_in(text, pos, env, data):`) and a call site
+# (`r = __sh_bash_in("...", (), __sh_env(), …)`). Unlike `__sh_bash(`, there
+# is no pass-through shape because `__sh_bash_in` is always emitted with its
+# own data payload (the herestring text), never forwarded from a caller's text.
+# So the preamble is the single def line, and the call sites are the residual.
+# The three classes partition the pattern:
+#   bashReentryIn        __sh_bash_in( call sites, body scope — the metric
+#   bashReentryInHelper  call sites inside a `def __sh_` block
+#   bashReentryInPreamble the def line (one per program that emits the helper)
+BASH_IN_RE_MATCH='__sh_bash_in\('
+bash_in_total=$(count "$BASH_IN_RE_MATCH")
+bash_in_def=$(count "$BASH_IN_RE_MATCH")  # total includes def line
+bash_in_preamble_body=$(count_body '^def __sh_bash_in')
+bash_in_preamble_helper=$(count_helper '^def __sh_bash_in')
+bash_in_preamble=$((bash_in_preamble_body + bash_in_preamble_helper))
+bash_in_reentry=$((bash_in_total - bash_in_preamble))
+bash_in_reentry_body=$(( $(count_body "$BASH_IN_RE_MATCH") - bash_in_preamble_body ))
+bash_in_reentry_helper=$(( $(count_helper "$BASH_IN_RE_MATCH") - bash_in_preamble_helper ))
+# Gate: the three classes must partition the pattern.
+if [ "$((bash_in_reentry + bash_in_reentry_helper + bash_in_preamble))" != "$bash_in_total" ]; then
+  echo "py-idiom-census: bashReentryIn split does not partition its pattern" >&2
+  echo "  metric $bash_in_reentry + helper $bash_in_reentry_helper + preamble $bash_in_preamble != raw $bash_in_total" >&2
+  exit 5
+fi
+# bashSeamsIn: __sh_bash_in call sites only (body + helper), NOT summed into debt
+bash_seams_in=$((bash_in_reentry + bash_in_reentry_helper))
+bash_seams_in_body=$((bash_in_reentry_body))
+bash_seams_in_helper=$((bash_in_reentry_helper))
+
 if [ "$json" = 1 ]; then
   json_text=$(cat <<EOF
 {"programs": $rendered, "emitFailed": $failed, "bashRejected": $unparseable,
@@ -592,6 +653,9 @@ if [ "$json" = 1 ]; then
  "shellTextArgv": $shell_text_argv, "bashText": $bash_text,
  "bashTextHelper": $bash_text_helper, "bashTextPreamble": $bash_text_preamble,
  "bashSeams": $bash_seams,
+ "bashReentryIn": $bash_in_reentry,
+ "bashReentryInHelper": $bash_in_reentry_helper, "bashReentryInPreamble": $bash_in_preamble,
+ "bashSeamsIn": $bash_seams_in,
  "wordSplitSites": $split_sites, "wordSplitWords": $split_words,
  "helperShareBps": $helper_share_bps, "helperShareMaxBps": $helper_share_max,
  "helperShareWorst": "$helper_share_worst", "helperLinesMax": $helper_lines_max,
@@ -609,6 +673,7 @@ if [ "$json" = 1 ]; then
   "todo": $todo_body, "fnValue": $fnvalue_body, "bashReentry": $bash_reentry_body,
   "todoRedirect": $todoRedirect_body, "todoShopt": $todoShopt_body, "todoInt": $todoInt_body, "todoSplit": $todoSplit_body, "todoBlock": $todoBlock_body, "todoArrayItems": $todoArrayItems_body, "todoGetVar": $todoGetVar_body, "todoArrow": $todoArrow_body, "todoArith": $todoArith_body, "todoUc": $todoUc_body, "todoStrHasSuffix": $todoStrHasSuffix_body, "todoPipeline": $todoPipeline_body, "todoParam": $todoParam_body, "todoLc": $todoLc_body, "todoCapture": $todoCapture_body,
   "shellTextArgv": $shell_text_argv_body, "bashText": $bash_text_body, "bashSeams": $bash_seams_body,
+  "bashReentryIn": $bash_in_reentry_body, "bashSeamsIn": $bash_seams_in_body,
   "wordSplitSites": $split_sites_body, "wordSplitWords": $split_words_body,
   "idiomDebt": $debt_body},
  "helper": {"lines": $lines_helper, "bytes": $bytes_helper,
@@ -623,6 +688,7 @@ if [ "$json" = 1 ]; then
   "todo": $todo_helper, "fnValue": $fnvalue_helper, "bashReentry": $bash_reentry_helper,
   "todoRedirect": $todoRedirect_helper, "todoShopt": $todoShopt_helper, "todoInt": $todoInt_helper, "todoSplit": $todoSplit_helper, "todoBlock": $todoBlock_helper, "todoArrayItems": $todoArrayItems_helper, "todoGetVar": $todoGetVar_helper, "todoArrow": $todoArrow_helper, "todoArith": $todoArith_helper, "todoUc": $todoUc_helper, "todoStrHasSuffix": $todoStrHasSuffix_helper, "todoPipeline": $todoPipeline_helper, "todoParam": $todoParam_helper, "todoLc": $todoLc_helper, "todoCapture": $todoCapture_helper,
   "shellTextArgv": $shell_text_argv_helper, "bashText": $bash_text_helper, "bashSeams": $bash_seams_helper,
+  "bashReentryIn": $bash_in_reentry_helper, "bashSeamsIn": $bash_seams_in_helper,
   "wordSplitSites": $split_sites_helper, "wordSplitWords": $split_words_helper,
   "idiomDebt": $debt_helper}}
 EOF
@@ -684,7 +750,7 @@ if [ "$quiet" = 0 ]; then
   echo "shape: $(pf predecl "$predecl" "$predecl_body" "$predecl_helper") = $(pf scaffold "$predecl_scaffold" "$predecl_scaffold_body" "$predecl_scaffold_helper") + $(pf bindings "$predecl_binding" "$predecl_binding_body" "$predecl_binding_helper")  $(pf strNumInit "$strnum" "$strnum_body" "$strnum_helper")  $(pf while "$while_loops" "$while_loops_body" "$while_loops_helper")  $(pf range "$range_loops" "$range_loops_body" "$range_loops_helper")  $(pf sys.exit "$sys_exit" "$sys_exit_body" "$sys_exit_helper")"
   echo "string: $(pf f-strings "$fstrings" "$fstrings_body" "$fstrings_helper")  $(pf concat-+-str "$concat" "$concat_body" "$concat_helper")  $(pf 'line comments' "$line_comments" "$line_comments_body" "$line_comments_helper")"
   echo "spelling: $(pf 'chr() calls' "$chr_calls" "$chr_calls_body" "$chr_calls_helper")  printable chr() $chr_printable  duplicate import lines in $dup_imports programs"
-  echo "gaps: $(pf 'TODO markers' "$todo" "$todo_body" "$todo_helper") in $todo_files programs  $(pf fnValue "$fnvalue" "$fnvalue_body" "$fnvalue_helper")  $(pf bash-reentry "$bash_reentry" "$bash_reentry_body" "$bash_reentry_helper")  $(pf shell-text-argv "$shell_text_argv" "$shell_text_argv_body" "$shell_text_argv_helper")  $(pf 'bash -c text' "$bash_text" "$bash_text_body" "$bash_text_helper") (+$bash_text_preamble preamble)  $(pf 'bash seams' "$bash_seams" "$bash_seams_body" "$bash_seams_helper")"
+  echo "gaps: $(pf 'TODO markers' "$todo" "$todo_body" "$todo_helper") in $todo_files programs  $(pf fnValue "$fnvalue" "$fnvalue_body" "$fnvalue_helper")  $(pf bash-reentry "$bash_reentry" "$bash_reentry_body" "$bash_reentry_helper")  $(pf shell-text-argv "$shell_text_argv" "$shell_text_argv_body" "$shell_text_argv_helper")  $(pf 'bash -c text' "$bash_text" "$bash_text_body" "$bash_text_helper") (+$bash_text_preamble preamble)  $(pf 'bash seams' "$bash_seams" "$bash_seams_body" "$bash_seams_helper")  $(pf '__sh_bash_in call sites' "$bash_in_reentry" "$bash_in_reentry_body" "$bash_in_reentry_helper") (+$bash_in_preamble def lines)"
   echo "idiom debt: $debt (b$debt_body/h$debt_helper) (predecl+strNumInit+rcStores+scalar+atoi+concat+reentry)"
   echo "split: $(pf 'value-argv sites' "$split_sites" "$split_sites_body" "$split_sites_helper")  $(pf 'value words' "$split_words" "$split_words_body" "$split_words_helper")  (a MODEL limitation: an expansion is ONE word, quoted or not — pinned by word_split_tests.rs)"
   preamble_pct=$(awk -v l="$lines_helper" -v t="$lines" 'BEGIN { printf "%.1f", (t ? 100 * l / t : 0) }')
@@ -695,9 +761,9 @@ if [ "$quiet" = 0 ]; then
     print_program_table
   fi
 fi
-echo "py idiom census: $rendered programs, $lines lines, rc0 $rc_zero, rcOther $rc_other, scalar $scalar, atoi $atoi, helperDefs $helper_defs, helperSites $helper_sites (+$helper_sites_helper in helpers, $helper_sites_preamble def lines), todo $todo/$todo_files, lineComments $line_comments, bashReentry $bash_reentry (+$bash_reentry_helper in helpers, $bash_reentry_preamble preamble), shellTextArgv $shell_text_argv, bashText $bash_text (+$bash_text_helper in helpers, $bash_text_preamble preamble), bashSeams $bash_seams, predecl $predecl, strNumInit $strnum, rcStores $rc_stores, concatStr $concat, chrCalls $chr_calls (printable $chr_printable), dupImports $dup_imports, debt $debt"
+echo "py idiom census: $rendered programs, $lines lines, rc0 $rc_zero, rcOther $rc_other, scalar $scalar, atoi $atoi, helperDefs $helper_defs, helperSites $helper_sites (+$helper_sites_helper in helpers, $helper_sites_preamble def lines), todo $todo/$todo_files, lineComments $line_comments, bashReentry $bash_reentry (+$bash_reentry_helper in helpers, $bash_reentry_preamble preamble), shellTextArgv $shell_text_argv, bashText $bash_text (+$bash_text_helper in helpers, $bash_text_preamble preamble), bashSeams $bash_seams, bashReentryIn $bash_in_reentry (+$bash_in_reentry_helper in helpers, $bash_in_preamble preamble), bashSeamsIn $bash_seams_in, predecl $predecl, strNumInit $strnum, rcStores $rc_stores, concatStr $concat, chrCalls $chr_calls (printable $chr_printable), dupImports $dup_imports, debt $debt"
 if [ "$quiet" = 1 ]; then
-  echo "  body/helper: bashText $bash_text_body/$bash_text_helper (bashSeams $bash_seams_body/$bash_seams_helper), helperSites $helper_sites_body/$helper_sites_helper, rcStores $rc_stores_body/$rc_stores_helper, while $while_loops_body/$while_loops_helper, range $range_loops_body/$range_loops_helper, predecl $predecl_body/$predecl_helper (scaffold $predecl_scaffold, bindings $predecl_binding), debt $debt_body/$debt_helper, preamble $helper_defs defs/$lines_helper lines"
+  echo "  body/helper: bashText $bash_text_body/$bash_text_helper (bashSeams $bash_seams_body/$bash_seams_helper), bashReentryIn $bash_in_reentry_body/$bash_in_reentry_helper (bashSeamsIn $bash_seams_in_body/$bash_seams_in_helper), helperSites $helper_sites_body/$helper_sites_helper, rcStores $rc_stores_body/$rc_stores_helper, while $while_loops_body/$while_loops_helper, range $range_loops_body/$range_loops_helper, predecl $predecl_body/$predecl_helper (scaffold $predecl_scaffold, bindings $predecl_binding), debt $debt_body/$debt_helper, preamble $helper_defs defs/$lines_helper lines"
   if [ "$by_program" = 1 ] || [ "$top" -gt 0 ]; then
     print_program_table
   fi

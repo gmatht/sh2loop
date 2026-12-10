@@ -47,11 +47,16 @@
 063_18_complex_here_string	-	"bash", "-c"
 parse-herestring	+	__sh_here\(\["grep", "-q", "hello"\]
 parse-herestring	-	__sh_bash_in\(
+herestring_to_devnull	+	__sh_here\(
+herestring_to_devnull	-	__sh_bash_in\(
+herestring_to_devnull	-	"bash", "-c"
 test-operator-missing	+	os\.path\.getmtime\("a"\)
 test-operator-missing	+	os\.path\.samefile\("a", "b"\)
 test-operator-missing	+	os\.stat\("/dev/null"\)\.st_uid == os\.geteuid\(\)
 test-operator-missing	+	os\.stat\("/dev/null"\)\.st_gid == os\.getegid\(\)
-test-operator-missing	+	os\.stat\("/dev/null"\)\.st_mtime > os\.stat\("/dev/null"\)\.st_atime
+test-operator-missing	+	os\.path\.exists\("/dev/null"\)\ and\ \(s\ :=\ os\.stat\("/dev/null"\)\)\.st_mtime\ >\ s\.st_atime
+n_walrus	+	s := os\.stat
+n_walrus	-	__sh_bash\(
 test-operator-missing	-	\[ a -nt b \]
 test-operator-missing	-	\[ a -ot b \]
 test-operator-missing	-	\s\[ -O 
