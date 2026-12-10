@@ -66,19 +66,19 @@
 # max_bp unchanged; body_bytes is info. n_walrus included in the
 # live 558-render count throughout; its own weight is unchanged.
 width 558
-gated root_bytes 41120
-gated helper_bytes 267819
-gated scaffold_bytes 308939
+gated root_bytes 39658
+gated helper_bytes 260350
+gated scaffold_bytes 300008
 gated median_bp 775
-gated mean_bp 2127
-gated over50 107
+gated mean_bp 2081
+gated over50 103
 gated max_bp 9478
-info body_bytes 764535
+info body_bytes 767790
 info body_lines 14065
 info root_lines 1430
-info helper_lines 6000
-info scaffold_lines 7430
-info p90_bp 6294
+info helper_lines 5488
+info scaffold_lines 6918
+info p90_bp 6258
 info max_render at-in-test
 # Lowered 2026-12-11 to measured values after the mktemp/format/
 # argv-block slice (75 renders): helper_bytes 272303 -> 267819,
@@ -88,4 +88,12 @@ info max_render at-in-test
 # max_bp unchanged; body_bytes/body_lines/p90_bp are info.
 # n_walrus included in the live 558-render count throughout; its
 # own weight is unchanged.
-# census: 558 renders, root 41120 B, helpers 267819 B, scaffold 308939 B (28.61%), median 775 bp, 107 over 50%
+# census: 558 renders, root 39658 B, helpers 260350 B, scaffold 300008 B (28.10%), median 775 bp, 103 over 50%
+# Lowered 2026-12-11 to measured values after the print-words
+# sink-inline slice (27 renders): root_bytes 41120 -> 39658,
+# helper_bytes 267819 -> 260350, scaffold_bytes 308939 -> 300008,
+# mean_bp 2127 -> 2081, over50 107 -> 103, helper_lines 6000 ->
+# 5488, scaffold_lines 7430 -> 6918. median_bp 775, max_bp 9478
+# unchanged; body_bytes/body_lines/p90_bp are info.
+# n_walrus included in the live 558-render count throughout; its
+# own weight is unchanged.

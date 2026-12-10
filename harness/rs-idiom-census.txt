@@ -81,7 +81,7 @@
 # so the store survives); paid for by the spawn-row falls (same rule
 # as batches 2 and 3). Recorded by hand at exact measured values
 # (558 renders; n_walrus counted, not credited).
-# census: 558 renders, 21 metrics, 106910 idiom hits
+# census: 558 renders, 21 metrics, 106609 idiom hits
 # Lowered 2026-12-10 after the plain-string spawn block (3 renders):
 # total 107208 -> 107124, bashSpawn 123 -> 120, spawnCall 189 -> 186,
 # spawnTotal 317 -> 314, longLineBytes 103411 -> 103336. match_spawn
@@ -132,19 +132,27 @@
 # (multi-line `'s:{...}` stores fuse into their sole `$?` load).
 # 75 renders shrink, 0 grow, net -3613 B vs the 106873 baseline;
 # spawnTotal 301 -> 295, spawnArgv 126 -> 120, total 106873 ->
+# print-words sink-inline receipt (2026-12-11): sink-live single-word
+# `__sh_print_words(&[vec![EXPR]], nl, false)` calls inline to the
+# helper's sink body (guard + `__sh_sink` + newline sink) in 27 renders
+# (-5,329 B corpus net, 0 grown); the def dies in those renders.
+# total 106857 -> 106609, typed 813 -> 802, longLine 274 -> 273,
+# longLineBytes 103128 -> 102892. rcStore/rcLoad/rcSolo unchanged
+# (355/139/171): the one render that would gain a store
+# (`000__04h_complex_examples`) is vetoed by the shipped-tail count.
 # 106857, longLineBytes 103131 -> 103128. rcStore/rcLoad/rcSolo
 # unchanged (355/139/171): the one site that would have gained a
 # store (`080_process_sub_pipeline`) is vetoed by the gate.
 # Recorded by hand at exact measured values (558 renders;
 # n_walrus counted, not credited).
 census 558
-total 106857
-metric 103128 longLineBytes
-metric 813 typed
+total 106609
+metric 102892 longLineBytes
+metric 802 typed
 metric 593 varAccess
 metric 355 rcStore
 metric 295 spawnTotal
-metric 274 longLine
+metric 273 longLine
 metric 173 spawnCall
 metric 187 atoiInline
 metric 171 rcSolo

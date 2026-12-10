@@ -55,8 +55,13 @@
 # __sh_mktemp 50 renders worst body 8 -> 7 lines, __sh_spawn_argv
 # 50 -> 44 renders, __sh_exec_child 112 -> 106 renders.
 # Shrink-only.
-# census: 558 renders, 52 helpers, 729 instances, 5649 helper lines
-total 729 5649
+# Lowered 2026-12-11 to measured values after the print-words
+# sink-inline slice (27 renders): 729 -> 702 instances,
+# 5649 -> 5488 lines; __sh_print_words 45 -> 18 renders (the rest
+# refused: multi-word/esc sites, dynamic flags, or no strict win).
+# Shrink-only.
+# census: 558 renders, 52 helpers, 702 instances, 5488 helper lines
+total 702 5488
 helper 106 15 __sh_exec_child
 helper 11 136 __sh_fnmatch
 helper 78 7 __sh_spawn
@@ -64,7 +69,7 @@ helper 109 5 __sh_sink
 helper 50 7 __sh_mktemp
 helper 44 8 __sh_spawn_argv
 helper 30 12 __sh_capture_rc_argv
-helper 45 8 __sh_print_words
+helper 18 8 __sh_print_words
 helper 26 10 __sh_capture_rc
 helper 3 63 __sh_fn_capture
 helper 4 33 __sh_match_class
