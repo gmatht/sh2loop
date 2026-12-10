@@ -9,13 +9,15 @@
 # emission; the totals use each render's own body size, so they are
 # exact. A helper the file does not list is NEW; its row is written
 # here, which only succeeds while the corpus totals do not rise.
-# Lowered 2026-12-10 to measured values after class B lean-inline
-# conversions (sh2perl 3e412be5): 814 -> 809 instances, 6353 -> 6322
-# lines. Shrink-only.
-total 809 6322
-helper 133 17 __sh_exec_child
+# Lowered 2026-12-10 to measured values after class B batch 2
+# (2> / < lean templates): 809 -> 803 instances, 6322 -> 6281 lines;
+# __sh_exec_child 133 -> 129 renders, __sh_spawn 99 -> 95, __sh_q
+# 58 -> 55. Shrink-only.
+# census: 558 renders, 52 helpers, 803 instances, 6281 helper lines
+total 803 6281
+helper 129 17 __sh_exec_child
 helper 11 136 __sh_fnmatch
-helper 99 7 __sh_spawn
+helper 95 7 __sh_spawn
 helper 109 5 __sh_sink
 helper 50 8 __sh_mktemp
 helper 50 8 __sh_spawn_argv
@@ -31,7 +33,7 @@ helper 7 13 __sh_match_simple
 helper 3 26 __sh_dirname_args
 helper 2 34 __sh_match_esc
 helper 20 3 __sh_wq
-helper 58 1 __sh_q
+helper 55 1 __sh_q
 helper 8 6 __sh_glob
 helper 2 24 __sh_replace
 helper 4 11 __sh_catf

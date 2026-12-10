@@ -32,23 +32,34 @@
 # longLineBytes +215, longLine +1, rcStore +2, rcSolo +1, rcLoad +1
 # and 0 to the spawn rows, and is accounted here, NOT credited to
 # this work.
-# census: 558 renders, 21 metrics, 107533 idiom hits
+# class B batch 2 receipt (2026-12-10): `{} 2> {}` / `{} < {}` lean
+# templates + store-preserving conversion + cost-weighted register
+# veto ship in 2 more baseline renders (heredoc-redirects-same-line
+# -563 B, heredoc-with-redirect-same-line -141 B): bashSpawn 132 ->
+# 130, spawnCall 192 -> 190, spawnTotal 320 -> 318, qCall 137 -> 134.
+# rcStore 344 -> 346 and rcLoad 134 -> 135 rise by exactly the +3
+# spellings the preserved stores carry in those two renders (the
+# veto now only refuses a gain not beaten by the measured win);
+# paid for by the spawn-row falls above. Recorded by hand at the
+# exact measured live values (558 renders, n_walrus included in the
+# corpus count, its own contribution unchanged and not credited).
+# census: 558 renders, 21 metrics, 107527 idiom hits
 census 558
-total 107533
+total 107527
 metric 103685 longLineBytes
 metric 813 typed
 metric 630 varAccess
-metric 344 rcStore
-metric 320 spawnTotal
+metric 346 rcStore
+metric 318 spawnTotal
 metric 276 longLine
-metric 192 spawnCall
+metric 190 spawnCall
 metric 187 atoiInline
 metric 164 rcSolo
-metric 137 qCall
+metric 134 qCall
 metric 148 whileScaffold
-metric 132 bashSpawn
+metric 130 bashSpawn
 metric 133 printClone
-metric 134 rcLoad
+metric 135 rcLoad
 metric 126 spawnArgv
 metric 110 vec_char
 metric 2 format_ident
