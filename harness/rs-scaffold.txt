@@ -37,14 +37,18 @@
 # 41395, mean_bp 2383 -> 2374, median_bp 1346 -> 1322, over50
 # 126-range -> 124. max_bp unchanged. n_walrus included in the
 # live 558-render count throughout; its own weight is unchanged.
-# census: 558 renders, root 41395 B, helpers 291595 B, body 754268 B, scaffold 332990 B (30.63%), median 1322 bp, 124 over 50%, max 9478 bp (at-in-test)
+# Lowered 2026-12-10 after the capture-`<` block (6 renders):
+# helper_bytes 291595 -> 288379, scaffold_bytes 332990 -> 329774,
+# median_bp 1322 -> 1224, mean_bp 2374 -> 2319, over50 124 -> 119.
+# root_bytes/max_bp unchanged; body_bytes is info.
+# census: 558 renders, root 41395 B, helpers 288379 B, scaffold 329774 B (30.41%), median 1224 bp, 119 over 50%
 width 558
 gated root_bytes 41395
-gated helper_bytes 291595
-gated scaffold_bytes 332990
-gated median_bp 1322
-gated mean_bp 2374
-gated over50 124
+gated helper_bytes 288379
+gated scaffold_bytes 329774
+gated median_bp 1224
+gated mean_bp 2319
+gated over50 119
 gated max_bp 9478
 info body_bytes 754268
 info body_lines 13836

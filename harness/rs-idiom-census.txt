@@ -66,9 +66,12 @@
 # longLineBytes 103673 -> 103411, longLine 276 -> 275, varAccess
 # 605 -> 601. No other metric moves. Recorded by hand at exact
 # measured values (558 renders; n_walrus counted, not credited).
-# census: 558 renders, 21 metrics, 107220 idiom hits
+# census: 558 renders, 21 metrics, 107208 idiom hits
+# Lowered 2026-12-10 after the capture-`<` block (6 renders):
+# total 107220 -> 107208, bashSpawn 129 -> 123, qCall 133 -> 127.
+# longLineBytes/varAccess etc. unchanged. Shrink-only.
 census 558
-total 107220
+total 107208
 metric 103411 longLineBytes
 metric 813 typed
 metric 601 varAccess

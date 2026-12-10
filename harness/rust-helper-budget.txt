@@ -23,8 +23,11 @@
 # 6252 -> 6238 lines; __sh_pipe_argv 2 -> 1 render
 # (escaped-singlequote-in-doublequote converts inline).
 # Shrink-only.
-# census: 558 renders, 52 helpers, 799 instances, 6238 helper lines
-total 799 6238
+# Lowered 2026-12-10 after the capture-`<` block (6 renders):
+# 799 -> 787 instances, 6238 -> 6172 lines; __sh_capture_rc 34 -> 28
+# renders, __sh_q 55 -> 49. Shrink-only.
+# census: 558 renders, 52 helpers, 787 instances, 6172 helper lines
+total 787 6172
 helper 128 17 __sh_exec_child
 helper 11 136 __sh_fnmatch
 helper 94 7 __sh_spawn
@@ -33,7 +36,7 @@ helper 50 8 __sh_mktemp
 helper 50 8 __sh_spawn_argv
 helper 30 12 __sh_capture_rc_argv
 helper 45 8 __sh_print_words
-helper 34 10 __sh_capture_rc
+helper 28 10 __sh_capture_rc
 helper 3 63 __sh_fn_capture
 helper 4 33 __sh_match_class
 helper 16 7 __sh_regex
@@ -43,7 +46,7 @@ helper 7 13 __sh_match_simple
 helper 3 26 __sh_dirname_args
 helper 2 34 __sh_match_esc
 helper 20 3 __sh_wq
-helper 55 1 __sh_q
+helper 49 1 __sh_q
 helper 8 6 __sh_glob
 helper 2 24 __sh_replace
 helper 4 11 __sh_catf
