@@ -1,18 +1,14 @@
 # emitted-SCAFFOLDING pins for --target rs: SHRINK-ONLY, with the
 # share exception the gate applies. Read by --gate; written by
-# --write-pins, which refuses to raise a byte row unconditionally and
-# lets a share row rise only when the body shrank with every scaffold
-# byte row within pin (the same rule --gate uses). The only way to
-# lower these numbers is to emit less scaffolding.
+# --write-pins under the rule the script header states (a byte row is
+# refused to rise unconditionally; a share row may rise when the body
+# shrank with every scaffold row within pin). The only way to lower
+# these numbers is to emit less scaffolding.
 #
 # These are the POST-printClone measurement: the share pins move with
 # the ungated body, so re-recording after a body change (printClone,
 # a helper refactor) moves median_bp/mean_bp with it and is a change
 # of the body, not of the scaffold -- record it as such.
-# Rebaselined to the measured W3 helper-extraction values by user
-# decision (2026-12-10): helper_bytes rose as body bytes moved into
-# helpers, while root_bytes and scaffold_bytes fell. The pins below
-# are the exact measured values; the shrink-only gate holds from here.
 #
 # root     lines before the first top-level `fn ` (use lines, statics,
 #          per-name thread_local! statics)
@@ -24,19 +20,22 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
-# census: 557 renders, root 42310 B, helpers 300199 B, body 748749 B, scaffold 342509 B (31.39%), median 1411 bp, 127 over 50%, max 9478 bp (at-in-test)
+# Lowered 2026-12-10 to the measured values after the wq-spawn argv
+# conversion (sh2perl a2753b15): helper_bytes 300199 -> 298252,
+# scaffold_bytes 342509 -> 340562, mean_bp 2422 -> 2419. Shrink-only.
+# census: 557 renders, root 42310 B, helpers 298252 B, body 748419 B, scaffold 340562 B (31.27%), median 1411 bp, 127 over 50%, max 9478 bp (at-in-test)
 width 557
 gated root_bytes 42310
-gated helper_bytes 300199
-gated scaffold_bytes 342509
+gated helper_bytes 298252
+gated scaffold_bytes 340562
 gated median_bp 1411
-gated mean_bp 2422
+gated mean_bp 2419
 gated over50 127
 gated max_bp 9478
-info body_bytes 748749
+info body_bytes 748419
 info body_lines 13688
 info root_lines 1457
-info helper_lines 6816
-info scaffold_lines 8273
+info helper_lines 6765
+info scaffold_lines 8222
 info p90_bp 6715
 info max_render at-in-test

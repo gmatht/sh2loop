@@ -9,21 +9,16 @@
 # emission; the totals use each render's own body size, so they are
 # exact. A helper the file does not list is NEW; its row is written
 # here, which only succeeds while the corpus totals do not rise.
-# Rebaselined to the measured W3 helper-extraction values by user
-# decision (2026-12-10): the extraction moved body bytes into
-# helpers (four new helpers, __sh_cat removed), so the helper totals
-# rose while the corpus total fell. The pins below are the exact
-# measured values; the shrink-only gate holds from here.
-# census: 557 renders, 52 helpers, 835 instances, 6401 helper lines
-total 835 6401
+# census: 557 renders, 52 helpers, 814 instances, 6353 helper lines
+total 814 6353
 helper 133 17 __sh_exec_child
 helper 11 136 __sh_fnmatch
-helper 110 7 __sh_spawn
+helper 99 7 __sh_spawn
 helper 109 5 __sh_sink
 helper 50 8 __sh_mktemp
+helper 50 8 __sh_spawn_argv
 helper 30 12 __sh_capture_rc_argv
 helper 45 8 __sh_print_words
-helper 43 8 __sh_spawn_argv
 helper 34 10 __sh_capture_rc
 helper 3 63 __sh_fn_capture
 helper 4 33 __sh_match_class
@@ -32,9 +27,9 @@ helper 34 3 __sh_split_words
 helper 3 31 __sh_match_class_ch
 helper 7 13 __sh_match_simple
 helper 3 26 __sh_dirname_args
-helper 26 3 __sh_wq
-helper 69 1 __sh_q
 helper 2 34 __sh_match_esc
+helper 20 3 __sh_wq
+helper 58 1 __sh_q
 helper 8 6 __sh_glob
 helper 2 24 __sh_replace
 helper 4 11 __sh_catf
