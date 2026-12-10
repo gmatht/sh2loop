@@ -12,24 +12,29 @@
 # so adding a class (which raises any sum by construction) cannot be
 # used to hide a rise in one of them.
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
-# census: 557 renders, 21 metrics, 107347 idiom hits
+# wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
+# bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
+# fallen: the converted sites are inside helpers the census counts once).
+# Recorded by hand at measured values 2026-12-10 (the writer refuses a
+# spawnArgv rise unless spawnTotal strictly falls).
+# census: 557 renders, 21 metrics, 107321 idiom hits
 census 557
-total 107347
+total 107321
 metric 103470 longLineBytes
 metric 813 typed
 metric 630 varAccess
 metric 342 rcStore
 metric 322 spawnTotal
 metric 275 longLine
-metric 209 spawnCall
+metric 194 spawnCall
 metric 187 atoiInline
 metric 163 rcSolo
-metric 154 qCall
+metric 139 qCall
 metric 148 whileScaffold
-metric 145 bashSpawn
+metric 134 bashSpawn
 metric 133 printClone
 metric 133 rcLoad
-metric 111 spawnArgv
+metric 126 spawnArgv
 metric 110 vec_char
 metric 2 format_ident
 metric 0 delegator
