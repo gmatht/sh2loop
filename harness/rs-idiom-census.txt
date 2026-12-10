@@ -123,13 +123,27 @@
 # (another worker's uncommitted example edit is not credited).
 # Recorded by hand at exact measured values (558 renders;
 # n_walrus counted, not credited).
+# mktemp/format/argv-block slice receipt (2026-12-11): __sh_mktemp
+# helper body shrunk in place (7 lines in 50 renders), identity
+# `format!("{}", x)` folds gone (format_ident 2 -> 0), and
+# `__sh_spawn_argv(&[lits], None)` converts to a direct
+# `Command::new` lean block only where the whole spawn family dies,
+# shipped length strictly falls, and no register mention is gained
+# (multi-line `'s:{...}` stores fuse into their sole `$?` load).
+# 75 renders shrink, 0 grow, net -3613 B vs the 106873 baseline;
+# spawnTotal 301 -> 295, spawnArgv 126 -> 120, total 106873 ->
+# 106857, longLineBytes 103131 -> 103128. rcStore/rcLoad/rcSolo
+# unchanged (355/139/171): the one site that would have gained a
+# store (`080_process_sub_pipeline`) is vetoed by the gate.
+# Recorded by hand at exact measured values (558 renders;
+# n_walrus counted, not credited).
 census 558
-total 106873
-metric 103131 longLineBytes
+total 106857
+metric 103128 longLineBytes
 metric 813 typed
 metric 593 varAccess
 metric 355 rcStore
-metric 301 spawnTotal
+metric 295 spawnTotal
 metric 274 longLine
 metric 173 spawnCall
 metric 187 atoiInline
@@ -139,9 +153,9 @@ metric 148 whileScaffold
 metric 105 bashSpawn
 metric 132 printClone
 metric 139 rcLoad
-metric 126 spawnArgv
+metric 120 spawnArgv
 metric 110 vec_char
-metric 2 format_ident
+metric 1 format_ident
 metric 0 delegator
 metric 0 display
 metric 0 match_spawn
