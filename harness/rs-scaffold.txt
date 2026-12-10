@@ -41,14 +41,18 @@
 # helper_bytes 291595 -> 288379, scaffold_bytes 332990 -> 329774,
 # median_bp 1322 -> 1224, mean_bp 2374 -> 2319, over50 124 -> 119.
 # root_bytes/max_bp unchanged; body_bytes is info.
-# census: 558 renders, root 41395 B, helpers 288379 B, scaffold 329774 B (30.41%), median 1224 bp, 119 over 50%
+# Lowered 2026-12-10 after the plain-string spawn block (3 renders):
+# root_bytes 41395 -> 41394, helper_bytes 288379 -> 287294,
+# scaffold_bytes 329774 -> 328688, median_bp 1224 -> 1073,
+# mean_bp 2319 -> 2290, over50 119 -> 117. max_bp unchanged.
+# census: 558 renders, root 41394 B, helpers 287294 B, scaffold 328688 B (30.36%), median 1073 bp, 117 over 50%
 width 558
-gated root_bytes 41395
-gated helper_bytes 288379
-gated scaffold_bytes 329774
-gated median_bp 1224
-gated mean_bp 2319
-gated over50 119
+gated root_bytes 41394
+gated helper_bytes 287294
+gated scaffold_bytes 328688
+gated median_bp 1073
+gated mean_bp 2290
+gated over50 117
 gated max_bp 9478
 info body_bytes 754268
 info body_lines 13836

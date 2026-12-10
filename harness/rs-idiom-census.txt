@@ -66,24 +66,28 @@
 # longLineBytes 103673 -> 103411, longLine 276 -> 275, varAccess
 # 605 -> 601. No other metric moves. Recorded by hand at exact
 # measured values (558 renders; n_walrus counted, not credited).
-# census: 558 renders, 21 metrics, 107208 idiom hits
+# census: 558 renders, 21 metrics, 107124 idiom hits
+# Lowered 2026-12-10 after the plain-string spawn block (3 renders):
+# total 107208 -> 107124, bashSpawn 123 -> 120, spawnCall 189 -> 186,
+# spawnTotal 317 -> 314, longLineBytes 103411 -> 103336. match_spawn
+# stays 0 (the block uses let-else, not a spawn match). Shrink-only.
 # Lowered 2026-12-10 after the capture-`<` block (6 renders):
 # total 107220 -> 107208, bashSpawn 129 -> 123, qCall 133 -> 127.
 # longLineBytes/varAccess etc. unchanged. Shrink-only.
 census 558
-total 107208
-metric 103411 longLineBytes
+total 107124
+metric 103336 longLineBytes
 metric 813 typed
 metric 601 varAccess
 metric 347 rcStore
-metric 317 spawnTotal
+metric 314 spawnTotal
 metric 275 longLine
-metric 189 spawnCall
+metric 186 spawnCall
 metric 187 atoiInline
 metric 164 rcSolo
 metric 133 qCall
 metric 148 whileScaffold
-metric 129 bashSpawn
+metric 120 bashSpawn
 metric 133 printClone
 metric 135 rcLoad
 metric 126 spawnArgv

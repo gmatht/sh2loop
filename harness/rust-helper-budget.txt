@@ -26,11 +26,14 @@
 # Lowered 2026-12-10 after the capture-`<` block (6 renders):
 # 799 -> 787 instances, 6238 -> 6172 lines; __sh_capture_rc 34 -> 28
 # renders, __sh_q 55 -> 49. Shrink-only.
-# census: 558 renders, 52 helpers, 787 instances, 6172 helper lines
-total 787 6172
-helper 128 17 __sh_exec_child
+# Lowered 2026-12-10 after the plain-string spawn block (3 renders):
+# 787 -> 781 instances, 6172 -> 6139 lines; __sh_spawn 94 -> 91
+# renders, __sh_exec_child 128 -> 125. Shrink-only.
+# census: 558 renders, 52 helpers, 781 instances, 6139 helper lines
+total 781 6139
+helper 125 17 __sh_exec_child
 helper 11 136 __sh_fnmatch
-helper 94 7 __sh_spawn
+helper 91 7 __sh_spawn
 helper 109 5 __sh_sink
 helper 50 8 __sh_mktemp
 helper 50 8 __sh_spawn_argv
