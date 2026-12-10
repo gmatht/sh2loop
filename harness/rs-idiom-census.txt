@@ -157,6 +157,15 @@
 # per render). Recorded by hand at exact measured values
 # (558 renders; n_walrus counted, not credited).
 # wait-all inline receipt (2026-12-11, sh2perl on top of
+# (cat-stmt inline slice, this commit): two renders inline
+# their lone `__sh_cat_stmt(&vec![…]);` statement as a braced
+# native-cat block (`fs::read` + `__sh_sink`, `cat:` errors to
+# stderr) and the def dies (-188 B each). The census rows are
+# UNCHANGED at their measured values: the block spells no
+# counted idiom (the operand is bound once, so printClone does
+# not rise), so total/typed hold; the win is recorded in the
+# helper/scaffold pins. Recorded by hand at exact measured
+# values (558 renders; n_walrus counted, not credited).
 # 9005bcfd): five renders inline their lone `__sh_wait_all();`
 # statement as a braced BG/BGTHREADS drain block and the def
 # dies (-77 B each). The census rows are UNCHANGED at their

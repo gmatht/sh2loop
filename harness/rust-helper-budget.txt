@@ -65,6 +65,13 @@
 # 5488 -> 5481 lines; __sh_mktemp 50 -> 49 renders (the one
 # default-file render whose shipped length strictly shrinks
 # when its inline loop replaces the helper def). Shrink-only.
+# Lowered 2026-12-11 to measured values after the cat-stmt
+# inline slice (2 renders): 696 -> 694 instances, 5451 -> 5413
+# lines; __sh_cat_stmt 2 -> 0 renders (row removed): both lone
+# `let _ = __sh_cat_stmt(&vec![…]);` statements inline the
+# native `cat FILE` body (`__sh_sink` on `fs::read`, `cat:`
+# errors to stderr) as a braced block and the def dies
+# (-188 B each). Shrink-only.
 # Lowered 2026-12-11 to measured values after the wait-all
 # inline slice (5 renders): 701 -> 696 instances,
 # 5481 -> 5451 lines; __sh_wait_all 6 -> 1 renders (the lone
@@ -75,7 +82,7 @@
 # above `fn main` into root, raising root_bytes ~33 B).
 # Shrink-only.
 # census: 558 renders, 52 helpers, 702 instances, 5488 helper lines
-total 696 5451
+total 694 5413
 helper 106 15 __sh_exec_child
 helper 11 136 __sh_fnmatch
 helper 78 7 __sh_spawn
@@ -100,7 +107,6 @@ helper 2 24 __sh_replace
 helper 4 11 __sh_catf
 helper 6 7 __sh_atoi
 helper 1 15 __sh_pipe_argv
-helper 2 19 __sh_cat_stmt
 helper 1 35 __sh_echo_esc
 helper 3 11 __sh_match_simple_ch
 helper 3 11 __sh_native_sort
