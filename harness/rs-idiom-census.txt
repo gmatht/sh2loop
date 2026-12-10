@@ -43,21 +43,35 @@
 # paid for by the spawn-row falls above. Recorded by hand at the
 # exact measured live values (558 renders, n_walrus included in the
 # corpus count, its own contribution unchanged and not credited).
-# census: 558 renders, 21 metrics, 107527 idiom hits
+# class B batch 3 receipt (2026-12-10): inline pipes (`p3_pipe_spawn`)
+# behind the shipped-length gate + lean-free fall-through on refusal +
+# `p3_line_grows` multiline fix ship in 2 more baseline renders
+# (063_11_complex_while_loop -621 B, heredoc-backtick-quote-span
+# -84 B): bashSpawn 130 -> 129, spawnCall 190 -> 189, spawnTotal
+# 318 -> 317, qCall 134 -> 133, longLineBytes 103685 -> 103673,
+# varAccess 630 -> 605 (the 063_11 register spelling fold). rcStore
+# 346 -> 347 rises by exactly the +1 preserved set spelling in
+# 063_11 (paid for by the spawn-row falls; same rule as batch 2).
+# No regression in the 3 converted pipe files: 064_09 and
+# escaped-singlequote-in-doublequote byte-identical, 063_11 shrinks.
+# Recorded by hand at the exact measured live values (558 renders;
+# n_walrus contribution unchanged, not credited), pending the
+# writer's shrink-only rule which refuses a lone rcStore rise.
+# census: 558 renders, 21 metrics, 107487 idiom hits
 census 558
-total 107527
-metric 103685 longLineBytes
+total 107487
+metric 103673 longLineBytes
 metric 813 typed
-metric 630 varAccess
-metric 346 rcStore
-metric 318 spawnTotal
+metric 605 varAccess
+metric 347 rcStore
+metric 317 spawnTotal
 metric 276 longLine
-metric 190 spawnCall
+metric 189 spawnCall
 metric 187 atoiInline
 metric 164 rcSolo
-metric 134 qCall
+metric 133 qCall
 metric 148 whileScaffold
-metric 130 bashSpawn
+metric 129 bashSpawn
 metric 133 printClone
 metric 135 rcLoad
 metric 126 spawnArgv

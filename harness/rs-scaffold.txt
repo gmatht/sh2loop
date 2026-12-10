@@ -25,16 +25,22 @@
 # 296924 -> 294869, scaffold_bytes 339256 -> 337106, root_bytes
 # 42332 -> 42237, mean_bp 2397 -> 2391. n_walrus included in the
 # live 558-render count throughout; its own weight is unchanged.
-# census: 558 renders, root 42237 B, helpers 294869 B, body 751463 B, scaffold 337106 B (30.97%), median 1346 bp, 126 over 50%, max 9478 bp (at-in-test)
+# Lowered 2026-12-10 to measured values after class B batch 3
+# (inline pipes): helper_bytes 294869 -> 292896, scaffold_bytes
+# 337106 -> 334499, root_bytes 42237 -> 41603 (the 063_11
+# register fold), mean_bp 2391 -> 2383, over50 126 -> 125.
+# median_bp/max_bp unchanged. n_walrus included in the live
+# 558-render count throughout; its own weight is unchanged.
+# census: 558 renders, root 41603 B, helpers 292896 B, body 753365 B, scaffold 334499 B (30.76%), median 1346 bp, 125 over 50%, max 9478 bp (at-in-test)
 width 558
-gated root_bytes 42237
-gated helper_bytes 294869
-gated scaffold_bytes 337106
+gated root_bytes 41603
+gated helper_bytes 292896
+gated scaffold_bytes 334499
 gated median_bp 1346
-gated mean_bp 2391
-gated over50 126
+gated mean_bp 2383
+gated over50 125
 gated max_bp 9478
-info body_bytes 751463
+info body_bytes 753365
 info body_lines 13762
 info root_lines 1458
 info helper_lines 6688

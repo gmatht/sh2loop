@@ -13,11 +13,16 @@
 # (2> / < lean templates): 809 -> 803 instances, 6322 -> 6281 lines;
 # __sh_exec_child 133 -> 129 renders, __sh_spawn 99 -> 95, __sh_q
 # 58 -> 55. Shrink-only.
-# census: 558 renders, 52 helpers, 803 instances, 6281 helper lines
-total 803 6281
-helper 129 17 __sh_exec_child
+# Lowered 2026-12-10 to measured values after class B batch 3
+# (inline pipes): 803 -> 800 instances, 6281 -> 6252 lines;
+# __sh_exec_child 129 -> 128 renders, __sh_spawn 95 -> 94,
+# __sh_pipe_argv 3 -> 2 (063_11 converts inline and the helper
+# dies there). Shrink-only.
+# census: 558 renders, 52 helpers, 800 instances, 6252 helper lines
+total 800 6252
+helper 128 17 __sh_exec_child
 helper 11 136 __sh_fnmatch
-helper 95 7 __sh_spawn
+helper 94 7 __sh_spawn
 helper 109 5 __sh_sink
 helper 50 8 __sh_mktemp
 helper 50 8 __sh_spawn_argv
@@ -38,7 +43,7 @@ helper 8 6 __sh_glob
 helper 2 24 __sh_replace
 helper 4 11 __sh_catf
 helper 6 7 __sh_atoi
-helper 3 14 __sh_pipe_argv
+helper 2 14 __sh_pipe_argv
 helper 2 19 __sh_cat_stmt
 helper 6 6 __sh_wait_all
 helper 1 35 __sh_echo_esc
