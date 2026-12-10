@@ -65,19 +65,27 @@
 # median_bp 1061 -> 858, mean_bp 2253 -> 2196, over50 116 -> 112.
 # max_bp unchanged; body_bytes is info. n_walrus included in the
 # live 558-render count throughout; its own weight is unchanged.
+# Lowered 2026-12-10 to measured values after the __sh_case
+# inline slice (1 render, 058_advanced_bash_idioms):
+# helper_bytes 257357 -> 256949, scaffold_bytes 297015 ->
+# 296607, mean_bp 2061 -> 2060, helper_lines 5405 -> 5395,
+# scaffold_lines 6835 -> 6825. root_bytes/median_bp/over50/
+# max_bp unchanged; body_bytes is info. n_walrus included in
+# the live 558-render count throughout; its own weight is
+# unchanged.
 width 558
 gated root_bytes 39658
-gated helper_bytes 257357
-gated scaffold_bytes 297015
+gated helper_bytes 256949
+gated scaffold_bytes 296607
 gated median_bp 775
-gated mean_bp 2061
+gated mean_bp 2060
 gated over50 101
 gated max_bp 9478
-info body_bytes 769853
+info body_bytes 769975
 info body_lines 14065
 info root_lines 1430
-info helper_lines 5405
-info scaffold_lines 6835
+info helper_lines 5395
+info scaffold_lines 6825
 info p90_bp 6258
 info max_render at-in-test
 # Lowered 2026-12-11 to measured values after the proc-id

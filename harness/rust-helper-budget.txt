@@ -82,7 +82,12 @@
 # above `fn main` into root, raising root_bytes ~33 B).
 # Shrink-only.
 # census: 558 renders, 52 helpers, 702 instances, 5488 helper lines
-total 692 5405
+# Lowered 2026-12-10 to measured values after the __sh_case
+# inline slice (1 render, 058_advanced_bash_idioms): 692 -> 691
+# instances, 5405 -> 5395 lines; the __sh_case row is removed
+# (its only call was the literal-mode `"^"` first-char arm, now
+# the direct map/collect block at the call site). Shrink-only.
+total 691 5395
 # Lowered 2026-12-11 to measured values after the proc-id
 # inline slice (2 renders): 694 -> 692 instances, 5413 ->
 # 5405 lines; the __sh_uid row is removed (no renders emit
@@ -133,7 +138,6 @@ helper 3 4 __sh_pow
 helper 12 1 __sh_readline
 helper 2 6 __sh_stripsuf
 helper 1 11 __sh_split_ifs
-helper 1 10 __sh_case
 helper 1 10 __sh_glob_like
 helper 2 5 __sh_hostname
 helper 1 10 __sh_out_bytes
