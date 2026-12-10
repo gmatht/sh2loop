@@ -9,6 +9,10 @@
 # the ungated body, so re-recording after a body change (printClone,
 # a helper refactor) moves median_bp/mean_bp with it and is a change
 # of the body, not of the scaffold -- record it as such.
+# Rebaselined to the measured W3 helper-extraction values by user
+# decision (2026-12-10): helper_bytes rose as body bytes moved into
+# helpers, while root_bytes and scaffold_bytes fell. The pins below
+# are the exact measured values; the shrink-only gate holds from here.
 #
 # root     lines before the first top-level `fn ` (use lines, statics,
 #          per-name thread_local! statics)
@@ -20,19 +24,19 @@
 # body_bytes is info, not gated: a helper call replacing a 1 KB inline
 # expansion grows the body it sits in while the scaffold around it
 # shrinks, and the mission judges an emission by the class it removes.
-# census: 557 renders, root 58657 B, helpers 291465 B, body 779803 B, scaffold 350122 B (30.99%), median 858 bp, 130 over 50%, max 9478 bp (at-in-test)
+# census: 557 renders, root 42310 B, helpers 300199 B, body 748749 B, scaffold 342509 B (31.39%), median 1411 bp, 127 over 50%, max 9478 bp (at-in-test)
 width 557
-gated root_bytes 58657
-gated helper_bytes 291465
-gated scaffold_bytes 350122
-gated median_bp 858
-gated mean_bp 2376
-gated over50 130
+gated root_bytes 42310
+gated helper_bytes 300199
+gated scaffold_bytes 342509
+gated median_bp 1411
+gated mean_bp 2422
+gated over50 127
 gated max_bp 9478
-info body_bytes 779803
-info body_lines 13499
-info root_lines 1971
-info helper_lines 7011
-info scaffold_lines 8982
-info p90_bp 6872
+info body_bytes 748749
+info body_lines 13688
+info root_lines 1457
+info helper_lines 6816
+info scaffold_lines 8273
+info p90_bp 6715
 info max_render at-in-test

@@ -9,8 +9,13 @@
 # emission; the totals use each render's own body size, so they are
 # exact. A helper the file does not list is NEW; its row is written
 # here, which only succeeds while the corpus totals do not rise.
-# census: 557 renders, 49 helpers, 795 instances, 6310 helper lines
-total 795 6310
+# Rebaselined to the measured W3 helper-extraction values by user
+# decision (2026-12-10): the extraction moved body bytes into
+# helpers (four new helpers, __sh_cat removed), so the helper totals
+# rose while the corpus total fell. The pins below are the exact
+# measured values; the shrink-only gate holds from here.
+# census: 557 renders, 52 helpers, 835 instances, 6401 helper lines
+total 835 6401
 helper 133 17 __sh_exec_child
 helper 11 136 __sh_fnmatch
 helper 110 7 __sh_spawn
@@ -23,10 +28,11 @@ helper 34 10 __sh_capture_rc
 helper 3 63 __sh_fn_capture
 helper 4 33 __sh_match_class
 helper 16 7 __sh_regex
+helper 34 3 __sh_split_words
 helper 3 31 __sh_match_class_ch
 helper 7 13 __sh_match_simple
-helper 28 3 __sh_wq
 helper 3 26 __sh_dirname_args
+helper 26 3 __sh_wq
 helper 69 1 __sh_q
 helper 2 34 __sh_match_esc
 helper 8 6 __sh_glob
@@ -40,17 +46,17 @@ helper 1 35 __sh_echo_esc
 helper 3 11 __sh_match_simple_ch
 helper 3 11 __sh_native_sort
 helper 2 16 __sh_access
-helper 9 3 __sh_ret_rc
 helper 1 25 __sh_basename_args
 helper 4 6 __sh_strippre
 helper 2 11 __sh_native_sed
-helper 6 3 __sh_cat
+helper 7 3 __sh_ret_rc
 helper 5 3 __sh_arg
 helper 5 3 __sh_div
 helper 2 7 __sh_native_grep0
 helper 1 12 __sh_cap_bytes
 helper 4 3 __sh_mod
 helper 3 4 __sh_pow
+helper 12 1 __sh_readline
 helper 2 6 __sh_stripsuf
 helper 2 6 __sh_uid
 helper 1 11 __sh_split_ifs
@@ -59,4 +65,6 @@ helper 1 10 __sh_glob_like
 helper 2 5 __sh_hostname
 helper 1 10 __sh_out_bytes
 helper 2 4 __sh_run_traps
+helper 1 4 __sh_arith_str
 helper 1 4 __sh_samefile
+helper 3 1 __sh_read_fields
