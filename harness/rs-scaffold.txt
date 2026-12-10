@@ -31,16 +31,16 @@
 # the unrelated n_walrus example's root weight (+22 B), accounted
 # here, not credited to this work; helper_bytes above is the
 # baseline-corpus value and is unchanged by n_walrus. Shrink-only.
-# census: 558 renders, root 42332 B, helpers 296924 B, body 749954 B, scaffold 339256 B (31.16%), median 1346 bp, 126 over 50%, max 9478 bp (at-in-test)
+# census: 558 renders, root 42332 B, helpers 296924 B, body 750017 B, scaffold 339256 B (31.16%), median 1346 bp, 126 over 50%, max 9478 bp (at-in-test)
 width 558
 gated root_bytes 42332
 gated helper_bytes 296924
 gated scaffold_bytes 339256
 gated median_bp 1346
-gated mean_bp 2398
+gated mean_bp 2397
 gated over50 126
 gated max_bp 9478
-info body_bytes 749954
+info body_bytes 750017
 info body_lines 13688
 info root_lines 1457
 info helper_lines 6765
