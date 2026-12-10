@@ -104,22 +104,41 @@
 # from its committed source (another worker's uncommitted
 # example edit is not credited). Recorded by hand at exact
 # measured values (558 renders; n_walrus counted, not credited).
+# lean-gate register receipt (2026-12-11, sh2perl slice after
+# 190ef44e): the lean gate's `90 * rc_gain` surcharge double-counted
+# register spellings (p3_shipped_len already runs p3_shipped_tail on
+# both texts): dropping it converts 5 renders on a strict shipped
+# win (000__07 -13 B, 063_05 -54 B, cat-dash-stdin -93 B,
+# checkqx-qx-var-mv -34 B, parse-bracket-subshell-pipe -12 B). The
+# empty-spawn fold in p3_spawn_literal_to_block converts
+# parse-invalid-redirect (-407 B) and parse-redirect-in-case-body
+# (-103 B, via the lean gate). fold_tail_register now walks a
+# multi-line store and folds the labelled-block value, dropping the
+# dead register in 063_05 and 063_18. rcStore 350 -> 355, rcLoad
+# 136 -> 139, rcSolo 168 -> 171 rise by exactly the kept-register
+# spellings of the surviving lean blocks (the same receipted
+# pattern as batches 2/3/5); bashSpawn 113 -> 105, spawnCall
+# 181 -> 173, qCall 118 -> 113, spawnTotal 309 -> 301, total
+# 106891 -> 106873. 000__04a renders from its committed source
+# (another worker's uncommitted example edit is not credited).
+# Recorded by hand at exact measured values (558 renders;
+# n_walrus counted, not credited).
 census 558
-total 106891
+total 106873
 metric 103131 longLineBytes
 metric 813 typed
 metric 593 varAccess
-metric 350 rcStore
-metric 309 spawnTotal
+metric 355 rcStore
+metric 301 spawnTotal
 metric 274 longLine
-metric 181 spawnCall
+metric 173 spawnCall
 metric 187 atoiInline
-metric 168 rcSolo
-metric 118 qCall
+metric 171 rcSolo
+metric 113 qCall
 metric 148 whileScaffold
-metric 113 bashSpawn
-metric 133 printClone
-metric 136 rcLoad
+metric 105 bashSpawn
+metric 132 printClone
+metric 139 rcLoad
 metric 126 spawnArgv
 metric 110 vec_char
 metric 2 format_ident

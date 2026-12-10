@@ -46,11 +46,15 @@
 # __sh_q 47 -> 44, __sh_pipe_argv worst body 14 -> 15 lines (the
 # rewritten helper drops its reader thread; the remaining render's
 # longer body keeps the total down). Shrink-only.
-# census: 558 renders, 52 helpers, 762 instances, 5886 helper lines
-total 762 5886
-helper 120 15 __sh_exec_child
+# Lowered 2026-12-11 after the lean-gate/empty-spawn slice
+# (8 renders): 762 -> 741 instances, 5886 -> 5771 lines;
+# __sh_exec_child 120 -> 112 renders, __sh_spawn 86 -> 78,
+# __sh_q 44 -> 39. Shrink-only.
+# census: 558 renders, 52 helpers, 741 instances, 5771 helper lines
+total 741 5771
+helper 112 15 __sh_exec_child
 helper 11 136 __sh_fnmatch
-helper 86 7 __sh_spawn
+helper 78 7 __sh_spawn
 helper 109 5 __sh_sink
 helper 50 8 __sh_mktemp
 helper 50 8 __sh_spawn_argv
@@ -66,7 +70,7 @@ helper 7 13 __sh_match_simple
 helper 3 26 __sh_dirname_args
 helper 2 34 __sh_match_esc
 helper 18 3 __sh_wq
-helper 44 1 __sh_q
+helper 39 1 __sh_q
 helper 8 6 __sh_glob
 helper 2 24 __sh_replace
 helper 4 11 __sh_catf
