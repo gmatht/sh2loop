@@ -65,8 +65,17 @@
 # 5488 -> 5481 lines; __sh_mktemp 50 -> 49 renders (the one
 # default-file render whose shipped length strictly shrinks
 # when its inline loop replaces the helper def). Shrink-only.
+# Lowered 2026-12-11 to measured values after the wait-all
+# inline slice (5 renders): 701 -> 696 instances,
+# 5481 -> 5451 lines; __sh_wait_all 6 -> 1 renders (the lone
+# `__sh_wait_all();` statement inlines its BG/BGTHREADS
+# drains as a braced block and the def dies; the sixth
+# render, 105_background_copy_semantics, keeps the helper:
+# killing its first helper would move the attribute line
+# above `fn main` into root, raising root_bytes ~33 B).
+# Shrink-only.
 # census: 558 renders, 52 helpers, 702 instances, 5488 helper lines
-total 701 5481
+total 696 5451
 helper 106 15 __sh_exec_child
 helper 11 136 __sh_fnmatch
 helper 78 7 __sh_spawn
@@ -92,7 +101,6 @@ helper 4 11 __sh_catf
 helper 6 7 __sh_atoi
 helper 1 15 __sh_pipe_argv
 helper 2 19 __sh_cat_stmt
-helper 6 6 __sh_wait_all
 helper 1 35 __sh_echo_esc
 helper 3 11 __sh_match_simple_ch
 helper 3 11 __sh_native_sort
@@ -100,6 +108,7 @@ helper 2 16 __sh_access
 helper 1 25 __sh_basename_args
 helper 4 6 __sh_strippre
 helper 2 11 __sh_native_sed
+helper 1 6 __sh_wait_all
 helper 7 3 __sh_ret_rc
 helper 5 3 __sh_arg
 helper 5 3 __sh_div

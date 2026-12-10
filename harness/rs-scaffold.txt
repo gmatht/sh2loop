@@ -67,11 +67,11 @@
 # live 558-render count throughout; its own weight is unchanged.
 width 558
 gated root_bytes 39658
-gated helper_bytes 259887
-gated scaffold_bytes 299545
+gated helper_bytes 258687
+gated scaffold_bytes 298345
 gated median_bp 775
 gated mean_bp 2081
-gated over50 103
+gated over50 101
 gated max_bp 9478
 info body_bytes 767790
 info body_lines 14065
@@ -94,6 +94,12 @@ info max_render at-in-test
 # median_bp/mean_bp/over50/max_bp unchanged; body_bytes is
 # info. n_walrus included in the live 558-render count
 # throughout; its own weight is unchanged.
+# Lowered 2026-12-11 to measured values after the wait-all
+# inline slice (5 renders): helper_bytes 259887 -> 258687,
+# scaffold_bytes 299545 -> 298345, over50 103 -> 101.
+# root_bytes, median_bp/mean_bp/max_bp unchanged;
+# body_bytes is info. n_walrus included in the live
+# 558-render count throughout; its own weight is unchanged.
 # census: 558 renders, root 39658 B, helpers 260350 B, scaffold 300008 B (28.10%), median 775 bp, 103 over 50%
 # Lowered 2026-12-11 to measured values after the print-words
 # sink-inline slice (27 renders): root_bytes 41120 -> 39658,

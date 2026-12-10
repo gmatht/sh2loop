@@ -156,6 +156,14 @@
 # shipped-tail vetoes (measured: the pre-fold aliasing differs
 # per render). Recorded by hand at exact measured values
 # (558 renders; n_walrus counted, not credited).
+# wait-all inline receipt (2026-12-11, sh2perl on top of
+# 9005bcfd): five renders inline their lone `__sh_wait_all();`
+# statement as a braced BG/BGTHREADS drain block and the def
+# dies (-77 B each). The census rows are UNCHANGED at their
+# measured values: the block spells no counted idiom, so
+# total/typed hold; the win is recorded in the helper/
+# scaffold pins. Recorded by hand at exact measured values
+# (558 renders; n_walrus counted, not credited).
 census 558
 total 106609
 metric 102892 longLineBytes
