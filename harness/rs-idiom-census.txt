@@ -57,15 +57,24 @@
 # Recorded by hand at the exact measured live values (558 renders;
 # n_walrus contribution unchanged, not credited), pending the
 # writer's shrink-only rule which refuses a lone rcStore rise.
-# census: 558 renders, 21 metrics, 107487 idiom hits
+# class B batch 4 receipt (2026-12-10): compact pipe block (Stdio alias,
+# argv bound once, no stdin plumbing for static None) + region-aware
+# sink tail (owed only inside a live capture/outfile region).
+# escaped-singlequote-in-doublequote converts inline (-433 B,
+# __sh_pipe_argv dies there: 2 -> 1 renders); 063_11 shrinks a
+# further 173 B. Zero grown baseline renders; 064_09 byte-identical.
+# longLineBytes 103673 -> 103411, longLine 276 -> 275, varAccess
+# 605 -> 601. No other metric moves. Recorded by hand at exact
+# measured values (558 renders; n_walrus counted, not credited).
+# census: 558 renders, 21 metrics, 107220 idiom hits
 census 558
-total 107487
-metric 103673 longLineBytes
+total 107220
+metric 103411 longLineBytes
 metric 813 typed
-metric 605 varAccess
+metric 601 varAccess
 metric 347 rcStore
 metric 317 spawnTotal
-metric 276 longLine
+metric 275 longLine
 metric 189 spawnCall
 metric 187 atoiInline
 metric 164 rcSolo
