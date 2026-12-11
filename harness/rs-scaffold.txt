@@ -130,10 +130,10 @@ gated root_bytes 39658
 # helper_bytes 241015 -> 239175, scaffold_bytes 280673 ->
 # 278833, mean_bp 1959 -> 1954, over50 93 -> 92. root_bytes 39658,
 # median_bp 547, max_bp 9478 unchanged; body_bytes is info.
-gated helper_bytes 236169
-gated scaffold_bytes 275827
+gated helper_bytes 233858
+gated scaffold_bytes 273516
 gated median_bp 547
-gated mean_bp 1954
+gated mean_bp 1947
 gated over50 92
 gated max_bp 9478
 info body_bytes 770763
@@ -186,6 +186,15 @@ info max_render at-in-test
 # unchanged; body_bytes/body_lines/p90_bp are info.
 # n_walrus included in the live 558-render count throughout; its
 # own weight is unchanged.
+# Lowered 2026-12-11 to measured values after the exec-child
+# let_-body single-call inline slice (27 renders shrunk, 0 grown,
+# net -2311 B): the 200-byte no-input __sh_exec_child variant
+# (mut param, `let _` flush line) inlines at its lone tail sites;
+# return-bearing variants stay helpers. helper_bytes 236169 ->
+# 233858, scaffold_bytes 275827 -> 273516, mean_bp 1954 -> 1947.
+# root_bytes 39658, median_bp 547, over50 92, max_bp 9478
+# unchanged; body_bytes is info. n_walrus included in the live
+# 558-render count throughout; its own weight is unchanged.
 # Lowered 2026-12-11 to measured values after the
 # __sh_print_words esc-param removal slice (18 renders shrunk,
 # 0 grown, net -2264 B; 018_grep_params -1647 B as the dead

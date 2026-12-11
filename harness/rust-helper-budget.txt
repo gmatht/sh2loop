@@ -1,3 +1,8 @@
+# Lowered 2026-12-11 to measured values after the exec-child
+# let_-body single-call inline slice (27 renders): 679 -> 652
+# instances, 4982 -> 4874 lines; __sh_exec_child 105 -> 78 renders
+# (worst body 9 -> 15 lines is a different variant; the inlined
+# 200-byte no-input variant dies at its lone tail sites). Shrink-only.
 # emitted-helper weight budget for --target rs: SHRINK-ONLY.
 # Read by ./harness/rust-helper-budget.sh --gate; written by
 # --write-budget, which refuses to raise any number, so the only way
@@ -95,7 +100,7 @@
 # 2026-12-11 compact no-input __sh_exec_child body (-24 B x30
 # renders, `spawn().map_or` tail + fully-qualified flush):
 # 5079 -> 5019 lines. Bodies only; rows below are unchanged.
-total 679 4982
+total 652 4874
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -118,7 +123,7 @@ Shrink-only.
 # lines: the two 2-line bindings move into its head while
 # the two dead helper defs leave; corpus totals fall.
 # Shrink-only.
-helper 105 945 __sh_exec_child
+helper 78 1170 __sh_exec_child
 helper 11 639 __sh_fnmatch
 helper 77 489 __sh_spawn
 helper 109 423 __sh_sink
