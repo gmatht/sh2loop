@@ -118,10 +118,13 @@ gated root_bytes 39658
 # helper_bytes 244195 -> 241735, scaffold_bytes 283853 ->
 # 281393, mean_bp 1971 -> 1964. root_bytes 39658, median_bp
 # 547, over50 93, max_bp 9478 unchanged; body_bytes is info.
-gated helper_bytes 241735
-gated scaffold_bytes 281393
+# 2026-12-11 compact no-input __sh_exec_child body (-24 B x30
+# renders): helper_bytes 241735 -> 241015, scaffold_bytes
+# 281393 -> 280673, mean_bp 1964 -> 1959.
+gated helper_bytes 241015
+gated scaffold_bytes 280673
 gated median_bp 547
-gated mean_bp 1964
+gated mean_bp 1959
 gated over50 93
 gated max_bp 9478
 info body_bytes 770763

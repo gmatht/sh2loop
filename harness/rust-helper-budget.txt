@@ -92,7 +92,10 @@
 # 5139 -> 5079 lines; the owned `data` copy line leaves the
 # plain fed-child __sh_exec_child bodies (reads name `input`).
 # Shrink-only.
-total 680 5079
+# 2026-12-11 compact no-input __sh_exec_child body (-24 B x30
+# renders, `spawn().map_or` tail + fully-qualified flush):
+# 5079 -> 5019 lines. Bodies only; rows below are unchanged.
+total 680 5019
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
