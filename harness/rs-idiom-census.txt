@@ -178,8 +178,13 @@
 # -54 B): total 106609 -> 106608 (the folded store's spelling
 # leaves one idiom hit). No metric row moves; the def dies, so
 # the win is recorded in the helper/scaffold pins. Shrink-only.
+# Lowered 2026-12-11 to measured values after the __sh_readline
+# registry-body shrink slice (12 renders, -56 B each): total
+# 106609 -> 106608. No metric row moves; the helper body shrinks
+# in place, so the win is recorded in the scaffold pins.
+# n_walrus counted, not credited. Shrink-only.
 census 558
-total 106609
+total 106608
 metric 102892 longLineBytes
 metric 802 typed
 metric 593 varAccess

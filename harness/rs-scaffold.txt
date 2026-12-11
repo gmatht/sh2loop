@@ -81,14 +81,22 @@ width 558
 # median_bp/over50/max_bp unchanged; body_bytes is info.
 # n_walrus included in the live 558-render count throughout;
 # its own weight is unchanged.
+# Lowered 2026-12-11 to measured values after the __sh_readline
+# registry-body shrink slice (12 renders, -56 B each,
+# BufReader/read_until form byte-matching the old byte loop):
+# helper_bytes 256636 -> 255964, scaffold_bytes 296294 -> 295622,
+# mean_bp 2059 -> 2057, body_bytes 769975 -> 770234 (info only).
+# root_bytes/median_bp/over50/max_bp unchanged. n_walrus included
+# in the live 558-render count throughout; its own weight is
+# unchanged.
 gated root_bytes 39658
-gated helper_bytes 256636
-gated scaffold_bytes 296294
+gated helper_bytes 255964
+gated scaffold_bytes 295622
 gated median_bp 775
-gated mean_bp 2059
+gated mean_bp 2057
 gated over50 101
 gated max_bp 9478
-info body_bytes 769975
+info body_bytes 770234
 info body_lines 14065
 info root_lines 1430
 info helper_lines 5395
