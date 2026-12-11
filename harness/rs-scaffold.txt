@@ -121,11 +121,20 @@ gated root_bytes 39658
 # 2026-12-11 compact no-input __sh_exec_child body (-24 B x30
 # renders): helper_bytes 241735 -> 241015, scaffold_bytes
 # 281393 -> 280673, mean_bp 1964 -> 1959.
-gated helper_bytes 241015
-gated scaffold_bytes 280673
+# Lowered 2026-12-11 to measured values after the unguarded
+# spawn-wrapper forward slice (66 renders shrunk -23 B each x52
+# and -46 B x14, 0 grown, net -1840 B; the capture-only sink fold
+# now exempts the wrappers' forward line and the lean margin and
+# scaffold floors drop by the measured wrapper shrink): census
+# and helper-budget totals unchanged (106596 / 680 / 5019).
+# helper_bytes 241015 -> 239175, scaffold_bytes 280673 ->
+# 278833, mean_bp 1959 -> 1954, over50 93 -> 92. root_bytes 39658,
+# median_bp 547, max_bp 9478 unchanged; body_bytes is info.
+gated helper_bytes 239175
+gated scaffold_bytes 278833
 gated median_bp 547
-gated mean_bp 1959
-gated over50 93
+gated mean_bp 1954
+gated over50 92
 gated max_bp 9478
 info body_bytes 770763
 info body_lines 14065
