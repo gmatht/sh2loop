@@ -100,11 +100,16 @@ width 558
 # included in the live 558-render count throughout; its own
 # weight is unchanged.
 gated root_bytes 39658
-gated helper_bytes 252495
-gated scaffold_bytes 292153
+# Lowered 2026-12-11 to measured values after the capture
+# wait_with_output slice (43 renders): helper_bytes 252495 ->
+# 246885, scaffold_bytes 292153 -> 286543, mean_bp 2015 ->
+# 1977, over50 98 -> 93. root_bytes 39658, median_bp 547,
+# max_bp 9478 unchanged; body_bytes is info.
+gated helper_bytes 246885
+gated scaffold_bytes 286543
 gated median_bp 547
-gated mean_bp 2015
-gated over50 98
+gated mean_bp 1977
+gated over50 93
 gated max_bp 9478
 info body_bytes 770182
 info body_lines 14065

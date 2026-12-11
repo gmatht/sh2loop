@@ -87,8 +87,11 @@
 # instances, 5405 -> 5395 lines; the __sh_case row is removed
 # (its only call was the literal-mode `"^"` first-char arm, now
 # the direct map/collect block at the call site). Shrink-only.
-total 682 5321
+total 680 5139
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
+# capture wait_with_output slice (43 renders): 682 -> 680
+# instances, 5321 -> 5139 lines. Bodies only; rows below are
+# the measured instance/line counts.
 # strip slice (3 renders): 690 -> 682 instances, 5384 -> 5321
 # lines; __sh_strippre row 4 -> 1 render (the bracket site keeps
 # the helper), __sh_stripsuf row removed (no renders emit it).
@@ -107,51 +110,51 @@ Shrink-only.
 # lines: the two 2-line bindings move into its head while
 # the two dead helper defs leave; corpus totals fall.
 # Shrink-only.
-helper 106 15 __sh_exec_child
-helper 11 136 __sh_fnmatch
-helper 78 7 __sh_spawn
-helper 109 5 __sh_sink
-helper 49 7 __sh_mktemp
-helper 44 8 __sh_spawn_argv
-helper 30 12 __sh_capture_rc_argv
-helper 18 8 __sh_print_words
-helper 26 10 __sh_capture_rc
-helper 3 63 __sh_fn_capture
-helper 4 33 __sh_match_class
-helper 16 7 __sh_regex
-helper 34 3 __sh_split_words
-helper 3 31 __sh_match_class_ch
-helper 7 13 __sh_match_simple
-helper 3 26 __sh_dirname_args
-helper 2 34 __sh_match_esc
-helper 18 3 __sh_wq
-helper 39 1 __sh_q
-helper 8 6 __sh_glob
-helper 2 24 __sh_replace
-helper 3 11 __sh_catf
-helper 6 7 __sh_atoi
+helper 105 945 __sh_exec_child
+helper 11 639 __sh_fnmatch
+helper 77 489 __sh_spawn
+helper 109 423 __sh_sink
+helper 49 343 __sh_mktemp
+helper 44 320 __sh_spawn_argv
+helper 31 248 __sh_capture_rc_argv
+helper 18 110 __sh_print_words
+helper 25 150 __sh_capture_rc
+helper 3 187 __sh_fn_capture
+helper 4 132 __sh_match_class
+helper 16 112 __sh_regex
+helper 34 102 __sh_split_words
+helper 3 93 __sh_match_class_ch
+helper 7 91 __sh_match_simple
+helper 3 78 __sh_dirname_args
+helper 2 68 __sh_match_esc
+helper 18 54 __sh_wq
+helper 39 39 __sh_q
+helper 8 48 __sh_glob
+helper 2 48 __sh_replace
+helper 3 33 __sh_catf
+helper 6 42 __sh_atoi
 helper 1 15 __sh_pipe_argv
 helper 1 35 __sh_echo_esc
 helper 3 11 __sh_match_simple_ch
-helper 3 11 __sh_native_sort
-helper 2 18 __sh_access
+helper 3 33 __sh_native_sort
+helper 2 36 __sh_access
 helper 1 25 __sh_basename_args
 helper 1 6 __sh_strippre
-helper 2 11 __sh_native_sed
+helper 2 22 __sh_native_sed
 helper 1 6 __sh_wait_all
-helper 7 3 __sh_ret_rc
-helper 5 3 __sh_arg
-helper 5 3 __sh_div
-helper 2 7 __sh_native_grep0
-helper 1 12 __sh_cap_bytes
-helper 4 3 __sh_mod
-helper 3 4 __sh_pow
-helper 12 1 __sh_readline
+helper 7 21 __sh_ret_rc
+helper 5 15 __sh_arg
+helper 5 15 __sh_div
+helper 2 14 __sh_native_grep0
+helper 1 9 __sh_cap_bytes
+helper 4 12 __sh_mod
+helper 3 12 __sh_pow
+helper 12 12 __sh_readline
 helper 1 11 __sh_split_ifs
 helper 1 10 __sh_glob_like
-helper 2 5 __sh_hostname
+helper 2 10 __sh_hostname
 helper 1 10 __sh_out_bytes
-helper 2 4 __sh_run_traps
+helper 2 8 __sh_run_traps
 helper 1 4 __sh_arith_str
 helper 1 4 __sh_samefile
-helper 3 1 __sh_read_fields
+helper 3 3 __sh_read_fields

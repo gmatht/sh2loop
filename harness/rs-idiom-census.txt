@@ -187,24 +187,30 @@
 # strip slice (3 renders): total 106608 -> 106600 (8 vec_char
 # hits leave with the strip helpers). No other metric row moves.
 # n_walrus counted, not credited. Shrink-only.
+# Lowered 2026-12-11 to measured values after the capture
+# wait_with_output slice (43 renders): total 106600 -> 106596,
+# bashSpawn 105 -> 103, spawnCall 173 -> 172, spawnTotal 295 ->
+# 294, vec_char 110 -> 102, printClone 132 -> 131, rcSolo 171
+# unchanged. Render net -4896 B, 0 grown.
+# n_walrus counted, not credited. Shrink-only.
 census 558
-total 106600
+total 106596
 metric 102892 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 355 rcStore
-metric 295 spawnTotal
+metric 294 spawnTotal
 metric 273 longLine
-metric 173 spawnCall
+metric 172 spawnCall
 metric 187 atoiInline
 metric 171 rcSolo
 metric 113 qCall
 metric 148 whileScaffold
-metric 105 bashSpawn
-metric 132 printClone
+metric 103 bashSpawn
+metric 131 printClone
 metric 139 rcLoad
 metric 120 spawnArgv
-metric 110 vec_char
+metric 102 vec_char
 metric 1 format_ident
 metric 0 delegator
 metric 0 display
