@@ -87,7 +87,12 @@
 # instances, 5405 -> 5395 lines; the __sh_case row is removed
 # (its only call was the literal-mode `"^"` first-char arm, now
 # the direct map/collect block at the call site). Shrink-only.
-total 680 5139
+# Lowered 2026-12-11 to measured values after the exec-child
+# copy-drop slice (60 renders): 680 -> 680 instances,
+# 5139 -> 5079 lines; the owned `data` copy line leaves the
+# plain fed-child __sh_exec_child bodies (reads name `input`).
+# Shrink-only.
+total 680 5079
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
