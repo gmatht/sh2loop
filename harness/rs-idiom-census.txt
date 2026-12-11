@@ -194,14 +194,14 @@
 # unchanged. Render net -4896 B, 0 grown.
 # n_walrus counted, not credited. Shrink-only.
 census 558
-total 106525
+total 106515
 metric 102822 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 355 rcStore
-metric 294 spawnTotal
+metric 288 spawnTotal
 metric 273 longLine
-metric 172 spawnCall
+metric 171 spawnCall
 metric 187 atoiInline
 metric 171 rcSolo
 metric 113 qCall
@@ -209,7 +209,7 @@ metric 148 whileScaffold
 metric 103 bashSpawn
 metric 131 printClone
 metric 139 rcLoad
-metric 120 spawnArgv
+metric 117 spawnArgv
 metric 101 vec_char
 metric 1 format_ident
 metric 0 delegator
@@ -222,3 +222,12 @@ metric 0 mkloop
 # only when an echo used `-e`. 18 renders shrink, 0 grow, net
 # -2264 B. total 106596 -> 106525, longLineBytes 102892 ->
 # 102822, vec_char 102 -> 101 (unpinned). Shrink-only.
+# let-bodies fold receipt (2026-12-11, sh2perl let-bodies slice):
+# lone let-bound helpers inline at their single site as a braced
+# block; 8 renders shrink, 0 grown, net -790 B vs pB80
+# (051_primes, 062_hard_to_lex, brace-inside-cmdsubst,
+# parse-quoted-awk-in-subshell via __sh_spawn; 062/parse-eval-
+# multiline/double-bracket via __sh_spawn_argv; the two 064
+# renders via __sh_run_traps). spawnCall 172 -> 171, spawnArgv
+# 120 -> 117, spawnTotal 294 -> 288, total 106525 -> 106515.
+# Shrink-only.

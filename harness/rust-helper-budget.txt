@@ -100,7 +100,7 @@
 # 2026-12-11 compact no-input __sh_exec_child body (-24 B x30
 # renders, `spawn().map_or` tail + fully-qualified flush):
 # 5079 -> 5019 lines. Bodies only; rows below are unchanged.
-total 652 4874
+total 644 4821
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -125,10 +125,10 @@ Shrink-only.
 # Shrink-only.
 helper 78 1170 __sh_exec_child
 helper 11 639 __sh_fnmatch
-helper 77 489 __sh_spawn
+helper 74 518 __sh_spawn
 helper 109 423 __sh_sink
 helper 49 343 __sh_mktemp
-helper 44 320 __sh_spawn_argv
+helper 41 328 __sh_spawn_argv
 helper 31 248 __sh_capture_rc_argv
 helper 18 110 __sh_print_words
 helper 25 150 __sh_capture_rc
@@ -166,7 +166,6 @@ helper 1 11 __sh_split_ifs
 helper 1 10 __sh_glob_like
 helper 2 10 __sh_hostname
 helper 1 10 __sh_out_bytes
-helper 2 8 __sh_run_traps
 helper 1 4 __sh_arith_str
 helper 1 4 __sh_samefile
 helper 3 3 __sh_read_fields
@@ -175,3 +174,7 @@ helper 3 3 __sh_read_fields
 # `__sh_print_words_esc` twin emitted only on demand (no corpus
 # render needs it today). 679 instances / 4982 lines; the
 # __sh_echo_esc row leaves (0 renders). Shrink-only.
+# let-bodies slice (2026-12-11): 652 -> 644 instances,
+# 4874 -> 4821 lines; __sh_spawn 77 -> 74 renders,
+# __sh_spawn_argv 44 -> 41, __sh_run_traps row removed
+# (0 renders). Shrink-only.
