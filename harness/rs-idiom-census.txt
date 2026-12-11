@@ -194,8 +194,8 @@
 # unchanged. Render net -4896 B, 0 grown.
 # n_walrus counted, not credited. Shrink-only.
 census 558
-total 106596
-metric 102892 longLineBytes
+total 106525
+metric 102822 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 355 rcStore
@@ -210,9 +210,15 @@ metric 103 bashSpawn
 metric 131 printClone
 metric 139 rcLoad
 metric 120 spawnArgv
-metric 102 vec_char
+metric 101 vec_char
 metric 1 format_ident
 metric 0 delegator
 metric 0 display
 metric 0 match_spawn
 metric 0 mkloop
+# esc-param removal receipt (2026-12-11, sh2perl a5b509dc+):
+# `__sh_print_words` loses its dead `esc` param (2-arg calls);
+# the `-e` prints move to a `__sh_print_words_esc` twin emitted
+# only when an echo used `-e`. 18 renders shrink, 0 grow, net
+# -2264 B. total 106596 -> 106525, longLineBytes 102892 ->
+# 102822, vec_char 102 -> 101 (unpinned). Shrink-only.

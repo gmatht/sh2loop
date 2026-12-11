@@ -95,7 +95,7 @@
 # 2026-12-11 compact no-input __sh_exec_child body (-24 B x30
 # renders, `spawn().map_or` tail + fully-qualified flush):
 # 5079 -> 5019 lines. Bodies only; rows below are unchanged.
-total 680 5019
+total 679 4982
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -142,7 +142,6 @@ helper 2 48 __sh_replace
 helper 3 33 __sh_catf
 helper 6 42 __sh_atoi
 helper 1 15 __sh_pipe_argv
-helper 1 35 __sh_echo_esc
 helper 3 11 __sh_match_simple_ch
 helper 3 33 __sh_native_sort
 helper 2 36 __sh_access
@@ -166,3 +165,8 @@ helper 2 8 __sh_run_traps
 helper 1 4 __sh_arith_str
 helper 1 4 __sh_samefile
 helper 3 3 __sh_read_fields
+# esc-param removal slice (2026-12-11): `__sh_print_words`
+# loses its dead `esc` param; `-e` prints use a
+# `__sh_print_words_esc` twin emitted only on demand (no corpus
+# render needs it today). 679 instances / 4982 lines; the
+# __sh_echo_esc row leaves (0 renders). Shrink-only.

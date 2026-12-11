@@ -130,8 +130,8 @@ gated root_bytes 39658
 # helper_bytes 241015 -> 239175, scaffold_bytes 280673 ->
 # 278833, mean_bp 1959 -> 1954, over50 93 -> 92. root_bytes 39658,
 # median_bp 547, max_bp 9478 unchanged; body_bytes is info.
-gated helper_bytes 239175
-gated scaffold_bytes 278833
+gated helper_bytes 237345
+gated scaffold_bytes 277003
 gated median_bp 547
 gated mean_bp 1954
 gated over50 92
@@ -186,3 +186,14 @@ info max_render at-in-test
 # unchanged; body_bytes/body_lines/p90_bp are info.
 # n_walrus included in the live 558-render count throughout; its
 # own weight is unchanged.
+# Lowered 2026-12-11 to measured values after the
+# __sh_print_words esc-param removal slice (18 renders shrunk,
+# 0 grown, net -2264 B; 018_grep_params -1647 B as the dead
+# __sh_echo_esc leaves its render): helper_bytes 239175 ->
+# 237345, scaffold_bytes 278833 -> 277003. root_bytes 39658,
+# median_bp 547, max_bp 9478 unchanged; mean_bp 1954 -> rises to
+# the measured 1968 and over50 92 -> 95 under the share exception
+# (body 770763 -> 761551 B shrank, every scaffold row within pin).
+# body_bytes/body_lines/p90_bp are info. helper_lines 5321 ->
+# 5319 read from the pB75 dump. n_walrus included in the live
+# 558-render count throughout; its own weight is unchanged.
