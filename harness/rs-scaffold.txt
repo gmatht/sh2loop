@@ -74,11 +74,18 @@
 # the live 558-render count throughout; its own weight is
 # unchanged.
 width 558
+# Lowered 2026-12-11 to measured values after the __sh_catf
+# inline slice (1 render, heredoc-with-redirect-same-line
+# -54 B): helper_bytes 256949 -> 256636, scaffold_bytes
+# 296607 -> 296294, mean_bp 2060 -> 2059. root_bytes,
+# median_bp/over50/max_bp unchanged; body_bytes is info.
+# n_walrus included in the live 558-render count throughout;
+# its own weight is unchanged.
 gated root_bytes 39658
-gated helper_bytes 256949
-gated scaffold_bytes 296607
+gated helper_bytes 256636
+gated scaffold_bytes 296294
 gated median_bp 775
-gated mean_bp 2060
+gated mean_bp 2059
 gated over50 101
 gated max_bp 9478
 info body_bytes 769975

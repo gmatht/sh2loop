@@ -81,7 +81,7 @@
 # so the store survives); paid for by the spawn-row falls (same rule
 # as batches 2 and 3). Recorded by hand at exact measured values
 # (558 renders; n_walrus counted, not credited).
-# census: 558 renders, 21 metrics, 106609 idiom hits
+# census: 558 renders, 21 metrics, 106608 idiom hits
 # Lowered 2026-12-10 after the plain-string spawn block (3 renders):
 # total 107208 -> 107124, bashSpawn 123 -> 120, spawnCall 189 -> 186,
 # spawnTotal 317 -> 314, longLineBytes 103411 -> 103336. match_spawn
@@ -148,7 +148,7 @@
 # mktemp-default inline receipt (2026-12-11, sh2perl on top of
 # c47a855a): one render inlines its default-file `__sh_mktemp`
 # loop and the def dies (`096_head_procsub`, -127 B). The census
-# rows are UNCHANGED at their measured values (total 106609,
+# rows are UNCHANGED at their measured values (total 106608,
 # typed 802): the inline converts one typed site but adds one
 # `format!` to the file, so the row holds; the measured win is
 # recorded in the helper/scaffold pins. Every other
@@ -173,6 +173,11 @@
 # total/typed hold; the win is recorded in the helper/
 # scaffold pins. Recorded by hand at exact measured values
 # (558 renders; n_walrus counted, not credited).
+# Lowered 2026-12-11 to measured values after the __sh_catf
+# inline slice (1 render, heredoc-with-redirect-same-line
+# -54 B): total 106609 -> 106608 (the folded store's spelling
+# leaves one idiom hit). No metric row moves; the def dies, so
+# the win is recorded in the helper/scaffold pins. Shrink-only.
 census 558
 total 106609
 metric 102892 longLineBytes

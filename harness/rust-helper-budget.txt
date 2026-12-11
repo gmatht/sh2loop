@@ -87,7 +87,13 @@
 # instances, 5405 -> 5395 lines; the __sh_case row is removed
 # (its only call was the literal-mode `"^"` first-char arm, now
 # the direct map/collect block at the call site). Shrink-only.
-total 691 5395
+total 690 5384
+# Lowered 2026-12-11 to measured values after the __sh_catf
+# inline slice (1 render, heredoc-with-redirect-same-line
+# -54 B): 691 -> 690 instances, 5395 -> 5384 lines; the
+# __sh_catf row 4 -> 3 renders (its 1-operand site converts
+# to the fs::read block; the 2-site renders keep the helper and
+# refuse on the strict-shrink gate). Shrink-only.
 # Lowered 2026-12-11 to measured values after the proc-id
 # inline slice (2 renders): 694 -> 692 instances, 5413 ->
 # 5405 lines; the __sh_uid row is removed (no renders emit
@@ -117,7 +123,7 @@ helper 18 3 __sh_wq
 helper 39 1 __sh_q
 helper 8 6 __sh_glob
 helper 2 24 __sh_replace
-helper 4 11 __sh_catf
+helper 3 11 __sh_catf
 helper 6 7 __sh_atoi
 helper 1 15 __sh_pipe_argv
 helper 1 35 __sh_echo_esc
