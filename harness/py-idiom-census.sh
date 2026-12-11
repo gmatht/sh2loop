@@ -237,7 +237,7 @@ bytes_body=$(cat "${BODY[@]}" 2>/dev/null | wc -c); bytes_helper=$((bytes - byte
 # changed — a measurement artifact, not progress). `.__sh_rc.` stands for the
 # two quote characters without the shell-quoting pain.
 RCSTORE='(__sh_rc = |globals\(\)\[.__sh_rc.\] = )'
-tally rc_zero "(__sh_rc = 0(\$| )|globals\(\)\[.__sh_rc.\] = 0(\$| )"
+tally rc_zero "(__sh_rc = 0($| )|globals\(\)\[.__sh_rc.\] = 0($| ))"
 rc_all=$(count "$RCSTORE")
 rc_all_body=$(count_body "$RCSTORE")
 rc_other=$((rc_all - rc_zero))
@@ -563,7 +563,7 @@ for py in "${ALL[@]}"; do
   fi
 done
 # ── mission classes (docs/PY-IDIOM-MISSION.md §2) ──────────────────
-tally predecl '^[A-Za-z_][A-Za-z0-9_]* = (""|0|[]|{}))$'
+tally predecl '^[A-Za-z_][A-Za-z0-9_]* = (""|0|{})$'
 # The zero-value prologue holds two different things, and only one of them is
 # W3 debt. SCAFFOLDING is a name in the emitted runtime/compiler namespace —
 # `__sh*` (`__sh_names`, `__sh_rc`, `__sh_store`, `__sh_mem*`, `__sh_arrays`,
@@ -573,7 +573,7 @@ tally predecl '^[A-Za-z_][A-Za-z0-9_]* = (""|0|[]|{}))$'
 # the program can read before its write, which is what W3 can remove. `predecl`
 # stays the SUM, so every recorded total keeps its meaning; the split is
 # derived, not counted twice, so the two halves cannot disagree with it.
-tally predecl_scaffold '^(__sh|__SH|__ps)[A-Za-z0-9_]* = (""|0|[]|{}))$'
+tally predecl_scaffold '^(__sh|__SH|__ps)[A-Za-z0-9_]* = (""|0|{})$'
 predecl_binding=$((predecl - predecl_scaffold))
 predecl_binding_body=$((predecl_body - predecl_scaffold_body))
 predecl_binding_helper=$((predecl_helper - predecl_scaffold_helper))

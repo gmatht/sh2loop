@@ -1026,9 +1026,9 @@ lineComments 0
 chrCalls 303
 chrPrintable 0
 dupImports 0
-todo 62
-todoFiles 41
-todoRedirect 23
+todo 39
+todoFiles 28
+todoRedirect 0
 todoShopt 14
 todoInt 4
 todoSplit 3
@@ -1082,8 +1082,8 @@ body.fstrings 791
 body.concatStr 0
 body.lineComments 0
 body.chrCalls 147
-body.todo 62
-body.todoRedirect 23
+body.todo 39
+body.todoRedirect 0
 body.todoShopt 14
 body.todoInt 4
 body.todoSplit 3
