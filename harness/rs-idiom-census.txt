@@ -244,3 +244,17 @@ metric 0 mkloop
 # 064_23), a same-line-brace split, a first-helper lift, and
 # the spawn/spawn_argv exec_child-pair chain flip
 # (double-bracket-and-chain +58 B stays refused). Shrink-only.
+# let-named split receipt (2026-12-11, sh2perl let_named slice):
+# the >200 B `; `-seam split widens to plain `let NAME =` sites
+# (whole RHS, named binding only): 1 render shrinks
+# (000__02_output_formatting_commands -67 B via __sh_capture_rc),
+# 0 grown, net -67 B vs pB105. Totals unchanged: the census
+# counts the same shipped text; spawnCall/spawnArgv/spawnTotal
+# and longLine/longLineBytes hold at 261/272/102607 because the
+# split moves a counted call from `fn main` into a counted
+# block without changing the idiom set. Two refusals keep the
+# widening safe: a surviving `return` (let-else spawn guard)
+# refuses (10 renders measured E0308 and stay helpers), and a
+# sibling-bind flip refuses when an earlier lone helper binds a
+# name this body binds. `let _ =` sites are untouched: the flip
+# guard is scoped to the NEW shape only. Shrink-only.

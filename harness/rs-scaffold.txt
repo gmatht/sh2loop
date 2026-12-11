@@ -130,10 +130,10 @@ gated root_bytes 39593
 # helper_bytes 241015 -> 239175, scaffold_bytes 280673 ->
 # 278833, mean_bp 1959 -> 1954, over50 93 -> 92. root_bytes 39658,
 # median_bp 547, max_bp 9478 unchanged; body_bytes is info.
-gated helper_bytes 225786
-gated scaffold_bytes 265379
-gated median_bp 533
-gated mean_bp 1864
+gated helper_bytes 225514
+gated scaffold_bytes 265107
+gated median_bp 531
+gated mean_bp 1860
 gated over50 80
 gated max_bp 9478
 info body_bytes 762472
@@ -236,3 +236,11 @@ info max_render at-in-test
 # helper lifts); max_bp 9478 unchanged; body_bytes info.
 # n_walrus included in the live 558-render count throughout;
 # its own weight is unchanged.
+# Lowered 2026-12-11 to measured values after the let-named
+# split slice (1 render shrunk -67 B, 0 grown, net -67 B vs
+# pB105; census totals unchanged): helper_bytes 225786 ->
+# 225514, scaffold_bytes 265379 -> 265107, median_bp 533 ->
+# 531, mean_bp 1864 -> 1860. root_bytes 39593, over50 80,
+# max_bp 9478 unchanged; body_bytes info. n_walrus included
+# in the live 558-render count throughout; its own weight
+# is unchanged.
