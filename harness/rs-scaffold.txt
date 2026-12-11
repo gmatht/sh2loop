@@ -89,19 +89,29 @@ width 558
 # root_bytes/median_bp/over50/max_bp unchanged. n_walrus included
 # in the live 558-render count throughout; its own weight is
 # unchanged.
+# Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
+# strip slice (3 renders: param-expand-hash(-sameline),
+# parse-dollar-brace-hash-hash; -1294/-1294/-933 B): strippre/
+# stripsuf fold to split_once slices for identifier subjects, so
+# helper_bytes 255964 -> 252495, scaffold_bytes 295622 -> 292153,
+# median_bp 775 -> 547, mean_bp 2057 -> 2015, over50 101 -> 98,
+# helper_lines 5395 -> 5321, scaffold_lines 6825 -> 6751.
+# root_bytes/max_bp unchanged; body_bytes is info. n_walrus
+# included in the live 558-render count throughout; its own
+# weight is unchanged.
 gated root_bytes 39658
-gated helper_bytes 255964
-gated scaffold_bytes 295622
-gated median_bp 775
-gated mean_bp 2057
-gated over50 101
+gated helper_bytes 252495
+gated scaffold_bytes 292153
+gated median_bp 547
+gated mean_bp 2015
+gated over50 98
 gated max_bp 9478
-info body_bytes 770234
+info body_bytes 770182
 info body_lines 14065
 info root_lines 1430
-info helper_lines 5395
-info scaffold_lines 6825
-info p90_bp 6258
+info helper_lines 5321
+info scaffold_lines 6751
+info p90_bp 6228
 info max_render at-in-test
 # Lowered 2026-12-11 to measured values after the proc-id
 # inline slice (2 renders): helper_bytes 257399 -> 257357,

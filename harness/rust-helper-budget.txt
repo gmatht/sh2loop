@@ -87,7 +87,12 @@
 # instances, 5405 -> 5395 lines; the __sh_case row is removed
 # (its only call was the literal-mode `"^"` first-char arm, now
 # the direct map/collect block at the call site). Shrink-only.
-total 690 5384
+total 682 5321
+# Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
+# strip slice (3 renders): 690 -> 682 instances, 5384 -> 5321
+# lines; __sh_strippre row 4 -> 1 render (the bracket site keeps
+# the helper), __sh_stripsuf row removed (no renders emit it).
+Shrink-only.
 # Lowered 2026-12-11 to measured values after the __sh_catf
 # inline slice (1 render, heredoc-with-redirect-same-line
 # -54 B): 691 -> 690 instances, 5395 -> 5384 lines; the
@@ -131,7 +136,7 @@ helper 3 11 __sh_match_simple_ch
 helper 3 11 __sh_native_sort
 helper 2 18 __sh_access
 helper 1 25 __sh_basename_args
-helper 4 6 __sh_strippre
+helper 1 6 __sh_strippre
 helper 2 11 __sh_native_sed
 helper 1 6 __sh_wait_all
 helper 7 3 __sh_ret_rc
@@ -142,7 +147,6 @@ helper 1 12 __sh_cap_bytes
 helper 4 3 __sh_mod
 helper 3 4 __sh_pow
 helper 12 1 __sh_readline
-helper 2 6 __sh_stripsuf
 helper 1 11 __sh_split_ifs
 helper 1 10 __sh_glob_like
 helper 2 5 __sh_hostname
