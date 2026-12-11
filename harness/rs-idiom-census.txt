@@ -194,14 +194,14 @@
 # unchanged. Render net -4896 B, 0 grown.
 # n_walrus counted, not credited. Shrink-only.
 census 558
-total 106515
-metric 102822 longLineBytes
+total 106245
+metric 102607 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 355 rcStore
-metric 288 spawnTotal
-metric 273 longLine
-metric 171 spawnCall
+metric 261 spawnTotal
+metric 272 longLine
+metric 153 spawnCall
 metric 187 atoiInline
 metric 171 rcSolo
 metric 113 qCall
@@ -209,7 +209,7 @@ metric 148 whileScaffold
 metric 103 bashSpawn
 metric 131 printClone
 metric 139 rcLoad
-metric 117 spawnArgv
+metric 108 spawnArgv
 metric 101 vec_char
 metric 1 format_ident
 metric 0 delegator
@@ -231,3 +231,16 @@ metric 0 mkloop
 # renders via __sh_run_traps). spawnCall 172 -> 171, spawnArgv
 # 120 -> 117, spawnTotal 294 -> 288, total 106525 -> 106515.
 # Shrink-only.
+# let-bodies lift receipt (2026-12-11, sh2perl lift slice):
+# lone let-bound helpers at refused positions (macro operand,
+# call argument, condition head, paren tail) lift to a preceding
+# `let __sh_v0 = {body};` statement and the site reads the name:
+# 26 renders shrink, 0 grown, net -2050 B vs pB96 (largest
+# 000__02_output_formatting_commands -192 B). spawnCall
+# 171 -> 153, spawnArgv 117 -> 108, spawnTotal 288 -> 261,
+# longLine 273 -> 272, longLineBytes 102822 -> 102607,
+# total 106515 -> 106245. Refusals for the shapes the lift
+# cannot carry: a helper-site split (unclosed delimiter,
+# 064_23), a same-line-brace split, a first-helper lift, and
+# the spawn/spawn_argv exec_child-pair chain flip
+# (double-bracket-and-chain +58 B stays refused). Shrink-only.

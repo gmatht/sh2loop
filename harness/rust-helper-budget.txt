@@ -100,7 +100,7 @@
 # 2026-12-11 compact no-input __sh_exec_child body (-24 B x30
 # renders, `spawn().map_or` tail + fully-qualified flush):
 # 5079 -> 5019 lines. Bodies only; rows below are unchanged.
-total 644 4821
+total 617 4643
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -178,3 +178,6 @@ helper 3 3 __sh_read_fields
 # 4874 -> 4821 lines; __sh_spawn 77 -> 74 renders,
 # __sh_spawn_argv 44 -> 41, __sh_run_traps row removed
 # (0 renders). Shrink-only.
+# let-bodies lift slice (2026-12-11): 644 -> 617 instances,
+# 4821 -> 4643 lines (26 renders shrink, 0 grown, net -2050 B
+# vs pB96). Shrink-only.
