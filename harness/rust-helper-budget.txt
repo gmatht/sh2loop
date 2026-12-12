@@ -107,7 +107,7 @@
 # __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
 # __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
 # 18 -> 17 renders. Totals below the old pin. Shrink-only.
-total 627 4673
+total 629 4679
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -251,6 +251,20 @@ helper 3 5 __sh_aindex_slice
 # 055_factorize -28), 554 byte-identical, 0 grown, net
 # -1071 B vs the 79116 baseline (longLineBytes 77749).
 # Shrink-only per render.
+# W3 slice-7 row (2026-12-13): the `num_of` verdict reaches
+# arith-call text, C-style for cond/step text, param
+# subscripts/slices, `Arrow` stmt-list payloads (pipeline
+# stages) and `Ext` children (the last two for `num_of` only,
+# so the other verdicts do not spread); the threshold rises
+# 6 -> 8 measured (047/typeset-cmdsub read 6 candidates for
+# 1-3 emit sites and grew at >=6). 2 renders shrink (063_09
+# -196, 063_20 -70), 557 byte-identical, 0 grown, net -266 B
+# vs the 77119 baseline (longLineBytes 76930). `__sh_num_of`
+# spreads 6 -> 8 renders (+2 bodies, +6 helper lines); the
+# corpus total rises 627 -> 629 instances, 4673 -> 4679 lines,
+# paid for in-slice by the renders' own shrink. The 2-line and
+# `__sh_split_words`-inline shortenings were measured, grew
+# renders, and were rejected (see backend).
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator
@@ -264,4 +278,4 @@ helper 3 5 __sh_aindex_slice
 # 064_hard_to_generate -28), 556 byte-identical, 0 grown,
 # net -196 B vs the 77749 baseline (longLineBytes 77119).
 # Shrink-only per render.
-helper 6 3 __sh_num_of
+helper 8 3 __sh_num_of

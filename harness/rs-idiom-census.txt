@@ -11,6 +11,17 @@
 # receipt. The total rule covers the metrics this file already caps,
 # so adding a class (which raises any sum by construction) cannot be
 # used to hide a rise in one of them.
+# W3 slice-7 receipt (2026-12-13): the `num_of` walker now also
+# reaches bare identifiers in arith-call text, C-style for
+# cond/step text, param subscripts/slices, `Arrow` stmt-list
+# payloads (pipeline stages), and `Ext` children (the last two
+# for `num_of` only, so the other verdicts do not spread); the
+# verdict threshold rises 6 -> 8 measured (text scans over-count:
+# 047 and typeset-cmdsub read 6 candidates for 1-3 emit sites and
+# grew at >=6). 2 renders shrink (063_09 -196, 063_20 -70), 557
+# byte-identical, 0 grown, net -266 B vs the 77119 baseline
+# (longLineBytes 76930). No other metric moves except
+# atoiInline 101 -> 81.
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -227,15 +238,15 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 80579
-metric 77119 longLineBytes
+total 80370
+metric 76930 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
 metric 213 longLine
 metric 153 spawnCall
-metric 101 atoiInline
+metric 81 atoiInline
 metric 170 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
