@@ -265,6 +265,12 @@ helper 3 5 __sh_aindex_slice
 # paid for in-slice by the renders' own shrink. The 2-line and
 # `__sh_split_words`-inline shortenings were measured, grew
 # renders, and were rejected (see backend).
+# W3 slice-8 row (2026-12-13): `${v:-N}` with no length now
+# spells as a collected char vec reversed, taken, and reversed
+# again; no helper ships or dies, so every row below is
+# unchanged (629 instances, 4679 lines). 4 renders shrink
+# (-448 B each), 555 byte-identical, 0 grown, net -1792 B vs
+# the 76930 baseline (longLineBytes 74596).
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator

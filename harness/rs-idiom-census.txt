@@ -22,6 +22,19 @@
 # byte-identical, 0 grown, net -266 B vs the 77119 baseline
 # (longLineBytes 76930). No other metric moves except
 # atoiInline 101 -> 81.
+# W3 slice-8 receipt (2026-12-13): `${v:-N}` with no length (the
+# `i64::MIN` omitted-length sentinel, negative literal offset)
+# now spells as a collected char vec reversed, taken, and
+# reversed again, in place of the ~540 B clamped inline walk;
+# the ungated non-negative-offset `skip` arm already existed, so
+# this closes the literal-offset half. 4 renders shrink
+# (064_03, 064_hard_to_generate, 070_gnuisms_thorough,
+# parse-substring-double-colon; -448 B each), 555 byte-identical,
+# 0 grown, net -1792 B vs the 76930 baseline
+# (longLineBytes 74596, longLine 213 -> 209). vec_char rises
+# 99 -> 103 (one Vec<char> per converted site; total still falls
+# 80370 -> 78036). Dynamic-offset and negative-length walks stay
+# inline behind the existing verdicts.
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -238,13 +251,13 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 80370
-metric 76930 longLineBytes
+total 78036
+metric 74596 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 213 longLine
+metric 209 longLine
 metric 153 spawnCall
 metric 81 atoiInline
 metric 170 rcSolo
@@ -254,7 +267,7 @@ metric 103 bashSpawn
 metric 131 printClone
 metric 138 rcLoad
 metric 108 spawnArgv
-metric 99 vec_char
+metric 103 vec_char
 metric 1 format_ident
 metric 0 delegator
 metric 0 display
