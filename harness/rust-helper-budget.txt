@@ -291,6 +291,11 @@ helper 3 5 __sh_aindex_slice
 # instances, 4679 -> 4691 weight, paid for in-slice by the
 # two renders' own shrink (-56 B net). 557 byte-identical,
 # 0 grown vs the 68462 baseline (longLineBytes 67992).
+# W3 slice-12 row (2026-12-13): below-verdict tr inline maps
+# shrink in place (-64 B a site, no helper change): budget
+# unchanged at 631/4691. Corpus: 14 renders shrink, 545
+# byte-identical, 0 grown vs the 67992 baseline
+# (longLineBytes 67172).
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator

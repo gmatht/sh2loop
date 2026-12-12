@@ -63,6 +63,13 @@
 # nets -28 B per render after the 206 B body. Corpus:
 # 082/103 shrink, 557 byte-identical, 0 grown vs the 68462
 # baseline; census 71896 -> 71426 (longLineBytes 67992).
+# W3 slice-12 receipt (2026-12-13): the below-verdict tr inline
+# map no longer builds two Vec<char> sets: the TO string is
+# bound once for its length and indexed with chars().nth, the
+# FROM string is searched in place. -64 B a site. Corpus:
+# 14 renders shrink, 545 byte-identical, 0 grown vs the 67992
+# baseline; census 71426 -> 70578 (longLineBytes 67172,
+# vec_char 103 -> 75).
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -279,8 +286,8 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 71426
-metric 67992 longLineBytes
+total 70578
+metric 67172 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
@@ -295,7 +302,7 @@ metric 103 bashSpawn
 metric 131 printClone
 metric 138 rcLoad
 metric 108 spawnArgv
-metric 103 vec_char
+metric 75 vec_char
 metric 1 format_ident
 metric 0 delegator
 metric 0 display
