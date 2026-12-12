@@ -203,20 +203,26 @@
 # No other metric row moves. Shrink-only.
 # Lowered 2026-12-12 after the W3 slice-4 extraction
 # (`__sh_aindex_slice` lenient indexed read, gated at >=4
-# candidate sites): total 82666 -> 82666, longLineBytes
+# candidate sites): total 86173 -> 82666, longLineBytes
 # 82602 -> 79116, longLine 221 -> 217. Full corpus vs the
 # 82602 baseline: 3 shrunk, 556 byte-identical, 0 grown,
 # net -2247 B (070_gnuisms_thorough stays inline at the
 # raised limit and holds its old size). No other metric
 # row moves. Shrink-only.
+# Lowered 2026-12-12 after the W3 slice-5 extraction
+# (`__sh_num_of` text-to-i64 read, gated at >=6 candidate
+# Arith Var reads): total 82666 -> 81224, longLineBytes
+# 79116 -> 77749, longLine 217 -> 215. Full corpus vs the
+# 79116 baseline: 5 shrunk, 554 byte-identical, 0 grown,
+# net -1095 B. No other metric row moves. Shrink-only.
 census 559
-total 82666
-metric 79116 longLineBytes
+total 81224
+metric 77749 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 217 longLine
+metric 215 longLine
 metric 153 spawnCall
 metric 187 atoiInline
 metric 170 rcSolo
