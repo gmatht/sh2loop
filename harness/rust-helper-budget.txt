@@ -296,6 +296,11 @@ helper 3 5 __sh_aindex_slice
 # unchanged at 631/4691. Corpus: 14 renders shrink, 545
 # byte-identical, 0 grown vs the 67992 baseline
 # (longLineBytes 67172).
+# W3 slice-13 row (2026-12-13): the cut field-take renders in
+# place (no split collect; -72 B a site, no helper change):
+# budget unchanged at 631/4691. Corpus: 4 renders shrink, 555
+# byte-identical, 0 grown vs the 67172 baseline
+# (longLineBytes 67028).
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator
