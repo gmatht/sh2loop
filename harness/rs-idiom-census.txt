@@ -193,18 +193,26 @@
 # 294, vec_char 110 -> 102, printClone 132 -> 131, rcSolo 171
 # unchanged. Render net -4896 B, 0 grown.
 # n_walrus counted, not credited. Shrink-only.
-census 558
-total 99639
-metric 96030 longLineBytes
+# Lowered 2026-12-12 after the W3 slice-2 extractions
+# (`__sh_arrslice` array/argv slice clamp + `__sh_cutat`/
+# `__sh_cutat_last` CutAt one-occurrence cuts, each gated at
+# >=2 same-shape sites in the render): total 99639 -> 86743,
+# longLineBytes 96030 -> 83171, longLine 259 -> 222,
+# qCall 113 -> 108. Full corpus vs the 96030 baseline:
+# 13 shrunk, 546 byte-identical, 0 grown, net -5464 B.
+# No other metric row moves. Shrink-only.
+census 559
+total 86743
+metric 83171 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 259 longLine
+metric 222 longLine
 metric 153 spawnCall
 metric 187 atoiInline
 metric 170 rcSolo
-metric 113 qCall
+metric 108 qCall
 metric 148 whileScaffold
 metric 103 bashSpawn
 metric 131 printClone

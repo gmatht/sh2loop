@@ -107,7 +107,7 @@
 # __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
 # __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
 # 18 -> 17 renders. Totals below the old pin. Shrink-only.
-total 599 4568
+total 617 4634
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -196,3 +196,13 @@ helper 2 5 __sh_firstn
 helper 5 6 __sh_lines_of
 helper 3 6 __sh_regex_rc
 helper 1 8 __sh_trmap
+# W3 slice-2 rows (2026-12-12): `__sh_arrslice` (array/argv slice
+# clamp) and `__sh_cutat`/`__sh_cutat_last` (CutAt one-occurrence
+# cuts) ship only at >=2 same-shape sites per render. Corpus:
+# 599 -> 617 instances, 4568 -> 4634 lines; 13 renders shrink,
+# 546 byte-identical, 0 grown, net -5464 B vs the 96030 baseline
+# (longLineBytes 83171). No render carries a helper it did not
+# pay for by a longer inline block. Shrink-only per render.
+helper 4 6 __sh_arrslice
+helper 6 3 __sh_cutat
+helper 8 3 __sh_cutat_last
