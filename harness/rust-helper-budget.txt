@@ -301,6 +301,11 @@ helper 3 5 __sh_aindex_slice
 # budget unchanged at 631/4691. Corpus: 4 renders shrink, 555
 # byte-identical, 0 grown vs the 67172 baseline
 # (longLineBytes 67028).
+# W3 slice-14 row (2026-12-13): identity sort/uniq keys and
+# the TextFilter cut arm render in place (no key closure, no
+# field/parts vec; no helper change): budget unchanged at
+# 631/4691. Corpus: 8 renders shrink, 551 byte-identical,
+# 0 grown vs the 67028 baseline (longLineBytes 65499).
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator

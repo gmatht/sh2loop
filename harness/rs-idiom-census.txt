@@ -80,6 +80,17 @@
 # also rides a raw string in sink-free `print!` sites
 # (`rust_print_lit`; two single-quote files -3 B); the
 # sink-live `__sh_puts` arm keeps the escaped spelling.
+# W3 slice-14 receipt (2026-12-13): identity sort/uniq keys
+# spell directly. Whole-line case-sensitive `sort` no longer
+# binds `__sort_key = |l| l.clone()`: the comparator is
+# `a.cmp(b)` (numeric: `a.trim().parse()` on the lines
+# directly, uniq likewise), and `uniq` with skip 0 compares
+# lines directly; the `cut` TextFilter arm takes fields in
+# place with `[SEL].contains(i)` like slice 13. Corpus:
+# 8 renders shrink, 551 byte-identical, 0 grown vs the 67028
+# baseline, net -1367 B; census 70434 -> 68899
+# (longLineBytes 67028 -> 65499, longLine 203 -> 201,
+# printClone 128 -> 124 measured).
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -296,20 +307,20 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 70434
-metric 67028 longLineBytes
+total 68899
+metric 65499 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 203 longLine
+metric 201 longLine
 metric 153 spawnCall
 metric 81 atoiInline
 metric 170 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
 metric 103 bashSpawn
-metric 131 printClone
+metric 124 printClone
 metric 138 rcLoad
 metric 108 spawnArgv
 metric 75 vec_char
