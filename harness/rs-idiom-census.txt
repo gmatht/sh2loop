@@ -201,14 +201,22 @@
 # qCall 113 -> 108. Full corpus vs the 96030 baseline:
 # 13 shrunk, 546 byte-identical, 0 grown, net -5464 B.
 # No other metric row moves. Shrink-only.
+# Lowered 2026-12-12 after the W3 slice-4 extraction
+# (`__sh_aindex_slice` lenient indexed read, gated at >=4
+# candidate sites): total 82666 -> 82666, longLineBytes
+# 82602 -> 79116, longLine 221 -> 217. Full corpus vs the
+# 82602 baseline: 3 shrunk, 556 byte-identical, 0 grown,
+# net -2247 B (070_gnuisms_thorough stays inline at the
+# raised limit and holds its old size). No other metric
+# row moves. Shrink-only.
 census 559
-total 86173
-metric 82602 longLineBytes
+total 82666
+metric 79116 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 221 longLine
+metric 217 longLine
 metric 153 spawnCall
 metric 187 atoiInline
 metric 170 rcSolo

@@ -107,7 +107,7 @@
 # __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
 # __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
 # 18 -> 17 renders. Totals below the old pin. Shrink-only.
-total 618 4640
+total 621 4655
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -217,3 +217,21 @@ helper 8 3 __sh_cutat_last
 # byte-identical, 0 grown, net -220 B vs the 83171 baseline
 # (longLineBytes 82602). Shrink-only per render.
 helper 1 6 __sh_substr
+# W3 slice-4 row (2026-12-12): `__sh_aindex_slice` (lenient
+# indexed string read with negative wrap, shared slice body)
+# ships only at >=4 candidate sites per render (`Index` nodes
+# on collected indexed arrays + `param` element reads on them;
+# the count double-counts `070_gnuisms_thorough`, whose 1 emit
+# site read 3 and grew +10 B at >=2/>=3, so >=4 keeps only
+# proven multi-site renders). The emitter re-checks storage:
+# a pass-2 local reads `&{m}.borrow()`, a `thread_local!`
+# static reads `{m}.with(|v| .. &v.borrow())`; the key is bound
+# first, exactly as the inline block bound `__sh_idx`, so a
+# key that reads the same cell still evaluates before any
+# borrow is held. Below the limit the long inline block stays
+# verbatim. Corpus: 618 -> 621 instances, 4640 -> 4655 lines;
+# 3 renders shrink (typeset-cmdsub -821, 063_hard_to_parse
+# -815, 063_09 -611), 556 byte-identical, 0 grown, net
+# -2247 B vs the 82602 baseline (longLineBytes 79116).
+# Shrink-only per render.
+helper 3 5 __sh_aindex_slice
