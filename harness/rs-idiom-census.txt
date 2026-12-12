@@ -35,6 +35,18 @@
 # 99 -> 103 (one Vec<char> per converted site; total still falls
 # 80370 -> 78036). Dynamic-offset and negative-length walks stay
 # inline behind the existing verdicts.
+# W3 slice-9 receipt (2026-12-13): array/argv slices with
+# LITERAL bounds now spell directly, ungated, before the helper
+# or the walk: offset 0 to the end is the list itself, a positive
+# offset/length pair is one clamped range on one binding, a
+# positive offset to the end is `get(off..)` (empty past the
+# end, never a panic like `[off..]`), and a negative offset to
+# the end is the last N items (`rev`/`take`/`rev`). No helper
+# ships or dies: 11 renders shrink (-4794 B vs the 74596
+# baseline; 5 files lose the ~540 B inline walk, 4 files lose
+# the __sh_arrslice body outright, 2 argv files drop to a
+# `get(2..)`; longLineBytes 70889, longLine 209 -> 206).
+# Dynamic bounds stay behind the existing >=2 verdict.
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -251,13 +263,13 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 78036
-metric 74596 longLineBytes
+total 74326
+metric 70889 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 209 longLine
+metric 206 longLine
 metric 153 spawnCall
 metric 81 atoiInline
 metric 170 rcSolo

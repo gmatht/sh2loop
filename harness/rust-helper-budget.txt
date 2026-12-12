@@ -107,7 +107,7 @@
 # __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
 # __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
 # 18 -> 17 renders. Totals below the old pin. Shrink-only.
-total 629 4679
+total 625 4655
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -203,7 +203,6 @@ helper 1 8 __sh_trmap
 # 546 byte-identical, 0 grown, net -5464 B vs the 96030 baseline
 # (longLineBytes 83171). No render carries a helper it did not
 # pay for by a longer inline block. Shrink-only per render.
-helper 4 6 __sh_arrslice
 helper 6 3 __sh_cutat
 helper 8 3 __sh_cutat_last
 # W3 slice-3 row (2026-12-12): `__sh_substr` (the existing
@@ -271,6 +270,14 @@ helper 3 5 __sh_aindex_slice
 # unchanged (629 instances, 4679 lines). 4 renders shrink
 # (-448 B each), 555 byte-identical, 0 grown, net -1792 B vs
 # the 76930 baseline (longLineBytes 74596).
+# W3 slice-9 row (2026-12-13): array/argv slices with literal
+# bounds now spell directly (`get(off..)`, one clamped range,
+# rev-take-rev, plain clone), ahead of the __sh_arrslice helper
+# and the inline walk, so the helper loses its last 4 renders
+# and its row dies; dynamic bounds keep the >=2 verdict. Corpus:
+# 629 -> 625 instances, 4679 -> 4655 lines; 11 renders shrink
+# (-4794 B), 548 byte-identical, 0 grown vs the 74596 baseline
+# (longLineBytes 70889).
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator
