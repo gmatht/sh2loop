@@ -194,23 +194,23 @@
 # unchanged. Render net -4896 B, 0 grown.
 # n_walrus counted, not credited. Shrink-only.
 census 558
-total 106245
-metric 102607 longLineBytes
+total 99639
+metric 96030 longLineBytes
 metric 802 typed
 metric 593 varAccess
-metric 355 rcStore
+metric 348 rcStore
 metric 261 spawnTotal
-metric 272 longLine
+metric 259 longLine
 metric 153 spawnCall
 metric 187 atoiInline
-metric 171 rcSolo
+metric 170 rcSolo
 metric 113 qCall
 metric 148 whileScaffold
 metric 103 bashSpawn
 metric 131 printClone
-metric 139 rcLoad
+metric 138 rcLoad
 metric 108 spawnArgv
-metric 101 vec_char
+metric 99 vec_char
 metric 1 format_ident
 metric 0 delegator
 metric 0 display
@@ -244,6 +244,14 @@ metric 0 mkloop
 # 064_23), a same-line-brace split, a first-helper lift, and
 # the spawn/spawn_argv exec_child-pair chain flip
 # (double-bracket-and-chain +58 B stays refused). Shrink-only.
+# W3 emitter slice receipt (2026-12-12): shared wrappers extracted at
+# the emitters behind per-render site counts - __sh_trmap, __sh_lines_of,
+# __sh_firstn, __sh_regex_rc (posix twin shares the name). All gated at
+# >=2 sites per render (a 1-site conversion grows the helper budget).
+# 7 renders shrink, 0 grown, net -2670 B vs pB153; longLine 272 -> 259,
+# longLineBytes 102607 -> 96030, rcStore 355 -> 348, rcLoad 139 -> 138,
+# rcSolo 171 -> 170, vec_char 101 -> 99, total 106245 -> 99639.
+# Shrink-only.
 # let-named split receipt (2026-12-11, sh2perl let_named slice):
 # the >200 B `; `-seam split widens to plain `let NAME =` sites
 # (whole RHS, named binding only): 1 render shrinks

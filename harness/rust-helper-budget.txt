@@ -100,7 +100,14 @@
 # 2026-12-11 compact no-input __sh_exec_child body (-24 B x30
 # renders, `spawn().map_or` tail + fully-qualified flush):
 # 5079 -> 5019 lines. Bodies only; rows below are unchanged.
-total 617 4637
+# Lowered 2026-12-12 to measured values after the W3 emitter slice
+# (7 renders shrink, 0 grown, net -2670 B vs pB153;
+# longLineBytes 102607 -> 96030): 589 -> 599 instances,
+# 4508 -> 4568 lines vs pB153, recorded new helpers
+# __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
+# __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
+# 18 -> 17 renders. Totals below the old pin. Shrink-only.
+total 599 4568
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -184,3 +191,8 @@ helper 3 3 __sh_read_fields
 # let-named split slice (2026-12-11): 617 instances unchanged,
 # 4643 -> 4637 lines (1 render shrinks -67 B, 0 grown vs pB105).
 # Shrink-only.
+# W3 slice rows (2026-12-12), measured above.
+helper 2 5 __sh_firstn
+helper 5 6 __sh_lines_of
+helper 3 6 __sh_regex_rc
+helper 1 8 __sh_trmap
