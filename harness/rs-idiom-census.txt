@@ -202,13 +202,13 @@
 # 13 shrunk, 546 byte-identical, 0 grown, net -5464 B.
 # No other metric row moves. Shrink-only.
 census 559
-total 86743
-metric 83171 longLineBytes
+total 86173
+metric 82602 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 222 longLine
+metric 221 longLine
 metric 153 spawnCall
 metric 187 atoiInline
 metric 170 rcSolo

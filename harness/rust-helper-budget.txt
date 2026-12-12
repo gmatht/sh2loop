@@ -107,7 +107,7 @@
 # __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
 # __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
 # 18 -> 17 renders. Totals below the old pin. Shrink-only.
-total 617 4634
+total 618 4640
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -206,3 +206,14 @@ helper 1 8 __sh_trmap
 helper 4 6 __sh_arrslice
 helper 6 3 __sh_cutat
 helper 8 3 __sh_cutat_last
+# W3 slice-3 row (2026-12-12): `__sh_substr` (the existing
+# clamped char-walk body, previously unreachable) now ships for
+# the scalar `${v:off:len}` fallback walk only at >=2 slice
+# sites per render, and never for the `i64::MIN` omitted-length
+# sentinel (that shape stays inline: the helper reads any
+# negative length as up-to-n+len, so MIN would collapse to
+# empty where bash means to-the-end). Corpus: 617 -> 618
+# instances, 4634 -> 4640 lines; 1 render shrinks, 558
+# byte-identical, 0 grown, net -220 B vs the 83171 baseline
+# (longLineBytes 82602). Shrink-only per render.
+helper 1 6 __sh_substr
