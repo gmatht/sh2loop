@@ -47,6 +47,15 @@
 # the __sh_arrslice body outright, 2 argv files drop to a
 # `get(2..)`; longLineBytes 70889, longLine 209 -> 206).
 # Dynamic bounds stay behind the existing >=2 verdict.
+# W3 slice-10 receipt (2026-12-13): the scalar slice fallback
+# now also converts at a positive literal length below the
+# >=2 verdict: the ~523 B walk excess over the call repays
+# the whole 302 B __sh_substr body at one site, so the four
+# dynamic-offset, length-1 walks (010, 011, 063_09, 063_hard)
+# shrink ~220 B each and the helper ships in 5 renders.
+# 555 byte-identical, 0 grown, net -879 B vs the 70889
+# baseline (longLineBytes 68462, longLine 206 -> 203). The
+# i64::MIN sentinel arm is untouched.
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -263,13 +272,13 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 74326
-metric 70889 longLineBytes
+total 71896
+metric 68462 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 206 longLine
+metric 203 longLine
 metric 153 spawnCall
 metric 81 atoiInline
 metric 170 rcSolo
