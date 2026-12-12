@@ -306,6 +306,11 @@ helper 3 5 __sh_aindex_slice
 # field/parts vec; no helper change): budget unchanged at
 # 631/4691. Corpus: 8 renders shrink, 551 byte-identical,
 # 0 grown vs the 67028 baseline (longLineBytes 65499).
+# W3 slice-15 row (2026-12-13): postfix inc/dec on TLS cells
+# and local text vars read once (`__sh_old`), no helper
+# change: budget unchanged at 631/4691. Corpus: 5 renders
+# shrink, 554 byte-identical, 0 grown vs the 65499 baseline
+# (longLineBytes 64257).
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator

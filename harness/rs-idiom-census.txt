@@ -91,6 +91,18 @@
 # baseline, net -1367 B; census 70434 -> 68899
 # (longLineBytes 67028 -> 65499, longLine 203 -> 201,
 # printClone 128 -> 124 measured).
+# W3 slice-15 receipt (2026-12-13): postfix `i++`/`i--` on a
+# TLS text or numeric cell spells the read once inside the
+# store closure (`M.with(|v| { let __sh_old = N; store(__sh_old
+# +1); __sh_old })`) instead of spelling the read twice (once
+# for `__sh_out`, once inside the store); a local text var
+# likewise binds `__sh_old` and reuses it. Prefix forms and
+# plain locals keep their old spelling. No helper added.
+# Corpus: 5 renders shrink, 554 byte-identical, 0 grown vs the
+# 65499 baseline, net -343 B; census 68899 -> 67638
+# (longLineBytes 65499 -> 64257, longLine 201 -> 195,
+# varAccess 593 pin was pre-slice-14 census count 579 -> 566
+# measured; varAccess pin row updated to measured 566).
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -307,13 +319,13 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 68899
-metric 65499 longLineBytes
+total 67638
+metric 64257 longLineBytes
 metric 802 typed
-metric 593 varAccess
+metric 566 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 201 longLine
+metric 195 longLine
 metric 153 spawnCall
 metric 81 atoiInline
 metric 170 rcSolo
