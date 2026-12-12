@@ -107,7 +107,7 @@
 # __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
 # __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
 # 18 -> 17 renders. Totals below the old pin. Shrink-only.
-total 629 4679
+total 631 4691
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -193,7 +193,7 @@ helper 3 3 __sh_read_fields
 # Shrink-only.
 # W3 slice rows (2026-12-12), measured above.
 helper 2 5 __sh_firstn
-helper 5 6 __sh_lines_of
+helper 7 6 __sh_lines_of
 helper 3 6 __sh_regex_rc
 helper 1 8 __sh_trmap
 # W3 slice-2 rows (2026-12-12): `__sh_arrslice` (array/argv slice
@@ -285,6 +285,12 @@ helper 3 5 __sh_aindex_slice
 # 4655 -> 4679 lines, paid for in-slice by the 4 renders'
 # own shrink (-879 B net). 555 byte-identical, 0 grown vs
 # the 70889 baseline (longLineBytes 68462).
+# W3 slice-11 row (2026-12-13): single-site sort/uniq heads
+# with a text expression over 15 B convert below the >=2
+# verdict; __sh_lines_of 5x6 -> 7x6. Corpus: 629 -> 631
+# instances, 4679 -> 4691 weight, paid for in-slice by the
+# two renders' own shrink (-56 B net). 557 byte-identical,
+# 0 grown vs the 68462 baseline (longLineBytes 67992).
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator

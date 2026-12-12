@@ -56,6 +56,13 @@
 # 555 byte-identical, 0 grown, net -879 B vs the 70889
 # baseline (longLineBytes 68462, longLine 206 -> 203). The
 # i64::MIN sentinel arm is untouched.
+# W3 slice-11 receipt (2026-12-13): single-site sort/uniq blocks
+# whose text expression exceeds 15 B now ride the existing
+# __sh_lines_of helper below the >=2 verdict: the inline head
+# binds __sh_text, so the text pays twice and the direct call
+# nets -28 B per render after the 206 B body. Corpus:
+# 082/103 shrink, 557 byte-identical, 0 grown vs the 68462
+# baseline; census 71896 -> 71426 (longLineBytes 67992).
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -272,8 +279,8 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 71896
-metric 68462 longLineBytes
+total 71426
+metric 67992 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
