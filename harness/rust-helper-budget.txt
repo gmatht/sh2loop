@@ -107,7 +107,7 @@
 # __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
 # __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
 # 18 -> 17 renders. Totals below the old pin. Shrink-only.
-total 626 4671
+total 627 4673
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -251,4 +251,17 @@ helper 3 5 __sh_aindex_slice
 # 055_factorize -28), 554 byte-identical, 0 grown, net
 # -1071 B vs the 79116 baseline (longLineBytes 77749).
 # Shrink-only per render.
-helper 5 3 __sh_num_of
+# W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
+# also serves the remaining gated i64 text-parse emitters
+# (positional reads, captured locals, index keys, iterator
+# maps, sorted-int joins) via `num_of_str`, under the same
+# >=6 verdict; the candidate count now also covers bare
+# Var/Ident reads and `$name`/`${...}`/`((...))` text reads.
+# Corpus: 626 -> 627 instances, 4671 -> 4673 lines (body
+# weight +2 for the one new render, 064_hard_to_generate;
+# converted sites save ~18 B each at the call). 3 renders
+# shrink (063_hard_to_parse -126, 051_primes -42,
+# 064_hard_to_generate -28), 556 byte-identical, 0 grown,
+# net -196 B vs the 77749 baseline (longLineBytes 77119).
+# Shrink-only per render.
+helper 6 3 __sh_num_of

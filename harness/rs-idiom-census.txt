@@ -216,15 +216,26 @@
 # 79116 baseline: 5 shrunk, 554 byte-identical, 0 grown,
 # net -1095 B. No other metric row moves. Shrink-only.
 census 559
-total 81224
-metric 77749 longLineBytes
+# Lowered 2026-12-13 after the W3 slice-6 widening
+# (`__sh_num_of` reused at the remaining gated i64 text-parse
+# emitters via `num_of_str`): total 81224 -> 80579,
+# longLineBytes 77749 -> 77119, longLine 215 -> 213,
+# atoiInline 114 -> 101 (measured on the baseline renders;
+# the pinned 187 predates the slice-5 landing). Full corpus
+# vs the 77749 baseline: 3 shrunk (063_hard_to_parse -126,
+# 051_primes -42, 064_hard_to_generate -28), 556
+# byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
+# in 6 renders (was 5). No other metric row moves.
+# Shrink-only.
+total 80579
+metric 77119 longLineBytes
 metric 802 typed
 metric 593 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 215 longLine
+metric 213 longLine
 metric 153 spawnCall
-metric 187 atoiInline
+metric 101 atoiInline
 metric 170 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
