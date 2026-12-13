@@ -107,7 +107,7 @@
 # __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
 # __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
 # 18 -> 17 renders. Totals below the old pin. Shrink-only.
-total 631 4691
+total 640 4718
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -311,6 +311,13 @@ helper 3 5 __sh_aindex_slice
 # change: budget unchanged at 631/4691. Corpus: 5 renders
 # shrink, 554 byte-identical, 0 grown vs the 65499 baseline
 # (longLineBytes 64257).
+# W3 slice-16 row (2026-12-13): new helper `__sh_arith_str_norc`
+# (3 lines, 9 renders, weight 27): the no-register form of
+# `__sh_arith_str` for renders that never load `__SH_RC`. Each
+# render carrying it shrinks (corpus net -366 B; see the census
+# receipt), so the totals rise by the new helper weight only:
+# 631 -> 640 instances, 4691 -> 4718 lines. Shrink-only per render.
+helper 9 3 __sh_arith_str_norc
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator

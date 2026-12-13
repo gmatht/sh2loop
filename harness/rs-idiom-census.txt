@@ -103,6 +103,17 @@
 # (longLineBytes 65499 -> 64257, longLine 201 -> 195,
 # varAccess 593 pin was pre-slice-14 census count 579 -> 566
 # measured; varAccess pin row updated to measured 566).
+# W3 slice-16 receipt (2026-12-13): renders that never load the
+# status register cannot observe the store half of the inline
+# arithmetic fail-guard wrapper, so a late fold converts that
+# wrapper (statement and expression forms) to a call to the new
+# 3-line `__sh_arith_str_norc` helper in those renders only.
+# Converted text is kept only when the saving pays for the body
+# (statement site 187 B, expression site 93 B, body 131 B);
+# otherwise the render keeps its inline form byte for byte.
+# Corpus: 9 renders shrink, 550 byte-identical, 0 grown vs the
+# 64257 baseline, net -366 B; longLineBytes 64257 -> 62214,
+# longLine 195 -> 189, census total 67638 -> 65589.
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -319,13 +330,13 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 67638
-metric 64257 longLineBytes
+total 65589
+metric 62214 longLineBytes
 metric 802 typed
 metric 566 varAccess
 metric 348 rcStore
 metric 261 spawnTotal
-metric 195 longLine
+metric 189 longLine
 metric 153 spawnCall
 metric 81 atoiInline
 metric 170 rcSolo
