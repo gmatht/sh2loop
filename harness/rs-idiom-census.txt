@@ -422,19 +422,32 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 62014
-metric 58827 longLineBytes
+# Slice 23 receipt (2026-12-13): the `__sh_catf` inline block is
+# now the short concat-map form (first failure -> None, trailing
+# newlines stripped), and a render whose only bash-family users
+# are a quoted-literal spawn plus a plain-word literal capture
+# converts both twins to direct blocks in one gated candidate
+# (`parse-complex-test-parens`: the dpkg spawn and the readlink
+# capture; each twin gate alone refused on the other sibling).
+# Full render vs pB180: 0 grown, net -103 B (heredoc-with-
+# redirect-same-line 3634 -> 3580, parse-complex-test-parens
+# 1266 -> 1217), 557 byte-identical. bashSpawn 102 -> 100,
+# spawnCall 153 -> 152, spawnTotal 261 -> 260, longLineBytes
+# 58827 -> 58681, total 62014 -> 61864. No other metric moves.
+# Shrink-only.
+total 61864
+metric 58681 longLineBytes
 metric 802 typed
 metric 449 varAccess
 metric 348 rcStore
-metric 261 spawnTotal
+metric 260 spawnTotal
 metric 182 longLine
-metric 153 spawnCall
+metric 152 spawnCall
 metric 62 atoiInline
 metric 170 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
-metric 102 bashSpawn
+metric 100 bashSpawn
 metric 80 printClone
 metric 138 rcLoad
 metric 108 spawnArgv

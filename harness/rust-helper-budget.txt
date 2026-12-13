@@ -112,7 +112,13 @@
 # net -14 helper lines): 638 -> 636 instances, 4707 -> 4693 lines.
 # Corpus: 1 render shrinks (-223 B), 558 byte-identical, 0 grown
 # vs pB179. Shrink-only.
-total 636 4693
+# Slice 23 row (2026-12-13): `parse-complex-test-parens` loses its
+# `__sh_spawn` + `__sh_capture_rc` bodies (2 instances, net -10
+# helper lines): 636 -> 634 instances, 4693 -> 4683 lines.
+# Corpus vs pB180: 2 renders shrink (the catf heredoc file and
+# parse-complex-test-parens), 557 byte-identical, 0 grown, net
+# -103 B. Shrink-only.
+total 634 4683
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
