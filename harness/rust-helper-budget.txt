@@ -107,7 +107,12 @@
 # __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
 # __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
 # 18 -> 17 renders. Totals below the old pin. Shrink-only.
-total 638 4707
+# Class B input-fed literal spawn row (2026-12-13): `parse-herestring`
+# loses its `__sh_spawn` + `__sh_exec_child` bodies (2 instances,
+# net -14 helper lines): 638 -> 636 instances, 4707 -> 4693 lines.
+# Corpus: 1 render shrinks (-223 B), 558 byte-identical, 0 grown
+# vs pB179. Shrink-only.
+total 636 4693
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are

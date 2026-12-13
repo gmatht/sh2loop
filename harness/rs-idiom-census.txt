@@ -186,6 +186,26 @@
 # 0 grown, net -264 B vs pB178; printClone 124 -> 80. No other
 # metric moves; longLineBytes holds at 58827.
 # fail-rs verdicts byte-identical (543/9/7).
+# Class B input-fed literal spawn receipt (2026-12-13): Class A
+# remeasures already eliminated on pB179 (delegator 0). The next
+# Class B shape is a literal `__sh_spawn("'grep' ..", Some(input))`:
+# `p3_spawn_literal_to_block` now accepts a `Some(..)` tail and feeds
+# the child's stdin in a direct block (stdout inherited through the
+# sink's no-capture arm; an owned temporary tail is hoisted into a
+# named binding — a borrow through `Some(..)` is E0716). The gate in
+# `string_spawns_to_argv_gated` takes it only when the whole spawn
+# family dies, shipped length strictly wins, and no pinned metric
+# rises on the shipped texts: a `varAccess` rise refuses (measured
+# +6 on `064_07_complex_array_operations`, whose killed family flips
+# every local cell to a static read via `__SHV_x.with(`), as does a
+# gained `__SH_RC` mention or register static. The lean-rc-fuse fold
+# accepts the hoisted `let __sh_in=` block head so a `$?` read site
+# fuses exactly as the call did. 1 render shrinks
+# (`parse-herestring` -223 B), 558 byte-identical, 0 grown, net
+# -223 B vs pB179; spawnCall 154 -> 153, bashSpawn 103 -> 102,
+# spawnTotal 262 -> 261. Real-shell literals (bc/awk/perl/xargs)
+# and the refused cat/test/fs shapes keep their spawns.
+# fail-rs verdicts byte-identical (543/9/7).
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -402,19 +422,19 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 62017
+total 62014
 metric 58827 longLineBytes
 metric 802 typed
 metric 449 varAccess
 metric 348 rcStore
-metric 262 spawnTotal
+metric 261 spawnTotal
 metric 182 longLine
-metric 154 spawnCall
+metric 153 spawnCall
 metric 62 atoiInline
 metric 170 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
-metric 103 bashSpawn
+metric 102 bashSpawn
 metric 80 printClone
 metric 138 rcLoad
 metric 108 spawnArgv
