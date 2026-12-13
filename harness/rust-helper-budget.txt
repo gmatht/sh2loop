@@ -322,6 +322,10 @@ helper 9 3 __sh_arith_str_norc
 # drops its preamble block (no helper change): budget unchanged
 # at 640/4718. Corpus: 14 renders shrink, 545 byte-identical,
 # 0 grown vs the 62214 baseline (longLineBytes 61314).
+# W3 slice-18 row (2026-12-13): identity sort spells `sort();` +
+# plain uniq spells `dedup();` (no helper change): budget
+# unchanged at 640/4718. Corpus: 7 renders shrink, 552 identical,
+# 0 grown vs the 61314 baseline (longLineBytes 59390).
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator

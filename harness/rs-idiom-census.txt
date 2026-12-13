@@ -125,6 +125,18 @@
 # byte-identical, 0 grown vs the 62214 baseline, net -982 B;
 # longLineBytes 62214 -> 61314, longLine holds at 189,
 # census total 65589 -> 64689.
+# W3 slice-18 receipt (2026-12-13): an identity-key `sort`
+# (whole line, case sensitive, non-numeric) spells `sort();`
+# instead of `sort_by(|__sh_left, __sh_right| __sh_left.cmp(__sh_right));`
+# (-52 B a site; a reverse sort is sort+reverse, -30 B), and a
+# plain `uniq` (skip 0, no count) spells
+# `dedup();` + join instead of the 380 B run-length runner
+# (-303 B a site). Counted uniq keeps the runner; non-identity
+# and numeric sorts keep sort_by. No helper added or moved.
+# Corpus: 7 renders shrink, 552 byte-identical, 0 grown vs the
+# 61314 baseline, net -1074 B; longLineBytes 61314 -> 59390,
+# longLine 189 -> 183, census total 64689 -> 62759. The 60000
+# target is met.
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -341,8 +353,8 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 64689
-metric 61314 longLineBytes
+total 62759
+metric 59390 longLineBytes
 metric 802 typed
 metric 566 varAccess
 metric 348 rcStore
