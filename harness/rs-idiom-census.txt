@@ -114,6 +114,17 @@
 # Corpus: 9 renders shrink, 550 byte-identical, 0 grown vs the
 # 64257 baseline, net -366 B; longLineBytes 64257 -> 62214,
 # longLine 195 -> 189, census total 67638 -> 65589.
+# W3 slice-17 receipt (2026-12-13): the inline `tr` map below
+# the trmap verdict spells literal from/to sets with the to-set
+# searched in place and the last-char clamp as a literal index,
+# dropping the `{ let __sh_t …; let __sh_n … }` preamble block
+# (-70 B a site; -71 B where the clamp index is one digit).
+# Non-literal sets keep the preamble form. No helper added or
+# moved (one site saves 233 B against a 290 B helper body, so
+# the >=2 verdict stays). Corpus: 14 renders shrink, 545
+# byte-identical, 0 grown vs the 62214 baseline, net -982 B;
+# longLineBytes 62214 -> 61314, longLine holds at 189,
+# census total 65589 -> 64689.
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -330,8 +341,8 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 65589
-metric 62214 longLineBytes
+total 64689
+metric 61314 longLineBytes
 metric 802 typed
 metric 566 varAccess
 metric 348 rcStore
