@@ -205,7 +205,47 @@ realpath-cmdsub	+	__sh_cap_fd\(\["cat"
 realpath-cmdsub	-	__sh_bash\(
 
 # M6a witness: the third herestring case (>/dev/null <<< data) is a
-# __sh_here with __out=open("/dev/null", "w"), verified by render.
-test_redirect_here_string	+	__sh_here\(\["tr", "a-z", "A-Z"\], .*__out=open\("/dev/null"
-test_redirect_here_string	-	__sh_bash_in\(
+# __sh_here(argv=["cat"], payload, __out=open("/dev/null", "w")), verified by render.
+063_18_redirect_here_string	+	__sh_here\(\["cat"], .*__out=open\("/dev/null"
+063_18_redirect_here_string	-	__sh_bash_in\(
 
+
+# M6b exec-argv `test` form: the six FsPredicate flags (-nt/-ot/-ef/-O/-N/-G)
+# render native, with no shell re-entry, on the exec-argv seam programs whose
+# rendered text is verified to contain no bash re-entry.
+parse-samefile-operator	+	FsPredicate -nt
+parse-samefile-operator	+	FsPredicate -ot
+parse-samefile-operator	+	FsPredicate -ef
+parse-samefile-operator	+	FsPredicate -O
+parse-samefile-operator	+	FsPredicate -N
+parse-samefile-operator	+	FsPredicate -G
+parse-samefile-operator	-	__sh_bash\(\.\.\. -nt \.\.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -ot \.\.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -ef \.\.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -O \.\.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -N \.\.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -G \.\.
+samefile-operator	+	FsPredicate -nt
+samefile-operator	+	FsPredicate -ot
+samefile-operator	+	FsPredicate -ef
+samefile-operator	+	FsPredicate -O
+samefile-operator	+	FsPredicate -N
+samefile-operator	+	FsPredicate -G
+samefile-operator	-	__sh_bash\(\.\.\. -nt \.\.
+samefile-operator	-	__sh_bash\(\.\.\. -ot \.\.
+samefile-operator	-	__sh_bash\(\.\.\. -ef \.\.
+samefile-operator	-	__sh_bash\(\.\.\. -O \.\.
+samefile-operator	-	__sh_bash\(\.\.\. -N \.\.
+samefile-operator	-	__sh_bash\(\.\.\. -G \.\.
+test-operator-missing	+	FsPredicate -nt
+test-operator-missing	+	FsPredicate -ot
+test-operator-missing	+	FsPredicate -ef
+test-operator-missing	+	FsPredicate -O
+test-operator-missing	+	FsPredicate -N
+test-operator-missing	+	FsPredicate -G
+test-operator-missing	-	__sh_bash\(\.\.\. -nt \.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -ot \.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -ef \.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -O \.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -N \.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -G \.\.

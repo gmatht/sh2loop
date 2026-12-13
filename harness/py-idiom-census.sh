@@ -618,6 +618,55 @@ bash_in_def=$(count "$BASH_IN_RE_MATCH")  # total includes def line
 bash_in_preamble_body=$(count_body '^def __sh_bash_in')
 bash_in_preamble_helper=$(count_helper '^def __sh_bash_in')
 bash_in_preamble=$((bash_in_preamble_body + bash_in_preamble_helper))
+# ── helper defs by source (M6b): per-helper-name def counts ──────────────
+# The census already counts every `def __sh_` line as one total
+# (`helperDefs`). To make the M6a `__sh_here` add / `__sh_bash_in` retire swap
+# readable from the same inspect run, count the two named defs the same way
+# the `bashReentryIn` preamble is counted (one def line per program, body vs
+# helper scope), plus a worst-def-file derivation and a budget gate on the
+# inspect output. Scope: helper defs as a cost line — no new idiom logic.
+HERE_DEF_BODY=$(count_body '^def __sh_here\(')
+HERE_DEF_HELPER=$(count_helper '^def __sh_here\(')
+HERE_DEFS=$((HERE_DEF_BODY + HERE_DEF_HELPER))
+BASH_IN_DEF_BODY=$(count_body '^def __sh_bash_in\(')
+BASH_IN_DEF_HELPER=$(count_helper '^def __sh_bash_in\(')
+BASH_IN_DEFS=$((BASH_IN_DEF_BODY + BASH_IN_DEF_HELPER))
+# ── worst def file by named helper defs ────────────────────────────────
+# Reuses program_table's per-program awk pass and adds two labels:
+#   here     = def __sh_here( lines in that program's helper preamble
+#   bash_in  = def __sh_bash_in( lines in that program's helper preamble
+# The table already derives helperShareWorst from the same stream; this gives
+# the same worst-file derivation scoped to the two named M6a defs.
+worst_named_defs() {
+  local py
+  for py in "${ALL[@]}"; do
+    [ -f "$py" ] || continue
+    awk -v n="$(basename "$py" .py)" '
+      /^def __sh_/ { inh = 1; hdefs++; hlines++; next }
+      { if (inh) {
+          if ($0 ~ /^[ 	]*$/ || $0 ~ /^[ 	]/) { hlines++; next }
+          inh = 0
+        }
+        blines++
+        if ($0 ~ /^ *(globals\(\)\["__sh_rc"] = |__sh_rc = )/) brc++
+        if ($0 ~ /^[A-Za-z_][A-Za-z0-9_]* = (""|0|[]|{})$/) {
+          if ($1 ~ /^(__sh|__SH|__ps)/) bscaf++; else bb++
+        }
+        if ($0 ~ /__sh_bash\(/) brent++
+        if ($0 ~ /^[^#]*\["bash", "-c",/) btext++
+        if ($0 ~ /^def __sh_here\(/) here++
+        if ($0 ~ /^def __sh_bash_in\(/) bash_in++
+      }
+      END { printf "%s	%d	%d	%d	%d	%d	%d	%d	%d	%d
+", n, brc+0, bb+0, hdefs+0, hlines+0, blines+0, brent+0, btext+0, here+0, bash_in+0 }
+    ' "$py"
+  done
+}
+
+
+
+
+
 bash_in_reentry=$((bash_in_total - bash_in_preamble))
 bash_in_reentry_body=$(( $(count_body "$BASH_IN_RE_MATCH") - bash_in_preamble_body ))
 bash_in_reentry_helper=$(( $(count_helper "$BASH_IN_RE_MATCH") - bash_in_preamble_helper ))
@@ -658,6 +707,9 @@ if [ "$json" = 1 ]; then
  "bashSeamsIn": $bash_seams_in,
  "wordSplitSites": $split_sites, "wordSplitWords": $split_words,
  "helperShareBps": $helper_share_bps, "helperShareMaxBps": $helper_share_max,
+
+ "sh_here_defs": $HERE_DEFS, "sh_here_defs_body": $HERE_DEF_BODY, "sh_here_defs_helper": $HERE_DEF_HELPER,
+ "sh_bash_in_defs": $BASH_IN_DEFS, "sh_bash_in_defs_body": $BASH_IN_DEF_BODY, "sh_bash_in_defs_helper": $BASH_IN_DEF_HELPER,
  "helperShareWorst": "$helper_share_worst", "helperLinesMax": $helper_lines_max,
  "helperMajority": $helper_majority,
  "idiomDebt": $debt,
@@ -693,6 +745,27 @@ if [ "$json" = 1 ]; then
   "idiomDebt": $debt_helper}}
 EOF
   )
+  # ── M6b inspect gate: worst def file + budget on the inspect output ──
+  # Worst file is derived from the same per-program table the totals come
+  # from (program_table), on the named-helper def lines only. The budget
+  # is a REPORTING gate on this inspect output — not a change to the
+  # existing pass/fail harness.
+  worst_named=$(worst_named_defs | sort -t"$(printf '\t')" -k10,10 -n | tail -1)
+  worst_named_name=$(printf '%s' "$worst_named" | cut -f1)
+  worst_named_here=$(printf '%s' "$worst_named" | cut -f9)
+  worst_named_bash_in=$(printf '%s' "$worst_named" | cut -f10)
+  net_m6a=$((HERE_DEFS - BASH_IN_DEFS))
+  printf '\n' >&2
+  printf 'M6b helper-def census (Rust-side, per emit site):\n' >&2
+  printf '  __sh_here defs        %d  (body %d, helper %d)\n' "$HERE_DEFS" "$HERE_DEF_BODY" "$HERE_DEF_HELPER" >&2
+  printf '  __sh_bash_in defs     %d  (body %d, helper %d)\n' "$BASH_IN_DEFS" "$BASH_IN_DEF_BODY" "$BASH_IN_DEF_HELPER" >&2
+  printf '  net M6a def movement  %+d  (__sh_here adds - __sh_bash_in retires)\n' "$net_m6a" >&2
+  printf '  worst def file (named): %s  (__sh_here defs %s, __sh_bash_in defs %s)\n' \
+    "$worst_named_name" "$worst_named_here" "$worst_named_bash_in" >&2
+  printf '  preamble budget (report only): helperDefs %d, named M6a defs %d, net %+d\n' \
+    "$helper_defs" "$((HERE_DEFS + BASH_IN_DEFS))" "$net_m6a" >&2
+  printf '\n' >&2
+
   [ "$check" = 1 ] || printf '%s\n' "$json_text"
   if [ "$check" = 1 ]; then
     printf '%s\n' "$json_text" > "$work/census.json"
