@@ -137,6 +137,26 @@
 # 61314 baseline, net -1074 B; longLineBytes 61314 -> 59390,
 # longLine 189 -> 183, census total 64689 -> 62759. The 60000
 # target is met.
+# W6 receipt (2026-12-13): `fold_body_only_cells_into_main` no
+# longer vetoes a render for user `fn`s after `main`, and a cell
+# whose `.with(|v| ...)` closure spans lines now stays threaded
+# per-cell instead of bailing the whole render. main's body is
+# lines[main_at+1..main_close] with main_close its LAST column-0
+# `}` before the first following `fn ` item; the tail-borrow pair
+# is (last body line, that close) as before. Cells named by any
+# helper above or any `fn` after main still stay at the root.
+# 9 renders shrink (typeset-cmdsub -975, 058 -317, 063_20 -286,
+# 002 -155, sync-loop -155, parse-redirect -152, bc -148,
+# 064_07 -76, 041_mapfile -10), 550 byte-identical, 0 grown,
+# net -2274 B; varAccess 566 -> 449, longLineBytes 59390 -> 59006,
+# longLine 189 -> 182. spawnCall 153 -> 154 and spawnTotal
+# 261 -> 262 rise by one in 064_07 only: folding its two cells
+# there un-inlines that render's lone `__sh_spawn` call, so the
+# helper ships a def and a `__sh_spawn(` call where the un-folded
+# text inlined the same spawn as a native `Command` block. The
+# file still shrinks (-76 B) and spawns the same one child; the
+# row rise is that same spawn under its helper name. No other
+# metric moves. fail-rs verdicts byte-identical (543/9/7).
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -353,14 +373,14 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 62759
-metric 59390 longLineBytes
+total 62259
+metric 59006 longLineBytes
 metric 802 typed
-metric 566 varAccess
+metric 449 varAccess
 metric 348 rcStore
-metric 261 spawnTotal
-metric 189 longLine
-metric 153 spawnCall
+metric 262 spawnTotal
+metric 182 longLine
+metric 154 spawnCall
 metric 81 atoiInline
 metric 170 rcSolo
 metric 108 qCall
