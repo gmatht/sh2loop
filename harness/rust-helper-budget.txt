@@ -107,7 +107,7 @@
 # __sh_firstn 2x5, __sh_lines_of 5x6, __sh_regex_rc 3x6,
 # __sh_trmap 1x8 (all gated at >=2 sites); __sh_print_words
 # 18 -> 17 renders. Totals below the old pin. Shrink-only.
-total 640 4718
+total 638 4707
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -137,7 +137,7 @@ helper 109 423 __sh_sink
 helper 49 343 __sh_mktemp
 helper 41 328 __sh_spawn_argv
 helper 31 248 __sh_capture_rc_argv
-helper 18 110 __sh_print_words
+helper 15 110 __sh_print_words
 helper 25 150 __sh_capture_rc
 helper 3 187 __sh_fn_capture
 helper 4 132 __sh_match_class
@@ -326,6 +326,14 @@ helper 9 3 __sh_arith_str_norc
 # plain uniq spells `dedup();` (no helper change): budget
 # unchanged at 640/4718. Corpus: 7 renders shrink, 552 identical,
 # 0 grown vs the 61314 baseline (longLineBytes 59390).
+# W2 atoi homing row (2026-12-13): the inline-atoi conversions
+# above do not ship `__sh_num_of` in any new render (8 defs held;
+# the shipped-text pay gate de-converts below 4 body sites), but
+# two renders lose their lone `__sh_print_words` (a converted
+# rc-store/arith line drops the wrapper that needed it), so the
+# budget falls 640 -> 638 instances, 4718 -> 4707 lines.
+# Corpus: 6 renders shrink, 553 byte-identical, 0 grown vs the
+# 59006 baseline (longLineBytes 58827). Shrink-only per render.
 # W3 slice-6 row (2026-12-13): the same `__sh_num_of` body now
 # also serves the remaining gated i64 text-parse emitters
 # (positional reads, captured locals, index keys, iterator

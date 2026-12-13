@@ -157,6 +157,21 @@
 # file still shrinks (-76 B) and spawns the same one child; the
 # row rise is that same spawn under its helper name. No other
 # metric moves. fail-rs verdicts byte-identical (543/9/7).
+# W2 atoi homing receipt (2026-12-13): every remaining byte-exact
+# inline atoi emitter (int-array stores, call arguments, read-line
+# stores, numeric sort/dedup, from-input/printf coercions, arith
+# rc-store, for-loop stores, positional cache, binary-test
+# compares, capture-rc and array-elem arith) now spells
+# `__sh_num_of(&ARG)`; a shipped-text pay gate
+# (`fold_num_of_paygate`) counts body sites and de-converts to the
+# plain inline form below 4 sites, and the single-call inline fold
+# refuses `__sh_num_of` so a lone site never comes back as the +5 B
+# `((&ARG).trim()...` form. The `__sh_num_of` body is unchanged
+# (3 lines). 6 renders shrink (064_hard -265, 063_hard -168,
+# 064_14 -129, 051_primes -105, 063_20 -63, sync-loop -2), 553
+# byte-identical, 0 grown, net -732 B; atoiInline 81 -> 62,
+# longLineBytes 59006 -> 58827. No other metric moves.
+# fail-rs verdicts byte-identical (543/9/7).
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -373,15 +388,15 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 62259
-metric 59006 longLineBytes
+total 62061
+metric 58827 longLineBytes
 metric 802 typed
 metric 449 varAccess
 metric 348 rcStore
 metric 262 spawnTotal
 metric 182 longLine
 metric 154 spawnCall
-metric 81 atoiInline
+metric 62 atoiInline
 metric 170 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
