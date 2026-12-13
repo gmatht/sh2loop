@@ -172,6 +172,20 @@
 # byte-identical, 0 grown, net -732 B; atoiInline 81 -> 62,
 # longLineBytes 59006 -> 58827. No other metric moves.
 # fail-rs verdicts byte-identical (543/9/7).
+# W4 printClone residue receipt (2026-12-13): a trailing cell-read
+# clone feeding a print macro is dead weight (`{}` borrows), so the
+# bare folded twin `M.borrow().clone()` peels to `&*M.borrow()` at
+# emission (`drop_trailing_clone` via `print_cell_deref`) and on the
+# shipped text (`fold_print_cell_clone`, probe and real pipelines),
+# guarded to trailing-argument sites outside any value block and
+# refused wherever the rewrite would grow the line or cross 200 B.
+# The `with(|v| v.borrow().clone())` form is refused everywhere: the
+# `Ref` its closure returns borrows the closure's temporary guard,
+# so `&*M.with(..)` is a lifetime error (rustc-verified) and the
+# clone there owns the value. 24 renders shrink, 535 byte-identical,
+# 0 grown, net -264 B vs pB178; printClone 124 -> 80. No other
+# metric moves; longLineBytes holds at 58827.
+# fail-rs verdicts byte-identical (543/9/7).
 # phase2-rename receipt: delegator 10 -> 0 (fall 10 covers spawnCall +0 spawnArgv +0; spawnTotal 322 <= 322) RENAMED
 # wq-spawn conversion receipt: spawnCall 209 -> 194, spawnArgv 111 -> 126,
 # bashSpawn 145 -> 134, qCall 154 -> 139, spawnTotal 322 = 322 (held, not
@@ -388,7 +402,7 @@ census 559
 # byte-identical, 0 grown, net -196 B. `__sh_num_of` ships
 # in 6 renders (was 5). No other metric row moves.
 # Shrink-only.
-total 62061
+total 62017
 metric 58827 longLineBytes
 metric 802 typed
 metric 449 varAccess
@@ -401,7 +415,7 @@ metric 170 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
 metric 103 bashSpawn
-metric 124 printClone
+metric 80 printClone
 metric 138 rcLoad
 metric 108 spawnArgv
 metric 75 vec_char
