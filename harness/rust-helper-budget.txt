@@ -118,7 +118,7 @@
 # Corpus vs pB180: 2 renders shrink (the catf heredoc file and
 # parse-complex-test-parens), 557 byte-identical, 0 grown, net
 # -103 B. Shrink-only.
-total 634 4683
+total 630 4663
 # Lowered 2026-12-11 to measured values after the `*lit`/`lit*`
 # capture wait_with_output slice (43 renders): 682 -> 680
 # instances, 5321 -> 5139 lines. Bodies only; rows below are
@@ -149,7 +149,7 @@ helper 49 343 __sh_mktemp
 helper 41 328 __sh_spawn_argv
 helper 31 248 __sh_capture_rc_argv
 helper 15 110 __sh_print_words
-helper 25 150 __sh_capture_rc
+helper 21 126 __sh_capture_rc
 helper 3 187 __sh_fn_capture
 helper 4 132 __sh_match_class
 helper 16 112 __sh_regex
@@ -359,3 +359,9 @@ helper 9 3 __sh_arith_str_norc
 # net -196 B vs the 77749 baseline (longLineBytes 77119).
 # Shrink-only per render.
 helper 8 3 __sh_num_of
+# Slice 24 row (2026-12-13): capture-only literals convert to a
+# direct output() block, so 4 renders lose their __sh_capture_rc
+# body: 25 -> 21 renders (weight 150 -> 126 at 6 lines),
+# totals 634 -> 630 instances, 4683 -> 4663 lines. Corpus: 4
+# renders shrink, 555 byte-identical, 0 grown vs pB182 (net
+# -651 B). Shrink-only per render.

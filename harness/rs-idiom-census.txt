@@ -435,7 +435,25 @@ census 559
 # spawnCall 153 -> 152, spawnTotal 261 -> 260, longLineBytes
 # 58827 -> 58681, total 62014 -> 61864. No other metric moves.
 # Shrink-only.
-total 61864
+# Slice 24 receipt (2026-12-13): capture-only arm of the slice-23
+# combined gate. Renders whose only bash-family calls are plain-word
+# literal captures never entered the combined pass (no spawn sibling
+# seeds it): literal_captures_to_blocks_gated converts each such
+# capture to a short direct Command::output() block (spawn failure
+# -> empty string, trailing newlines trimmed, the exact tail the
+# capture helper computes) and takes the candidate only when no
+# bash-family call remains, shipped length strictly wins, and the
+# slice-23 vetoes hold (no varAccess rise, no __SH_RC rise or new
+# register static, no q/bash gain). The combined gate keeps the
+# labelled block: the short block grows the joined long line in
+# parse-complex-test-parens (+39 B excess; measured 58720 > 58681).
+# Full render vs the pB182 slice-23 baseline: 559 renders, 4 shrink
+# (case-command-subst-pattern -165, local-declare-redirect -164,
+# test-expr-dollar-paren -161, test-expr-float -161), 555
+# byte-identical, 0 grown, net -651 B. bashSpawn 100 -> 96,
+# spawnCall/spawnTotal/longLineBytes and every other metric hold;
+# total 61864 -> 61860. Shrink-only.
+total 61860
 metric 58681 longLineBytes
 metric 802 typed
 metric 449 varAccess
@@ -447,7 +465,7 @@ metric 62 atoiInline
 metric 170 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
-metric 100 bashSpawn
+metric 96 bashSpawn
 metric 80 printClone
 metric 138 rcLoad
 metric 108 spawnArgv
