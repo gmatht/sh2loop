@@ -84,8 +84,14 @@
 # SPAWN-COHORT METRICS (added by the bash-spawn mission, v237). The
 # count-spawn cohort measures the string-shell layer Phase 3 replaces:
 #
-#   bashSpawn    `Command::new("bash")` — a child `bash -c` wrapper.
-#                170 defs over the 557-render corpus at baseline (Dec 9).
+#   bashSpawn    `Command::new("bash")` occurrences, INCLUDING the single
+#                helper definition `fn __sh_spawn` (which is the only site
+#                that spells it). It is therefore a HELPER-PRESENCE metric:
+#                96 means "the bash-spawn helper is still emitted", 0 would
+#                mean it has been removed entirely. It is NOT a call-site
+#                count — use spawnCall / spawnTotal for call sites. Redefining
+#                it to count call sites would just duplicate spawnCall, since
+#                no caller spells `Command::new("bash")` directly.
 #   spawnCall    `__sh_spawn(` call sites in `fn main` — a command run by
 #                handing bash a string the emitter already knew.
 #   spawnArgv    `__sh_spawn_argv(` call sites in `fn main` — the argv form;
