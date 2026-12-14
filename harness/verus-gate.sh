@@ -894,7 +894,11 @@ MODELS=(
   "loop_int_lift.rs:22:40"
   "status_reads.rs:28:40"
   "shir_native_perl_emit.rs:16:40"
-  "uae_terminators.rs:31:40"
+  # uae_terminators: the ForInit arm has BOTH executed witnesses now
+  # (`pin_trunc_forinit`: a const-true `for ((;;))` with a live tail, run
+  # through the real transform; `pin_escapable_forinit_keeps_the_tail`: the
+  # same loop with a `break`, which keeps the tail), 33 obligations, 12 pins.
+  "uae_terminators.rs:33:40"
   # Arith-recovery (Tier-1): structured-Arith counted-while -> ForInit
   # (counted_arith_forinit.rs 383 lines). Trace identity; three +1
   # step spellings + Arith-cond gates; 6 unit-test pins. Mutant
@@ -1338,6 +1342,9 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:strip:sh2perl/proofs/verus/strip_sync.txt"
   "harness/verus-sync-coverage.sh:loop_int_lift:sh2perl/proofs/verus/loop_int_lift_sync.txt"
   "harness/verus-sync-coverage.sh:status_reads:sh2perl/proofs/verus/status_reads_sync.txt"
+  # uae_terminators: a two-file model (src/shir.rs verdicts + the transforms
+  # pass), all twelve pins MAPPED to generated tests in the pass's pin module.
+  "harness/verus-sync-coverage.sh:uae_terminators:sh2perl/proofs/verus/uae_terminators_sync.txt"
   "harness/verus-sync-coverage.sh:counted_arith_forinit:sh2perl/proofs/verus/counted_arith_forinit_sync.txt"
   "harness/verus-sync-coverage.sh:isolate_accumulate:sh2perl/proofs/verus/isolate_accumulate_sync.txt"
   "harness/verus-sync-coverage.sh:lane_private:sh2perl/proofs/verus/lane_private_sync.txt"

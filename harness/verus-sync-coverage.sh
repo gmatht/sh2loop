@@ -145,6 +145,18 @@ sgrep() { # sgrep <grep-args...>
 pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
   case "$1:$2" in
     copy_propagation:pin_fold_after_def) echo copy_propagation:folds_read_after_def ;;
+    uae_terminators:pin_escapable_forinit_keeps_the_tail) echo uae_terminators:pin_escapable_forinit_keeps_the_tail ;;
+    uae_terminators:pin_trunc_shapes) echo uae_terminators:pin_trunc_shapes ;;
+    uae_terminators:pin_trunc_forinit) echo uae_terminators:pin_trunc_forinit ;;
+    uae_terminators:pin_escapable_loop_keeps_the_tail) echo uae_terminators:pin_escapable_loop_keeps_the_tail ;;
+    uae_terminators:pin_case_break_escapes) echo uae_terminators:pin_case_break_escapes ;;
+    uae_terminators:pin_nested_break_does_not_escape) echo uae_terminators:pin_nested_break_does_not_escape ;;
+    uae_terminators:pin_break_call_escapes) echo uae_terminators:pin_break_call_escapes ;;
+    uae_terminators:pin_break_stops_the_list) echo uae_terminators:pin_break_stops_the_list ;;
+    uae_terminators:pin_continue_stops_the_list) echo uae_terminators:pin_continue_stops_the_list ;;
+    uae_terminators:pin_conditional_exit_does_not_deaden) echo uae_terminators:pin_conditional_exit_does_not_deaden ;;
+    uae_terminators:pin_case_exit_may_not_fire) echo uae_terminators:pin_case_exit_may_not_fire ;;
+    uae_terminators:pin_top_level_return_keeps_the_tail) echo uae_terminators:pin_top_level_return_keeps_the_tail ;;
     copy_propagation:pin_refuse_before_def) echo copy_propagation:refuses_read_before_def ;;
     copy_propagation:pin_refuse_multi_def) echo copy_propagation:refuses_multi_def ;;
     copy_propagation:pin_copy_def_not_folded) echo copy_propagation:folds_copy_rhs ;;
