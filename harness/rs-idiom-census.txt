@@ -461,7 +461,7 @@ metric 348 rcStore
 metric 256 spawnTotal
 metric 182 longLine
 metric 148 spawnCall
-metric 47 atoiInline
+metric 46 atoiInline
 metric 172 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
