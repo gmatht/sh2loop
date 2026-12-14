@@ -466,7 +466,7 @@ metric 172 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
 metric 96 bashSpawn
-metric 80 printClone
+metric 81 printClone
 metric 138 rcLoad
 metric 108 spawnArgv
 metric 75 vec_char
