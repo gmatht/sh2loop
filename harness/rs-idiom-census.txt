@@ -458,9 +458,9 @@ metric 58681 longLineBytes
 metric 802 typed
 metric 449 varAccess
 metric 348 rcStore
-metric 260 spawnTotal
+metric 256 spawnTotal
 metric 182 longLine
-metric 152 spawnCall
+metric 148 spawnCall
 metric 47 atoiInline
 metric 172 rcSolo
 metric 108 qCall
