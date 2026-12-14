@@ -453,7 +453,7 @@ census 559
 # byte-identical, 0 grown, net -651 B. bashSpawn 100 -> 96,
 # spawnCall/spawnTotal/longLineBytes and every other metric hold;
 # total 61864 -> 61860. Shrink-only.
-total 61862
+total 60928
 metric 58681 longLineBytes
 metric 802 typed
 metric 449 varAccess
@@ -461,7 +461,7 @@ metric 348 rcStore
 metric 260 spawnTotal
 metric 182 longLine
 metric 152 spawnCall
-metric 62 atoiInline
+metric 56 atoiInline
 metric 172 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
