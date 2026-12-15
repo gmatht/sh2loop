@@ -65,11 +65,12 @@ EX="${RS_COMPILE_EXAMPLES:-$ROOT/sh2perl/examples}"
 : "${OTRANSPILER_ROOT:=$ROOT}"
 export OTRANSPILER_ROOT
 
-quiet=0; cargo_mode=0; keep=0; selftest=0; prefix=""
+quiet=0; cargo_mode=0; keep=0; selftest=0; prefix=""; module_mode=0; runtime="inline"
 for a in "$@"; do
   case "$a" in
     --quiet) quiet=1 ;;
     --cargo) cargo_mode=1 ;;
+    --module) module_mode=1; cargo_mode=1; runtime="module" ;;
     --keep) keep=1 ;;
     --selftest) selftest=1 ;;
     -*)
@@ -181,7 +182,7 @@ for f in "$EX"/*.sh; do
       continue
     fi
   fi
-  if command grep -qE 'regex::Regex|revera::' "$rs"; then
+  if [ "$module_mode" = 1 ] || command grep -qE 'regex::Regex|revera::' "$rs"; then
     if [ "$cargo_mode" = 0 ]; then
       [ "$quiet" = 1 ] || echo "$name SKIP-extern"
       skip=$((skip + 1))
@@ -191,7 +192,7 @@ for f in "$EX"/*.sh; do
     # `regex`/`revera` metadata (see check_cargo for why its target dir is
     # not shared).
     proj="$WORK/proj_$name"
-    if ! "$CLI" --target rs --cargo-dir "$proj" "$f" >/dev/null 2>"$WORK/$name.emiterr"; then
+    if ! "$CLI" --target rs --runtime "$runtime" --cargo-dir "$proj" "$f" >/dev/null 2>"$WORK/$name.emiterr"; then
       echo "$name FAIL-emit"
       fail=$((fail + 1))
       continue

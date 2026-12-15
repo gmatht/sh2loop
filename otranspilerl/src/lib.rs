@@ -1049,6 +1049,8 @@ const USAGE: &str = "otranspiler <input> [<output>] [flags]
                     round per Number() (t86's all_factors('9007199254740993')
                     factors the rounded even value). BigInt-homed functions
                     (t89's) are exact for arbitrary magnitude.
+  --runtime M       Rust target: `inline` (default) or `module` (body-only
+                    main.rs + src/sh2rt.rs). Used with --cargo-dir.
   --cargo-dir DIR   Rust target: also write a buildable cargo project —
                     DIR/Cargo.toml + DIR/src/main.rs. Generated programs are
                     single files with no way to link a crate; the manifest
@@ -1112,6 +1114,9 @@ pub fn cli_at(
     // --cargo-dir DIR: write a cargo project (manifest + src/main.rs) for a
     // rendered Rust program. None = the historical single-file stdout path.
     let mut cargo_dir: Option<String> = None;
+    // --runtime inline|module: Rust target only. `module` emits body-only
+    // src/main.rs plus src/sh2rt.rs (opt-in runtime module). Default inline.
+    let mut runtime_mode: String = String::from("inline");
     // --regex-engine rust|posix: which engine backs `__sh_regex`. Per render,
     // restored immediately after, because test harnesses call this in-process.
     let mut regex_engine = String::from("rust");
@@ -1181,6 +1186,15 @@ pub fn cli_at(
             }
             s if s.starts_with("--cargo-dir=") => {
                 cargo_dir = Some(s["--cargo-dir=".len()..].to_string());
+            }
+            "--runtime" => {
+                if i + 1 < args.len() {
+                    runtime_mode = args[i + 1].clone();
+                    i += 1;
+                }
+            }
+            s if s.starts_with("--runtime=") => {
+                runtime_mode = s["--runtime=".len()..].to_string();
             }
             "--regex-engine" => {
                 if i + 1 < args.len() {
@@ -1535,12 +1549,14 @@ pub fn cli_at(
     if tgt_lang == "rs" && src_lang == "sh" {
         if let Ok(content) = read_source(&input) {
             if let Err(e) = debashl::Parser::new(&content).parse() {
-                return write_out(
-                    stdout,
-                    stderr,
-                    &output,
-                    parse_error_rust_fallback(&e.to_string()).as_bytes(),
-                );
+                let fb = parse_error_rust_fallback(&e.to_string());
+                if let Some(dir) = cargo_dir.as_deref() {
+                    if let Err(e) = write_cargo_project(Path::new(dir), &fb, &runtime_mode) {
+                        let _ = writeln!(stderr, "otranspiler: --cargo-dir: {e}");
+                        return 1;
+                    }
+                }
+                return write_out(stdout, stderr, &output, fb.as_bytes());
             }
         }
     }
@@ -1624,7 +1640,21 @@ pub fn cli_at(
             );
             return 1;
         }
-        if let Err(e) = write_cargo_project(Path::new(dir), &out) {
+        if runtime_mode != "inline" && runtime_mode != "module" {
+            let _ = writeln!(
+                stderr,
+                "otranspiler: --runtime must be `inline` or `module` (got `{runtime_mode}`)"
+            );
+            return 1;
+        }
+        if runtime_mode == "module" && tgt_lang != "rs" {
+            let _ = writeln!(
+                stderr,
+                "otranspiler: --runtime module is only supported for --target rs"
+            );
+            return 1;
+        }
+        if let Err(e) = write_cargo_project(Path::new(dir), &out, &runtime_mode) {
             let _ = writeln!(stderr, "otranspiler: --cargo-dir: {e}");
             return 1;
         }
@@ -1636,9 +1666,15 @@ pub fn cli_at(
 /// program (`Cargo.toml` + `src/main.rs`, which is cargo's default binary
 /// path). See `debashl::rust_backend::cargo_manifest` for which
 /// dependencies — if any — the manifest declares.
-fn write_cargo_project(dir: &Path, rendered: &str) -> std::io::Result<()> {
+fn write_cargo_project(dir: &Path, rendered: &str, runtime: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir.join("src"))?;
-    std::fs::write(dir.join("src/main.rs"), rendered)?;
+    if runtime == "module" {
+        let (rt, main) = debashl::rust_backend::split_runtime_module(rendered);
+        std::fs::write(dir.join("src/sh2rt.rs"), rt)?;
+        std::fs::write(dir.join("src/main.rs"), main)?;
+    } else {
+        std::fs::write(dir.join("src/main.rs"), rendered)?;
+    }
     std::fs::write(
         dir.join("Cargo.toml"),
         debashl::rust_backend::cargo_manifest(rendered),
