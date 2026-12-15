@@ -110,7 +110,6 @@ mime_speed=15         # mime step cadence (frames per step) — SIGNED:
                       # positive = hunt the player, negative = they RUN
                       # AWAY (cowardly MIMEs flee), 0 = frozen in place
 MIMES_ON=1             # the evil MIMEs hunt you (their type name is on the texture)
-MIME_LABELS=0          # 2D name banners float above each visible mime (disabled: show 3D boxes only)
                        # (like a player name in an MMORPG) — ON by default
                        # (toggle in the settings menu)
 CRT_ON=0               # 1 = CRT scanlines + vignette on the rendered view; set 0 for a clean picture
@@ -180,24 +179,8 @@ ltly=(-1 -1 -1 -1 -1 -1 -1 -1 -1 -1)
 ltlw=(0 0 0 0 0 0 0 0 0 0)
 ltlh=(0 0 0 0 0 0 0 0 0 0)
 labels_dirty=1       # redraw the labels when the 3D view changes
-# MIME name banners (2D labels above the mime cubes). Banner textures at
-# MIME_LABEL_TEX0..+3 (JPEG / PNG / OCTET-STREAM / TEXT/PLAIN), indexed
-# by mime type 1..4; mbw/mbh hold each banner's text pixel size. The
-# mbl* arrays hold the LAST drawn rect per mime slot (milli NDC), with
-# slot MIME_CAP as the "graveyard" where kill_mime_at parks a dead
-# mime's orphaned banner so the next redraw erases it.
-MIME_LABEL_TEX0=31
-MIME_NAMES=(dummy "JPEG" "PNG" "OCTET-STREAM" "TEXT/PLAIN")
-MIME_NAMELEN=(dummy 4 3 12 10)
-# Full media types for the terminal event log. Keep MIME_NAMES short for
-# the 64px floating banners; the log can identify the actual MIME clearly.
+# Full media types for the terminal event log.
 MIME_TYPES=(dummy "image/jpeg" "image/png" "application/octet-stream" "text/plain")
-mbw=(0 0 0 0 0)
-mbh=(0 0 0 0 0)
-mblx=(-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1)
-mbly=(-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1)
-mblw=(0 0 0 0 0 0 0 0 0 0 0 0 0)
-mblh=(0 0 0 0 0 0 0 0 0 0 0 0 0)
 # cos/sin of the view yaw (‰ of uCamYaw, 0..359°) — the labels project
 # with the vertex shader's rotation so they track the 3D view exactly,
 # including mid-turn glides (where the yaw is fractional)
@@ -1009,17 +992,6 @@ kill_mime_at() { ka_a=$1; ka_b=$2; ka_i=0
       # the radar/label prev cells move with the swapped mime
       rmx[$ka_i]=${rmx[$ka_last]}
       rmz[$ka_i]=${rmz[$ka_last]}
-      # the dead mime's 2D banner would ghost on the HUD layer — park
-      # its rect in the graveyard slot (MIME_CAP) and let the swapped
-      # mime's own banner state ride along with it
-      mblx[$MIME_CAP]=${mblx[$ka_i]}
-      mbly[$MIME_CAP]=${mbly[$ka_i]}
-      mblw[$MIME_CAP]=${mblw[$ka_i]}
-      mblh[$MIME_CAP]=${mblh[$ka_i]}
-      mblx[$ka_i]=${mblx[$ka_last]}
-      mbly[$ka_i]=${mbly[$ka_last]}
-      mblw[$ka_i]=${mblw[$ka_last]}
-      mblh[$ka_i]=${mblh[$ka_last]}
       # the cell→mime lookup: the dead cell empties; if the swapped
       # mime is a DIFFERENT one, its cell now maps to the ka_i slot
       ka_cell=$((ka_b * MAP_W + ka_a))
@@ -4731,121 +4703,6 @@ gen_label_tex() { gl_t=$1
   tex_upload_payload4 $gl_idx
 }
 
-# ─── MIME name banners (drawn above the mime cubes) ─────────────────
-# the 2D "player name" labels: one 64×64 RGBA texture per MIME type,
-# same renderer as the treasure labels but with a red danger plate.
-# The pixel loop is INLINE (see gen_label_tex — a shared renderer's
-# gl_* geometry reads fold to the empty store and the letters blank).
-gen_mime_label_tex() { gm_t=$1
-  gl_name=${MIME_NAMES[$gm_t]}
-  gl_len=${MIME_NAMELEN[$gm_t]}
-  gl_gs=$(( 56 / (gl_len * 4) ))
-  if [ "$gl_gs" -lt 1 ]; then gl_gs=1; fi
-  gl_tw=$(( gl_len * 4 * gl_gs - 1 ))
-  gl_th=$(( 5 * gl_gs + 2 ))
-  mbw[$gm_t]=$gl_tw
-  mbh[$gm_t]=$gl_th
-  gl_tx0=$(( (LABEL_W - gl_tw) / 2 ))
-  gl_ty0=$(( (LABEL_W - gl_th) / 2 ))
-  gl_tw2=$(( gl_len * 4 * gl_gs ))
-  gl_th2=$(( 5 * gl_gs ))
-  label_glyphs $gl_name
-  # the payload handoff stays INSIDE the generator (see gen_label_tex)
-  gl_idx=$((MIME_LABEL_TEX0 + gm_t - 1))
-  # render the 64×64 RGBA pixel payload (uses the gl_* geometry + lgi)
-  gl_payload="$LABEL_W"
-  gl_y=0
-  while [ "$gl_y" -lt "$LABEL_W" ]; do
-    gl_x=0
-    while [ "$gl_x" -lt "$LABEL_W" ]; do
-      # the semi-transparent nameplate panel behind the text
-      gl_r=14; gl_g=12; gl_b=18; gl_a=120
-      if [ "$gl_x" -ge $((gl_tx0 - 2)) ] && [ "$gl_x" -le $((gl_tx0 + gl_tw + 1)) ] && [ "$gl_y" -ge $((gl_ty0 - 2)) ] && [ "$gl_y" -le $((gl_ty0 + gl_th + 1)) ]; then
-        gl_r=10; gl_g=9; gl_b=14; gl_a=160
-      fi
-      # glyph stroke + 1px outline — only inside the text block.
-      # The glyph is 3 cells WIDE (GFONT packs 15 = 3x5), but the pitch
-      # between glyphs is 4*gs (3 ink cells + a 1-cell gap). Bounding this
-      # test by the glyph PITCH (gl_tw2) let gl_col reach 3, the gap, and
-      # bit(row*3+3) is the NEXT row's col 0 — ink bled across the glyph,
-      # widening the strokes and filling the 1-cell counters ("too bold,
-      # holes missing"): the J drew as a solid bar and the P's bowl closed.
-      # Bound by the glyph's OWN 3 cells (gl_col < 3, gl_ci < gl_len).
-      gl_ot=0
-      gl_cx=$(( gl_x - gl_tx0 ))
-      gl_cy=$(( gl_y - gl_ty0 ))
-      if [ "$gl_cx" -ge 0 ] && [ "$gl_cy" -ge 0 ] && [ "$gl_cy" -lt "$gl_th2" ]; then
-        gl_ci=$(( gl_cx / (4 * gl_gs) ))
-        gl_col=$(( (gl_cx - gl_ci * 4 * gl_gs) / gl_gs ))
-        gl_row=$(( gl_cy / gl_gs ))
-        if [ "$gl_ci" -lt "$gl_len" ] && [ "$gl_col" -lt 3 ]; then
-          # GMASK, NOT lgi: lgi holds GFONT glyph INDICES (J=9, P=15,
-          # ...), and shifting an INDEX as if it were a bitmask gives
-          # 0b1001 for the J — a bare 2-bit pattern with no letter in it.
-          # build_glyph_masks packs GFONT into GMASK[glyph] for exactly
-          # this read; the indirection was dropped, so every label and
-          # banner drew a 2-pixel smear instead of its letters.
-          gl_gix=${lgi[$gl_ci]}
-          gl_gi2=${GMASK[$gl_gix]}
-          gl_bit=$(( (gl_gi2 >> (gl_row * 3 + gl_col)) & 1 ))
-          if [ "$gl_bit" -eq 1 ]; then gl_ot=1; fi
-        fi
-      fi
-      if [ "$gl_ot" -eq 0 ]; then
-        gl_n=0
-        while [ "$gl_n" -lt 8 ] && [ "$gl_ot" -eq 0 ]; do
-          gl_ox=$(( gl_cx + (gl_n % 3) - 1 ))
-          gl_oy=$(( gl_cy + (gl_n / 3) - 1 ))
-          if [ "$gl_ox" -ge 0 ] && [ "$gl_oy" -ge 0 ] && [ "$gl_oy" -lt "$gl_th2" ]; then
-            gl_ci2=$(( gl_ox / (4 * gl_gs) ))
-            gl_col2=$(( (gl_ox - gl_ci2 * 4 * gl_gs) / gl_gs ))
-            gl_row2=$(( gl_oy / gl_gs ))
-            if [ "$gl_ci2" -lt "$gl_len" ] && [ "$gl_col2" -lt 3 ]; then
-              gl_gix2=${lgi[$gl_ci2]}
-              gl_gi3=${GMASK[$gl_gix2]}
-              gl_bit2=$(( (gl_gi3 >> (gl_row2 * 3 + gl_col2)) & 1 ))
-              if [ "$gl_bit2" -eq 1 ]; then gl_ot=2; fi
-            fi
-          fi
-          gl_n=$((gl_n + 1))
-        done
-      fi
-      if [ "$gl_ot" -eq 1 ]; then gl_r=248; gl_g=244; gl_b=214; gl_a=255; fi
-      if [ "$gl_ot" -eq 2 ]; then gl_r=8; gl_g=6; gl_b=12; gl_a=255; fi
-      # FOUR CHANNELS, AND THE FOURTH IS THE ALPHA. This used to emit
-      # R G A here and upload as three channels, because the four-channel
-      # helper appended BOTH b and a to the single plane it hands
-      # rb_tex_load (that helper bug is fixed: the plane is the alpha now).
-      # A three-channel upload is the OPAQUE form — fb_texture stored the
-      # alpha as the texel's BLUE and forced a=255 — so the plate came out
-      # solid and its colour was literally the opacity ramp (measured
-      # (14,12,120) / (10,9,160): the 120/160 alphas, not the plate's
-      # 18/14 blue). Emitting the blue too and uploading RGBA makes the
-      # alpha arrive as alpha: a translucent nameplate, the same contract
-      # the treasure labels use.
-      gl_payload="$gl_payload $gl_r $gl_g $gl_b $gl_a"
-      gl_x=$((gl_x + 1))
-    done
-    gl_y=$((gl_y + 1))
-  done
-  echo "$gl_payload" > "/tmp/mimecroft-mlabel-$gl_name-64-$LABEL_VER"
-  lt_payload=$gl_payload
-  tex_upload_payload4 $gl_idx
-}
-
-# generate + upload the four MIME banner textures (cached like labels)
-load_mime_labels() {
-  ml_t=1
-  while [ "$ml_t" -le 4 ]; do
-    sleep 0.01
-    ml_idx=$((MIME_LABEL_TEX0 + ml_t - 1))
-    gen_mime_label_tex $ml_t
-    echo "    ${MIME_NAMES[$ml_t]} banner…"
-    ml_t=$((ml_t + 1))
-  done
-}
-
-
 # generate + upload all ten treasure labels (cached in /tmp only —
 # a fresh session regenerates, so a stale payload can never replay)
 load_labels() {
@@ -6072,7 +5929,7 @@ project_banner() { pb_x=$1; pb_z=$2; pb_wpx=$3; pb_hpx=$4; pb_lw=$5; pb_fix=$6
     pndc_y_ms=$(( 1000 + pj_dy * 450 / pj_w ))
     pndc_w_ms=$(( 450 * pb_lw / pj_w ))
     # rb_o_image blits the WHOLE label texture, and the label plate is
-    # square (labels: gen_label_tex/gen_mime_label_tex paint LABEL_W×LABEL_W
+    # square (labels: gen_label_tex paints LABEL_W×LABEL_W
     # pixels with the glyphs inset at pb_wpx×pb_hpx), so the quad follows
     # the plate's aspect. Deriving the height from the inset text box
     # squashed a 64×64 plate into a 5:1 sliver.
@@ -7248,14 +7105,8 @@ start_level() {
   while [ "$rm_i" -lt "$MIME_CAP" ]; do
     rmx[$rm_i]=-1
     rmz[$rm_i]=-1
-    mblx[$rm_i]=-1
-    mbly[$rm_i]=-1
-    mblw[$rm_i]=0
-    mblh[$rm_i]=0
     rm_i=$((rm_i + 1))
   done
-  mblx[$MIME_CAP]=-1
-  mbly[$MIME_CAP]=-1
   if [ "$MIMES_ON" -eq 1 ]; then
     spawn_mime
     spawn_mime
@@ -7632,8 +7483,6 @@ main() {
     load_textures
     echo "  generating treasure labels…"
     load_labels
-    echo "  generating mime banners…"
-    load_mime_labels
     echo "  ready."
   sleep 0.8
   frame=$((0))
@@ -8185,7 +8034,6 @@ main() {
     hud_build_static
     hud_static_dirty=0
     load_labels
-    load_mime_labels
     echo "  ready."
     sleep 0.8
     gtick
