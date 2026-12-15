@@ -1032,7 +1032,6 @@ kill_mime_at() { ka_a=$1; ka_b=$2; ka_i=0
       fi
       mime_count=$ka_last
       hud_static_dirty=1
-      labels_dirty=1
       play "G5 0.08"
       echo "  MIME sanitised: $ka_type_name  +5  ($mime_count left)"
       return 0
@@ -1215,7 +1214,6 @@ update_mimes() {
     done
     um_i=$((um_i + 1))
   done
-  if [ "$mimes_moved" -eq 1 ]; then labels_dirty=1; fi
 }
 
 # ─── Player ──────────────────────────────────────────────────────────
@@ -6182,62 +6180,6 @@ draw_treasure_labels() {
       fi
     fi
     dtl_t=$((dtl_t + 1))
-  done
-}
-
-# draw the MIME name banners above every visible mime (the "player
-# name" look): erase the previous frame's banners first (healing the
-# radar), then project + draw the current ones. Runs with the treasure
-# labels on each view change (labels_dirty); the graveyard slot's
-# orphaned rect (a dead mime's banner) is erased first. MIME_LABELS=0
-# erases everything and draws nothing.
-draw_mime_labels() {
-  # erase any banner orphaned by a mime death (kill_mime_at parks it)
-  if [ "${mblx[$MIME_CAP]}" -ge 0 ]; then
-    erase_rect ${mblx[$MIME_CAP]} ${mbly[$MIME_CAP]} ${mblw[$MIME_CAP]} ${mblh[$MIME_CAP]}
-    restore_under ${mblx[$MIME_CAP]} ${mbly[$MIME_CAP]} ${mblw[$MIME_CAP]} ${mblh[$MIME_CAP]}
-    mblx[$MIME_CAP]=-1
-  fi
-  dml_i=0
-  while [ "$dml_i" -lt "$mime_count" ]; do
-    dml_px=${mblx[$dml_i]}
-    if [ "$dml_px" -ge 0 ]; then
-      erase_rect ${mblx[$dml_i]} ${mbly[$dml_i]} ${mblw[$dml_i]} ${mblh[$dml_i]}
-      restore_under ${mblx[$dml_i]} ${mbly[$dml_i]} ${mblw[$dml_i]} ${mblh[$dml_i]}
-      mblx[$dml_i]=-1
-    fi
-    if [ "$MIME_LABELS" -eq 1 ]; then
-      dml_x=${mx[$dml_i]}
-      dml_z=${mz[$dml_i]}
-      banner_visible $dml_x $dml_z
-      if [ "$bv" -eq 1 ]; then
-        dml_t=${mtype[$dml_i]}
-        dml_wpx=${mbw[$dml_t]}
-        dml_hpx=${mbh[$dml_t]}
-        project_banner $dml_x $dml_z $dml_wpx $dml_hpx 1000 fix
-        if [ "$pndc_x_ms" -ge 0 ]; then
-          fmt_ndc $pndc_x_ms
-          dml_cx=$fv
-          fmt_ndc $pndc_y_ms
-          dml_cy=$fv
-          fmt_pos $pndc_w_ms
-          dml_w=$fv
-          fmt_pos $pndc_h_ms
-          dml_h=$fv
-          dml_idx=$((MIME_LABEL_TEX0 + dml_t - 1))
-          # the mime nameplate is the ONE caller that needs the
-          # row-first putrun (see rb_o_image); the treasure nameplates
-          # and the menu thumbs keep the shared default.
-          rb_o_image $dml_cx $dml_cy $dml_w $dml_h $dml_idx row
-
-          mblx[$dml_i]=$pndc_x_ms
-          mbly[$dml_i]=$pndc_y_ms
-          mblw[$dml_i]=$pndc_w_ms
-          mblh[$dml_i]=$pndc_h_ms
-        fi
-      fi
-    fi
-    dml_i=$((dml_i + 1))
   done
 }
 
