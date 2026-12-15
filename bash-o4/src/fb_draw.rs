@@ -112,6 +112,7 @@ const TOPO_TRIANGLE_LIST: u32 = 3;
 const POLYGON_FILL: u32 = 0;
 const CULL_NONE: u32 = 0;
 const FRONT_CCW: u32 = 0;
+#[allow(dead_code)]
 const COMPARE_LESS: u32 = 1;
 const LOAD_CLEAR: u32 = 1;
 const LOAD_DONT_CARE: u32 = 2;

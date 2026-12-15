@@ -30,8 +30,11 @@ mod fb_spv {
     pub const TRIS_VERT: &[u8] = include_bytes!("fb_spv/tris.vert.spv");
     pub const TRIS_FRAG: &[u8] = include_bytes!("fb_spv/tris.frag.spv");
     /// Full-oracle vertex program as hardware triangles (parity path).
+    #[allow(dead_code)]
     pub const ORACLEBLOCKS_VERT: &[u8] = include_bytes!("fb_spv/oracleblocks.vert.spv");
+    #[allow(dead_code)]
     pub const ORACLEBLOCKS_GEOM: &[u8] = include_bytes!("fb_spv/oracleclip.geom.spv");
+    #[allow(dead_code)]
     pub const ORACLEBLOCKS_FRAG: &[u8] = include_bytes!("fb_spv/oracleblocks.frag.spv");
 }
 
@@ -47,7 +50,9 @@ struct GpuState {
     atlas_mem: u64,
     atlas_view: u64,
     // Deterministic embedded SPIR-V (cached in binary; no runtime compile).
+    #[allow(dead_code)]
     bv: &'static [u8],
+    #[allow(dead_code)]
     bf: &'static [u8],
     #[allow(dead_code)]
     ov: &'static [u8],
@@ -478,6 +483,7 @@ fn parse_tris_payload(text: &str) -> Vec<u8> {
 /// precompiled and content-pinned (`src/fb_spv/manifest.json`) and this box has
 /// no SPIR-V compiler, so a source-only shader edit would make the GLSL
 /// disagree with the bytes that actually execute.
+#[allow(dead_code)]
 fn reflect_scene(records: &mut [f32], cam_x: &mut f32, cam_z: &mut f32, shift: &mut f32) {
     *cam_x = -*cam_x;
     *cam_z = -*cam_z;
@@ -528,6 +534,7 @@ fn reflect_scene(records: &mut [f32], cam_x: &mut f32, cam_z: &mut f32, shift: &
 /// byte-identical to 49% with CULL_BACK and CULL_FRONT) — so the rule is
 /// applied to the record list instead, which is exact for a convex cube and
 /// identical to what fbdev.c does per face.
+#[allow(dead_code)]
 fn drop_eye_inside(records: &mut Vec<f32>, ex: f64, ey: f64, ez: f64) -> usize {
     let before = records.len() / 12;
     let mut i = 0usize;
@@ -571,6 +578,7 @@ fn drop_eye_inside(records: &mut Vec<f32>, ex: f64, ey: f64, ez: f64) -> usize {
 /// 4096 + bitmask of KEPT triangles (bit i = triangle i kept, CUBE_I order).
 /// 0 pad (tests that
 /// never set it) keeps every face, preserving prior behaviour.
+#[allow(dead_code)]
 fn apply_face_cull_mask(records: &mut [f32], cam_x: f64, cam_y: f64, cam_z: f64, cos_yaw: f64, sin_yaw: f64) {
     const CUBE_I: [usize; 36] = [0,1,2,0,2,3,4,5,6,4,6,7,8,9,10,8,10,11,12,13,14,12,14,15,16,17,18,16,18,19,20,21,22,20,22,23];
     const CUBE_P: [f64; 72] = [-500.,500.,500.,500.,500.,500.,500.,500.,-500.,-500.,500.,-500.,-500.,-500.,500.,500.,-500.,500.,500.,-500.,-500.,-500.,-500.,-500.,-500.,500.,500.,500.,500.,500.,500.,-500.,500.,-500.,-500.,500.,-500.,-500.,-500.,500.,-500.,-500.,500.,500.,-500.,-500.,500.,-500.,500.,-500.,500.,500.,500.,500.,500.,500.,-500.,500.,-500.,-500.,-500.,-500.,500.,-500.,500.,500.,-500.,500.,-500.,-500.,-500.,-500.];
