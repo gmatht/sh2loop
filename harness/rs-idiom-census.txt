@@ -456,7 +456,7 @@ census 559
 total 60146
 metric 58681 longLineBytes
 metric 802 typed
-metric 449 varAccess
+metric 0 varAccess
 metric 348 rcStore
 metric 256 spawnTotal
 metric 182 longLine

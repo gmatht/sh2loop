@@ -127,6 +127,13 @@ print macro is dropped (`print!("{}", x)` takes `&x`). Target `printClone`
 350 → 0 with `rs-compile` still 556/0. The `typed` literal `.to_string()`
 cohort is load-bearing and is not touched.
 
+**W4 residual (justified, 2026-12-15):** with-form clones
+(`M.with(|v| v.borrow().clone())` for thread-local cells) cannot be peeled:
+`M.with(|v| v.borrow())` does not compile (the `Ref` borrows the closure's
+temporary guard and cannot escape), and `&*M.with(..)` is a lifetime error.
+These 81 residual clones are load-bearing. Bare-twin clones are peeled by
+`fold_print_cell_clone`; with-form clones remain. Census pin: printClone 81.
+
 **W5 — the structural decision: opt-in runtime module.** `--cargo-dir` (v145)
 already proves generated code can carry a manifest. Add
 `--runtime inline|module`: `module` emits `src/main.rs` **body-only** plus one
