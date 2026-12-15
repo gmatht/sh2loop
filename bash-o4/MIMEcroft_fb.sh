@@ -78,7 +78,7 @@ tex_seed=20240812     # texture generation seed (drives the LCG noise)
 # the mime type names) so stale session caches regenerate instead
 # of uploading the old pattern
 tex_ver=10         # stone noise cells are now fixed 4px/2px (jagged at every resolution)
-sm_sel=0              # settings-menu cursor (0=shift 1=size 2=seed 3=crt 4=corrupt 5=mime speed 6=mime names 7=sound mode 8=minimap 9=game speed 10=vsync 11=display size)
+sm_sel=0              # settings-menu cursor (0=shift 1=size 2=seed 3=crt 4=corrupt 5=mime speed 6=sound mode 7=minimap 8=game speed 9=vsync 10=display size 11=difficulty)
 sm_done=0
 sm_changed=0
 menu_active=0         # 1 while the settings menu is up — game sounds are muted
@@ -6502,9 +6502,6 @@ settings_inc() {
     fi
   fi
   if [ "$sm_sel" -eq 6 ]; then
-    MIME_LABELS=1
-  fi
-  if [ "$sm_sel" -eq 7 ]; then
     SOUND_MODE=bash
     # warm the sound cache right away — the user wants the first play
     # instant, not after the menu closes (main's check already passed)
@@ -6513,14 +6510,14 @@ settings_inc() {
       precache_sounds &
     fi
   fi
-  if [ "$sm_sel" -eq 8 ]; then
+  if [ "$sm_sel" -eq 7 ]; then
     # minimap: OFF -> ON -> 50% -> OFF (the right arrow increases)
     if [ "$MINIMAP_MODE" -eq 0 ]; then MINIMAP_MODE=1
     elif [ "$MINIMAP_MODE" -eq 1 ]; then MINIMAP_MODE=2
     else MINIMAP_MODE=0
     fi
   fi
-  if [ "$sm_sel" -eq 9 ]; then
+  if [ "$sm_sel" -eq 8 ]; then
     # game speed ladder: 100 → 50 → 20 → 10 → 5 → 2 → 1 → back to 100
     # (the right arrow increases — 100 = normal, lower = slower)
     if [ "$game_speed" -eq 100 ]; then game_speed=50
@@ -6532,17 +6529,17 @@ settings_inc() {
     else game_speed=100
     fi
   fi
-  if [ "$sm_sel" -eq 10 ]; then
+  if [ "$sm_sel" -eq 9 ]; then
     # vsync (the right arrow increases → ON): the swap's requestAnimationFrame
     # presents at the display refresh either way, so the toggle only flips
     # the settings row — the frame pacing is the same 10ms budget + rAF
     vsync=1
   fi
-  if [ "$sm_sel" -eq 11 ]; then
+  if [ "$sm_sel" -eq 10 ]; then
     # display size ladder (the right arrow increases the resolution)
     if [ "$disp_size" -lt 7 ]; then disp_size=$((disp_size + 1)); else disp_size=0; fi
   fi
-  if [ "$sm_sel" -eq 12 ]; then
+  if [ "$sm_sel" -eq 11 ]; then
     # difficulty ladder: 0 -> 1 -> 2 -> 3 -> 5 -> 0 (no 4 option)
     if [ "$difficulty" -eq 0 ]; then difficulty=1
     elif [ "$difficulty" -eq 1 ]; then difficulty=2
@@ -6599,19 +6596,16 @@ settings_dec() {
     fi
   fi
   if [ "$sm_sel" -eq 6 ]; then
-    MIME_LABELS=0
-  fi
-  if [ "$sm_sel" -eq 7 ]; then
     SOUND_MODE=notes
   fi
-  if [ "$sm_sel" -eq 8 ]; then
+  if [ "$sm_sel" -eq 7 ]; then
     # minimap: OFF <- 50% <- ON <- OFF (the left arrow decreases)
     if [ "$MINIMAP_MODE" -eq 2 ]; then MINIMAP_MODE=1
     elif [ "$MINIMAP_MODE" -eq 1 ]; then MINIMAP_MODE=0
     else MINIMAP_MODE=2
     fi
   fi
-  if [ "$sm_sel" -eq 9 ]; then
+  if [ "$sm_sel" -eq 8 ]; then
     # game speed ladder (the left arrow decreases — lower = slower)
     if [ "$game_speed" -eq 1 ]; then game_speed=2
     elif [ "$game_speed" -eq 2 ]; then game_speed=5
@@ -6622,14 +6616,14 @@ settings_dec() {
     else game_speed=1
     fi
   fi
-  if [ "$sm_sel" -eq 10 ]; then
+  if [ "$sm_sel" -eq 9 ]; then
     vsync=0
   fi
-  if [ "$sm_sel" -eq 11 ]; then
+  if [ "$sm_sel" -eq 10 ]; then
     # display size (the left arrow decreases the resolution)
     if [ "$disp_size" -gt 0 ]; then disp_size=$((disp_size - 1)); else disp_size=7; fi
   fi
-  if [ "$sm_sel" -eq 12 ]; then
+  if [ "$sm_sel" -eq 11 ]; then
     # difficulty (the left arrow decreases — 5 -> 3 -> 2 -> 1 -> 0 -> 5)
     if [ "$difficulty" -eq 0 ]; then difficulty=5
     elif [ "$difficulty" -eq 1 ]; then difficulty=0
@@ -6707,19 +6701,16 @@ draw_settings_menu() {
   else sm_spd="off"; fi
   echo "  $sm_mark  mime speed  : $mime_speed $sm_spd"
   if [ "$sm_sel" -eq 6 ]; then sm_mark=">"; else sm_mark=" "; fi
-  if [ "$MIME_LABELS" -eq 1 ]; then sm_mlbl="ON"; else sm_mlbl="OFF"; fi
-  echo "  $sm_mark  mime names  : $sm_mlbl"
-  if [ "$sm_sel" -eq 7 ]; then sm_mark=">"; else sm_mark=" "; fi
   if [ "$SOUND_MODE" = "bash" ]; then sm_snd="BASH"; else sm_snd="NOTES"; fi
   echo "  $sm_mark  sound mode  : $sm_snd"
-  if [ "$sm_sel" -eq 8 ]; then sm_mark=">"; else sm_mark=" "; fi
+  if [ "$sm_sel" -eq 7 ]; then sm_mark=">"; else sm_mark=" "; fi
   if [ "$MINIMAP_MODE" -eq 0 ]; then sm_mm="OFF"
   elif [ "$MINIMAP_MODE" -eq 2 ]; then sm_mm="50%"
   else sm_mm="ON"; fi
   echo "  $sm_mark  minimap     : $sm_mm"
-  if [ "$sm_sel" -eq 9 ]; then sm_mark=">"; else sm_mark=" "; fi
+  if [ "$sm_sel" -eq 8 ]; then sm_mark=">"; else sm_mark=" "; fi
   echo "  $sm_mark  game speed  : ${game_speed}%"
-  if [ "$sm_sel" -eq 10 ]; then sm_mark=">"; else sm_mark=" "; fi
+  if [ "$sm_sel" -eq 9 ]; then sm_mark=">"; else sm_mark=" "; fi
   if [ "$vsync" -eq 1 ]; then sm_vs="ON"; else sm_vs="OFF"; fi
   echo "  $sm_mark  vsync       : $sm_vs"
   # display size (0=320p 1=480p 2=600p 3=720p 4=1080p 5=1440p 6=FULL 7=AUTO)
@@ -6733,7 +6724,7 @@ draw_settings_menu() {
     6) sm_disp_s="FULL"; sm_displen=4 ;;
     *) sm_disp_s="AUTO"; sm_displen=4 ;;
   esac
-  if [ "$sm_sel" -eq 11 ]; then sm_mark=">"; else sm_mark=" "; fi
+  if [ "$sm_sel" -eq 10 ]; then sm_mark=">"; else sm_mark=" "; fi
   echo "  $sm_mark  canvas size : $sm_disp_s"
   # difficulty — the MIMEs spawned per treasure claim (no 4 option)
   case $difficulty in
@@ -6743,7 +6734,7 @@ draw_settings_menu() {
     3) sm_diff_s="sk_hard"; sm_difflen=7 ;;
     *) sm_diff_s="rm -rf /"; sm_difflen=8 ;;
   esac
-  if [ "$sm_sel" -eq 12 ]; then sm_mark=">"; else sm_mark=" "; fi
+  if [ "$sm_sel" -eq 11 ]; then sm_mark=">"; else sm_mark=" "; fi
   echo "  $sm_mark  difficulty  : $sm_diff_s"
   # canvas card — the card draw lives in draw_settings_card (below),
   # which the menu loop calls every frame AFTER the 3D render/clear
@@ -6781,7 +6772,6 @@ draw_settings_card() {
   if [ "$mime_speed" -lt 0 ]; then sm_splen=2; fi
   if [ "$mime_speed" -ge 10 ]; then sm_splen=2; fi
   if [ "$mime_speed" -le -10 ]; then sm_splen=3; fi
-  if [ "$MIME_LABELS" -eq 1 ]; then sm_mlbl_s="ON"; sm_mlbl_len=2; else sm_mlbl_s="OFF"; sm_mlbl_len=3; fi
   if [ "$SOUND_MODE" = "bash" ]; then sm_snd_s="BASH"; sm_snd_len=4; else sm_snd_s="NOTES"; sm_snd_len=5; fi
   if [ "$MINIMAP_MODE" -eq 0 ]; then sm_mm_s="OFF"; sm_mm_len=3
   elif [ "$MINIMAP_MODE" -eq 2 ]; then sm_mm_s="50%"; sm_mm_len=3
@@ -6798,26 +6788,24 @@ draw_settings_card() {
   draw_text "CRT EFFECT" 10 560 1300 8 11 0.60 0.75 0.95
   draw_text "CORRUPTION" 10 560 1200 8 11 0.60 0.75 0.95
   draw_text "MIME SPEED" 10 560 1100 8 11 0.60 0.75 0.95
-  draw_text "MIME NAMES" 10 560 1000 8 11 0.60 0.75 0.95
-  draw_text "SOUND MODE" 10 560 900 8 11 0.60 0.75 0.95
-  draw_text "MINIMAP" 7 560 800 8 11 0.60 0.75 0.95
-  draw_text "GAME SPEED" 10 560 700 8 11 0.60 0.75 0.95
-  draw_text "VSYNC" 5 560 600 8 11 0.60 0.75 0.95
-  draw_text "CANVAS SIZE" 11 560 500 8 11 0.60 0.75 0.95
-  draw_text "DIFFICULTY" 10 560 400 8 11 0.60 0.75 0.95
+  draw_text "SOUND MODE" 10 560 1000 8 11 0.60 0.75 0.95
+  draw_text "MINIMAP" 7 560 900 8 11 0.60 0.75 0.95
+  draw_text "GAME SPEED" 10 560 800 8 11 0.60 0.75 0.95
+  draw_text "VSYNC" 5 560 700 8 11 0.60 0.75 0.95
+  draw_text "CANVAS SIZE" 11 560 600 8 11 0.60 0.75 0.95
+  draw_text "DIFFICULTY" 10 560 500 8 11 0.60 0.75 0.95
   draw_text "$sm_shift_s" 5 1000 1600 8 11 0.95 0.95 0.95
   draw_text "$sm_size_s" 2 1000 1500 8 11 0.95 0.95 0.95
   draw_text "$sm_seed_s" "$sm_slen" 1000 1400 8 11 0.95 0.95 0.95
   draw_text "$sm_crt_s" "$sm_crt_len" 1000 1300 8 11 0.95 0.95 0.95
   draw_text "$sm_crp_s" "$sm_crp_len" 1000 1200 8 11 0.95 0.95 0.95
   draw_text "$sm_spd_s" "$sm_splen" 1000 1100 8 11 0.95 0.95 0.95
-  draw_text "$sm_mlbl_s" "$sm_mlbl_len" 1000 1000 8 11 0.95 0.95 0.95
-  draw_text "$sm_snd_s" "$sm_snd_len" 1000 900 8 11 0.95 0.95 0.95
-  draw_text "$sm_mm_s" "$sm_mm_len" 1000 800 8 11 0.95 0.95 0.95
-  draw_text "$sm_gs_s" "$sm_gslen" 1000 700 8 11 0.95 0.95 0.95
-  draw_text "$sm_vsync_s" "$sm_vsync_len" 1000 600 8 11 0.95 0.95 0.95
-  draw_text "$sm_disp_s" "$sm_displen" 1000 500 8 11 0.95 0.95 0.95
-  draw_text "$sm_diff_s" "$sm_difflen" 1000 400 8 11 0.95 0.95 0.95
+  draw_text "$sm_snd_s" "$sm_snd_len" 1000 1000 8 11 0.95 0.95 0.95
+  draw_text "$sm_mm_s" "$sm_mm_len" 1000 900 8 11 0.95 0.95 0.95
+  draw_text "$sm_gs_s" "$sm_gslen" 1000 800 8 11 0.95 0.95 0.95
+  draw_text "$sm_vsync_s" "$sm_vsync_len" 1000 700 8 11 0.95 0.95 0.95
+  draw_text "$sm_disp_s" "$sm_displen" 1000 600 8 11 0.95 0.95 0.95
+  draw_text "$sm_diff_s" "$sm_difflen" 1000 500 8 11 0.95 0.95 0.95
   if [ "$sm_sel" -eq 0 ]; then draw_rect "-0.520" "0.583" "0.016" "0.030" 1.0 0.85 0.30
   elif [ "$sm_sel" -eq 1 ]; then draw_rect "-0.520" "0.483" "0.016" "0.030" 1.0 0.85 0.30
   elif [ "$sm_sel" -eq 2 ]; then draw_rect "-0.520" "0.383" "0.016" "0.030" 1.0 0.85 0.30
@@ -6830,7 +6818,6 @@ draw_settings_card() {
   elif [ "$sm_sel" -eq 9 ]; then draw_rect "-0.520" "-0.317" "0.016" "0.030" 1.0 0.85 0.30
   elif [ "$sm_sel" -eq 10 ]; then draw_rect "-0.520" "-0.417" "0.016" "0.030" 1.0 0.85 0.30
   elif [ "$sm_sel" -eq 11 ]; then draw_rect "-0.520" "-0.517" "0.016" "0.030" 1.0 0.85 0.30
-  elif [ "$sm_sel" -eq 12 ]; then draw_rect "-0.520" "-0.617" "0.016" "0.030" 1.0 0.85 0.30
   else draw_rect "-0.520" "-0.417" "0.016" "0.030" 1.0 0.85 0.30; fi
   draw_text "UP/DOWN SELECT - LEFT/RIGHT CHANGE" 34 340 250 7 10 0.85 0.85 0.85
   draw_text "SPACE/ESC START - Q QUIT" 24 500 180 7 10 0.85 0.85 0.85
@@ -7057,22 +7044,22 @@ settings_menu() {
           ;;
         *ArrowUp*)
           sm_sel=$((sm_sel - 1))
-          if [ "$sm_sel" -lt 0 ]; then sm_sel=12; fi
+          if [ "$sm_sel" -lt 0 ]; then sm_sel=11; fi
           sm_changed=1
           ;;
         *ArrowDown*)
           sm_sel=$((sm_sel + 1))
-          if [ "$sm_sel" -gt 12 ]; then sm_sel=0; fi
+          if [ "$sm_sel" -gt 11 ]; then sm_sel=0; fi
           sm_changed=1
           ;;
         *w*)
           sm_sel=$((sm_sel - 1))
-          if [ "$sm_sel" -lt 0 ]; then sm_sel=12; fi
+          if [ "$sm_sel" -lt 0 ]; then sm_sel=11; fi
           sm_changed=1
           ;;
         *s*)
           sm_sel=$((sm_sel + 1))
-          if [ "$sm_sel" -gt 12 ]; then sm_sel=0; fi
+          if [ "$sm_sel" -gt 11 ]; then sm_sel=0; fi
           sm_changed=1
           ;;
         *d*)
