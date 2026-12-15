@@ -27,9 +27,19 @@ mod fb_spv {
     pub const BLOCKS_FRAG: &[u8] = include_bytes!("fb_spv/blocks.frag.spv");
     pub const OVERLAY_VERT: &[u8] = include_bytes!("fb_spv/overlay.vert.spv");
     pub const OVERLAY_FRAG: &[u8] = include_bytes!("fb_spv/overlay.frag.spv");
+    pub const TRIS_VERT: &[u8] = include_bytes!("fb_spv/tris.vert.spv");
+    pub const TRIS_FRAG: &[u8] = include_bytes!("fb_spv/tris.frag.spv");
+    /// Full-oracle vertex program as hardware triangles (parity path).
+    pub const ORACLEBLOCKS_VERT: &[u8] = include_bytes!("fb_spv/oracleblocks.vert.spv");
+    pub const ORACLEBLOCKS_GEOM: &[u8] = include_bytes!("fb_spv/oracleclip.geom.spv");
+    pub const ORACLEBLOCKS_FRAG: &[u8] = include_bytes!("fb_spv/oracleblocks.frag.spv");
 }
 
 struct GpuState {
+    /// Which game texture slots are textured (1 byte/slot; 0 = flat).
+    /// Empty = no mask received yet: every slot keeps its record tx
+    /// (the pre-mask behaviour). Set by bash_o4_fb_gpu_upload_texused.
+    texused: Vec<u8>,
     runner: RasterRunner,
     width: u32,
     height: u32,
@@ -143,7 +153,8 @@ pub(crate) fn grey_atlas() -> (Vec<u8>, u32, u32) {
             if layer == 9 {
                 atlas.extend_from_slice(&[200, 100, 50, 0]);
             } else {
-                atlas.extend_from_slice(&[128, 128, 128, 255]);
+                // White matches JS fallback texture for unknown tex index.
+                atlas.extend_from_slice(&[255, 255, 255, 255]);
             }
         }
     }
@@ -167,6 +178,7 @@ pub extern "C" fn bash_o4_fb_gpu_open(w: c_int, h: c_int) -> *mut c_void {
         let (atlas, nlayers, size) = grey_atlas();
         let (atlas_img, atlas_mem, atlas_view) = runner.upload_atlas(&atlas, nlayers, size)?;
         let st = Box::new(GpuState {
+            texused: Vec::new(),
             runner,
             width: w as u32,
             height: h as u32,
@@ -273,6 +285,43 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_upload_atlas(
     }
 }
 
+/// Which game slots carry a texture (1 byte/slot, 0 = flat). The CPU
+/// draws a slot with no texture FLAT (tint*shade, 0..255 scale); the
+/// blocks stage takes the same branch when the draw rewrites such a
+/// record's tx to -1 (see apply_texused_mask). Without the mask the
+/// stage samples the neutral-128 layer and lands at ~half brightness.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_upload_texused(
+    handle: *mut c_void, mask: *const u8, mask_len: u32,
+) -> c_int {
+    if handle.is_null() || mask.is_null() || mask_len == 0 {
+        set_err("upload_texused: null/empty");
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        st.texused = unsafe { std::slice::from_raw_parts(mask, mask_len as usize) }.to_vec();
+        Ok(())
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(e); -1 }
+        Err(_) => { set_err("upload_texused panicked"); -1 }
+    }
+}
+
+/// Rewrite tx=-1 on records whose slot has no texture, so the blocks
+/// fragment stage takes its flat branch (fbdev.c tri_shaded's
+/// else-path). Empty mask = no information: records pass through
+/// unchanged (an older C runtime staged no mask).
+fn apply_texused_mask(records: &mut [f32], mask: &[u8]) {
+    // JS oracle: tex index 0 / unknown samples a 1x1 WHITE texture (not
+    // the flat-tint path). Keep tx as-is so the shader samples the atlas
+    // layer; unused atlas layers are uploaded as white (see fbdev atlas
+    // and grey_atlas) so the result matches JS texture2D(white)*vColor.
+    let _ = (records, mask);
+}
+
 /// Parse `fb_blocks` text payload (11 whitespace-separated fields per line:
 /// x y z sx sy sz r g b tx dam) into packed CubeRec words (12 f32 each:
 /// x,y,z,sx, sy,sz,r,g, b,tx,dam,pad). Render-time verdict: malformed lines
@@ -317,8 +366,26 @@ fn parse_blocks_payload(payload: *const c_char) -> Result<Vec<f32>, String> {
         out.push(v[0] as f32); out.push(v[1] as f32); out.push(v[2] as f32);
         out.push((v[3] * 1000.0) as f32);
         out.push((v[4] * 1000.0) as f32); out.push((v[5] * 1000.0) as f32);
-        out.push(v[6] as f32); out.push(v[7] as f32);
-        out.push(v[8] as f32);
+        // TINT QUANTIZATION ON THE HOST, IN DOUBLE — exactly draw_cube's
+        // (int)(t*255+0.5) clamp. The fragment stage re-derives that int
+        // from the stored float as int(t*255.0+0.5); from a bare f32 tint
+        // (0.7 -> 0.699999988) a fused multiply-add gives 178 where the
+        // CPU's double gives 179, and the bridge then lands one unit low
+        // on every texel at the boundary (the (0,0,-1) wall class).
+        // Storing q/255 makes the shader's quantization return q for
+        // every q under either evaluation.
+        // JS oracle tint space is MILLI trunc of the f64 payload value
+        // (ublk = int(uBlockColor*1000) in the vertex shader), NOT the
+        // CPU device's 0..255 rounding. Store milli/1000; the fragment
+        // stage recovers the milli int with +0.5 (f32 milli/1000*1000
+        // error is far below 0.5). Measured: q255 storage gave 239 for
+        // tint 0.24 where JS computes 240.
+        fn qmilli(t: f64) -> f32 {
+            let m = (t * 1000.0) as i32;
+            (m.clamp(0, 1000) as f32) / 1000.0
+        }
+        out.push(qmilli(v[6])); out.push(qmilli(v[7]));
+        out.push(qmilli(v[8]));
         // TEXTURE SLOT: the record's own, field 9 of the payload (`tx`).
         // It used to be pinned to 0, the identity layer of grey_atlas(),
         // because that was the only atlas and fbdev.c's block rasterizer
@@ -332,6 +399,65 @@ fn parse_blocks_payload(payload: *const c_char) -> Result<Vec<f32>, String> {
         out.push(v[10] as f32); out.push(0.0f32);
     }
     Ok(out)
+}
+
+/// Parse a tris payload the same way fbdev.c's tris_fill does: read
+/// 28 signed decimal int64 fields per record from the byte stream.
+/// This keeps the GPU's flat stream aligned with the CPU's, so tri
+/// indices match.
+///
+/// C rules (from tris_fill):
+/// - skip leading space/tab/CR/LF between records
+/// - read with strtoll(base 10): optional sign, decimal digits; a
+///   non-number character stops the field (so "12abc" yields 12)
+/// - after each field skip only spaces/tabs; a newline/CR/end ends the
+///   record scan
+/// - accept a record only when exactly 28 fields were read; otherwise
+///   skip to end of line and count the record as bad
+/// - a good record does NOT consume the rest of the line, so records
+///   may be packed on one line
+/// - on overflow, strtoll clamps to LLONG_MIN/LLONG_MAX; this parser
+///   does the same
+/// - empty payload or no valid record => empty output (CPU draws nothing)
+fn parse_tris_payload(text: &str) -> Vec<u8> {
+    fn parse_i64_at(s: &[u8], mut i: usize) -> Option<(i64, usize)> {
+        if i >= s.len() { return None; }
+        let mut sign: i128 = 1;
+        if s[i] == b'-' { sign = -1; i += 1; }
+        else if s[i] == b'+' { i += 1; }
+        if i >= s.len() || !s[i].is_ascii_digit() { return None; }
+        let mut v: i128 = 0;
+        while i < s.len() && s[i].is_ascii_digit() {
+            v = v.saturating_mul(10).saturating_add((s[i] - b'0') as i128);
+            i += 1;
+        }
+        let v = (sign * v).clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+        Some((v, i))
+    }
+
+    let s = text.as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < s.len() {
+        while i < s.len() && matches!(s[i], b'\n' | b'\r' | b' ' | b'\t') { i += 1; }
+        if i >= s.len() { break; }
+        let mut vals: [i64; 28] = [0; 28];
+        let mut n: usize = 0;
+        while n < 28 {
+            let Some((v, j)) = parse_i64_at(s, i) else { break; };
+            vals[n] = v;
+            n += 1;
+            i = j;
+            while i < s.len() && (s[i] == b' ' || s[i] == b'\t') { i += 1; }
+            if i >= s.len() || s[i] == b'\n' || s[i] == b'\r' { break; }
+        }
+        if n != 28 {
+            while i < s.len() && s[i] != b'\n' { i += 1; }
+            continue;
+        }
+        for v in vals { out.extend_from_slice(&v.to_le_bytes()); }
+    }
+    out
 }
 
 /// fbdev's payload convention is **-z-forward**: the eye sits at `cam_z` and
@@ -429,6 +555,60 @@ fn drop_eye_inside(records: &mut Vec<f32>, ex: f64, ey: f64, ez: f64) -> usize {
     before - records.len() / 12
 }
 
+
+/// Reproduce fbdev.c `draw_cube`'s per-face BACK-FACE CULL + thin-box
+/// bottom skip on the GPU path. The CPU culls a NON-WIDE face when all
+/// three vertices face away (`FACE_N`, `N·P >= 0` for every vertex; a
+/// face is kept if ANY vertex has `N·P < 0`) and skips the bottom face
+/// of a thin box (`!wide && sy < 100` milli). Wide boxes (floor/ceiling
+/// slabs) are never culled: their visible face is whichever paints last
+/// with depth-writes off, recorded in pi in CUBE_I order.
+/// Without this the GPU drew all 12 triangles of every record
+/// (CULL_NONE) and the culled rear faces (e.g. floor tile side/underside
+/// faces) showed through wherever the CPU had cut them away — the
+/// ~5,323 px ceiling/wall region and wrong floor texels at the corners.
+/// Result is packed into the record pad word (index 11): sentinel
+/// 4096 + bitmask of KEPT triangles (bit i = triangle i kept, CUBE_I order).
+/// 0 pad (tests that
+/// never set it) keeps every face, preserving prior behaviour.
+fn apply_face_cull_mask(records: &mut [f32], cam_x: f64, cam_y: f64, cam_z: f64, cos_yaw: f64, sin_yaw: f64) {
+    const CUBE_I: [usize; 36] = [0,1,2,0,2,3,4,5,6,4,6,7,8,9,10,8,10,11,12,13,14,12,14,15,16,17,18,16,18,19,20,21,22,20,22,23];
+    const CUBE_P: [f64; 72] = [-500.,500.,500.,500.,500.,500.,500.,500.,-500.,-500.,500.,-500.,-500.,-500.,500.,500.,-500.,500.,500.,-500.,-500.,-500.,-500.,-500.,-500.,500.,500.,500.,500.,500.,500.,-500.,500.,-500.,-500.,500.,-500.,-500.,-500.,500.,-500.,-500.,500.,500.,-500.,-500.,500.,-500.,500.,-500.,500.,500.,500.,500.,500.,500.,-500.,500.,-500.,-500.,-500.,-500.,500.,-500.,500.,500.,-500.,500.,-500.,-500.,-500.,-500.];
+    const FACE_N: [[f64; 3]; 6] = [[0.,1.,0.],[0.,-1.,0.],[0.,0.,1.],[0.,0.,-1.],[1.,0.,0.],[-1.,0.,0.]];
+    let wide_x = crate::devices::fb_wide_x_milli().unwrap_or(1100) as f64;
+    for i in 0..records.len() / 12 {
+        let o = i * 12;
+        let (ox, oy, oz) = (records[o] as f64, records[o + 1] as f64, records[o + 2] as f64);
+        let (sx, sy, sz) = (records[o + 3] as f64, records[o + 4] as f64, records[o + 5] as f64);
+        let wide = sx > wide_x;
+        let thin = !wide && sy < 100.0;
+        let mut mask: i32 = 4096;
+        // Per-TRIANGLE test, exactly as draw_cube: it runs inside the
+        // per-triangle (sorted) loop, `if (!front && !wide_box) continue;`
+        for fi in 0..12usize {
+            let face = fi / 2;
+            if thin && face == 1 { continue; }
+            let mut kept = wide;
+            if !wide {
+                let n = FACE_N[face];
+                let nvx = n[0] * cos_yaw + n[2] * sin_yaw;
+                let nvz = -n[0] * sin_yaw + n[2] * cos_yaw;
+                for k in 0..3 {
+                    let vi = CUBE_I[fi * 3 + k];
+                    let fx = CUBE_P[vi * 3] * sx / 1000000.0 + ox - cam_x;
+                    let fy = CUBE_P[vi * 3 + 1] * sy / 1000000.0 + oy - (cam_y + 0.5);
+                    let fz = CUBE_P[vi * 3 + 2] * sz / 1000000.0 + oz - cam_z;
+                    let dx = fx * cos_yaw + fz * sin_yaw;
+                    let dz = -fx * sin_yaw + fz * cos_yaw;
+                    if nvx * dx + n[1] * fy + nvz * dz < 0.0 { kept = true; }
+                }
+            }
+            if kept { mask |= 1 << fi; }
+        }
+        records[o + 11] = mask as f32;
+    }
+}
+
 /// Draw parsed `fb_blocks` payload. Returns 0 on success (GPU frame ready for
 /// readback into the host buffer), nonzero on any error/capability/refusal —
 /// caller MUST fall back to CPU for correctness (never guess). Camera/flags are
@@ -452,19 +632,28 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_draw_blocks_text(
             // implied here — host decides. Refuse to guess scene state.
             return Err("blocks: empty payload (refused)".to_string());
         }
-        // fbdev.c's face cull, applied before the reflection (the eye and
-        // the centres must be in the same space): see drop_eye_inside.
-        let dropped = drop_eye_inside(&mut records, cam_x as f64, cam_y as f64, cam_z as f64);
+        // JS oracle has no face cull and no eye-inside drop: every face
+        // of every record is emitted and clip-space clipping decides.
+        // (The fbdev.c cull emulation that used to run here dropped the
+        // camera-cell grass side face at rows 644-653; the CPU device
+        // has its cull disabled for the same reason.)
+        apply_texused_mask(&mut records, &st.texused);
         if records.is_empty() {
-            return Err(format!(
-                "blocks: all records contain the eye ({dropped} culled, nothing visible)"
-            ));
+            return Err("blocks: empty payload (refused)".to_string());
         }
-        let (mut cx, mut cz, mut sh) = (cam_x, cam_z, shift);
-        reflect_scene(&mut records, &mut cx, &mut cz, &mut sh);
-        let push = mk_push(cx, cam_y, cz, cos_yaw, sin_yaw, sh, view_w, view_h, flags);
-        st.runner
-            .draw_blocks(&st.bv, &st.bf, &records, &push, st.atlas_view)
+        // Tris route: build_tris_from_blocks clips in clip space
+        // (f64) exactly like the JS oracle's hardware clip, then the
+        // tris fragment stage writes the screen-linear z_ndc as
+        // gl_FragDepth with LEQUAL. This is the proven path that
+        // matches the oracle (see RasterRunner::draw_blocks).
+        let push = mk_push(cam_x, cam_y, cam_z, cos_yaw, sin_yaw, shift, view_w, view_h, flags);
+        st.runner.draw_blocks(
+            fb_spv::BLOCKS_VERT,
+            fb_spv::BLOCKS_FRAG,
+            &records,
+            &push,
+            st.atlas_view,
+        )
     }));
     match res {
         Ok(Ok(())) => 0,
@@ -633,6 +822,10 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_readback_bgrx(
         if out_len < need {
             return Err(format!("readback: out_len {out_len} < {need}"));
         }
+        // Keep the cached readback staging buffer alive for the blocking tris
+        // path so the next readback reuses it instead of paying a full transient
+        // round trip every frame (the tris path never opens a batched frame, so
+        // frame_stage would otherwise stay None).
         let rgba = st.runner.readback()?;
         write_bgrx(&rgba, out, st.width as usize, st.height as usize);
         Ok(())
@@ -721,5 +914,163 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_draw_stages_spv(
             set_err("draw_stages panicked");
             -1
         }
+    }
+}
+
+/// Upload texstore data.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_upload_texstore(
+    handle: *mut c_void,
+    data: *const u32,
+    words: usize,
+) -> c_int {
+    if handle.is_null() || data.is_null() { set_err("upload_texstore: null"); return -1; }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        let slice = std::slice::from_raw_parts(data, words);
+        st.runner.upload_texstore(words as u32, slice)
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(&e); -1 }
+        Err(_) => { set_err("upload_texstore panicked"); -1 }
+    }
+}
+
+/// Draw tris (blocking: draw + readback).
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_draw_tris(
+    handle: *mut c_void,
+    payload: *const c_char,
+    w: c_int, h: c_int,
+    flags: c_int, vw: c_int, vh: c_int,
+    crack: c_int,
+    clear: u32,
+    out: *mut u8,
+    out_len: usize,
+) -> c_int {
+    if handle.is_null() || payload.is_null() || out.is_null() { set_err("draw_tris: null"); return -1; }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        let cstr = std::ffi::CStr::from_ptr(payload);
+        let text = cstr.to_str().map_err(|e| format!("draw_tris: {}", e))?;
+        let bytes = parse_tris_payload(text);
+        st.runner.draw_tris_pass(&bytes, w as u32, h as u32, flags as u32, vw as u32, vh as u32, crack, clear != 0, fb_spv::TRIS_VERT, fb_spv::TRIS_FRAG, st.atlas_view as _)?;
+        // readback
+        let dst = std::slice::from_raw_parts_mut(out, out_len);
+        st.runner.end_frame_bgrx(dst)?;
+Ok(())
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(&e); -1 }
+        Err(_) => { set_err("draw_tris panicked"); -1 }
+    }
+}
+
+/// Draw tris (async submit, no readback).
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_draw_tris_submit(
+    handle: *mut c_void,
+    payload: *const c_char,
+    w: c_int, h: c_int,
+    flags: c_int, vw: c_int, vh: c_int,
+    crack: c_int,
+    clear: u32,
+) -> c_int {
+    if handle.is_null() || payload.is_null() { set_err("draw_tris_submit: null"); return -1; }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        let cstr = std::ffi::CStr::from_ptr(payload);
+        let text = cstr.to_str().map_err(|e| format!("draw_tris_submit: {}", e))?;
+        let bytes = parse_tris_payload(text);
+        st.runner.draw_tris_pass(&bytes, w as u32, h as u32, flags as u32, vw as u32, vh as u32, crack, clear != 0, fb_spv::TRIS_VERT, fb_spv::TRIS_FRAG, st.atlas_view as _)?;
+        st.runner.end_frame_submit_only()?;
+        Ok(())
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(&e); -1 }
+        Err(_) => { set_err("draw_tris_submit panicked"); -1 }
+    }
+}
+
+#[cfg(test)]
+mod parse_tris_payload_tests {
+    use super::*;
+    fn rec(vals: &[i64]) -> Vec<u8> {
+        let mut b = Vec::new();
+        for v in vals { b.extend_from_slice(&v.to_le_bytes()); }
+        b
+    }
+    #[test]
+    fn well_formed_one_per_line() {
+        let line = (0..28).map(|i| i.to_string()).collect::<Vec<_>>().join(" ");
+        let vals: Vec<i64> = (0..28).collect();
+        assert_eq!(parse_tris_payload(&format!("{line}\n")), rec(&vals));
+    }
+    #[test]
+    fn two_records_on_one_line_match_c() {
+        // tris_fill does not consume the rest of the line after 28 fields,
+        // so a second record may follow on the same line.
+        let a: Vec<String> = (0..28).map(|i| i.to_string()).collect();
+        let b: Vec<String> = (28..56).map(|i| i.to_string()).collect();
+        let text = format!("{} {}\n", a.join(" "), b.join(" "));
+        let vals: Vec<i64> = (0..56).collect();
+        assert_eq!(parse_tris_payload(&text), rec(&vals));
+    }
+    #[test]
+    fn junk_suffix_keeps_number_like_strtoll() {
+        let mut parts: Vec<String> = (0..28).map(|i| i.to_string()).collect();
+        parts[0] = "0x".to_string();
+        let text = parts.join(" ") + "\n";
+        let mut vals: Vec<i64> = (0..28).collect();
+        vals[0] = 0;
+        // strtoll("0x") reads 0, then stops the field; next field sees junk 'x'
+        // so the record has <28 fields and is skipped. The stream then
+        // resumes at the next line. With only one line, output is empty.
+        assert_eq!(parse_tris_payload(&text), Vec::<u8>::new());
+        let _ = vals;
+    }
+    #[test]
+    fn junk_suffixed_number_then_valid_fields() {
+        // "12abc 13 ..." : strtoll reads 12, then 'abc' blocks the next field,
+        // so this record is short and skipped to end of line.
+        let mut parts: Vec<String> = (0..28).map(|i| i.to_string()).collect();
+        parts[0] = "12abc".to_string();
+        let text = parts.join(" ") + "\n";
+        assert_eq!(parse_tris_payload(&text), Vec::<u8>::new());
+        // A clean record on the next line still parses.
+        let good: Vec<String> = (0..28).map(|i| i.to_string()).collect();
+        let text2 = format!("12abc 13\n{}\n", good.join(" "));
+        let vals: Vec<i64> = (0..28).collect();
+        assert_eq!(parse_tris_payload(&text2), rec(&vals));
+    }
+    #[test]
+    fn overflow_clamps_like_strtoll() {
+        let mut parts: Vec<String> = (0..28).map(|_| "99999999999999999999".to_string()).collect();
+        let text = parts.join(" ") + "\n";
+        let mut vals: Vec<i64> = vec![i64::MAX; 28];
+        let got = parse_tris_payload(&text);
+        assert_eq!(got, rec(&vals));
+        parts[0] = "-99999999999999999999".to_string();
+        parts[1..].iter_mut().for_each(|p| *p = "0".to_string());
+        let text2 = parts.join(" ") + "\n";
+        vals[0] = i64::MIN;
+        for i in 1..28 { vals[i] = 0; }
+        assert_eq!(parse_tris_payload(&text2), rec(&vals));
+    }
+    #[test]
+    fn short_line_skipped_and_next_line_ok() {
+        let good: Vec<String> = (0..28).map(|i| i.to_string()).collect();
+        let text = format!("1 2 3\n{}  \n", good.join(" "));
+        let vals: Vec<i64> = (0..28).collect();
+        assert_eq!(parse_tris_payload(&text), rec(&vals));
+    }
+    #[test]
+    fn empty_and_no_valid_records_give_empty() {
+        assert_eq!(parse_tris_payload(""), Vec::<u8>::new());
+        assert_eq!(parse_tris_payload("  \n\t\n"), Vec::<u8>::new());
+        assert_eq!(parse_tris_payload("hello\n"), Vec::<u8>::new());
     }
 }
