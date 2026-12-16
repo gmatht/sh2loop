@@ -508,6 +508,11 @@ fn ingress_normalize(mut prog: &mut debashl::ir::IrProgram, kind: &str) {
     // t33/t34). Refuse-on-doubt: any variable word, flag, redirect or
     // extra statement vetoes.
     debashl::transforms::const_capture_fold::transform(&mut prog.stmts);
+    // method-lowerings: backend-neutral method calls a frontend emits as
+    // MethodCall nodes — `abs` on an int receiver and `reverse` on an
+    // array receiver. Shared by every frontend's A1 ingress (the shell
+    // pipeline never emits these nodes, so it is a no-op there).
+    debashl::transforms::method_lowerings::transform(&mut prog.stmts);
     // A1 ingress: restructure Label/Goto into structured flow (the shared
     // pass — the CLI's --shir-in-estree/--shir-in-perl run the same
     // restructure_goto_only; without it frontend A1 carrying C `goto`
