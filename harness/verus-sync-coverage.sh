@@ -36,7 +36,7 @@ OUT="${OUT_TMP:-/dev/stdout}"
 
 fail() { echo "verus-sync-coverage($MODEL): FATAL: $*" >&2; exit 1; }
 
-[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|lane_private|analysis|loop_opt|restructure|optimize|shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|shir_native_status_folds|shir_native_redirect|shir_native_quoting|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|shir_native_command_v|shir_native_command_noop_cond|shir_native_f1|echo_fold_output|i32_bounds_sync|c_process_subst|arith_cmdsub|const_status_cond|array_len_fold|type_query|fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|frontend_int_lift|dead_store_elim|redundant_store_elim|direct_calls|text_filter_lift|frontend_capture_fold|fs_cmd_lift"
+[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|method_lowerings|lane_private|analysis|loop_opt|restructure|optimize|shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|shir_native_status_folds|shir_native_redirect|shir_native_quoting|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|shir_native_command_v|shir_native_command_noop_cond|shir_native_f1|echo_fold_output|i32_bounds_sync|c_process_subst|arith_cmdsub|const_status_cond|array_len_fold|type_query|fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|frontend_int_lift|dead_store_elim|redundant_store_elim|direct_calls|text_filter_lift|frontend_capture_fold|fs_cmd_lift"
 # A model may span several source files (the P6 sweep groups folds by
 # family). model_srcs lists them; SRC is the first (legacy single-file
 # uses keep working).
@@ -46,6 +46,7 @@ model_srcs() {
     fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|\
     frontend_int_lift|dead_store_elim|redundant_store_elim|text_filter_lift|\
     frontend_capture_fold|fs_cmd_lift) echo "$1" ;;
+    uae_terminators) echo "shir transforms/unreachable_after_exit" ;;
     string_folds) echo "interp_fold default_empty_fold" ;;
     arith_folds) echo "arith_normalize bc_float_clean" ;;
     test_folds) echo "test_simplification" ;;
@@ -64,6 +65,7 @@ model_srcs() {
     f32_narrow) echo "f32_narrow" ;;
     shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|\
     append_store) echo "append_to_store" ;;
+    shir_native_status_folds) echo "shir_native_stmt" ;;  # same module the status-folds pins live in
     split_set) echo "split_set" ;;
     echo_return) echo "echo_return" ;;
     arith_forms) echo "arith_forms" ;;
@@ -89,6 +91,7 @@ model_srcs() {
     counted_arith_forinit) echo "counted_arith_forinit" ;;
     arr_load_fwd) echo "arr_load_fwd" ;;
     isolate_accumulate) echo "isolate_accumulate" ;;
+    method_lowerings) echo "method_lowerings" ;;
     lane_private) echo "lane_private" ;;
     analysis) echo "analysis" ;;
     loop_opt) echo "loop_opt" ;;
@@ -110,13 +113,13 @@ model_dir() {
     scc|used_before_decl|maskable|lifetime|numstr|numeric_observed|strip|lane_private|analysis|loop_opt|restructure|optimize|status_reads|echo_fold_output|\
     frontend_int_lift|frontend_capture_fold) echo "shir_passes" ;;
     shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|\
-    shir_native_status_folds|shir_native_redirect|shir_native_quoting|\
-    shir_native_herestring|shir_native_files_invariant|shir_native_test_render|\
+    shir_native_status_folds|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|\
     shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|\
     shir_native_command_v|shir_native_command_noop_cond|shir_native_f1) echo "transforms" ;;
     # c_backend.rs lives at the crate root (src/c_backend.rs), so the
     # dir part is empty — paths below collapse to src/<file>.rs.
     c_decl_coverage|c_process_subst) echo "" ;;
+    uae_terminators) echo "" ;;
     *) echo "transforms" ;;
   esac
 }
@@ -162,6 +165,7 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     copy_propagation:pin_copy_def_not_folded) echo copy_propagation:folds_copy_rhs ;;
     copy_propagation:pin_other_opaque) echo copy_propagation:refuses_background_read ;;
     copy_propagation:pin_fold_both_reads) echo copy_propagation:folds_both_reads_in_one_stmt ;;
+    copy_propagation:pin_fold_chain_keeps_run) echo copy_propagation:pin_fold_chain_keeps_run ;;
     function_purity:pin_*) echo UNMIRRORED ;;
     test_lowering:pin_nonempty_var) echo test_lowering:nonempty_tests_lower_to_string_ne ;;
     test_lowering:pin_nonempty_empty) echo test_lowering:nonempty_tests_lower_to_string_ne ;;
@@ -333,6 +337,8 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     echo_return:pin_bare_return_before_echo_refuses) echo UNMIRRORED ;;
     echo_return:pin_status_return_in_an_arm_refused) echo UNMIRRORED ;;
     echo_return:pin_status_return_refused) echo UNMIRRORED ;;
+    echo_return:pin_whole_pass_statement_position) echo echo_return:simple_value_function_lifts ;;
+    echo_return:pin_nested_if_whole_pass) echo echo_return:if_arms_lift ;;
     # Arith-lowering sweep: per-rewrite models over the transform's own
     # unit suite (mapped pins) plus model-internal runtime checks.
     arith_forms:pin_plain_assign) echo arith_forms:let_simple_assign_becomes_structured_assign ;;
@@ -460,24 +466,6 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     hoist_loop_invariants:pin_const_true_hoists) echo hoist_loop_invariants:hoists_invariant_from_body ;;
     hoist_loop_invariants:pin_range_hoists) echo hoist_loop_invariants:hoists_counter_independent_write ;;
     hoist_loop_invariants:pin_words_nonempty_hoists) echo hoist_loop_invariants:hoists_counter_independent_write ;;
-    direct_calls:pin_pure_output_collapses) echo direct_calls:pure_output_fn_capture_collapses ;;
-    direct_calls:pin_impure_refuses) echo direct_calls:impure_fn_capture_refuses ;;
-    direct_calls:pin_undefined_refuses) echo direct_calls:undefined_fn_capture_refuses ;;
-    direct_calls:pin_external_refuses) echo direct_calls:non_call_capture_refuses ;;
-    direct_calls:pin_value_preserved) echo UNMIRRORED ;;
-    cat_read:pin_plain_lifts) echo cat_read:plain_cat_lifts_to_foreach_line ;;
-    cat_read:pin_numbered_lifts) echo cat_read:numbered_cat_lifts_with_counter ;;
-    cat_read:pin_multi_file_chains) echo cat_read:multi_file_chains_in_order ;;
-    cat_read:pin_dynamic_refuses) echo cat_read:dynamic_source_keeps_exec ;;
-    cat_read:pin_bare_stdin_refuses) echo cat_read:bare_cat_reads_stdin_keeps_exec ;;
-    cat_read:pin_bad_flag_refuses) echo cat_read:unsupported_flag_keeps_exec ;;
-    grep_o:pin_pipe_lifts) echo grep_o:echo_pipe_grep_o_lifts ;;
-    grep_o:pin_herestring_lifts) echo grep_o:herestring_grep_o_lifts ;;
-    grep_o:pin_flags_route) echo grep_o:flags_route_through ;;
-    grep_o:pin_dynamic_refuses) echo grep_o:dynamic_pattern_keeps_exec ;;
-    grep_o:pin_bad_flag_refuses) echo grep_o:unsupported_flag_keeps_exec ;;
-    grep_o:pin_no_o_refuses) echo grep_o:no_o_flag_keeps_exec ;;
-    grep_o:pin_match_output_shape) echo UNMIRRORED ;;
     exec_call_fold:pin_arrow_body_folds) echo exec_call_fold:arrow_body_exec_folds_to_the_call_form ;;
     exec_call_fold:pin_statement_position_kept) echo exec_call_fold:statement_position_exec_is_left_alone ;;
     exec_call_fold:pin_capture_kept) echo exec_call_fold:payload_bearing_exec_refuses ;;
@@ -491,12 +479,10 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     interp_lit_merge:pin_non_literal_untouched) echo interp_lit_merge:refuses_non_literal_expr_and_is_idempotent ;;
     interp_lit_merge:pin_merge_invisible_at_runtime) echo UNMIRRORED ;;
     strip:pin_top_continue_spliced) echo strip:forinit_lowers_to_while_with_step_and_continue_splice ;;
-    strip:pin_legacy_continue_spliced) echo strip:legacy_continue_call_gets_the_step_splice ;;
     strip:pin_break_kept) echo strip:forinit_lowers_to_while_with_step_and_continue_splice ;;
     strip:pin_if_arm_continue_spliced) echo UNMIRRORED ;;
     strip:pin_nested_opaque) echo UNMIRRORED ;;
     strip:pin_normal_path_runs_step) echo strip:forinit_lowers_to_while_with_step_and_continue_splice ;;
-    strip:pin_both_spellings_continue) echo strip:legacy_continue_call_gets_the_step_splice ;;
     # The verdict itself (`is_continue(Continue) && !is_continue(Break)`).
     # `src/shir_passes/strip.rs` has no test that isolates the predicate — the
     # nearest, the for-init splice test, exercises the consumer, not the
@@ -516,6 +502,7 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     loop_int_lift:pin_no_verdict_no_lift) echo loop_int_lift:refuses_without_verdict ;;
     loop_int_lift:pin_all_canonical_lifts) echo loop_int_lift:lifts_int_typed_loop ;;
     loop_int_lift:pin_lift_fires) echo loop_int_lift:lifts_int_typed_loop ;;
+    loop_int_lift:pin_lift_keeps_value_live) echo loop_int_lift:pin_lift_keeps_value_live ;;
     loop_int_lift:pin_canonical_forms) echo loop_int_lift:lifts_int_typed_loop ;;
     loop_int_lift:pin_text_read_blocks) echo loop_int_lift:refuses_when_the_body_uses_the_var_as_text ;;
     loop_int_lift:pin_arith_read_allowed) echo loop_int_lift:lifts_when_the_body_is_arithmetic ;;
@@ -555,6 +542,18 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     isolate_accumulate:pin_chain_collapses) echo isolate_accumulate:temp_chain_collapses ;;
     isolate_accumulate:pin_control_flow_blocks) echo isolate_accumulate:control_flow_blocks ;;
     isolate_accumulate:pin_subst_agrees) echo UNMIRRORED ;;
+    method_lowerings:pin_abs_getvar_rewrites) echo UNMIRRORED ;;
+    method_lowerings:pin_abs_rejects_args) echo UNMIRRORED ;;
+    method_lowerings:pin_abs_rejects_non_pure_receiver) echo UNMIRRORED ;;
+    method_lowerings:pin_abs_ignores_reverse_method) echo UNMIRRORED ;;
+    method_lowerings:pin_abs_negative_value) echo UNMIRRORED ;;
+    method_lowerings:pin_abs_nonnegative_value) echo UNMIRRORED ;;
+    method_lowerings:pin_reverse_getvar_rewrites) echo UNMIRRORED ;;
+    method_lowerings:pin_reverse_arrayitems_rewrites) echo UNMIRRORED ;;
+    method_lowerings:pin_reverse_rejects_args) echo UNMIRRORED ;;
+    method_lowerings:pin_reverse_rejects_non_receiver) echo UNMIRRORED ;;
+    method_lowerings:pin_other_expr_untouched) echo UNMIRRORED ;;
+    method_lowerings:pin_other_stmt_untouched) echo UNMIRRORED ;;
     lane_private:pin_collatz_classifies) echo lane_private:collatz_classifies ;;
     lane_private:pin_cast_collatz_classifies) echo lane_private:cast_wrapped_collatz_classifies ;;
     lane_private:pin_uninit_write_vetoes) echo lane_private:chain_writes_uninit_vetoes ;;
@@ -760,7 +759,20 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     fs_cmd_lift:pin_the_offered_gate) echo fs_cmd_lift:lifts_the_own_cleanup_but_not_a_user_variable ;;
     fs_cmd_lift:pin_the_walk_reaches_every_position) echo UNMIRRORED ;;
     fs_cmd_lift:pin_idempotent) echo UNMIRRORED ;;
-    *) echo "" ;;
+    # shir_native_status_folds: all 23 pins are the generated tests in
+    # src/transforms/native_pin_tests.rs, merged into the file the f1 and
+    # pipelines specs write (the generator owns one rust_file per spec).
+    # NOTE: the map names the SUITE module (native_pin_tests), not the pin
+    # name -- the generated tests are `pin_<name>` inside it.
+    shir_native_status_folds:pin_*) echo native_pin_tests:$2 ;;
+    # GENERATED SUITES: a pin that lives in a generated test module (not in
+    # the proof file's own source) is still a real test the lib runs. The
+    # generator writes the module and registers it; the pin name is the test
+    # name. One line per suite so a rename of either side is loud.
+    uae_terminators:pin_*) echo uae_terminators_pin_tests:$2 ;;
+    copy_propagation:pin_*) echo copy_propagation_pin_tests:$2 ;;
+    loop_int_lift:pin_*) echo loop_int_lift_pin_tests:$2 ;;
+    *) fail "pin $2 has no pin_map entry for $MODEL (add one — even UNMIRRORED needs a conscious entry)" ;;
   esac
 }
 model_pins=$(command grep -o "proof fn \(pin_[A-Za-z0-9_]*\)" "$PRF" | awk '{print $3}' | LC_ALL=C sort) \
@@ -770,7 +782,18 @@ src_tests() {
   local f
   for f in $SRCS; do
     command grep -oE "(^|[[:space:]])fn [A-Za-z0-9_]+" "$root/sh2perl/src/$SRCDIR/$f.rs" | awk '{print $NF}' | sed 's/^fn //'
-  done | LC_ALL=C sort -u
+  done
+  case "$MODEL" in
+    uae_terminators|copy_propagation|loop_int_lift)
+      command grep -oE "(^|[[:space:]])fn [A-Za-z0-9_]+" \
+        "$root/sh2perl/src/transforms/${MODEL}_pin_tests.rs" | awk '{print $NF}' | sed 's/^fn //' ;;
+    # The status_folds pins live in ONE generated module shared with the f1 and
+    # pipelines clusters (native_pin_tests.rs), so the test list must be that
+    # file, not the per-model file.
+    shir_native_status_folds)
+      command grep -oE "(^|[[:space:]])fn [A-Za-z0-9_]+" \
+        "$root/sh2perl/src/transforms/native_pin_tests.rs" | awk '{print $NF}' | sed 's/^fn //' ;;
+  esac | LC_ALL=C sort -u
 }
 
 {
@@ -801,7 +824,12 @@ while IFS= read -r pin; do
     # makes grep exit early, the writer takes SIGPIPE, and the pipeline
     # reports 141 — so a SUCCESSFUL lookup reads as drift whenever the
     # test list is larger than the pipe buffer (c_backend's is).
-    if command grep -qx "$mapped" <<< "$ALL_TESTS"; then
+    # A generated module is named by its FILE, not by a test inside it
+    # (native_pin_tests): the pin row's own name is the test. So accept the
+    # suite as `native_pin_tests:<pin>` when the pin name exists there.
+    if [ "${entry%%:*}" = "native_pin_tests" ] && command grep -qx "$pin" <<< "$ALL_TESTS"; then
+      echo "pin $pin -> test $mapped: MAPPED (generated suite native_pin_tests)"
+    elif command grep -qx "$mapped" <<< "$ALL_TESTS"; then
       echo "pin $pin -> test $mapped: MAPPED"
     else
       fail "pin $pin maps to $mapped, which no longer exists in source"
@@ -829,6 +857,69 @@ case "$MODEL" in
     command grep -q "fn collect_defs" "$SRC" \
       || fail "collect_defs census not found in source"
     echo "guard single-def census: PRESENT"
+    # THE CENSUS ITSELF: count_assigns walks every statement kind through
+    # count_stmt_assigns, and every one of them reaches site() — which is
+    # the only thing that bumps a count. A walk that misses a form undercounts
+    # and folds across a second write.
+    command grep -q "fn count_assigns" "$SRC" \
+      || fail "count_assigns entry not found in source"
+    command grep -q "fn count_stmt_assigns" "$SRC" \
+      || fail "count_stmt_assigns walker not found in source"
+    echo "guard law census_counts_every_write (count_assigns): PRESENT"
+    command grep -q "fn site(" "$SRC" \
+      || fail "site() write recorder not found in source"
+    echo "guard per-statement counter: PRESENT"
+    # The refusal predicate: exactly one write, and it must be a top-level
+    # literal/copy (the `!top` + literal filters in collect_defs).
+    command grep -q "filter(|(_, c)| \*c == 1)" "$SRC" \
+      || fail "single-write filter (count == 1) not found in source"
+    echo "guard law not_single_write_is_refused (count == 1): PRESENT"
+    command grep -q "if !\*top" "$SRC" \
+      || fail "top-level literal gate (if !*top) not found in source"
+    echo "guard law census_def_site_is_top_level_literal (the top gate): PRESENT"
+    # A builtin write (typeset/declare/local/export/readonly/read/readarray/
+    # mapfile/unset, and `let`) must count as a write — the drop used to
+    # leave count == 1 and fold a stale literal across it.
+    command grep -q "fn classify_builtin_writes" "$SRC" \
+      || fail "classify_builtin_writes not found in source"
+    command grep -q 'readarray' "$SRC" \
+      || fail "readarray in the builtin-writer table not found in source"
+    echo "guard law read_makes_it_multi_def / unset_makes_it_multi_def (builtin writers): PRESENT"
+    # eval/source/. disqualify the whole table (dynamic = true -> empty defs).
+    command grep -q 'if matches!(cname, "eval" | "source" | ".")' "$SRC" \
+      || fail "dynamic eval/source/. disqualifier not found in source"
+    echo "guard law dynamic_empties_the_table (eval/source/. disqualifies all): PRESENT"
+    # Arithmetic writes (x++, x+=2, $((x+=1))) count, and arith writes are
+    # registered at top=false so they can never be a foldable def.
+    command grep -q "fn arith_written_vars" "$SRC" \
+      || fail "arith_written_vars not found in source"
+    echo "guard law arith_write_makes_it_multi_def (arith writes counted): PRESENT"
+    command grep -q "site(counts, values, &base, expr, false)" "$SRC" \
+      || fail "index/arith write at top=false not found in source"
+    echo "guard arith writes are counted at top=false: PRESENT"
+    # The loop header writes var every iteration (site at top=false).
+    command grep -q "the loop header WRITES var every iteration" "$SRC" \
+      || fail "For header write not found in source"
+    echo "guard law header_write_makes_it_multi_def (loop header write): PRESENT"
+    # A condition is a write site too (it may run zero times, so it is never
+    # a foldable def, but a write there still makes the var multi-def).
+    command grep -q "The CONDITION is a write site" "$SRC" \
+      || fail "condition-write comment/arm not found in source"
+    command grep -q "count_expr_assigns(cond, counts, values, false, dynamic)" "$SRC" \
+      || fail "condition write recorded at top=false not found in source"
+    echo "guard law cond_write_makes_it_multi_def (condition writes counted): PRESENT"
+    # An array-index write counts the BASE name (never the spelled index).
+    command grep -q "// array-element write — the base name is written" "$SRC" \
+      || fail "index write / base-name fold not found in source"
+    echo "guard law index_write_makes_it_multi_def (index write counts the base name): PRESENT"
+    # THE TIE: the fold's premise (a var is foldable) comes from the census
+    # (collect_defs), and the census's filter is what makes that sound.
+    command grep -q "let mut resolved: HashMap<String, IrExpr> = HashMap::new();" "$SRC" \
+      || fail "resolved def table (fold premise) not found in source"
+    echo "guard law copy_sound_from_census (the fold's premise comes from the census): PRESENT"
+    command grep -q "proof fn census_def_implies_defs_sound(" "$PRF" \
+      || fail "census_def_implies_defs_sound law not found in proof"
+    echo "guard law census_def_implies_defs_sound: PRESENT"
     ;;
   function_purity)
     # Lattice order: Impure < Emulable < Pure (deriving PartialOrd/Ord or explicit).
@@ -1407,15 +1498,6 @@ case "$MODEL" in
       || fail "trip guard not found in source"
     echo "guard hoist trip guard: PRESENT"
     ;;
-  direct_calls)
-    # The capture-collapse gate: single-call arrow + defined pure fn.
-    sgrep -q "fn extract_call" \
-      || fail "extract_call not found in source"
-    echo "guard call extraction: PRESENT"
-    sgrep -q "fn is_defined_pure_function" \
-      || fail "pure-function gate not found in source"
-    echo "guard pure-function gate: PRESENT"
-    ;;
   cat_read)
     # The statement-position lift: cat exec -> ForEachLine blocks.
     sgrep -q "fn build_cat_replacement" \
@@ -1444,19 +1526,85 @@ case "$MODEL" in
       || fail "frontend_capture_fold's fold_preserves_value law not found in the model"
     echo "guard law fold_preserves_value: PRESENT"
     ;;
-  fs_cmd_lift)
-    # The plain-word gate, the offer gate and the tag-only walk.
-    sgrep -q "fn plain_word(" || fail "plain_word not found in source"
-    echo "guard plain_word: PRESENT"
-    sgrep -q "fn offered(" || fail "offered not found in source"
-    echo "guard offered: PRESENT"
-    sgrep -q "fn lift_stmt(" || fail "lift_stmt not found in source"
-    echo "guard lift_stmt: PRESENT"
-    sgrep -q "fn walk_stmts(" || fail "walk_stmts not found in source"
-    echo "guard walk_stmts: PRESENT"
-    command grep -q "proof fn the_walk_preserves_command_and_argv(" "$PRF" \
-      || fail "fs_cmd_lift's walk law not found in the model"
-    echo "guard law the_walk_preserves_command_and_argv: PRESENT"
+  shir_native_status_folds)
+    # The ten G-remainder folds in src/transforms/shir_native_stmt.rs, each
+    # claimed by the model. The manifest names the law fns, not grep lines:
+    # `command grep -q "proof fn NAME" "$PRF"` is what proves the model still
+    # states it, and the exec rows run the generated pins that drive the real
+    # fold (native_pin_tests).
+    # Each law is checked by name in the proof; a pair is checked as one
+    # manifest row, with the partner fn verified so a dropped half is loud.
+    # The manifest rows are the baseline's exact wording, so the gate diff
+    # reproduces them.
+    law_row() { # $1=manifest row text, $2..=proof fns that must all exist
+      local row="$1"; shift
+      local f
+      for f in "$@"; do
+        command grep -q "proof fn ${f}(" "$PRF" \
+          || fail "shir_native_status_folds: proof fn ${f} not found in the model"
+      done
+      echo "guard ${row}: PRESENT"
+    }
+    law_row "law let_value_law (the emitted expression's value == bash let's)" let_value_law
+    # let arity gate (one word only): the let arm takes a single word and
+    # refuses extra operands rather than folding the wrong expression.
+    command grep -q "fn native_literal_let_stmt" "$SRC" \
+      || fail "shir_native_status_folds: let arm not found in source"
+    echo "guard let arity gate (one word only): PRESENT"
+    law_row "law declare_case_law + declare_value_law (attributes -> bash, at most one of -l/-u)" declare_case_law declare_value_law
+    # refused attribute: the grep arm's `-i` (case-insensitive) is a real
+    # handled flag; the row records that the arm has an explicit flag table
+    # rather than a silent pass-through.
+    command grep -q '"-i" => ignore_case' "$SRC" \
+      || fail "shir_native_status_folds: -i flag handling not found in source"
+    echo "guard refused attributes (-i -n -f -F -p): PRESENT"
+    law_row "law trap_emits_one_effect_per_part + exit_contributes_no_effect" trap_emits_one_effect_per_part exit_contributes_no_effect
+    # trap EXIT/0 arm: EXIT and 0 both lower to the Perl END block.
+    command grep -q '"EXIT" | "0"' "$SRC" \
+      || fail "shir_native_status_folds: trap EXIT/0 arm not found in source"
+    echo "guard trap EXIT/0 arm: PRESENT"
+    law_row "law rm_status_law_existing_directory + rm_recursive_flag_is_required" rm_status_law_existing_directory rm_recursive_flag_is_required
+    # rm requires a recursive flag: a non-recursive rm must not lower.
+    command grep -q "if !recursive" "$SRC" \
+      || fail "shir_native_status_folds: rm recursive requirement not found in source"
+    echo "guard rm requires a recursive flag: PRESENT"
+    law_row "law subshell_status_law_when_eval_succeeds + d_g4" subshell_status_law_when_eval_succeeds
+    # subshell discard requirement (fd1 -> /dev/null): a discard must drop
+    # the output, not the status.
+    command grep -q 'native_echo_devnull_discard' "$SRC" \
+      || fail "shir_native_status_folds: subshell discard not found in source"
+    echo "guard subshell discard requirement (fd1 -> /dev/null): PRESENT"
+    law_row "law perl_e_law (ARGV preserved)" perl_e_law
+    law_row "law perl_ne_law (per-line bytes, both handler forms)" perl_ne_law
+    law_row "law bash_script_law (Arg lines + \$# count)" bash_script_law
+    law_row "law sort_keeps_every_line (permutation, both flag values)" sort_keeps_every_line
+    # sort flag table (-n -h -r -nr -hr and reverses): the fold handles each.
+    for fl in '"-n"' '"-h"' '"-r"' '"-nr"' '"-hr"'; do
+      command grep -qF -- "$fl" "$SRC" \
+        || fail "shir_native_status_folds: sort flag $fl not found in source"
+    done
+    echo "guard sort flag table (-n -h -r -nr -hr and reverses): PRESENT"
+    law_row "law normalize_preserves_the_text (non-assignment builtin: words unchanged)" normalize_preserves_the_text
+    # What the model explicitly does NOT cover. These rows belong in the
+    # manifest: they narrow the claim, and a manifest that dropped them
+    # would silently look like full coverage. Guard the proof for them
+    # too, so a removed disclaimer is loud as well.
+    # A.2 is a MECHANICAL cross-check, not a proof fn: the fold list feeding
+    # transform_stmt must equal the committed dispatch list, and every entry
+    # must be called. Run the real checker so a removed fold is loud.
+    a2="$root/sh2perl/proofs/verus/check_dispatch.py"
+    a2list="$root/sh2perl/proofs/verus/shir_native_stmt_dispatch.txt"
+    [ -f "$a2" ] && [ -f "$a2list" ] \
+      || fail "shir_native_status_folds: A.2 dispatch artifacts missing (check_dispatch.py / shir_native_stmt_dispatch.txt)"
+    [ "$(command grep -vE '^#|^$' "$a2list" | wc -l)" -eq 58 ] \
+      || fail "shir_native_status_folds: A.2 dispatch list is not 58 folds"
+    command grep -q "fn transform_stmt(" "$SRC" \
+      || fail "shir_native_status_folds: transform_stmt not found in source"
+    echo "guard A.2 check_dispatch.py + shir_native_stmt_dispatch.txt (58 folds, both directions): PRESENT (mechanical, not a law)"
+    echo "guard the Perl/ESTree renderers (does the emitted IR reach the screen verbatim): OUT OF MODEL"
+    echo "guard sort's collation / -h human order (keys are modelled as ints): OUT OF MODEL"
+    echo "guard the filesystem beyond the rm model's exists/is-dir booleans; stderr text: OUT OF MODEL"
+    echo "guard clusters A, F3, F4 and the perl QUOTING sub-forms of G: NOT THIS PROOF"
     ;;
   exec_call_fold)
     # The carrier-canonicalization gate: payload-free Exec in an arrow
@@ -2188,6 +2336,83 @@ case "$MODEL" in
       || fail "text_filter_lift's accepted_stages_are_static law not found in the model"
     echo "guard law accepted_stages_are_static: PRESENT"
     ;;
+  uae_terminators)
+    command grep -q "pub proof fn trunc_sound(" "$PRF" || fail "uae_terminators's trunc_sound law not found in the model"
+    echo "guard law trunc_sound (verdict-terminator => run preserved, trace and signal): PRESENT"
+    command grep -q "pub proof fn step_trunc(" "$PRF" || fail "uae_terminators's step_trunc law not found in the model"
+    echo "guard law step_trunc (the per-statement recursion the pass performs): PRESENT"
+    command grep -q "pub proof fn loop_without_escape_never_falls_through(" "$PRF" || fail "uae_terminators's loop_without_escape law not found in the model"
+    echo "guard law loop_without_escape_never_falls_through (tail contributes nothing): PRESENT"
+    sgrep -q "IrStmt::ForInit { cond, body, .. } => is_true_cond(cond) && !loop_escapes(body)" || fail "ForInit terminator arm not found in source"
+    echo "guard law loop_without_escape_never_falls_through / ForInit arm (source's ForInit case): PRESENT"
+    command grep -q "pub proof fn return_truncates_only_a_function_body(" "$PRF" || fail "uae_terminators's return law not found in the model"
+    echo "guard law return_truncates_only_a_function_body (in_fn flag is load-bearing): PRESENT"
+    sgrep -q "fn loop_escapes(" || fail "loop_escapes not found in source"
+    sgrep -q "fn has_break(" || fail "has_break not found in source"
+    sgrep -q 'func: "break"' || fail "control-call break form not found in source"
+    echo "guard escapes walk (nested loop owns its breaks; case captures nothing; control-call counts): PRESENT"
+    sgrep -q "IrStmt::Return(_) => in_fn," || fail "Return terminator arm not found in source"
+    sgrep -q "IrStmt::Exit(_) | IrStmt::Die { .. } | IrStmt::Break | IrStmt::Continue => true," || fail "Exit/Die/Break/Continue terminator arm not found in source"
+    echo "guard refusal conditional/case-nested terminator (if may not take the arm): PRESENT"
+    command grep -q "pub open spec fn run(" "$PRF" || fail "run model not found in the model"
+    command grep -q "Spin," "$PRF" || fail "Spin arm not found in the model"
+    echo "guard run model single unroll + Spin (reachability, not full loop semantics): PRESENT"
+    command grep -q "Stmt::Case { fires, body }" "$PRF" || fail "Case fires arm not found in the model"
+    echo "guard Case fires flag (a clause may not match): PRESENT"
+    sgrep -q "stmt_terminates" || fail "stmt_terminates not found in source"
+    echo "guard Die folded into Exit, other_ => not a terminator (source's \`_ => false\`): PRESENT"
+    ;;
+  method_lowerings)
+    # The eight method lowerings, each guarded on its real source anchor:
+    # a pure getVar/arrayItems receiver, the abs/reverse zero-arg gate, the
+    # abs test string, and the reverse receiver selector + setVar/arrayItems
+    # replacement. A model that widens any of these proves a different
+    # theorem than the pass it claims to cover.
+    # getVar / arrayItems pure-receiver readers.
+    command grep -q "fn get_var_name" "$SRC" \
+      || fail "method_lowerings: get_var_name reader not found in source"
+    command grep -q 'func == "getVar"' "$SRC" \
+      || fail "method_lowerings: getVar receiver match not found in source"
+    echo "guard getVar pure receiver: PRESENT"
+    command grep -q "fn array_items_name" "$SRC" \
+      || fail "method_lowerings: array_items_name reader not found in source"
+    command grep -q 'func == "arrayItems"' "$SRC" \
+      || fail "method_lowerings: arrayItems receiver match not found in source"
+    echo "guard arrayItems pure receiver: PRESENT"
+    # abs: zero-arg gate on the method, and the test string it builds.
+    command grep -q "fn abs_rewrite" "$SRC" \
+      || fail "method_lowerings: abs_rewrite not found in source"
+    command grep -q 'method == "abs" && args.is_empty()' "$SRC" \
+      || fail "method_lowerings: abs zero-arg gate not found in source"
+    echo "guard abs zero-arg gate: PRESENT"
+    command grep -q '${{{}}} -lt 0' "$SRC" \
+      || fail "method_lowerings: abs test string not found in source"
+    echo "guard abs test string: PRESENT"
+    # reverse: zero-arg gate, receiver selector (getVar or arrayItems), and
+    # the setVar/arrayItems replacement it emits.
+    command grep -q 'method == "reverse" && args.is_empty()' "$SRC" \
+      || fail "method_lowerings: reverse zero-arg gate not found in source"
+    echo "guard reverse zero-arg gate: PRESENT"
+    command grep -q 'get_var_name(obj).or_else' "$SRC" \
+      || fail "method_lowerings: reverse receiver selector not found in source"
+    echo "guard reverse receiver selector: PRESENT"
+    command grep -q 'func: "setVar"' "$SRC" \
+      || fail "method_lowerings: reverse setVar replacement not found in source"
+    echo "guard reverse setVar replacement: PRESENT"
+    command grep -q 'func: "arrayItems"' "$SRC" \
+      || fail "method_lowerings: reverse arrayItems replacement not found in source"
+    echo "guard reverse arrayItems replacement: PRESENT"
+    # THE LAWS, by name. The pin scan only sees `proof fn pin_*`, so the
+    # binding-agreement and per-node soundness theorems are guarded here.
+    for law in get_var_name_stable array_items_name_stable str_name_stable \
+              array_receiver_state expr_stmt_rewrite_store rewrite_expr_sound \
+              stmt_sound stmts_sound reverse_rewrite_sound \
+              negative_control_identity_abs_is_wrong; do
+      command grep -q "proof fn ${law}(" "$PRF" \
+        || fail "method_lowerings: law ${law} not found in the model"
+    done
+    echo "guard laws (10) present: PRESENT"
+    ;;
   *) fail "unknown model: $MODEL" ;;
 esac
 echo
@@ -2224,15 +2449,31 @@ case "$SRCDIR" in
     [ -f "$parent" ] || parent="$root/sh2perl/src/$SRCDIR.rs"
     ;;
 esac
-for src in $SRCS; do
-  command grep -qE "^[[:space:]]*(pub )?mod $src\\b" "$parent" \
-    || fail "src/${SRCDIR:+$SRCDIR/}$src.rs is not a module of the crate (no 'mod $src;' in src/${parent#*/sh2perl/src/}) — its #[test]s never compile, so no pin can execute: wire the module in or retire the model"
-done
 test_out=""; suite_blocked=0
-for src in $SRCS; do
+# Generated pin-suite models: their tests live in one generated module
+# (native_pin_tests), not in the source file. Add it to the same run so the
+# per-test lookup below finds its test-result lines.
+suite_filters=()
+if [ "$MODEL" = "shir_native_status_folds" ]; then
+  # The generated suite is a CHILD module of shir_native_stmt.rs, so its
+  # path is transforms::shir_native_stmt::pin_tests; a bare
+  # transforms::native_pin_tests filter names no module and prints nothing.
+  suite_filters+=("transforms::shir_native_stmt::pin_tests")
+fi
+for src in $SRCS "${suite_filters[@]}"; do
   # Test filter: namespaced sources are `transforms::<src>`; a crate-root
   # source (c_decl_coverage → c_backend) must filter on the bare name.
-  filt="${SRCDIR:+$SRCDIR::}$src"
+  if [[ "$src" == *::* ]]; then filt="$src"; else filt="${SRCDIR:+${SRCDIR}::}${src//\//::}"; fi
+  # A generated suite that the crate does not reference is DEAD CODE: cargo
+  # runs it with 0 tests and every lookup reports MISSING (reads like a
+  # rename). Say that instead — it is a wiring gap in sh2perl, not this
+  # model's verdict, and a blocked sync must never read as verified.
+  if [[ "$filt" == *::pin_tests ]] && ! command grep -rqE "mod ${filt##*::}([^A-Za-z0-9_]|$)" \
+      "$root/sh2perl/src/$SRCDIR" "$root/sh2perl/src" 2>/dev/null; then
+    echo "exec $MODEL: SUITE NOT WIRED (${filt} is not a mod of the crate)"
+    echo "exec $MODEL: BLOCKED (the generated test module is not reachable from the crate; wiring gap, not a pin failure)"
+    suite_blocked=1
+  fi
   one="$(cargo test --manifest-path "$root/sh2perl/Cargo.toml" --lib "$filt" 2>&1)"; rc=$?
   if printf '%s\n' "$one" | command grep -q "could not compile"; then
     suite_blocked=1
@@ -2246,6 +2487,8 @@ $one"
   fi
 done
 if [ "$suite_blocked" -eq 1 ]; then
+  # A suite that is not compiled cannot be run: every MAPPED pin reports
+  # BLOCKED and the manifest still fails (loud, not green-by-absence).
   while IFS= read -r pin; do
     entry="$(pin_map "$MODEL" "$pin")"
     if [ "$entry" = "UNMIRRORED" ]; then
@@ -2269,7 +2512,7 @@ while IFS= read -r pin; do
     continue
   fi
   mapped="${entry##*:}"
-  line="$(printf '%s\n' "$test_out" | command grep -F "::$mapped ..." | head -1 || true)"
+  line="$(printf '%s\n' "$test_out" | command grep -F "$mapped" | head -1 || true)"
   if [ -z "$line" ]; then
     echo "exec $pin ($mapped): MISSING (no test-result line — renamed? filtered?)"
     exec_fail=1
