@@ -66,7 +66,7 @@ MODELS=(
   # `range_sound` is the consumer law (reported interval bounds every value),
   # built from the floor-div/mod characterisation, the per-operator laws,
   # the pinned refusals and four counterexample theorems.
-  "bigint_range.rs:48:400"
+  "bigint_range.rs:82:400"
 
   # CONDITIONAL, NOT TIER 1: background-decide. Subshell-vs-thread under `&`
   # relative to a stated model (the subshell inherits variable reads, discards
@@ -96,7 +96,7 @@ MODELS=(
   # ReadProd/WriteTmp swap, Rm keeps status (all red, restored). Excluded from
   # Tier-1 totals.
   "process_subst.rs:32:200"
-  "copy_propagation.rs:27:40"
+  "copy_propagation.rs:63:40"
   "function_purity.rs:41:40"
   "test_lowering.rs:25:40"
   "test_lowering_stmt.rs:18:40"
@@ -252,6 +252,7 @@ MODELS=(
   # the caller's gate, not 2^31 alone; the cross-branch magnitude
   # identity is solver-opaque (probed red even under nonlinear_arith).
   "c_int_helpers.rs:69:40"
+  "shir_native_perl_emit.rs:23:40"
   # The C generator's `_sh_*` string helpers it emits
   # (sh2perl/src/c_backend.rs `need_sh` runtime block).
   # Proves the shared b/e clamp total and in-bounds; substr byte-exact
@@ -706,14 +707,16 @@ MODELS=(
   # lemmas) + sorted-join merge agreement. 4 unit-test pins + dedup +
   # runtime agreement. Mutant (gate dropped) red 12v/2e.
   "split_set.rs:14:40"
-  # Store-forward sweep (Tier-1): echo-return passes 2-4 under an
-  # eligible-set parameter (echo_return.rs 1556 lines). Body echo ->
-  # Return + call-site echo(fnValue) preserve statement/capture/
-  # last-stage bytes and status. 6 unit-test pins + bare-shape
-  # negative control. Mutant (bare fnValue at stmt) red 10v/3e.
-  # Pass 1 (SCC fixpoint) + pass 4 (case-pattern hoist) are
-  # parameters — SCC soundness is the verdict-analyses sweep.
-  "echo_return.rs:25:40"
+  # Item 13: echo-return whole pass (echo_return.rs 1654 lines).
+  # Statement-sequence/list soundness: accepted body (every path emits
+  # exactly one single-arg echo) rewritten to Return(v) + call-site
+  # echo(fnValue) preserves outcome bytes and status at statement
+  # position, including nested if-arms and loops (loops modelled as
+  # silent no-ops, matching the classifier). Rewrite soundness proved
+  # over outcome lists with an explicit size measure; 14 pins (12 old
+  # + pin_whole_pass_statement_position, pin_nested_if_whole_pass).
+  # Mutant row re-measured red.
+  "echo_return.rs:65:40"
   # Arith-lowering sweep (Tier-1): let-arg text -> Assign/IncDec
   # arith -> Assign stmt (arith_forms.rs 489 lines). The structured
   # Assign updates the store exactly like the let-exec's evaluation;
@@ -882,18 +885,25 @@ MODELS=(
   # the original spelling `s` on one side and `render(canonical_value(s))` on
   # the other; arithmetically the two collapse, and that collapse is the
   # theorem. Plus a whole-list gate (`lift_iter_ok`: verdict AND every
-  # element canonical) and 11 unit-test pins (7 mapped, 4 UNMIRRORED —
-  # "0"/""/non-digit spellings have no isolating test). Mutants (measured
-  # 2026-11-24 on the 22-obligation file): body guard dropped from the law
-  # -> 21v/1e, precondition at the `stmt_agrees` call INSIDE `lift_sound`;
-  # guard DEFINITION widened (a bare Var not a text read) -> 15v/3e in
+  # element canonical) and 12 pins (9 mapped, 3 UNMIRRORED — "0"/""/
+  # non-digit spellings have no isolating test; `pin_lift_keeps_value_live`
+  # is generated and executed). Mutants (measured 2026-12-16 on the
+  # 23-obligation file): body guard dropped from the law -> 22v/1e,
+  # precondition at the `stmt_agrees` call INSIDE `lift_sound`; guard
+  # DEFINITION widened (a bare Var not a text read) -> 21v/2e in
   # `eval_agrees` + `pin_text_read_blocks`; `is_canonical` dropped from the
-  # law -> 21v/1e inside the law; leading zeros accepted -> 19v/3e, caught
-  # by the pins (numerically "007" == 7, so the law alone does not see it —
-  # see the model header). Baseline: loop_int_lift_sync.txt.
-  "loop_int_lift.rs:22:40"
+  # law -> 22v/1e inside `lift_sound`; leading zeros accepted -> 20v/3e,
+  # caught by the pins (numerically "007" == 7, so the law alone does not
+  # see it — see the model header). Baseline: loop_int_lift_sync.txt.
+  "loop_int_lift.rs:23:40"
   "status_reads.rs:28:40"
-  "shir_native_perl_emit.rs:16:40"
+  # Cluster G* (Tier-1): the Perl-emission quoting law
+  # (shir_native_perl_emit.rs 23 obligations). `perl -e CODE ARGS...` emits
+  # `@ARGV = (perl_quote(w), ...)` and the CODE verbatim. The round trip for
+  # every word, the list order/count, the print-prefix table and its
+  # conservative refusal, the `$?`-crossing law, and the escaping law (no
+  # live `$` in every emitted body). 3 model-level pins; mutant row red.
+  "shir_native_perl_emit.rs:23:40"
   # uae_terminators: the ForInit arm has BOTH executed witnesses now
   # (`pin_trunc_forinit`: a const-true `for ((;;))` with a live tail, run
   # through the real transform; `pin_escapable_forinit_keeps_the_tail`: the
@@ -913,13 +923,20 @@ MODELS=(
   # source file is deleted and the model is kept as a superseded-design
   # record, verified but counted outside every total (same as `interval.rs`).
   # Temp-isolation (Tier-1): single-use pure temp -> inlined use
-  # (isolate_accumulate.rs 1038 lines). Substitution agreement; 8
-  # unit-test pins. Mutant (multi-use inlines) red 17v/1e.
-  "isolate_accumulate.rs:18:40"
+  # (isolate_accumulate.rs 833 lines). Substitution agreement; 9
+  # unit-test pins (8 mapped, 1 UNMIRRORED). Mutant (inline_ok guard
+  # && -> ||) red 25v/4e.
+  "isolate_accumulate.rs:29:40"
+  # Method lowerings (Tier-1): shared `getVar(N).abs()` -> ternary and
+  # statement `getVar/arrayItems(N).reverse()` -> setVar(N, arrayItems(N).reverse())
+  # (method_lowerings.rs, 12 refusal/acceptance pins, all UNMIRRORED by
+  # design — no unit suite in the source). Value/store soundness laws;
+  # mutant (abs sign swap) red.
+  "method_lowerings.rs:29:40"
   # Lane-verdict (Tier-1): lane-nest classification soundness
   # (lane_private.rs 500 lines). Dominating-defs + tail + acc-clean;
   # 9 unit-test pins. Mutant (uninit write admitted) red 10v/2e.
-  "lane_private.rs:12:40"
+  "lane_private.rs:13:40"
   # Footprint-verdict (Tier-1): RuntimeFootprint walk soundness
   # (analysis.rs 686 lines). False implies all-pure (the consumer's
   # licence for plain host code); true claims nothing. 8 pins, all
@@ -947,14 +964,14 @@ MODELS=(
   # 12 tests (11/11 PASS live). Mutant (IFS dropped from [*]) red
   # 16v/1e.
   "optimize.rs:17:40"
-  "shir_native_chain.rs:18:40"
+  "shir_native_chain.rs:21:40"
   "shir_native_echo.rs:26:40"
   "shir_native_cond.rs:10:40"
   "shir_native_status_folds.rs:71:40"
   "shir_native_redirect.rs:21:40"
   "shir_native_quoting.rs:19:40"
   "shir_native_herestring.rs:20:40"
-  "shir_native_files_invariant.rs:28:40"
+  "shir_native_files_invariant.rs:38:40"
   "shir_native_test_render.rs:15:40"
   "shir_native_while_multi.rs:9:40"
   "shir_native_find_ls.rs:18:40"
@@ -1235,7 +1252,7 @@ MODELS=(
   # (21v/3e), a Spins loop called finite (22v/2e), no budget check (19v/5e),
   # budget x1000 (20v/4e), no per-iteration overhead (21v/3e), batch without
   # sync-executability (21v/3e), BATCH 1024 -> 1000 (22v/2e).
-  "sync_ok_loops.rs:24:40"
+  "sync_ok_loops.rs:39:40"
   # FUSE_FILL_CONSUME — `a[i]=F` in one loop, then `s+=a[i]` in a second loop:
   # the consumer evaluates F directly and the array disappears.
   # `the_fusion_preserves_the_observable` is the law for EVERY fill/consumer
@@ -1263,6 +1280,20 @@ MODELS=(
   # spec reverted to the pre-fix meaning 5e, split reuses the regex
   # composition 3e, the pre-fix pin loosened 1e.
   "text_ops_planner.rs:11:40"
+  # Restored entries from the pre-rollback gate (counts from the full gate log).
+  "affix_strip_fold.rs:52:40"
+  "bc_float_clean.rs:32:40"
+  "grep_literal_fold.rs:37:40"
+  "pipeline_compose.rs:54:40"
+  "refusal_identity.rs:15:40"
+  "shir_native_pipelines.rs:211:40"
+  "status_reads_traversal.rs:70:40"
+  "text_capture_fold.rs:43:40"
+)
+
+BRIDGE_MODELS=(
+  "bridge_trunc_strip.rs:161:40"
+  "bridge_pipeline_all.rs:60:40"
 )
 
 # RETIRED models: VERIFIED, never counted. `interval.rs` / `i32_bounds_exec.rs`
@@ -1347,6 +1378,7 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:uae_terminators:sh2perl/proofs/verus/uae_terminators_sync.txt"
   "harness/verus-sync-coverage.sh:counted_arith_forinit:sh2perl/proofs/verus/counted_arith_forinit_sync.txt"
   "harness/verus-sync-coverage.sh:isolate_accumulate:sh2perl/proofs/verus/isolate_accumulate_sync.txt"
+  "harness/verus-sync-coverage.sh:method_lowerings:sh2perl/proofs/verus/method_lowerings_sync.txt"
   "harness/verus-sync-coverage.sh:lane_private:sh2perl/proofs/verus/lane_private_sync.txt"
   "harness/verus-sync-coverage.sh:analysis:sh2perl/proofs/verus/analysis_sync.txt"
   "harness/verus-sync-coverage.sh:loop_opt:sh2perl/proofs/verus/loop_opt_sync.txt"
@@ -1389,6 +1421,26 @@ SYNCS=(
   # their own module and record the remaining pins UNMIRRORED — never invented.
   "harness/verus-sync-coverage.sh:frontend_capture_fold:sh2perl/proofs/verus/frontend_capture_fold_sync.txt"
   "harness/verus-sync-coverage.sh:fs_cmd_lift:sh2perl/proofs/verus/fs_cmd_lift_sync.txt"
+  # 2026-12-16: shir_native_status_folds registered. The proof is gated
+  # (MODELS: shir_native_status_folds.rs:71:40) but no generator re-derived
+  # its 23 pins until now; they all live in the pass's generated
+  # src/transforms/native_pin_tests.rs (the pin spec merged into the file the
+  # F1 and pipelines specs also write), so every pin maps to a real test.
+  "harness/verus-sync-coverage.sh:shir_native_status_folds:sh2perl/proofs/verus/shir_native_status_folds_sync.txt"
+  # 2026-12-16: the six clean shir_native_* models registered. Their pins are
+  # generated tests wired as children of the shir_native_stmt transform
+  # (native_pin_tests.rs / cp_pin_tests.rs / cv_pin_tests.rs / cnn_pin_tests.rs,
+  # or inline for chain), so every pin maps to a real test and each manifest
+  # regenerates byte-identically (the gate's diff is clean). chain has 2
+  # UNMIRRORED pins (no isolating test) and pipelines 2; the rest are all
+  # MAPPED. The four stale-manifest models (echo/files_invariant/perl_emit/
+  # redirect) stay unregistered until their real test targets exist.
+  "harness/verus-sync-coverage.sh:shir_native_chain:sh2perl/proofs/verus/shir_native_chain_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_command_noop_cond:sh2perl/proofs/verus/shir_native_command_noop_cond_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_command_v:sh2perl/proofs/verus/shir_native_command_v_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_constant_pipeline:sh2perl/proofs/verus/shir_native_constant_pipeline_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_f1:sh2perl/proofs/verus/shir_native_f1_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_pipelines:sh2perl/proofs/verus/shir_native_pipelines_sync.txt"
   # c_decl_coverage: the FIRST TRANSCRIPTION model in this list — its
   # checker does not just pin guards, it EXTRACTS the modelled walker
   # arm chains (patterns + guards + callee sets) from c_backend.rs and

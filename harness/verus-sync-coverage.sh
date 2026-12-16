@@ -63,9 +63,13 @@ model_srcs() {
     ternary_desugar) echo "ternary_desugar" ;;
     escape_classes) echo "escape_classes" ;;
     f32_narrow) echo "f32_narrow" ;;
-    shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|\
-    append_store) echo "append_to_store" ;;
-    shir_native_status_folds) echo "shir_native_stmt" ;;  # same module the status-folds pins live in
+    shir_native_perl_emit|shir_native_echo|shir_native_cond|append_store) echo "append_to_store" ;;
+    # These six test the shir_native_stmt transform; their pins live in the
+    # generated test modules wired as children of that file (see src_tests /
+    # suite_filters below), not in the transform source itself.
+    shir_native_chain|shir_native_command_noop_cond|shir_native_command_v|\
+    shir_native_constant_pipeline|shir_native_f1|shir_native_pipelines|\
+    shir_native_status_folds) echo "shir_native_stmt" ;;
     split_set) echo "split_set" ;;
     echo_return) echo "echo_return" ;;
     arith_forms) echo "arith_forms" ;;
@@ -166,6 +170,12 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     copy_propagation:pin_other_opaque) echo copy_propagation:refuses_background_read ;;
     copy_propagation:pin_fold_both_reads) echo copy_propagation:folds_both_reads_in_one_stmt ;;
     copy_propagation:pin_fold_chain_keeps_run) echo copy_propagation:pin_fold_chain_keeps_run ;;
+    function_purity:pin_impure_arg_taints) echo function_purity:a_capture_argument_taints_a_pure_call ;;
+    function_purity:pin_other_body_impure) echo function_purity:a_shell_out_body_is_impure ;;
+    function_purity:pin_output_body_emulable) echo function_purity:an_echo_body_is_emulable ;;
+    function_purity:pin_pure_assign_body) echo function_purity:an_assignment_body_is_pure ;;
+    function_purity:pin_pure_call_pure) echo function_purity:a_call_to_a_pure_function_is_pure ;;
+    function_purity:pin_unknown_callee_impure) echo function_purity:a_call_to_an_unknown_function_is_impure ;;
     function_purity:pin_*) echo UNMIRRORED ;;
     test_lowering:pin_nonempty_var) echo test_lowering:nonempty_tests_lower_to_string_ne ;;
     test_lowering:pin_nonempty_empty) echo test_lowering:nonempty_tests_lower_to_string_ne ;;
@@ -772,6 +782,28 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     uae_terminators:pin_*) echo uae_terminators_pin_tests:$2 ;;
     copy_propagation:pin_*) echo copy_propagation_pin_tests:$2 ;;
     loop_int_lift:pin_*) echo loop_int_lift_pin_tests:$2 ;;
+    # The six shir_native_* models that test shir_native_stmt and whose pins
+    # are generated tests wired as children of that file. Each pin name is
+    # the generated test name in its suite, except shir_native_chain, whose
+    # three MAPPED pins share two hand-written tests in shir_native_stmt.rs.
+    shir_native_f1:pin_*) echo native_pin_tests:$2 ;;
+    shir_native_pipelines:pin_file_sort_orders_like_the_shell) echo UNMIRRORED ;;
+    shir_native_pipelines:pin_file_sort_reads_the_leading_number) echo UNMIRRORED ;;
+    # The manifest renames these pins; the generated tests are the gate_* spellings.
+    shir_native_pipelines:pin_file_sort_needs_one_operand) echo native_pin_tests:pin_file_sort_gate_needs_exactly_one_operand ;;
+    shir_native_pipelines:pin_file_sort_nr_is_n_then_r) echo native_pin_tests:pin_file_sort_gate_takes_flags_around_the_operand ;;
+    shir_native_pipelines:pin_file_sort_refuses_human) echo native_pin_tests:pin_file_sort_gate_refuses_what_the_pipeline_accepts ;;
+    shir_native_pipelines:pin_*) echo native_pin_tests:$2 ;;
+    shir_native_constant_pipeline:pin_*) echo cp_pin_tests:$2 ;;
+    shir_native_command_v:pin_*) echo cv_pin_tests:$2 ;;
+    shir_native_command_noop_cond:pin_*) echo cnn_pin_tests:$2 ;;
+    # shir_native_chain: the two refusals have no isolating test; the three
+    # MAPPED pins point at the two inline tests in shir_native_stmt.rs.
+    shir_native_chain:pin_fallible_then_diverges) echo UNMIRRORED ;;
+    shir_native_chain:pin_no_else_keeps_condition_status) echo UNMIRRORED ;;
+    shir_native_chain:pin_cd_is_not_chain_native) echo shir_native_stmt:cd_chains_keep_their_dedicated_renderers ;;
+    shir_native_chain:pin_mixed_and_or_refused) echo shir_native_stmt:non_statement_elements_refuse_the_chain_rewrite ;;
+    shir_native_chain:pin_pure_bool_lead_refused) echo shir_native_stmt:non_statement_elements_refuse_the_chain_rewrite ;;
     *) fail "pin $2 has no pin_map entry for $MODEL (add one — even UNMIRRORED needs a conscious entry)" ;;
   esac
 }
@@ -787,12 +819,25 @@ src_tests() {
     uae_terminators|copy_propagation|loop_int_lift)
       command grep -oE "(^|[[:space:]])fn [A-Za-z0-9_]+" \
         "$root/sh2perl/src/transforms/${MODEL}_pin_tests.rs" | awk '{print $NF}' | sed 's/^fn //' ;;
-    # The status_folds pins live in ONE generated module shared with the f1 and
-    # pipelines clusters (native_pin_tests.rs), so the test list must be that
-    # file, not the per-model file.
-    shir_native_status_folds)
+    # The status_folds / f1 / pipelines pins live in ONE generated module
+    # (native_pin_tests.rs) wired as a child of shir_native_stmt, so the test
+    # list must be that file, not the transform source.
+    shir_native_status_folds|shir_native_f1|shir_native_pipelines)
       command grep -oE "(^|[[:space:]])fn [A-Za-z0-9_]+" \
         "$root/sh2perl/src/transforms/native_pin_tests.rs" | awk '{print $NF}' | sed 's/^fn //' ;;
+    # The other two clusters have their own generated modules, also children
+    # of shir_native_stmt.
+    shir_native_constant_pipeline)
+      command grep -oE "(^|[[:space:]])fn [A-Za-z0-9_]+" \
+        "$root/sh2perl/src/transforms/cp_pin_tests.rs" | awk '{print $NF}' | sed 's/^fn //' ;;
+    shir_native_command_v)
+      command grep -oE "(^|[[:space:]])fn [A-Za-z0-9_]+" \
+        "$root/sh2perl/src/transforms/cv_pin_tests.rs" | awk '{print $NF}' | sed 's/^fn //' ;;
+    shir_native_command_noop_cond)
+      command grep -oE "(^|[[:space:]])fn [A-Za-z0-9_]+" \
+        "$root/sh2perl/src/transforms/cnn_pin_tests.rs" | awk '{print $NF}' | sed 's/^fn //' ;;
+    # shir_native_chain: its pins are inline in shir_native_stmt.rs (the
+    # $SRCS file), so it needs no generated-file special case.
   esac | LC_ALL=C sort -u
 }
 
@@ -2413,6 +2458,21 @@ case "$MODEL" in
     done
     echo "guard laws (10) present: PRESENT"
     ;;
+  shir_native_chain|shir_native_command_noop_cond|shir_native_command_v\
+  |shir_native_constant_pipeline|shir_native_f1|shir_native_pipelines)
+    # These six drive the shir_native_stmt transform (the $SRCS file) with
+    # generated tests wired as children of it. Guard the transform entry and
+    # the pin-count tie: every pin the manifest claims must be a `proof fn`
+    # in the model, so a dropped or added pin is loud rather than silent.
+    command grep -q "^pub fn transform(" "$SRC" \
+      || fail "$MODEL: shir_native_stmt transform entry not found in source"
+    echo "guard shir_native_stmt transform entry: PRESENT"
+    want=$(awk '/^\[pins\]/,/^\[counts\]/' "$root/sh2perl/proofs/verus/${MODEL}_sync.txt" | grep -cE "^pin pin_")
+    have=$(command grep -cE "proof fn pin_" "$PRF")
+    [ "$want" = "$have" ] \
+      || fail "$MODEL: manifest claims $want pins but the proof declares $have pin fns"
+    echo "guard pin-count tie ($want pins in proof): PRESENT"
+    ;;
   *) fail "unknown model: $MODEL" ;;
 esac
 echo
@@ -2454,12 +2514,21 @@ test_out=""; suite_blocked=0
 # (native_pin_tests), not in the source file. Add it to the same run so the
 # per-test lookup below finds its test-result lines.
 suite_filters=()
-if [ "$MODEL" = "shir_native_status_folds" ]; then
-  # The generated suite is a CHILD module of shir_native_stmt.rs, so its
-  # path is transforms::shir_native_stmt::pin_tests; a bare
-  # transforms::native_pin_tests filter names no module and prints nothing.
-  suite_filters+=("transforms::shir_native_stmt::pin_tests")
-fi
+case "$MODEL" in
+  shir_native_status_folds|shir_native_f1|shir_native_pipelines)
+    # The generated suite is a CHILD module of shir_native_stmt.rs, so its
+    # path is transforms::shir_native_stmt::pin_tests; a bare
+    # transforms::native_pin_tests filter names no module and prints nothing.
+    suite_filters+=("transforms::shir_native_stmt::pin_tests") ;;
+  shir_native_constant_pipeline)
+    suite_filters+=("transforms::shir_native_stmt::pin_tests_cp") ;;
+  shir_native_command_v)
+    suite_filters+=("transforms::shir_native_stmt::pin_tests_cv") ;;
+  shir_native_command_noop_cond)
+    suite_filters+=("transforms::shir_native_stmt::pin_tests_cnn") ;;
+  # shir_native_chain: its pins are inline in shir_native_stmt.rs (the $SRCS
+  # file), so the plain per-src run covers them and no suite filter is needed.
+esac
 for src in $SRCS "${suite_filters[@]}"; do
   # Test filter: namespaced sources are `transforms::<src>`; a crate-root
   # source (c_decl_coverage → c_backend) must filter on the bare name.
