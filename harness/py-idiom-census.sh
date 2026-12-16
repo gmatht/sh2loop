@@ -649,7 +649,7 @@ worst_named_defs() {
         }
         blines++
         if ($0 ~ /^ *(globals\(\)\["__sh_rc"] = |__sh_rc = )/) brc++
-        if ($0 ~ /^[A-Za-z_][A-Za-z0-9_]* = (""|0|[]|{})$/) {
+        if ($0 ~ /^[A-Za-z_][A-Za-z0-9_]* = (""|0|\[]|{})$/) {
           if ($1 ~ /^(__sh|__SH|__ps)/) bscaf++; else bb++
         }
         if ($0 ~ /__sh_bash\(/) brent++
@@ -657,8 +657,7 @@ worst_named_defs() {
         if ($0 ~ /^def __sh_here\(/) here++
         if ($0 ~ /^def __sh_bash_in\(/) bash_in++
       }
-      END { printf "%s	%d	%d	%d	%d	%d	%d	%d	%d	%d
-", n, brc+0, bb+0, hdefs+0, hlines+0, blines+0, brent+0, btext+0, here+0, bash_in+0 }
+      END { printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", n, brc+0, bb+0, hdefs+0, hlines+0, blines+0, brent+0, btext+0, here+0, bash_in+0 }
     ' "$py"
   done
 }
