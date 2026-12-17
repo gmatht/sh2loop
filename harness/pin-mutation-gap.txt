@@ -1,0 +1,8 @@
+# Cap for the anti-vacuity ledger (harness/pin-mutation-ledger.sh).
+# MAPPED pins without a mutation row: this number may not grow.
+# Lower it with --update when rows land; a raise is a deliberate edit
+# that a reviewer sees in the diff.
+# 2026-12-14: item 7 follow-up (tranche 45) added 9 more mutation rows, so
+# the gap fell 736 -> 723. The cap is 733: the newest ratchet row must sit a
+# FULL STEP above the measured gap, so equality (the old 736/736) now fails.
+733
