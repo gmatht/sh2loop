@@ -252,7 +252,6 @@ MODELS=(
   # the caller's gate, not 2^31 alone; the cross-branch magnitude
   # identity is solver-opaque (probed red even under nonlinear_arith).
   "c_int_helpers.rs:69:40"
-  "shir_native_perl_emit.rs:23:40"
   # The C generator's `_sh_*` string helpers it emits
   # (sh2perl/src/c_backend.rs `need_sh` runtime block).
   # Proves the shared b/e clamp total and in-bounds; substr byte-exact
@@ -1441,6 +1440,13 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:shir_native_constant_pipeline:sh2perl/proofs/verus/shir_native_constant_pipeline_sync.txt"
   "harness/verus-sync-coverage.sh:shir_native_f1:sh2perl/proofs/verus/shir_native_f1_sync.txt"
   "harness/verus-sync-coverage.sh:shir_native_pipelines:sh2perl/proofs/verus/shir_native_pipelines_sync.txt"
+  # The four previously-stale models (echo / files_invariant / perl_emit /
+  # redirect). Their pins had real gated proofs but no matching test; the
+  # generated tests now exist (native_pin_tests.rs) and all 28 are MAPPED.
+  "harness/verus-sync-coverage.sh:shir_native_echo:sh2perl/proofs/verus/shir_native_echo_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_files_invariant:sh2perl/proofs/verus/shir_native_files_invariant_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_perl_emit:sh2perl/proofs/verus/shir_native_perl_emit_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_redirect:sh2perl/proofs/verus/shir_native_redirect_sync.txt"
   # c_decl_coverage: the FIRST TRANSCRIPTION model in this list — its
   # checker does not just pin guards, it EXTRACTS the modelled walker
   # arm chains (patterns + guards + callee sets) from c_backend.rs and
