@@ -55,6 +55,12 @@ MODELS=(
   "dead_store_elim.rs:45:40"
   "redundant_store_elim.rs:53:80"
   "array_len_fold.rs:10:40"
+  # The seq-range `bounds` cluster now specified ON THE REAL FUNCTION
+  # (sh2perl/src/transforms/seq_range_for.rs::bounds) by
+  # proofs/verus/seq_range_bounds.rs, instead of only in the hand-written
+  # seq_range.rs model. gen_seq_range_bounds.py re-pastes the real body and
+  # fails if the proof drifts; the gate re-verifies the law (2 obligations).
+  "seq_range_bounds.rs:2:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
