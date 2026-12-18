@@ -996,20 +996,31 @@
 # was 1,177 calls + 919 definitions on that tree — the target was never as far
 # away as the counter said.
 #
-programs 551
-lines 25218
-bytes 825572
-rcZero 303
-rcOther 303
-rcStores 598
+#
+# M6c re-pin (2026-12-18): M6c added `2>>` append support to run_spec and the
+# capture helpers (`__sh_cap_fd`/`__sh_cap_file` `__err_append`), plus the
+# file-stdin + stderr (file/merge) capture shapes from the prior turn. No body
+# `__sh_bash(` site moved (all 12 remaining are compound/pipeline/heredoc/
+# builtin-default, deferred to M6d/M6f/M6g), so bashReentry stays 12. Counters
+# drifted only because the corpus grew to 552 programs and helperDefs 832->842
+# (the `__sh_here` defs added in M6a); this re-pin records that movement.
+# Gates: fail-py 552/0/7, py-static --strict 0 findings, determinism 0/0;
+# run_spec 22 tests, w7 43 tests.
+#
+programs 552
+lines 25673
+bytes 842621
+rcZero 304
+rcOther 308
+rcStores 604
 ranFlags 22
-helperDefs 832
-helperSites 960
+helperDefs 842
+helperSites 981
 helperSitesHelper 184
-helperSitesPreamble 832
+helperSitesPreamble 842
 unusedHelpers 3
-preambleCost.helperDefs 832
-preambleCost.helperLines 12820
+preambleCost.helperDefs 842
+preambleCost.helperLines 13154
 scalar 0
 atoi 184
 atoiInt 0
@@ -1017,18 +1028,18 @@ predecl 275
 predeclScaffold 104
 predeclBinding 171
 strNumInit 9
-whileLoops 102
+whileLoops 103
 rangeLoops 41
-sysExit 133
-fstrings 850
+sysExit 129
+fstrings 857
 concatStr 0
 lineComments 0
-chrCalls 300
+chrCalls 304
 chrPrintable 0
 dupImports 0
-todo 51
-todoFiles 39
-todoRedirect 18
+todo 56
+todoFiles 40
+todoRedirect 23
 todoShopt 14
 todoInt 0
 todoSplit 3
@@ -1052,22 +1063,22 @@ bashText 10
 bashTextHelper 11
 bashTextPreamble 21
 bashSeams 37
-wordSplitSites 85
-wordSplitWords 108
-body.wordSplitSites 85
-body.wordSplitWords 108
-helperShareBps 5083
+wordSplitSites 88
+wordSplitWords 115
+body.wordSplitSites 88
+body.wordSplitWords 115
+helperShareBps 5123
 helperShareMaxBps 9022
-helperMajority 197
-helperLinesMax 381
-idiomDebt 1078
-body.lines 12398
-body.bytes 385445
+helperMajority 199
+helperLinesMax 393
+idiomDebt 1084
+body.lines 12519
+body.bytes 391125
 body.rcZero 255
-body.rcOther 200
-body.rcStores 447
+body.rcOther 203
+body.rcStores 450
 body.helperDefs 0
-body.helperSites 960
+body.helperSites 981
 body.scalar 0
 body.atoi 82
 body.atoiInt 0
@@ -1077,13 +1088,13 @@ body.predeclBinding 171
 body.strNumInit 9
 body.whileLoops 26
 body.rangeLoops 18
-body.sysExit 110
-body.fstrings 788
+body.sysExit 105
+body.fstrings 794
 body.concatStr 0
 body.lineComments 0
-body.chrCalls 144
-body.todo 51
-body.todoRedirect 18
+body.chrCalls 148
+body.todo 56
+body.todoRedirect 23
 body.todoShopt 14
 body.todoInt 0
 body.todoSplit 3
@@ -1103,13 +1114,13 @@ body.bashReentry 12
 body.shellTextArgv 10
 body.bashText 10
 body.bashSeams 22
-body.idiomDebt 825
-helper.lines 12820
-helper.bytes 440127
-helper.rcZero 48
-helper.rcOther 103
-helper.rcStores 151
-helper.helperDefs 832
+body.idiomDebt 828
+helper.lines 13154
+helper.bytes 451496
+helper.rcZero 49
+helper.rcOther 105
+helper.rcStores 154
+helper.helperDefs 842
 helper.helperSites 184
 helper.scalar 0
 helper.atoi 102
@@ -1118,10 +1129,10 @@ helper.predecl 0
 helper.predeclScaffold 0
 helper.predeclBinding 0
 helper.strNumInit 0
-helper.whileLoops 76
+helper.whileLoops 77
 helper.rangeLoops 23
-helper.sysExit 23
-helper.fstrings 62
+helper.sysExit 24
+helper.fstrings 63
 helper.concatStr 0
 helper.lineComments 0
 helper.chrCalls 156
@@ -1146,4 +1157,4 @@ helper.bashReentry 4
 helper.shellTextArgv 0
 helper.bashText 11
 helper.bashSeams 15
-helper.idiomDebt 253
+helper.idiomDebt 256
