@@ -47,6 +47,26 @@ revision history).
   COUNT AS FAILURES (exit 1) — never blessed; the count drops only when a
   parser/transform fix lands (case prints RESOLVED, then leaves the list).
 
+## Merge coordination (worktree agents)
+
+The backend worktrees (`backends/<lang>` on `backend/<lang>`), the
+`frontends` checkout and the main `sh2perl` checkout share ONE `.git`.
+Merges are therefore serialized, never concurrent:
+
+- **One merge coordinator.** A single subagent (or person) owns merges into
+  the integration line (`master` for the workspace, `m6-seams` for sh2perl,
+  `master` for frontends). It holds the workspace `.gate.lock` (or
+  `.build-lock/` when a build is involved) and takes ONE merge at a time.
+  Its ready-to-use role prompt is `harness/merge-coordinator.md`.
+- **Worktree subagents never merge.** At the start of their work, and again
+  before the final gate, they bring their branch up to date with the
+  integration line (merge or rebase it) and resolve their own conflicts.
+  They then run their gate and hand the green result to the coordinator.
+- **The coordinator merges only green branches**, in a fixed order, and
+  re-runs the affected gate after each merge (a later merge can invalidate
+  an earlier green).
+- Java and Zig backend work stays deferred until their toolchains exist.
+
 ## Box-health guards (the WSL page-cache/writeback wedge)
 
 The box's failure mode is a **page-cache and writeback wedge**, not a CPU or
