@@ -11713,6 +11713,81 @@ No sh2runtime submodule is created anywhere.
 - Optional once sh2runtime ships its executor: a sh2loop CI job checks out
   `gmatht/sh2runtime@<sha>` and runs the same corpus against the virtual FS.
 
+### 1.5 JS backend shared source (`sh2perl/js-backends`)
+
+The JavaScript backends (13 of them: core, estree, fish, goto-dev, java, js,
+perl, python, rust, sh, zig, zsh, zsh-sh-go) do not each keep a private copy
+of their JS runtime/probe source. Instead, every one of those worktrees exposes
+`js-backends` as a **symlink to `../../js-backends`**, the single shared copy
+that lives at `sh2perl/js-backends`.
+
+- **Where it lives:** `sh2perl/js-backends/` (committed in the sh2perl
+  submodule). It holds the probe suite (`_probe_*.mjs`), the cross-check
+  (`_cross_check_probes.mjs`), `run-probes-temp.sh`, and the shared JS
+  runtime helpers.
+- **How it is shared:** each backend worktree at `sh2perl/backends/<lang>/`
+  contains `js-backends -> ../../js-backends`. The symlink is committed in each
+  backend branch (message: "Add js-backends symlink to shared source").
+- **How to edit it:** edit files in `sh2perl/js-backends/` only. Because every
+  backend points at the same directory, one edit lands in all 13 backends at
+  once. Do not edit through a backend worktree's path as if it were a private
+  copy; it is the same file.
+- **Effect of an edit:** any change to the shared source affects all 13
+  backends. Run `harness/js-backends-matrix.sh` (or `./harness/check-js-backends-symlink.sh`
+  first) to confirm the symlink is intact and every backend still passes 13/13
+  probes and 13/13 cross-checks.
+- **Exceptions:** `go` keeps a real copy (`sh2perl/backends/go/js-backends`)
+  as the template; `c` and the `--gate` directory are not symlinked. Those are
+  not part of the 13.
+- **Setup:** `setup_backends.sh` creates the symlink automatically when it
+  creates or syncs a worktree (see `ensure_js_backends_symlink`); `--remove`
+  removes it with the worktree.
+
+### 1.5.1 Override mechanism (backend-specific JS tweaks)
+
+The symlink forces one shared copy. A backend that needs a behaviour not wanted
+by the others must not replace the symlink with a private copy (that breaks
+sharing and trips `harness/check-js-backends-symlink.sh`). Instead it uses an
+**overlay**:
+
+- **Overlay directory:** `sh2perl/backends/<lang>/js-backends-overrides/` (a
+  real directory, committed in that backend's branch, never in the shared
+  source). Files there mirror relative paths of files in `js-backends/`
+  (e.g. `js-backends-overrides/_probe_sh2exec_01.mjs`).
+- **Precedence:** a resolver checks the overlay first and falls back to the
+  shared `js-backends/` for any path not present. The shared symlink stays
+  intact, so the drift guard still passes.
+- **Scope:** overrides may add files or replace a whole file. They may not
+  patch the shared source in place; a change wanted by all backends goes into
+  `sh2perl/js-backends/` instead.
+- **Declaration:** a backend using an override lists it in its `BACKEND.md`
+  (file path + reason). `harness/check-js-backends-symlink.sh` continues to
+  guard the symlink; a separate check (`harness/check-js-backends-overrides.sh`,
+  if present) lists declared overlays.
+- **Today:** no backend uses an overlay; the mechanism is defined so a future
+  need does not force a painful migration away from the shared symlink.
+
+### 1.5.2 Ownership and contribution rules for the shared JS source
+
+The shared JS source (`sh2perl/js-backends/`) is **single-owner** during the
+lowering phase, unlike transforms (PLAN §11 marketplace). Rules:
+
+- **Owner:** the estree worker (core/contract owner) during the lowering
+  phase; afterwards, a named maintainer. All other backends are consumers.
+- **Direct edits:** only the owner edits `sh2perl/js-backends/` directly.
+- **Offers:** a backend that needs a change to the shared source files a core
+  request (in `core-requests/`) describing the change, the reason, and which
+  backends are affected. The owner reviews and lands it (or rejects with a
+  reason).
+- **Acceptance:** an offer is accepted when the owner commits the change to
+  `sh2perl/js-backends/` and all 13 backends still pass
+  `harness/js-backends-matrix.sh` (13/13 probes and 13/13 cross-checks).
+  A change that breaks any backend is reverted or fixed before it lands.
+- **Scope of a change:** a change wanted by one backend but harmful to others
+  must use the overlay mechanism (1.5.1) instead of editing the shared source.
+- **No forks:** as with transforms, a modification is a new version, not a
+  fork; the old behaviour is removed once all consumers accept the new one.
+
 ---
 
 ## 2. Test gate: "passes only if the ESTree passes the corpus"

@@ -337,6 +337,40 @@ ensure_worktree () {
   fi
 }
 
+# ensure_js_backends_symlink <lang>: make sure backends/<lang>/js-backends is
+# a symlink to ../../js-backends (the shared source), so a backend never
+# keeps a private copy. Backends that legitimately keep a real copy (go, the
+# template) are skipped. A real directory is never deleted silently; the
+# operator must remove it first (the drift guard reports it).
+ensure_js_backends_symlink () {
+  local lang="$1"
+  local dir="$BT/$lang" link="$BT/$lang/js-backends"
+  # Backends that keep a real copy on purpose.
+  case "$lang" in go) return 0 ;; esac
+  [ -d "$dir" ] || return 0
+  if [ -e "$link" ] && [ ! -L "$link" ]; then
+    echo "  [$lang] js-backends is a real directory, not a symlink — leaving it (remove manually to switch to shared source)"
+    return 0
+  fi
+  if [ -L "$link" ]; then
+    local cur; cur=$(readlink "$link")
+    if [ "$cur" = "../../js-backends" ]; then
+      return 0
+    fi
+    rm -f "$link"
+  fi
+  if [ ! -e "$link" ]; then
+    ln -s ../../js-backends "$link"
+    echo "  [$lang] created js-backends -> ../../js-backends"
+  fi
+  # Commit the symlink if it is new/untracked, so the worktree stays clean.
+  if [ -n "$(git -C "$dir" status --porcelain -- js-backends 2>/dev/null)" ]; then
+    git -C "$dir" add js-backends 2>/dev/null || true
+    git -C "$dir" commit -m "Add js-backends symlink to shared source" >/dev/null 2>&1 || true
+    echo "  [$lang] committed js-backends symlink"
+  fi
+}
+
 sync_worktree () {
   local lang="$1"
   local dir="$BT/$lang" branch="backend/$lang"
@@ -2465,14 +2499,14 @@ case "$MODE" in
     if [ "$MODE" = setup ]; then
       LANGS="${*:-$DEFAULT_BACKEND_LANGS}"
       echo "=== setup: backends=$LANGS ==="
-      for l in $LANGS; do ensure_worktree "$l"; scaffold "$l"; done
+      for l in $LANGS; do ensure_worktree "$l"; ensure_js_backends_symlink "$l"; scaffold "$l"; done
     else
       LANGS="${*:-$DEFAULT_FRONTEND_LANGS}"
       echo "=== setup: frontends=$LANGS ==="
       for l in $LANGS; do scaffold_frontend "$l"; done
     fi
     ;;
-  sync)   LANGS="${*:-$DEFAULT_BACKEND_LANGS}"; for l in $LANGS; do sync_worktree "$l"; done ;;
+  sync)   LANGS="${*:-$DEFAULT_BACKEND_LANGS}"; for l in $LANGS; do sync_worktree "$l"; ensure_js_backends_symlink "$l"; done ;;
   remove) LANGS="${*:-$DEFAULT_BACKEND_LANGS}"; for l in $LANGS; do remove_worktree "$l"; done ;;
   build)        do_build "$SCOPE" ;;
   start-workers) do_start_workers ;;
