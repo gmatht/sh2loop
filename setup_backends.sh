@@ -343,32 +343,17 @@ ensure_worktree () {
 # template) are skipped. A real directory is never deleted silently; the
 # operator must remove it first (the drift guard reports it).
 ensure_js_backends_symlink () {
-  local lang="$1"
-  local dir="$BT/$lang" link="$BT/$lang/js-backends"
-  # Backends that keep a real copy on purpose.
-  case "$lang" in go) return 0 ;; esac
+  local lang="$1" dir="$BT/$lang" link="$BT/$lang/js-backends"
+  [ "$lang" = "go" ] && return 0   # go keeps a real copy (template)
   [ -d "$dir" ] || return 0
   if [ -e "$link" ] && [ ! -L "$link" ]; then
-    echo "  [$lang] js-backends is a real directory, not a symlink — leaving it (remove manually to switch to shared source)"
+    echo "  [$lang] js-backends is a real dir, not a symlink — leave it or remove it" >&2
     return 0
   fi
-  if [ -L "$link" ]; then
-    local cur; cur=$(readlink "$link")
-    if [ "$cur" = "../../js-backends" ]; then
-      return 0
-    fi
-    rm -f "$link"
-  fi
-  if [ ! -e "$link" ]; then
-    ln -s ../../js-backends "$link"
-    echo "  [$lang] created js-backends -> ../../js-backends"
-  fi
-  # Commit the symlink if it is new/untracked, so the worktree stays clean.
-  if [ -n "$(git -C "$dir" status --porcelain -- js-backends 2>/dev/null)" ]; then
-    git -C "$dir" add js-backends 2>/dev/null || true
-    git -C "$dir" commit -m "Add js-backends symlink to shared source" >/dev/null 2>&1 || true
-    echo "  [$lang] committed js-backends symlink"
-  fi
+  [ -L "$link" ] && [ "$(readlink "$link")" = "../../js-backends" ] && return 0
+  rm -f "$link"
+  ln -s ../../js-backends "$link"
+  echo "  [$lang] js-backends -> ../../js-backends"
 }
 
 sync_worktree () {

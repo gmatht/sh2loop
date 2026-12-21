@@ -11760,10 +11760,9 @@ sharing and trips `harness/check-js-backends-symlink.sh`). Instead it uses an
 - **Scope:** overrides may add files or replace a whole file. They may not
   patch the shared source in place; a change wanted by all backends goes into
   `sh2perl/js-backends/` instead.
-- **Declaration:** a backend using an override lists it in its `BACKEND.md`
+- **Declaration:** a backend using an overlay lists it in its `BACKEND.md`
   (file path + reason). `harness/check-js-backends-symlink.sh` continues to
-  guard the symlink; a separate check (`harness/check-js-backends-overrides.sh`,
-  if present) lists declared overlays.
+  guard the symlink; overlays are reviewed manually.
 - **Today:** no backend uses an overlay; the mechanism is defined so a future
   need does not force a painful migration away from the shared symlink.
 
