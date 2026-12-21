@@ -18,6 +18,17 @@
 # Bypass for one push: git push --no-verify
 set -u
 
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+# JS backend shared-source drift guard: a backend that replaced the shared
+# symlink with a private copy must not reach the remote.
+if [ -x "$ROOT/harness/check-js-backends-symlink.sh" ]; then
+  if ! "$ROOT/harness/check-js-backends-symlink.sh" >/dev/null 2>&1; then
+    echo "pre-push guard: JS backend shared-source symlink drift detected:" >&2
+    "$ROOT/harness/check-js-backends-symlink.sh" >&2
+    exit 1
+  fi
+fi
+
 MAX="${PIR_PUSH_MAX_BYTES:-104857600}"
 WARN="${PIR_PUSH_WARN_BYTES:-52428800}"
 bad=0
