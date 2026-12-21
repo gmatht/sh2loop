@@ -606,6 +606,7 @@ MODE=setup
 SCOPE=all
 case "${1:-}" in
   --sync)         MODE=sync; shift ;;
+  --check)        MODE=check; shift ;;
   --remove)       MODE=remove; shift ;;
   --frontends)    MODE=frontends; shift ;;
   --build)        MODE=build; shift; SCOPE="${1:-all}"; shift || true ;;
@@ -2492,6 +2493,17 @@ case "$MODE" in
     fi
     ;;
   sync)   LANGS="${*:-$DEFAULT_BACKEND_LANGS}"; for l in $LANGS; do sync_worktree "$l"; ensure_js_backends_symlink "$l"; done ;;
+  check)  LANGS="${*:-}"; if [ -z "$LANGS" ]; then LANGS="$(ls -d "$BT"/*/ 2>/dev/null | xargs -n1 basename | tr '\n' ' ')"; fi; bad=0; for l in $LANGS; do
+            [ "$l" = "--gate" ] && continue
+          dir="$BT/$l"; link="$BT/$l/js-backends"
+            if [ ! -d "$dir" ]; then echo "  [$l] MISSING worktree"; bad=$((bad+1)); continue; fi
+            if [ "$l" = "go" ]; then echo "  [$l] OK (real copy, template)"; continue; fi
+            if [ ! -L "$link" ]; then echo "  [$l] NOT A SYMLINK: $link"; bad=$((bad+1)); continue; fi
+            if [ "$(readlink "$link")" != "../../js-backends" ]; then echo "  [$l] WRONG TARGET: $(readlink "$link")"; bad=$((bad+1)); continue; fi
+            if [ ! -d "$link/" ]; then echo "  [$l] BROKEN SYMLINK"; bad=$((bad+1)); continue; fi
+            echo "  [$l] OK (symlink -> ../../js-backends)"
+          done
+          [ "$bad" -eq 0 ] || exit 1 ;;
   remove) LANGS="${*:-$DEFAULT_BACKEND_LANGS}"; for l in $LANGS; do remove_worktree "$l"; done ;;
   build)        do_build "$SCOPE" ;;
   start-workers) do_start_workers ;;
