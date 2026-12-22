@@ -884,6 +884,13 @@ MODELS=(
   # mutant_prefix_check_removed_diverges. Nine pins, each the pass's own
   # unit test. 30 verified.
   "arith_cmdsub.rs:30:40"
+  # TRY_LOWER_SED — the flag decision of `sed 's/p/repl/flags'` on the real
+  # source: accepts only g and i, refuses p, w, N and any digit (a leading
+  # one selects the Nth match). The spec re-pastes the decision as a pure
+  # predicate and shows each refusal keeps the original command. 10 proofs.
+  # gen_try_lower_sed_spec.py re-derives the accepted set from the source
+  # and is run by the GUARDS loop above, so the spec cannot drift.
+  "try_lower_sed_spec.rs:10:40"
   # RUN_SPEC — the shared static-run decision: a statement is one literal-head
   # exec/builtin command with representable redirects, not shell text.
   # `accepted_is_representable`: every accepted spec has a literal head, at
@@ -1334,6 +1341,18 @@ RETIRED_MODELS=(
 
 # extractor:baseline — the generator script and the file it must reproduce.
 # Three coverage extractors (one per P3/P4/P5 model) plus the deliberately
+# Regeneration guards: a script that re-extracts a spec from the live source
+# and fails when the committed proof no longer contains it. Unlike MODELS
+# (which re-verifies an already-proved file), a guard proves nothing on its
+# own — it is the drift check that makes the MODELS entry honest. Run before
+# the model list, so a drifted spec fails the gate even if the count matches.
+GUARDS=(
+  # try_lower_sed: the accepted-flag decision re-derived from the real body.
+  "sh2perl/proofs/verus/gen_try_lower_sed_spec.py"
+)
+
+# extractor:baseline — the generator script and the file it must reproduce.
+# Three coverage extractors (one per P3/P4/P5 model) plus the deliberately
 # empty i32 slot: `verus-sync.sh` targets `arith_bounds`, a function ABSENT
 # from src/ (never landed in recorded history — see VERUS.md §(a): the i32
 # interval estimator was superseded by `arith_abs_bound`, proved in
@@ -1486,6 +1505,7 @@ SYNCS=(
 
 if [ "${1:-}" = "--list" ]; then
   echo "models:"; printf '  %s\n' "${MODELS[@]}"
+  echo "guards:"; printf '  %s\n' "${GUARDS[@]}"
   echo "syncs:"; printf '  %s\n' "${SYNCS[@]}"
   exit 0
 fi
@@ -1647,6 +1667,22 @@ check_sync_cov() { # $1=script $2=model $3=baseline(rel to root)
   rm -f "$tmp" "$tmp.err"
 }
 
+echo "== verus-gate: regeneration guards =="
+for g in "${GUARDS[@]}"; do
+  if [ ! -f "$root/$g" ]; then
+    echo "FAIL  $g — guard absent: a registered drift check that is not in the tree is a hole, not a green" >&2
+    fail=$((fail+1)); continue
+  fi
+  if python3 "$root/$g" >/tmp/.vguard.$$ 2>&1; then
+    echo "OK    $g — reproduces the live source"
+    pass=$((pass+1))
+  else
+    echo "FAIL  $g — regeneration guard failed: the proof no longer matches the live source" >&2
+    sed -n '1,12p' /tmp/.vguard.$$ >&2
+    fail=$((fail+1))
+  fi
+  rm -f /tmp/.vguard.$$
+done
 echo "== verus-gate: models =="
 for m in "${MODELS[@]}"; do check_model "$m"; done
 echo "== verus-gate: retired records (verified, never counted) =="
