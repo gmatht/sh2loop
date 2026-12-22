@@ -61,10 +61,14 @@ MODELS=(
   # seq_range.rs model. gen_seq_range_bounds.py re-pastes the real body and
   # fails if the proof drifts; the gate re-verifies the law (2 obligations).
   "seq_range_bounds.rs:2:40"
-  # The text-ops parser-spec cluster (parse_field_spec) is specified on the
-  # real function by proofs/verus/text_ops_field_spec.rs; the guard re-pastes
-  # the real body and fails on drift. Verified 1 obligation.
-  "text_ops_field_spec.rs:3:40"
+  # NOT REGISTERED: proofs/verus/text_ops_field_spec.rs does not re-paste
+  # parse_field_spec's body — it only models the range expansion and clamp —
+  # and its guard (gen_text_ops_field_spec.py) FAILS because the real body
+  # uses str::split/split_once, which Verus cannot model without an
+  # assumption. A gate entry here would point at a file that is not a real
+  # spec, so it is removed rather than registered. If a real spec is
+  # written (one that either avoids str::split or states the assumption),
+  # re-add it with the verified count from `verus` and a passing guard.
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
