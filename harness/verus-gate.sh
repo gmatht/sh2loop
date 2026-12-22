@@ -891,6 +891,15 @@ MODELS=(
   # gen_try_lower_sed_spec.py re-derives the accepted set from the source
   # and is run by the GUARDS loop above, so the spec cannot drift.
   "try_lower_sed_spec.rs:10:40"
+  # EXPAND_TR_SET — the `tr` set decision of the real source: accepts a
+  # whole-set class it carries ([:lower:]/[:upper:]/[:digit:]) or a dash-free
+  # ASCII string whose escapes decode; refuses a mixed class, an unknown
+  # class, an unknown escape, a trailing backslash, an owned escape next to
+  # a dash, and a non-ASCII range endpoint. Ranges a-z/z-a are proved as
+  # the ascending/descending closed forms. 24 proofs.
+  # gen_expand_tr_set_spec.py re-derives the decision and the escape table
+  # from the source and is run by the GUARDS loop above.
+  "expand_tr_set_spec.rs:24:40"
   # RUN_SPEC — the shared static-run decision: a statement is one literal-head
   # exec/builtin command with representable redirects, not shell text.
   # `accepted_is_representable`: every accepted spec has a literal head, at
@@ -1349,6 +1358,9 @@ RETIRED_MODELS=(
 GUARDS=(
   # try_lower_sed: the accepted-flag decision re-derived from the real body.
   "sh2perl/proofs/verus/gen_try_lower_sed_spec.py"
+  # expand_tr_set: the tr set decision and its refusals re-derived from the
+  # real body (plus the sibling decode_tr_escapes table).
+  "sh2perl/proofs/verus/gen_expand_tr_set_spec.py"
 )
 
 # extractor:baseline — the generator script and the file it must reproduce.
