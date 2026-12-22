@@ -61,6 +61,10 @@ MODELS=(
   # seq_range.rs model. gen_seq_range_bounds.py re-pastes the real body and
   # fails if the proof drifts; the gate re-verifies the law (2 obligations).
   "seq_range_bounds.rs:2:40"
+  # The text-ops parser-spec cluster (parse_field_spec) is specified on the
+  # real function by proofs/verus/text_ops_field_spec.rs; the guard re-pastes
+  # the real body and fails on drift. Verified 1 obligation.
+  "text_ops_field_spec.rs:3:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
@@ -764,11 +768,12 @@ MODELS=(
   # coefficient (81v/1e), jmin as max (80v/2e), square lt bracket
   # collapsed onto le (81v/1e).
   "maskable.rs:82:200"
-  # Verdict-analyses sweep (Tier-1): span coverage + consumption
-  # liveness + escape-conservatism (lifetime.rs 1190 lines). Census
-  # walk as oracle. 10 pins mirror the 12 unit tests. Mutant (shrunk
-  # span) red 12v/2e.
-  "lifetime.rs:14:40"
+  # Verdict-analyses sweep (Tier-1): walk-level correctness of the shipped
+  # lifetime access/escape walk: span coverage (min/max touch, no span
+  # shrink), escape conservatism, and consumption (liveness/escape) as
+  # corollaries. 13 pins mirror 13 of the 14 unit tests (the deterministic
+  # sort test is output-only); the model carries the pre-fix witness.
+  "lifetime.rs:73:40"
   # Verdict-analyses sweep (Tier-1): seed-table consistency
   # (numstr.rs 1180 lines). Pinned stability, var/position soundness
   # under earned sets, revalidate removal-only. Fixpoint and
@@ -879,6 +884,17 @@ MODELS=(
   # mutant_prefix_check_removed_diverges. Nine pins, each the pass's own
   # unit test. 30 verified.
   "arith_cmdsub.rs:30:40"
+  # RUN_SPEC — the shared static-run decision: a statement is one literal-head
+  # exec/builtin command with representable redirects, not shell text.
+  # `accepted_is_representable`: every accepted spec has a literal head, at
+  # least one argv word, valid channel codes and never stdout beside stderr;
+  # `capture_iff_representable`: the source's four `is_capture` conjuncts are
+  # exactly no stdout / no empty word / no stderr-with-file-stdin / no
+  # stderr-file-with-stdin; `builtin_head_requires_exec_verdict`: a builtin
+  # head needs execable=true, a wholly literal argv and the program-equivalence
+  # table. Negative control: dropping the stdout refusal lets a stdout-file
+  # capture through. 22 pins, every one of the module's own unit tests. 35 verified.
+  "run_spec.rs:35:40"
   # Text->Int loop lift (Tier-1): a `for` over a LITERAL list of canonical
   # decimal strings, when the variable carries an INT verdict and the body
   # never reads it as text. THE LAW is a binding-agreement theorem —
@@ -1401,6 +1417,7 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:echo_fold_output:sh2perl/proofs/verus/echo_fold_output_sync.txt"
   "harness/verus-sync-coverage.sh:c_process_subst:sh2perl/proofs/verus/c_process_subst_sync.txt"
   "harness/verus-sync-coverage.sh:arith_cmdsub:sh2perl/proofs/verus/arith_cmdsub_sync.txt"
+  "harness/verus-sync-coverage.sh:run_spec:sh2perl/proofs/verus/run_spec_sync.txt"
   # 2026-12-09: dormant models registered through coverage (models that had a
   # gate count but no manifest, so only the count tied them to the source).
   # Each has every pin mapped to the pass's own unit tests, executed below.
