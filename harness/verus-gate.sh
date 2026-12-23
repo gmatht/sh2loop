@@ -75,6 +75,11 @@ MODELS=(
   # error preservation, and div_mod_pow2's non-negativity guard).
   "arith_identity.rs:19:60"
   "div_mod_pow2.rs:32:60"
+  # P20 (closed P23): the counter-while -> Range recovery. Ascending trace
+  # and trip-count laws through `fires`; descending loops, `continue` in
+  # the body, the i64::MIN `end` corner and empty ranges are refused and
+  # pinned as refusal theorems (the earlier divergences are fixed in the
+  # transform, not only recorded).
   "for_recovery.rs:22:60"
   # P21: the big-integer range analysis (shir_passes/bigint_range.rs).
   # `range_sound` is the consumer law (reported interval bounds every value),
@@ -766,12 +771,14 @@ MODELS=(
   # join, the 64-bit width law (is_pow2 => d = 2^k, k <= 62; mask = %,
   # shift = //) by the div_mod_pow2 bit-vector technique, refusals beside
   # accepted rows, and the three divergences as counterexample theorems.
-  # The arbitrary-tree skel_bounds/threshold_bounds law is NAMED OPEN in
-  # the model header (Verus will not unfold fold(e) from a datatype
-  # equality). 6 unit-test pins. Mutants: lin_t accepting a negative
-  # coefficient (81v/1e), jmin as max (80v/2e), square lt bracket
-  # collapsed onto le (81v/1e).
-  "maskable.rs:82:200"
+  # The arbitrary-tree consumer law is CLOSED: counter_shape_bounds (case
+  # analysis over E), skel_bounds (const/counter_shape via fold_ev/const_ev)
+  # and threshold_bounds (nested_mods recursion through jmin_some) prove
+  # mask_threshold(e, d, lo_ok, lt) == Some(t) => 0 <= ev(e, i) <= i64max
+  # for every tree. 6 unit-test pins. Mutants: lin_t accepting a negative
+  # coefficient (88v/1e), jmin as max (87v/2e), square lt bracket
+  # collapsed onto le (87v/2e).
+  "maskable.rs:89:200"
   # Verdict-analyses sweep (Tier-1): walk-level correctness of the shipped
   # lifetime access/escape walk: span coverage (min/max touch, no span
   # shrink), escape conservatism, and consumption (liveness/escape) as

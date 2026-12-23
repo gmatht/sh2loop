@@ -20,7 +20,7 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/i32_bounds_exec.rs` | same, exec-carrying full-enum form | 7 verified, 0 errors | **RETIRED** — target never landed, see P0(iv); gate-verified as a retired record, outside every total |
 | `proofs/verus/arith_identity.rs` | `transforms/arith_identity.rs` — the registered identity table (`- 0`, `* 1`, `1 *`, `/ 1`, `0 / positive`, and `+ 0` only under the integer domain) | 19 verified, 0 errors | landed P19, gated — `the_registered_rewrite_is_sound`: for every store and tree the fold preserves value AND divide-by-zero (`Option` equality); gates pinned by refutation (`0/0`, `0/-5`, `x*0`, `x-x`, `x%1` stay; `+ 0` folds only when `full`) |
 | `proofs/verus/div_mod_pow2.rs` | `transforms/div_mod_pow2.rs` — the SHIFTABLE verdict: non-negativity guard, divisor shape, and the shift/mask laws | 32 verified, 0 errors | landed P19, gated — `the_annotation_is_exact`: fire => `0 <= ev(dividend)`, the divisor is `2^k` with `1 <= k <= 30`, and for every `u64` operand `x / n == x >> k` and `x % n == x & (n - 1)`; the halving induction and bit laws are closed implications so `bit_vector` carries each premise; only the absent CONSUMER's emission is out of scope |
-| `proofs/verus/for_recovery.rs` | `transforms/for_recovery.rs` — the counter-while -> `Range` For recovery | 22 verified, 0 errors | landed P20, gated — the accepted ASCENDING shapes preserve the counter trace and trip count (`while_run == for_run`) through the `fires` guard; the escape guard, the structural refusals and the whole `end` table are pinned; FOUR real divergences are recorded as counterexample theorems, not closed (descending loops are reversed, `continue` is invisible to the expression-only body scan, and both `i64` corners of the `end` table wrap) |
+| `proofs/verus/for_recovery.rs` | `transforms/for_recovery.rs` — the counter-while -> `Range` For recovery | 22 verified, 0 errors | landed P20, gated — the accepted ASCENDING shapes preserve the counter trace and trip count (`while_run == for_run`) through the `fires` guard; the escape guard, the structural refusals and the `end` table are pinned; the three earlier divergences are CLOSED in the transform and pinned as refusals (`descending_is_refused`, `the_continue_guard_refuses_the_stalling_body`, `the_gt_corner_is_refused`/`the_lt_corner_is_refused`: descending loops refused, a body with `continue` refused by a statement scan, `Lt` uses `checked_sub(1)` at `i64::MIN`) |
 | `proofs/verus/bigint_range.rs` | `shir_passes/bigint_range.rs` — the big-integer range analysis (`big_arith_range`, its consumer contract) | 48 verified, 0 errors | landed P21, gated — `range_sound` (THEOREM OF RECORD): if `st` respects every interval in `env`, the interval `range_of(a, env)` reports bounds `ev(a, st)` — the analysis's own tree, evaluated in Python semantics (`//`/`%` floor, `**`, comparisons, conditional, `bhull` join). Built from the floor-div/mod characterisation on a positive divisor (`x == b*q + r`, `0 <= r < b`, `fmod == x % b`), residue bounds for a negative divisor, dividend/divisor monotonicity (via the sign-directed form `fdiv(x,b) == -((-x-1)/b)-1`), the four-corner product bound, the `%` sign rules and the `//` corner table under its `r0 > 0` guard. Refusals pinned (`/`, bitwise, `x % 0`, straddling divisor, non-positive `//` divisor, `**` non-point/oversized/negative exponent) beside the accepted table. Four counterexample theorems record real divergences: a `//` corner table is unsound once the divisor interval reaches 0 (`-6 // -1 = 6` vs corner max `1`), a `%` corner table is unsound even for negative divisors (`-8 % -5 = -3`), the `//` guard is conservative in the negative half (exhaustive probe: no counterexample), and `%`'s sign rule is an over-approximation (`[0,8]` vs true max `3`). The Isabelle cross-check (`proofs/BigIntRange/BigIntRange.thy`) could not be rebuilt here and is NOT part of the bar; the `**` digit-length caps, `Index`/`sizeof`/float-cast node refusals (they only refuse more) and the whole-program widening fixpoint are named out of scope in the model header |
 | `proofs/verus/escape_classes.rs` | **verdict analysis**: `transforms/escape_classes.rs` `class_of` over the C consumer (`c_backend.rs:9929`) | 14 verified, 0 errors | landed, gated — see P12 |
 | `proofs/verus/f32_narrow.rs` | **verdict analysis**: `transforms/f32_narrow.rs` form table + `operand_exact` | 10 verified, 0 errors | landed, gated — `verdict_is_exact` (THEOREM OF RECORD): every form `combine` accepts preserves f32-exactness for EVERY operand pair, with the two IEEE facts it cannot derive in `real` carried as named hypotheses (`zero_is_exact`, `negation_is_exact`); `verdict_exact_lit` is the literal lane, the fold stays a stated contract (`combine_exact_lit`). Mutant: `form_ok`'s `+` arm widened to every add is red at 9 verified / 1 error on the assertion that extracts the accepted form's zero. See P12 |
@@ -120,8 +120,8 @@ Status snapshot (measured 2026-10-24; three C-generator rows added 2026-10-28; t
 | `proofs/verus/counted_while_forinit.rs` | `transforms/counted_while_forinit.rs` (init + counter-while + step → ForInit) | 13 verified, 0 errors | landed, gated — arith-lowering sweep |
 | `proofs/verus/scc.rs` | `shir_passes/scc.rs` (SCC contract + condensation acyclicity) | 21 verified, 0 errors | landed, gated — verdict-analyses sweep |
 | `proofs/verus/used_before_decl.rs` | `shir_passes/used_before_decl.rs` (must-defined dataflow) | 15 verified, 0 errors | landed, gated — verdict-analyses sweep |
-| `proofs/verus/maskable.rs` | `shir_passes/maskable.rs` (mask_threshold soundness) | 82 verified, 0 errors | landed P22, gated — stated on the analysis's own tree (`E`/`ev` with truncating `/`,`%`, `const_value`/`fold`, `counter_shape` as the `linear_parts` shape table, `nested_mods`/`nested_min`/`skel`/`mask_threshold`). Proved: fold preservation (`fold_ev`, `const_ev`); the fold-aware overflow guard (`no_overflow` = `const_value(fold e) = Some v ⇒ fits v` conjoined over children, because the fold recombines constants it never re-checks); the linear/square threshold arithmetic (`lin_bound`, `sq_bound`) and the per-shape steps (`lin_step`, `sq_step`); the nested-mod join (`jmin_left`/`jmin_right`, `mod_bounds`, `trunc_mod_bounds`); the 64-bit width law `is_pow2_lit d ⇒ d = 2^k, k ≤ 62` (`pow2_has_a_shift`) and, for that k, mask = `%` and shift = `//` (`mask_is_modulo`, `shift_is_division`, `the_mask_arithmetic_is_exact`) by `div_mod_pow2.rs`'s bit-vector technique — no width claim assumed. Refusals pinned beside accepted rows (non-positive divisor, `init_ge_zero` false, foreign var, negative coefficient, negative constant, nested `/`, cubic) plus `the_table_accepts_the_shapes_it_should`, so each refusal excludes only what it names. Three divergences recorded as counterexample theorems (non-pow2 divisor accepted by the shared table while masking is exact only for powers of two; a wrapping constant accepted as unconstrained — `i64::MAX*2` read as positive i128 while the machine value is `-2`; the fold-manufactured out-of-range literal `(5 % 8) + i64::MAX`). **OPEN, named in the model header**: the arbitrary-tree consumer law `skel_bounds`/`threshold_bounds` — all of its per-shape steps are proved, but Verus will not unfold `fold(e)`/`skel(e,lt)` from a datatype-equality hypothesis, so the case analysis is not closed; the law is left stated, not weakened |
-| `proofs/verus/lifetime.rs` | `shir_passes/lifetime.rs` (span coverage + escape conservatism) | 14 verified, 0 errors | landed, gated — verdict-analyses sweep |
+| `proofs/verus/maskable.rs` | `shir_passes/maskable.rs` (mask_threshold soundness) | 89 verified, 0 errors | landed P22, gated — stated on the analysis's own tree (`E`/`ev` with truncating `/`,`%`, `const_value`/`fold`, `counter_shape` as the `linear_parts` shape table, `nested_mods`/`nested_min`/`skel`/`mask_threshold`). Proved: fold preservation (`fold_ev`, `const_ev`); the fold-aware overflow guard (`no_overflow` = `const_value(fold e) = Some v ⇒ fits v` conjoined over children, because the fold recombines constants it never re-checks); the linear/square threshold arithmetic (`lin_bound`, `sq_bound`) and the per-shape steps (`lin_step`, `sq_step`); the nested-mod join (`jmin_left`/`jmin_right`, `mod_bounds`, `trunc_mod_bounds`); the 64-bit width law `is_pow2_lit d ⇒ d = 2^k, k ≤ 62` (`pow2_has_a_shift`) and, for that k, mask = `%` and shift = `//` (`mask_is_modulo`, `shift_is_division`, `the_mask_arithmetic_is_exact`) by `div_mod_pow2.rs`'s bit-vector technique — no width claim assumed. Refusals pinned beside accepted rows (non-positive divisor, `init_ge_zero` false, foreign var, negative coefficient, negative constant, nested `/`, cubic) plus `the_table_accepts_the_shapes_it_should`, so each refusal excludes only what it names. Three divergences recorded as counterexample theorems (non-pow2 divisor accepted by the shared table while masking is exact only for powers of two; a wrapping constant accepted as unconstrained — `i64::MAX*2` read as positive i128 while the machine value is `-2`; the fold-manufactured out-of-range literal `(5 % 8) + i64::MAX`). **CLOSED**: the arbitrary-tree consumer law is proved — `counter_shape_bounds` (case analysis over `E` mapping each accepted shape to `lin_step`/`sq_step`), `skel_bounds` (the `const_value`/`counter_shape` cases through `fold_ev`/`const_ev`) and `threshold_bounds` (nested-mod recursion through `jmin_some`): `mask_threshold(e, d, lo_ok, lt) == Some(t)` under the bound/range/`no_overflow`/literals hypotheses gives `0 <= ev(e, i) <= i64max` for every tree |
+| `proofs/verus/lifetime.rs` | `shir_passes/lifetime.rs` (walk-level span coverage + escape conservatism; min/max touch fix) | 73 verified, 0 errors | landed 2026-12-18, gated — `lifetime_walk_sound` proves the shipped access/escape walk computes the spans and escape set it is used for (consumption as corollaries; pre-fix span-shrink witness in-file); 13 pins mirror 13 of the 14 unit tests; mutant `escape_or_to_and` red 69v/4e |
 | `proofs/verus/numstr.rs` | `shir_passes/numstr.rs` (seed-table consistency) | 11 verified, 0 errors | landed, gated — verdict-analyses sweep |
 | `proofs/verus/numeric_observed.rs` | `shir_passes/numeric_observed.rs` (marked ==> all-uses-numeric) | 10 verified, 0 errors | landed, gated — verdict-analyses sweep |
 | `proofs/verus/str_splice_fold.rs` | `transforms/str_splice_fold.rs` (Interpolate → StrSplice denotation identity) | 11 verified, 0 errors | landed, gated — string/cursor sweep |
@@ -1041,7 +1041,7 @@ and the one non-law counted explicitly, and **no Isabelle theory counted as
 coverage any more** (`isabelle 0`): `bigint_range`, the last one, is a gated
 Verus model since P21.
 
-Ledger: 787 MAPPED pin(s), 78 covered by a mutation row, 709 without one (cap 733).
+Ledger: 792 MAPPED pin(s), 80 covered by a mutation row, 712 without one (cap 733).
 
 **No transform is left without a Verus model (P20).** `for_recovery` was the
 last one, carried by an Isabelle theory the audit could only name. It now has
@@ -1210,7 +1210,7 @@ transform rung remains.
 |---|---|---|---|
 | `div_mod_pow2` | analysis (non-neg verdict) | **V** (32) | guard, divisor shape (`2^k`, `1<=k<=30`) and both shift/mask laws proved; only the absent consumer's emission is out of scope |
 | `arith_identity` | value folds + error guards | **V** (19) | rule table preserves value AND divide-by-zero; `+0` gate proved load-bearing |
-| `for_recovery` | loop recovery | **V** (22) | ascending shapes: trace + trip-count identity through the `fires` guard, escape/structural refusals pinned; **dormant on shell input** (parser wraps operands in `Arith`, so the guard never matches); four divergences recorded as counterexamples (see P20) |
+| `for_recovery` | loop recovery | **V** (22) | ascending shapes: trace + trip-count identity through the `fires` guard, escape/structural refusals pinned; **dormant on shell input** (parser wraps operands in `Arith`, so the guard never matches); descending loops, body `continue`, the `i64::MIN` bound corner and empty ranges are refused and pinned (see P20) |
 | `i32_provable` | analysis (`abs_bound` + `arith_bounds`) | **I** (`abs_bound`/`is_i32`) + **V-retired** (`arith_bounds`, 2 files) | Verus pair retired P0(iv) — target never landed; Isabelle `abs_bound` stands |
 | `dead_fn_elim` | elimination | **V** (Passes 1–4) | Lit-fragment census gap flagged, not proved |
 | `dead_store_elim` | elimination | **V** (core) | droppable scalar class only; found 2 real bugs next door |
@@ -1218,7 +1218,7 @@ transform rung remains.
 | `bigint_range` (`shir_passes`) | analysis | **V** (48) | `range_sound`: reported interval bounds every value, from the floor-div/mod characterisation, per-operator laws, pinned refusals and four recorded divergences; the Isabelle theory is an unbuildable cross-check, not coverage |
 | `interval` (`shir_passes`) | analysis (floor walk) | **I** | imports BigIntRange; release-wrap `*` arm fixed with proof |
 | `text_ops` (wc part) | node lowering | **I** (`docs/fm/TextOps`) | `lowered_wc_sound`; pre-fix emission recorded refuted |
-| `maskable` (`shir_passes`) | analysis | **V** (82) | `proofs/verus/maskable.rs`, landed P22 and gated at `maskable.rs:82:200`; the Isabelle theory this row used to name is retired (it never built) — the Verus model is the theorem of record |
+| `maskable` (`shir_passes`) | analysis | **V** (89) | `proofs/verus/maskable.rs`, landed P22 and gated at `maskable.rs:89:200`; the Isabelle theory this row used to name is retired (it never built) — the Verus model is the theorem of record, including the arbitrary-tree consumer law |
 | `redundant_store_elim` | elimination | **V** (fixed pass, 53) | landed in-tree, gated; 3 soundness fixes landed with it (source-level Ext-WIP rebase still pending) |
 | `copy_propagation` | propagation | **V** (substitution core, 27) | same census/purge shape as the proved elims |
 | `function_purity` | analysis (verdict) | **V** (verdict soundness, 41) | verdict gates `inline_pure_fns` — wrong verdict = miscompile |
@@ -1256,7 +1256,7 @@ and the remaining obligations are Tier 3.
 | `ternary_desugar` | lowering | **V** (cond normalize, 9) | branch-selection proved P11; ingress-only (C frontend) |
 | `strip` | forinit lowering: Block(init ++ [While(cond, splice(body) ++ step)]) | **V** (`strip.rs`, 38) | run preservation is a THEOREM: `strip_preserves_run` for every step/body/iteration budget (straight step premise, the source's assignment step), carried by `splice_run_agrees` + `cat_runs`; 6 unit-test pins kept as fidelity witnesses; 1 unit test |
 | `loop_int_lift` | text→int lift: `for` over a literal canonical-decimal list → `Int` elements (INT verdict + no text-read of the variable) | **V** (`loop_int_lift.rs`, 23) | binding agreement is a THEOREM: `lift_sound` — `eval(body, var := Text(s)) == eval(body, var := Int(k))` for every canonical element with no text-read of `var`, carried by `eval_agrees`/`stmt_agrees` + `num_view_agrees`; list gate `lift_iter_ok`/`lift_iter_sound`; 12 unit-test pins (9 mapped incl. generated `pin_lift_keeps_value_live`, 3 UNMIRRORED by design) |
-| `shir_passes` analyses (`lifetime`, `loop_opt`, `numstr`, `numeric_observed`, `scc`, `used_before_decl`, …) | analyses/passes | T2 (mostly) | no verdict-soundness theorems; obligations unexamined per-pass |
+| `shir_passes` analyses (`lifetime`, `loop_opt`, `numstr`, `numeric_observed`, `scc`, `used_before_decl`, …) | analyses/passes | T2 (mostly) | `lifetime` has a walk-level span/escape proof (`lifetime.rs`, 73 verified); the rest have no walk-level verdict-soundness theorems yet |
 
 ## (d) Priority order (importance × feasibility)
 
@@ -1777,7 +1777,7 @@ no model until the invariant is written AND a firing witness exists.
 
 | pass | Tier-1 obligation (examined) | firing signal |
 |---|---|---|
-| `lifetime` | live-span soundness: every read of `v` lies inside its computed span; the escape bit over-approximates retention (missed escape = aliased buffers) | analysis (verdict consumed by C fixed-buffer transform); 12 unit tests |
+| `lifetime` | live-span soundness: every read of `v` lies inside its computed span; the escape bit over-approximates retention (missed escape = aliased buffers) | **PROVED 2026-12-18** (`lifetime.rs`, 73): `lifetime_walk_sound` over the shipped walk, with min/max `touch` (the old insert-only `first` / overwrite `last` could shrink a span; fixed, witness `pre_fix_span_misses_the_elsif_read`); consumption (`use_live`/`escape_required`) and all 13 pins kept; 14 unit tests (new `if_elsif_span_is_not_shrunk`, `arrow_body_after_expr_span`); mutant `escape_or_to_and` red 69v/4e |
 | `loop_opt` | hoist preservation: moving the leading maximal pure invariant run to the prologue preserves the iteration trace (leading-run, no-control-escape, invariance gates) | rewrite; 7 unit tests; corpus sweep: TBD (channel: shared A1 pipeline) |
 | `numstr` | seeding soundness: the vars × params fixpoint marks exactly the numerically-seeded cells | analysis; 10 unit tests |
 | `numeric_observed` | int-homing soundness: a numeric-observed cell is never text-observed (every read reaches output through numeric coercion) | analysis; 11 unit tests |
@@ -1938,10 +1938,10 @@ theorem at 18/1) and `div_mod_pow2` (drop the halving step 31/1, remove
 transform code was changed; a proof attempt found no bug.
 
 **P20 — `for_recovery`: the last transform without a Verus model, and two
-real defects found in it.** The pass rewrites `i = a; while (i <op> b) { B;
-i = i ± 1 }` into `For { var: i, iter: Range { start: lo, end: hi } }` with
-the `end` table `Lt -> b-1`, `Le -> b`, `Gt -> b+1`, `Ge -> b`, normalising
-to `lo <= hi` and refusing an empty range.
+real defects found in it (closed in P23).** The pass rewrites `i = a; while
+(i <op> b) { B; i = i + 1 }` into `For { var: i, iter: Range { start: a,
+end: hi } }` with the ascending `end` table `Lt -> checked_sub(b, 1)`,
+`Le -> b`, refusing every other comparison and an empty range.
 
 - `for_recovery.rs` (22 obligations). The accepted ASCENDING shapes are
   proved to preserve the counter trace and the trip count
@@ -1954,26 +1954,30 @@ to `lo <= hi` and refusing an empty range.
   whole `end` table is pinned (`the_structural_guards_refuse`,
   `the_table_refuses_what_it_cannot_express`).
 
-What the attempt FOUND — four divergences, recorded as counterexample
-theorems and reported, not patched (the transform code is untouched):
+The attempt FOUND four divergences. Three were defects in the pass; P23
+closes them in `transforms/for_recovery.rs` and pins each as a refusal in
+`proofs/verus/for_recovery.rs` (22 obligations still, 0 errors):
 
-1. **Descending loops are reversed.** `(Gt, -1)` and `(Ge, -1)` are
-   accepted, but the bounds are normalised to `lo <= hi`, so the `For`
-   runs ascending. `i=3; while [ $i -gt 0 ]; do echo $i; i=$((i-1));
-   done` prints `3 2 1`; the recovered `For 1..=3` prints `1 2 3`.
-   `descending_recovery_reverses_the_order` proves the heads differ for
-   every descending shape with `a >= b+2`.
-2. **`continue` is invisible to the guard.** The body scan walks
+1. **Descending loops were reversed.** `(Gt, -1)` and `(Ge, -1)` were
+   accepted and the bounds normalised to `lo <= hi`, so the `For` ran
+   ascending while the `while` ran descending. The pass now accepts only
+   ascending comparisons; `descending_is_refused` proves
+   `decide(Gt, -1, a, b) == None` and `decide(Ge, -1, a, b) == None`
+   (and the same through `fires`) for every `a`, `b`.
+2. **`continue` was invisible to the guard.** The body scan walks
    expressions only, and `IrStmt::Continue` has none, so a body containing
-   `continue` is accepted; in the `while` it skips the trailing increment
-   (the counter stalls), in the `For` it advances.
-   `a_continue_body_breaks_the_law` proves the accepted shape's traces
-   differ for every fuel above the `For`'s trip count.
-3. **Both `i64` corners of the `end` table wrap.**
-   `the_gt_corner_wraps_and_invents_a_loop` (at `i64_max` the `Gt` arm
-   computes `i64_min`, so an EMPTY while becomes a 2^64-iteration range)
-   and `the_lt_corner_wraps_and_invents_a_loop` (symmetrically at
-   `i64_min`). The table uses `b ± 1` with no checked op.
+   `continue` was accepted; in the `while` it skips the trailing increment
+   (the counter stalls), in the `For` it advances. The pass now runs
+   `stmt_has_continue` over the body and refuses the loop;
+   `fires` consults `continue_in_body`, and
+   `the_continue_guard_refuses_the_stalling_body` proves the refusal while
+   keeping the stalling `while` trace to show what the guard prevents.
+3. **Both `i64` corners of the `end` table wrapped.** The table computed
+   `b ± 1` with no checked op, so an EMPTY `Gt`/`Lt` while became a huge
+   range. The pass now refuses descending comparisons and computes `Lt`
+   with `checked_sub(1)`; `the_gt_corner_is_refused` and
+   `the_lt_corner_is_refused` prove `end_of`/`decide` return `None` at
+   `i64_max`/`i64_min` and the while trace is empty.
 4. The post-loop value divergence (why the escape scan exists) — guarded,
    so not a defect; proved generally rather than as an instance.
 
@@ -1987,8 +1991,7 @@ the laws hold for the IR shapes `fires` describes.
 
 Mutant sweep, all RED: the `Lt` arm returning `b` instead of `b-1`
 (expression simplifies to false), dropping the empty-range refusal, dropping
-the post-loop scan from `fires`, and asserting the DESCENDING traces equal
-(21/1 — the divergence is real, not vacuous). Negative control: removing
+the post-loop scan from `fires`, and dropping the `continue` check. Negative control: removing
 the model makes the audit print
 `cover map: for_recovery -> proofs/verus/for_recovery.rs (no such model)`
 under `unexplained 1` and exit 1; restoring it is green.
@@ -2058,7 +2061,7 @@ so the law owed is that question, stated over `E`/`ev` (the i128 reading with th
 truncating `/`,`%` the analysis computes), `const_value`/`fold` and the
 `linear_parts` shape table, not over a transcription of the walk.
 
-- `maskable.rs` (82 obligations). The old model proved the four threshold formulas
+- `maskable.rs` (89 obligations). The old model proved the four threshold formulas
   against oracle-classified shapes; this one keeps those obligations and adds the
   semantic layer they presuppose: `fold_ev` (folding preserves evaluation),
   `const_ev`, and — the piece the fold itself cannot give — `no_overflow`, which
@@ -2086,16 +2089,24 @@ truncating `/`,`%` the analysis computes), `const_value`/`fold` and the
   above `i64::MAX`), which is exactly why `no_overflow` has to re-check the
   recombined parent.
 
-Out of scope, named in the model header: the **arbitrary-tree consumer law**
-`skel_bounds`/`threshold_bounds` (every per-shape step is proved; the case analysis
-over `e`'s constructor is not closed, because a datatype equality hypothesis does
-not unfold `fold(e)`/`skel(e, lt)`, so the law stays stated rather than narrowed),
-the accumulator rule, and the caller-side pow2/i64 gates.
+The **arbitrary-tree consumer law** is CLOSED (P23): `counter_shape_bounds`
+is the case analysis over `e`'s constructor (each accepted linear/square
+shape maps to `lin_step`/`sq_step`; `Var` is bounded by `maxi <= i64max`),
+`skel_bounds` discharges the `const_value`/`counter_shape` branches through
+`fold_ev`/`const_ev`, and `threshold_bounds` recurses on the nested mod
+dividend through `jmin_some`, proving
+`mask_threshold(e, d, lo_ok, lt) == Some(t)` under the bound/range/
+`no_overflow`/literals hypotheses gives `0 <= ev(e, i) <= i64max` for every
+tree. The match-arm datatype equalities are asserted explicitly before each
+recursive `ev` unfolding; no shape is assumed.
 
-Mutants: `lin_t` accepting a negative coefficient (81 verified / 1 error — the
+Out of scope, named in the model header: the accumulator rule, and the
+caller-side pow2/i64 gates.
+
+Mutants: `lin_t` accepting a negative coefficient (88 verified / 1 error — the
 negative-coefficient refusal goes red), `jmin` taking the max instead of the min
-(80/2), and the square arm's `lt` bracket collapsed onto the `le` one (81/1 — the
-accepted-square row goes red). Each restored, re-checked at 82/0. Negative
+(87/2), and the square arm's `lt` bracket collapsed onto the `le` one (87/2 — the
+accepted-square row and the new square bound go red). Each restored, re-checked at 89/0. Negative
 control: removing `proofs/verus/maskable.rs` makes the audit print
 `cover map: maskable -> proofs/verus/maskable.rs (no such model)` under
 `unexplained 1` and exit 1; restoring it is green.
