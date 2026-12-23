@@ -13,7 +13,13 @@
 #      An entry is `file:expected:rlimit`; a `+` joins files verified as
 #      one crate (the Tier-1 i32 pair: generated sync output + hand proof).
 #
-#   2. SYNC — for every registered extractor, regenerate to temp and diff
+#   2. PIN HYGIENE — c-pin-evidence.sh (every UNMIRRORED pin in the six
+#      c_* manifests has a valid evidence row), pin-map-stale.sh (every
+#      pin_map entry names a pin its model still defines), and
+#      pin-mutation-ledger.sh --check (the mutation gap has not grown past
+#      its cap and the ratchet agrees with the live ledger).
+#
+#   3. SYNC — for every registered extractor, regenerate to temp and diff
 #      against the committed baseline. Two drivers: the legacy
 #      regenerating extractor (`verus-sync.sh`, whose `--check` tail was
 #      missing so the check lives here and the generator stays untouched)
@@ -1727,6 +1733,24 @@ for g in "${GUARDS[@]}"; do
   fi
   rm -f /tmp/.vguard.$$
 done
+echo "== verus-gate: pin checks =="
+check_pin_script() { # $1=label, rest=command
+  local label="$1"
+  shift
+  local out rc=0
+  out=$("$@" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "OK    $label — ${out//$'\n'/; }"
+    pass=$((pass+1))
+  else
+    echo "FAIL  $label — exit $rc:" >&2
+    printf '%s\n' "$out" | sed -n '1,12p' >&2
+    fail=$((fail+1))
+  fi
+}
+check_pin_script "c-pin-evidence.sh" bash "$root/harness/c-pin-evidence.sh"
+check_pin_script "pin-map-stale.sh" bash "$root/harness/pin-map-stale.sh"
+check_pin_script "pin-mutation-ledger.sh --check" bash "$root/harness/pin-mutation-ledger.sh" --check
 echo "== verus-gate: models =="
 for m in "${MODELS[@]}"; do check_model "$m"; done
 echo "== verus-gate: retired records (verified, never counted) =="
