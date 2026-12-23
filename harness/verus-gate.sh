@@ -1359,20 +1359,39 @@ RETIRED_MODELS=(
   "arr_load_fwd.rs:37:40"
 )
 
-# extractor:baseline — the generator script and the file it must reproduce.
-# Three coverage extractors (one per P3/P4/P5 model) plus the deliberately
 # Regeneration guards: a script that re-extracts a spec from the live source
 # and fails when the committed proof no longer contains it. Unlike MODELS
 # (which re-verifies an already-proved file), a guard proves nothing on its
 # own — it is the drift check that makes the MODELS entry honest. Run before
 # the model list, so a drifted spec fails the gate even if the count matches.
-GUARDS=(
-  # try_lower_sed: the accepted-flag decision re-derived from the real body.
-  "sh2perl/proofs/verus/gen_try_lower_sed_spec.py"
-  # expand_tr_set: the tr set decision and its refusals re-derived from the
-  # real body (plus the sibling decode_tr_escapes table).
-  "sh2perl/proofs/verus/gen_expand_tr_set_spec.py"
+#
+# DERIVED from the tree, not a hand-kept allowlist: every Python file under
+# proofs/verus whose first lines say "Regeneration guard for" or whose name
+# is gen_*_spec.py is run. A guard that exists but is not run would rot
+# silently, so only intentional exclusions are listed here, each with the
+# reason. (The explicit list below is exclusions, NOT the guard list.)
+declare -A GUARD_EXCLUDED=(
+  ["sh2perl/proofs/verus/gen_text_ops_field_spec.py"]="proof text_ops_field_spec.rs is NOT REGISTERED: it does not compile (str::split/Vec unsupported by Verus), so the guard is intentionally not run"
 )
+GUARDS=()
+while IFS= read -r g; do
+  rel="${g#"$root/"}"
+  if [[ -n "${GUARD_EXCLUDED[$rel]+x}" ]]; then
+    continue
+  fi
+  GUARDS+=("$rel")
+done < <(
+  {
+    find "$PV" -maxdepth 1 -type f -name 'gen_*_spec.py' -print
+    awk 'FNR <= 5 && /Regeneration guard for/ { print FILENAME }' "$PV"/*.py 2>/dev/null || true
+  } | sort -u
+)
+# A stale exclusion (file gone) is harmless but misleading; report it.
+for g in "${!GUARD_EXCLUDED[@]}"; do
+  if [ ! -f "$root/$g" ]; then
+    echo "verus-gate: WARNING: guard exclusion names absent file: $g" >&2
+  fi
+done
 
 # extractor:baseline — the generator script and the file it must reproduce.
 # Three coverage extractors (one per P3/P4/P5 model) plus the deliberately
@@ -1529,6 +1548,7 @@ SYNCS=(
 if [ "${1:-}" = "--list" ]; then
   echo "models:"; printf '  %s\n' "${MODELS[@]}"
   echo "guards:"; printf '  %s\n' "${GUARDS[@]}"
+  echo "guard exclusions:"; for g in "${!GUARD_EXCLUDED[@]}"; do echo "  $g — ${GUARD_EXCLUDED[$g]}"; done
   echo "syncs:"; printf '  %s\n' "${SYNCS[@]}"
   exit 0
 fi
