@@ -36,7 +36,7 @@ OUT="${OUT_TMP:-/dev/stdout}"
 
 fail() { echo "verus-sync-coverage($MODEL): FATAL: $*" >&2; exit 1; }
 
-[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|method_lowerings|lane_private|analysis|loop_opt|restructure|optimize|shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|shir_native_status_folds|shir_native_redirect|shir_native_quoting|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|shir_native_command_v|shir_native_command_noop_cond|shir_native_f1|echo_fold_output|i32_bounds_sync|c_process_subst|arith_cmdsub|const_status_cond|array_len_fold|type_query|fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|frontend_int_lift|dead_store_elim|redundant_store_elim|direct_calls|text_filter_lift|frontend_capture_fold|fs_cmd_lift"
+[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|method_lowerings|lane_private|analysis|loop_opt|restructure|optimize|shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|shir_native_status_folds|shir_native_redirect|shir_native_quoting|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|shir_native_command_v|shir_native_command_noop_cond|shir_native_f1|echo_fold_output|i32_bounds_sync|c_process_subst|arith_cmdsub|run_spec|const_status_cond|array_len_fold|type_query|fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|frontend_int_lift|dead_store_elim|redundant_store_elim|direct_calls|text_filter_lift|frontend_capture_fold|fs_cmd_lift"
 # A model may span several source files (the P6 sweep groups folds by
 # family). model_srcs lists them; SRC is the first (legacy single-file
 # uses keep working).
@@ -106,6 +106,7 @@ model_srcs() {
     i32_bounds_sync) echo "i32_provable" ;;
     c_process_subst) echo "c_backend" ;;
     arith_cmdsub) echo "arith_cmdsub" ;;
+    run_spec) echo "run_spec" ;;
     c_decl_coverage) echo "c_backend" ;;
     *) fail "unknown model: $1" ;;
   esac
@@ -116,7 +117,7 @@ SRCS="$(model_srcs "$MODEL")"
 model_dir() {
   case "$1" in
     scc|used_before_decl|maskable|lifetime|numstr|numeric_observed|strip|lane_private|analysis|loop_opt|restructure|optimize|status_reads|echo_fold_output|\
-    frontend_int_lift|frontend_capture_fold) echo "shir_passes" ;;
+    frontend_int_lift|frontend_capture_fold|run_spec) echo "shir_passes" ;;
     shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|\
     shir_native_status_folds|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|\
     shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|\
@@ -642,6 +643,29 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     arith_cmdsub:pin_array_operand_still_lifts) echo arith_cmdsub:an_array_element_operand_still_parses_natively ;;
     arith_cmdsub:pin_style_survives) echo arith_cmdsub:the_str_style_survives ;;
     arith_cmdsub:pin_placeholder_name_is_refused) echo arith_cmdsub:a_text_that_names_a_placeholder_is_not_lifted ;;
+    # run_spec: every pin is one of the module's own unit tests.
+    run_spec:pin_herestring_external_run) echo run_spec:herestring_into_an_external_is_a_run ;;
+    run_spec:pin_stdout_mode) echo run_spec:stdout_target_carries_its_mode ;;
+    run_spec:pin_file_stdin_dynamic) echo run_spec:a_file_stdin_is_a_run_with_a_dynamic_path ;;
+    run_spec:pin_stderr_file_target) echo run_spec:a_stderr_file_target_is_a_spec ;;
+    run_spec:pin_echo_literal_argv) echo run_spec:echo_with_literal_words_has_a_program_spelling ;;
+    run_spec:pin_capture_pwd) echo run_spec:a_capture_may_exec_the_builtin_pwd ;;
+    run_spec:pin_branch_execable_builtins) echo run_spec:a_branch_may_exec_the_builtins_that_are_programs ;;
+    run_spec:pin_capture_merge_stderr) echo run_spec:a_captured_2_to_1_merges_stderr ;;
+    run_spec:pin_capture_refuses_file_stdin_stderr) echo run_spec:a_capture_refuses_a_stdout_file_and_a_file_stdin_with_stderr ;;
+    run_spec:pin_builtin_head_refused) echo run_spec:a_bash_builtin_head_is_refused ;;
+    run_spec:pin_glob_splice_tilde_shell) echo run_spec:a_glob_word_is_a_splice_and_a_tilde_word_keeps_the_shell ;;
+    run_spec:pin_dynamic_word_one_word) echo run_spec:a_dynamic_argv_word_is_one_word ;;
+    run_spec:pin_dup_redirects_refused) echo run_spec:stderr_and_dup_redirects_are_refused ;;
+    run_spec:pin_compound_refused) echo run_spec:a_compound_or_search_below_top_level_is_refused ;;
+    run_spec:pin_group_unwrapped) echo run_spec:a_group_around_one_command_is_unwrapped ;;
+    run_spec:pin_redirect_inside_group) echo run_spec:a_redirect_inside_the_group_belongs_to_the_run ;;
+    run_spec:pin_quoted_heredoc_verbatim) echo run_spec:a_quoted_heredoc_is_verbatim_text ;;
+    run_spec:pin_interpolating_heredoc) echo run_spec:an_interpolating_heredoc_becomes_reads ;;
+    run_spec:pin_heredoc_escapes) echo run_spec:heredoc_escapes_and_literals_keep_their_meaning ;;
+    run_spec:pin_heredoc_parser_refused) echo run_spec:a_heredoc_needing_a_parser_keeps_the_shell ;;
+    run_spec:pin_heredoc_run_payload) echo run_spec:a_heredoc_run_carries_its_payload_and_target ;;
+    run_spec:pin_bare_command_run) echo run_spec:a_bare_literal_command_is_a_run_without_stdin ;;
     # const_status_cond: every pin is one of the pass's own unit tests.
     const_status_cond:pin_until_false_infinite_with_status_inside) echo const_status_cond:until_false_becomes_an_infinite_loop_with_the_status_write_inside ;;
     const_status_cond:pin_until_false_runs_twice) echo const_status_cond:until_false_becomes_an_infinite_loop_with_the_status_write_inside ;;
@@ -2228,6 +2252,71 @@ case "$MODEL" in
     command grep -q "proof fn mutant_prefix_check_removed_diverges(" "$PRF" \
       || fail "arith_cmdsub's pre-fix negative control not found in the model"
     echo "guard law mutant_prefix_check_removed_diverges: PRESENT"
+    ;;
+  run_spec)
+    # The shared static-run decision, its helper predicates and its three
+    # public entry points.
+    sgrep -qF "pub fn run_spec_parts(" \
+      || fail "run_spec_parts entry point not found in source"
+    echo "guard run_spec_parts entry: PRESENT"
+    sgrep -qF "pub fn run_spec_branch(" \
+      || fail "run_spec_branch entry point not found in source"
+    echo "guard run_spec_branch entry: PRESENT"
+    sgrep -qF "pub fn run_spec_capture(" \
+      || fail "run_spec_capture entry point not found in source"
+    echo "guard run_spec_capture entry: PRESENT"
+    sgrep -qF "pub fn run_spec(" \
+      || fail "run_spec entry point not found in source"
+    echo "guard run_spec entry: PRESENT"
+    sgrep -qF "fn run_spec_parts_impl(" \
+      || fail "run_spec_parts_impl decision not found in source"
+    echo "guard run_spec_parts_impl decision: PRESENT"
+    sgrep -qF "fn is_rewritten_word(" \
+      || fail "is_rewritten_word predicate not found in source"
+    echo "guard is_rewritten_word predicate: PRESENT"
+    sgrep -qF "s.starts_with('~')" \
+      || fail "leading-tilde rewrite test not found in source"
+    echo "guard tilde rewrite test: PRESENT"
+    sgrep -qF "pub fn execable_builtin(" \
+      || fail "execable_builtin table not found in source"
+    echo "guard execable_builtin table: PRESENT"
+    sgrep -qF "pub fn execable_echo_argv(" \
+      || fail "execable_echo_argv helper not found in source"
+    echo "guard execable_echo_argv helper: PRESENT"
+    sgrep -qF "pub fn heredoc_payload(" \
+      || fail "heredoc_payload parser not found in source"
+    echo "guard heredoc_payload parser: PRESENT"
+    sgrep -qF "fn heredoc_param(" \
+      || fail "heredoc_param parser predicate not found in source"
+    echo "guard heredoc_param parser: PRESENT"
+    sgrep -qF "pub fn is_capture(&self) -> bool" \
+      || fail "is_capture method not found in source"
+    echo "guard is_capture method: PRESENT"
+    sgrep -qF "if stderr.is_some() && stdout.is_some()" \
+      || fail "stdout/stderr mutual-exclusion guard not found in source"
+    echo "guard stdout/stderr mutual-exclusion guard: PRESENT"
+    sgrep -qF "if is_bash_builtin(&cmd)" \
+      || fail "builtin-head gate not found in source"
+    echo "guard builtin-head gate: PRESENT"
+    sgrep -qF "matches!(r.mode.as_str(), \"r\" | \"herestring\" | \"heredoc\")" \
+      || fail "input-redirect default-fd gate not found in source"
+    echo "guard input-redirect default-fd gate: PRESENT"
+    # The laws by name: a model that renames or drops them is drift.
+    command grep -q "proof fn accepted_is_representable(" "$PRF" \
+      || fail "run_spec's accepted_is_representable law not found in model"
+    echo "guard law accepted_is_representable: PRESENT"
+    command grep -q "proof fn capture_iff_representable(" "$PRF" \
+      || fail "run_spec's capture_iff_representable law not found in model"
+    echo "guard law capture_iff_representable: PRESENT"
+    command grep -q "proof fn builtin_head_requires_exec_verdict(" "$PRF" \
+      || fail "run_spec's builtin-head law not found in model"
+    echo "guard law builtin_head_requires_exec_verdict: PRESENT"
+    command grep -q "proof fn build_redirects_safe(" "$PRF" \
+      || fail "run_spec's redirect-safety lemma not found in model"
+    echo "guard law build_redirects_safe: PRESENT"
+    command grep -q "proof fn mutant_drop_stdout_refusal_diverges(" "$PRF" \
+      || fail "run_spec's negative control not found in model"
+    echo "guard law mutant_drop_stdout_refusal_diverges: PRESENT"
     ;;
   const_status_cond)
     sgrep -q "fn status_const(" || fail "status_const not found in source"
