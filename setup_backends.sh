@@ -330,6 +330,8 @@ ensure_worktree () {
   else
     if git -C "$SUB" show-ref --verify --quiet "refs/heads/$branch"; then
       git -C "$SUB" worktree add "$dir" "$branch" >/dev/null
+    elif git -C "$SUB" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+      git -C "$SUB" worktree add -b "$branch" "$dir" "origin/$branch" >/dev/null
     else
       git -C "$SUB" worktree add -b "$branch" "$dir" >/dev/null
     fi
@@ -343,7 +345,8 @@ ensure_worktree () {
 # template) are skipped. A real directory is never deleted silently; the
 # operator must remove it first (the drift guard reports it).
 ensure_js_backends_symlink () {
-  local lang="$1" dir="$BT/$lang" link="$BT/$lang/js-backends"
+  local lang="$1"
+  local dir="$BT/$lang" link="$BT/$lang/js-backends"
   [ "$lang" = "go" ] && return 0   # go keeps a real copy (template)
   [ -d "$dir" ] || return 0
   if [ -e "$link" ] && [ ! -L "$link" ]; then

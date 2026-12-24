@@ -8,14 +8,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: true
+          submodules: false
+      - name: Use HTTPS for submodule (no SSH key needed in CI)
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+      - name: Checkout submodule
+        run: git submodule update --init --recursive
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - name: Fetch backend branches
         run: |
           cd sh2perl
-          git fetch origin 'refs/heads/backend/*:refs/heads/backend/*' || true
+          git fetch --no-tags origin 'refs/heads/backend/*:refs/heads/backend/*' || true
       - name: Populate backend worktrees
         run: |
           ./setup_backends.sh perl js c python zig go rust sh java fish core estree goto-dev zsh zsh-sh-go
