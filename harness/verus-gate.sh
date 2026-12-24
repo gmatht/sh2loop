@@ -69,14 +69,17 @@ MODELS=(
   # seq_range.rs model. gen_seq_range_bounds.py re-pastes the real body and
   # fails if the proof drifts; the gate re-verifies the law (2 obligations).
   "seq_range_bounds.rs:2:40"
-  # NOT REGISTERED: the old proofs/verus/text_ops_field_spec.rs and
-  # gen_text_ops_field_spec.py were deleted. The draft did not re-paste
-  # parse_field_spec's body (it only modelled the range expansion and clamp),
-  # it did not compile (the real body uses str::split/split_once and Vec,
-  # which Verus cannot model without an assumption), and its guard failed.
-  # If a real spec is written later (one that either avoids those primitives
-  # or states the assumption), re-add it with the verified count from
-  # `verus` and a passing guard.
+  # TEXT_OPS_FIELD — the real `parse_field_spec` decision: `cut -f LIST`
+  # splits on commas, refuses empty parts, splits the first dash, parses u32
+  # endpoints (open start 1; open end needs the count), skips an open range
+  # past the count, refuses zero/reversed/non-numeric/open-without-count,
+  # deduplicates the inclusive range members, sorts and clamps to the field
+  # count. The source primitives are unfolded into `Seq<char>` decisions
+  # (no unstated parser assumption); legal range + all refusal pins are
+  # computed, and `range_seq_is_sorted_unique` is general. 24 verified.
+  # gen_text_ops_field_spec.py re-derives the decision shapes and order from
+  # the source and is run by the GUARDS loop above.
+  "text_ops_field_spec.rs:24:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
