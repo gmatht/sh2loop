@@ -4,7 +4,7 @@
 #   ./harness/verus-gate.sh                # verify all models + sync status
 #   ./harness/verus-gate.sh --list         # show what would be checked
 #
-# Two things are checked, because the proofs have two failure modes:
+# Three things are checked, because the proofs have three failure modes:
 #
 #   1. MODELS — each standalone proof file re-verified with the pinned
 #      binary, asserting the EXACT obligation count (`N verified, 0 errors`).
