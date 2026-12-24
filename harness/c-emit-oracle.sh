@@ -50,22 +50,9 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-[ -x "$CORE" ] || { echo "c-emit-oracle: no CLI at $CORE — nothing compared (set CORE_BIN)" >&2; exit 2; }
-# The CLI finds its data files through the workspace root; without this it
-# refuses to run from any directory but the workspace root, which is exactly
-# how the gate invokes it.
-export OTRANSPILER_ROOT="${OTRANSPILER_ROOT:-$ROOT}"
-command -v "$CC" >/dev/null 2>&1 || { echo "c-emit-oracle: no C compiler '$CC' — nothing compared" >&2; exit 2; }
-
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/c-emit-oracle.XXXXXX")
 cleanup() { [ "$KEEP" -eq 1 ] && { echo "c-emit-oracle: kept $WORK"; return; }; rm -rf "$WORK"; }
 trap cleanup EXIT
-
-# Libraries the C backend may emit. Probe once; add only what is present, so a
-# box without GMP fails the case, not the harness.
-CLIBS=""
-if printf 'int main(void){return 0;}\n' | "$CC" -x c - -o "$WORK/probe" -lgmp -lm 2>/dev/null; then CLIBS="-lgmp -lm"; fi
-rm -f "$WORK/probe"
 
 CASES="$WORK/cases.tsv"   # name <TAB> model <TAB> dir
 : > "$CASES"
@@ -250,6 +237,19 @@ if [ "$LIST" -eq 1 ]; then
   cut -f1,2 "$CASES" | sed 's/\t/  /'
   exit 0
 fi
+
+[ -x "$CORE" ] || { echo "c-emit-oracle: no CLI at $CORE — nothing compared (set CORE_BIN)" >&2; exit 2; }
+# The CLI finds its data files through the workspace root; without this it
+# refuses to run from any directory but the workspace root, which is exactly
+# how the gate invokes it.
+export OTRANSPILER_ROOT="${OTRANSPILER_ROOT:-$ROOT}"
+command -v "$CC" >/dev/null 2>&1 || { echo "c-emit-oracle: no C compiler '$CC' — nothing compared" >&2; exit 2; }
+
+# Libraries the C backend may emit. Probe once; add only what is present, so a
+# box without GMP fails the case, not the harness.
+CLIBS=""
+if printf 'int main(void){return 0;}\n' | "$CC" -x c - -o "$WORK/probe" -lgmp -lm 2>/dev/null; then CLIBS="-lgmp -lm"; fi
+rm -f "$WORK/probe"
 
 # ------------------------------------------------------------------ run -----
 total=0; pass=0; fail=0

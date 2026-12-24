@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # verus-gate.sh — re-run every checked Verus model and the sync --check.
 #
-#   ./harness/verus-gate.sh                # verify all models + sync status
+#   ./harness/verus-gate.sh                # verify models, pin checks and sync status
 #   ./harness/verus-gate.sh --list         # show what would be checked
 #
 # Three things are checked, because the proofs have three failure modes:
@@ -29,8 +29,10 @@
 #      manifest. A missing baseline is a loud SKIP (Tier 1 pending),
 #      never green-by-absence.
 #
-# Exit: 0 every model green and every registered sync clean;
-#       1 any model count mismatch / Verus error / sync drift;
+# Exit: 0 every model green, every pin check clean and every registered sync
+#         clean;
+#       1 any model count mismatch / Verus error / pin check failure / sync
+#         drift;
 #       2 the Verus binary is absent (nothing was verified — do NOT read
 #         that as green).
 #
@@ -1737,12 +1739,12 @@ echo "== verus-gate: pin checks =="
 check_pin_script() { # $1=label, rest=command
   local label="$1"
   shift
-  local out rc=0
-  out=$("$@" 2>&1) || rc=$?
-  if [ "$rc" -eq 0 ]; then
+  local out rc
+  if out=$("$@" 2>&1); then
     echo "OK    $label — ${out//$'\n'/; }"
     pass=$((pass+1))
   else
+    rc=$?
     echo "FAIL  $label — exit $rc:" >&2
     printf '%s\n' "$out" | sed -n '1,12p' >&2
     fail=$((fail+1))
