@@ -39,6 +39,14 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 # are used by invoke_ai_with_backoff below.
 SUB="$ROOT/sh2perl"
 BT="$SUB/backends"   # worktrees live INSIDE the sh2perl submodule
+# Install the shared pre-commit hook (blocks private copies of js-backends)
+# into the submodule's common hooks dir so every backend worktree inherits it.
+HOOKS_DIR="$SUB/.git/hooks"
+[ -d "$HOOKS_DIR" ] || HOOKS_DIR="$(git -C "$SUB" rev-parse --git-common-dir)/hooks"
+if [ -f "$ROOT/harness/js-backends-pre-commit.sh" ] && [ -d "$HOOKS_DIR" ]; then
+  cp "$ROOT/harness/js-backends-pre-commit.sh" "$HOOKS_DIR/pre-commit"
+  chmod +x "$HOOKS_DIR/pre-commit"
+fi
                      # (they share the submodule's core); $ROOT/backends
                      # was a path inconsistency — the worktrees are here.
 FT="$ROOT/frontends"
