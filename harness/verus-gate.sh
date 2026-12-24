@@ -80,6 +80,16 @@ MODELS=(
   # gen_text_ops_field_spec.py re-derives the decision shapes and order from
   # the source and is run by the GUARDS loop above.
   "text_ops_field_spec.rs:24:40"
+  # TEXT_OPS_DECISIONS — the five remaining real helper decisions in
+  # text_ops.rs: decode_tr_escapes (owned escape table; unknown/trailing
+  # refuse), tr_class_members (only the three whole-set classes),
+  # decode_echo_escapes (fixed + 3-digit octal + 2-digit hex, NUL/\c/\u/\U
+  # refuse, unknown stays literal), seq_text (1/2/3 operand shapes, step 0,
+  # 4096-line budget, checked_add, empty range has no trailing newline), and
+  # head_count (string filter, -n/-c K immediate parse, -K digit+parse, skip).
+  # 17 verified. gen_text_ops_decisions_spec.py re-derives all five anchor
+  # sets from the source (GUARDS loop).
+  "text_ops_decisions_spec.rs:17:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
