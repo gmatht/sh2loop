@@ -10,4 +10,4 @@ set -eu
 ROOT="${SH2_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 SHARED="$ROOT/sh2perl/js-backends"
 # Sort file list for determinism; hash paths + contents.
-( cd "$SHARED" && find . -type f -not -name 'CHANGELOG.md' -print0 | sort -z | xargs -0 sha256sum ) | sha256sum | cut -d' ' -f1
+( cd "$SHARED" && find . -type f -not -name 'CHANGELOG.md' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum ) | sha256sum | cut -d' ' -f1

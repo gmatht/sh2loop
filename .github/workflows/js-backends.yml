@@ -23,11 +23,5 @@ jobs:
       - name: Populate backend worktrees
         run: |
           ./setup_backends.sh perl js c python zig go rust sh java fish core estree goto-dev zsh zsh-sh-go
-      - name: Debug shared source hash
-        run: |
-          echo "SHARED files:"; find sh2perl/js-backends -type f | sort
-          echo "computed hash: $(harness/js-backends-hash.sh)"
-          echo "--- per-file sha256 (CI) ---"
-          ( cd sh2perl/js-backends && find . -type f -not -name 'CHANGELOG.md' -print0 | sort -z | xargs -0 sha256sum )
       - name: Run JS backend gate
         run: ./fail-js-backends
