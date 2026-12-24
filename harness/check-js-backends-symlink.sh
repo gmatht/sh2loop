@@ -26,15 +26,18 @@ for dir in "$BACKENDS"/*/; do
     echo "WRONG-TARGET: $name/js-backends -> $(readlink "$link")" >&2; bad=$((bad+1)); continue
   fi
   [ -d "$link/" ] || { echo "BROKEN-SYMLINK: $name/js-backends" >&2; bad=$((bad+1)); continue; }
-  # Optional hash pin: if the backend records .js-backends-hash, verify it.
+  # Hash pin: every backend must record .js-backends-hash matching the current shared source.
   pin="${dir}.js-backends-hash"
-  if [ -f "$pin" ]; then
-    cur_hash="$(SH2_ROOT="$ROOT" "$ROOT/harness/js-backends-hash.sh")"
-    rec_hash="$(tr -d '[:space:]' < "$pin")"
-    if [ "$cur_hash" != "$rec_hash" ]; then
-      echo "HASH-DRIFT: $name shared source changed (pin $rec_hash != $cur_hash)" >&2
-      bad=$((bad+1))
-    fi
+  if [ ! -f "$pin" ]; then
+    echo "MISSING-HASH-PIN: $name has no .js-backends-hash" >&2
+    bad=$((bad+1))
+    continue
+  fi
+  cur_hash="$(SH2_ROOT="$ROOT" "$ROOT/harness/js-backends-hash.sh")"
+  rec_hash="$(tr -d '[:space:]' < "$pin")"
+  if [ "$cur_hash" != "$rec_hash" ]; then
+    echo "HASH-DRIFT: $name shared source changed (pin $rec_hash != $cur_hash)" >&2
+    bad=$((bad+1))
   fi
 done
 
