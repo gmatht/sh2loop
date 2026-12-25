@@ -40,7 +40,7 @@
 # Env: VERUS_BIN (default: /opt/verus-<PIN>/verus, else $HOME/verus-<PIN>/verus),
 #      RUSTUP_HOME/CARGO_HOME (default: $HOME/.rustup, $HOME/.cargo, else
 #      /root/.rustup, /root/.cargo), VERUS_TIMEOUT (seconds per file,
-#      default 600), VERUS_GATE_JOBS (parallel sync checks, default 8).
+#      default 600), VERUS_GATE_JOBS (parallel sync checks, default 4).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -146,6 +146,12 @@ MODELS=(
   # gen_try_lower_xargs_spec.py re-derives the decision shapes and order
   # from the source (GUARDS loop).
   "try_lower_xargs_spec.rs:10:40"
+
+  # The next two text_ops decisions in the same style: head/tail argument
+  # scan and wc flag-word mode selection. gen_*_spec.py guards derive
+  # from the source (GUARDS loop).
+  "try_lower_head_tail_spec.rs:8:40"
+  "try_lower_wc_spec.rs:7:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
@@ -1064,7 +1070,7 @@ MODELS=(
   # Lane-verdict (Tier-1): lane-nest classification soundness
   # (lane_private.rs 500 lines). Dominating-defs + tail + acc-clean;
   # 9 unit-test pins. Mutant (uninit write admitted) red 10v/2e.
-  "lane_private.rs:13:40"
+  "lane_private.rs:62:40"
   # Footprint-verdict (Tier-1): RuntimeFootprint walk soundness
   # (analysis.rs 686 lines). False implies all-pure (the consumer's
   # licence for plain host code); true claims nothing. 8 pins, all
@@ -1656,7 +1662,10 @@ fi
 # Capture-then-match: a streamed `verus --version | grep -q` races SIGPIPE
 # under load (grep exits at first match, verus dies writing the rest,
 # pipefail turns that into a false negative).
-verus_version=$("$VERUS_BIN" --version 2>&1 || true)
+verus_version=$("$VERUS_BIN" --version 2>&1) || {
+  echo "verus-gate: $VERUS_BIN --version failed (check RUSTUP_HOME/CARGO_HOME) — nothing verified" >&2
+  exit 2
+}
 if [[ "$verus_version" != *"$PIN"* ]]; then
   echo "verus-gate: WARNING: binary is not the pinned $PIN — counts were measured with the pin" >&2
 fi
@@ -1671,7 +1680,8 @@ print_summary() {
   echo "verus-gate: $pass passed, $fail failed, $skip skipped, $retired retired-record checks (excluded from the pass count)"
   summary_printed=1
 }
-trap 'if [ "$summary_printed" = 0 ]; then print_summary; echo "verus-gate: WARNING: aborted before all checks completed" >&2; fi' EXIT
+sync_dir=""
+trap 'if [ -n "$sync_dir" ]; then for p in $(jobs -p); do kill "$p" 2>/dev/null || true; done; rm -rf "$sync_dir"; fi; if [ "$summary_printed" = 0 ]; then print_summary; echo "verus-gate: WARNING: aborted before all checks completed" >&2; fi' EXIT
 
 pass=0; fail=0; skip=0; retired=0
 check_model() { # $1=entry [$2=retired]
@@ -1882,8 +1892,8 @@ sync_job() { # $1=index $2=entry $3=dir
   fi
   echo "$((pass-p0)) $((fail-f0)) $((skip-k0))" > "$dir/$idx.cnt"
 }
-SYNC_JOBS="${VERUS_GATE_JOBS:-8}"
-case "$SYNC_JOBS" in ''|*[!0-9]*|0) SYNC_JOBS=8 ;; esac
+SYNC_JOBS="${VERUS_GATE_JOBS:-4}"
+case "$SYNC_JOBS" in ''|*[!0-9]*|0) SYNC_JOBS=4 ;; esac
 if [ "${#SYNCS[@]}" -gt 0 ]; then
   sync_dir=$(mktemp -d)
   sync_idx=0
@@ -1905,6 +1915,7 @@ if [ "${#SYNCS[@]}" -gt 0 ]; then
     fi
   done
   rm -rf "$sync_dir"
+  sync_dir=""
 fi
 print_summary
 [ "$fail" -eq 0 ]
