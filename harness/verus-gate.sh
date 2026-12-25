@@ -33,13 +33,14 @@
 #         clean;
 #       1 any model count mismatch / Verus error / pin check failure / sync
 #         drift;
-#       2 the Verus binary is absent (nothing was verified — do NOT read
-#         that as green).
+#       2 the Verus binary is absent, or RUSTUP_HOME / CARGO_HOME is not a
+#         usable directory (nothing was verified — do NOT read that as
+#         green).
 #
 # Env: VERUS_BIN (default: /opt/verus-<PIN>/verus, else $HOME/verus-<PIN>/verus),
 #      RUSTUP_HOME/CARGO_HOME (default: $HOME/.rustup, $HOME/.cargo, else
 #      /root/.rustup, /root/.cargo), VERUS_TIMEOUT (seconds per file,
-#      default 600).
+#      default 600), VERUS_GATE_JOBS (parallel sync checks, default 8).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -1641,6 +1642,17 @@ if [ ! -x "$VERUS_BIN" ]; then
   echo "verus-gate: no Verus binary at $VERUS_BIN (set VERUS_BIN) — nothing verified" >&2
   exit 2
 fi
+# Preflight the toolchain directories before any check runs: without this a
+# wrong RUSTUP_HOME/CARGO_HOME makes every model fail with a rustup error
+# that reads like a proof failure.
+if [ ! -d "$RUSTUP_HOME" ] || [ ! -r "$RUSTUP_HOME" ] || [ ! -x "$RUSTUP_HOME" ]; then
+  echo "verus-gate: RUSTUP_HOME=$RUSTUP_HOME is not a usable directory (set RUSTUP_HOME) — nothing verified" >&2
+  exit 2
+fi
+if [ ! -d "$CARGO_HOME" ] || [ ! -w "$CARGO_HOME" ] || [ ! -x "$CARGO_HOME" ]; then
+  echo "verus-gate: CARGO_HOME=$CARGO_HOME is not a usable directory (set CARGO_HOME) — nothing verified" >&2
+  exit 2
+fi
 # Capture-then-match: a streamed `verus --version | grep -q` races SIGPIPE
 # under load (grep exits at first match, verus dies writing the rest,
 # pipefail turns that into a false negative).
@@ -1854,7 +1866,12 @@ echo "== verus-gate: sync =="
 if [ "${#SYNCS[@]}" -eq 0 ]; then
   echo "(no sync extractors registered)"
 fi
-for s in "${SYNCS[@]}"; do
+# Sync checks are independent and dominated by cargo test, so run up to
+# $SYNC_JOBS of them at once. Each job writes its stdout/stderr and its
+# pass/fail/skip increments to files; the parent replays them in SYNCS order,
+# so the printed lines and the summary are deterministic.
+sync_job() { # $1=index $2=entry $3=dir
+  local idx="$1" s="$2" dir="$3" rest p0=$pass f0=$fail k0=$skip
   # three-field entries (script:model:baseline) go to the coverage driver;
   # two-field entries (script:baseline) to the legacy regenerating driver.
   rest="${s#*:}"
@@ -1863,6 +1880,31 @@ for s in "${SYNCS[@]}"; do
   else
     check_sync "${s%%:*}" "$rest"
   fi
-done
+  echo "$((pass-p0)) $((fail-f0)) $((skip-k0))" > "$dir/$idx.cnt"
+}
+SYNC_JOBS="${VERUS_GATE_JOBS:-8}"
+case "$SYNC_JOBS" in ''|*[!0-9]*|0) SYNC_JOBS=8 ;; esac
+if [ "${#SYNCS[@]}" -gt 0 ]; then
+  sync_dir=$(mktemp -d)
+  sync_idx=0
+  for s in "${SYNCS[@]}"; do
+    sync_job "$sync_idx" "$s" "$sync_dir" >"$sync_dir/$sync_idx.out" 2>"$sync_dir/$sync_idx.err" &
+    sync_idx=$((sync_idx+1))
+    while [ "$(jobs -rp | wc -l)" -ge "$SYNC_JOBS" ]; do wait -n; done
+  done
+  wait
+  for ((i=0; i<sync_idx; i++)); do
+    [ -s "$sync_dir/$i.out" ] && cat "$sync_dir/$i.out"
+    [ -s "$sync_dir/$i.err" ] && cat "$sync_dir/$i.err" >&2
+    if [ -f "$sync_dir/$i.cnt" ]; then
+      read -r dp df dk < "$sync_dir/$i.cnt"
+      pass=$((pass+${dp:-0})); fail=$((fail+${df:-0})); skip=$((skip+${dk:-0}))
+    else
+      echo "FAIL  sync check ${SYNCS[$i]} — job produced no result file" >&2
+      fail=$((fail+1))
+    fi
+  done
+  rm -rf "$sync_dir"
+fi
 print_summary
 [ "$fail" -eq 0 ]
