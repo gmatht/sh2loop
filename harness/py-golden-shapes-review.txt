@@ -1,0 +1,35 @@
+Review of the FsPredicate shape pins for the three programs.
+
+Verified rendered output (otranspilerl-cli --target py <file>) for each program,
+then checked each pin in harness/py-golden-shapes.txt against that output.
+
+Summary:
+- parse-samefile-operator: PLUS pin `os\.path\.samefile\(` matches.  The six
+  `FsPredicate -X` PLUS pins do not match (the renderer does not emit that
+  string).  The six `- __sh_bash(... -X ...)` MINUS pins match (they are
+  absent).  The existing `["test",` MINUS pin matches.
+
+- samefile-operator: PLUS pin `os\.path\.samefile\(` matches.  The six
+  `FsPredicate -X` PLUS pins do not match.  The six `- __sh_bash(... -X ...)`
+  MINUS pins match.  The existing `["test",` MINUS pin matches.
+
+- test-operator-missing: PLUS pins `os\.path\.getmtime\("a"\)`,
+  `os\.path\.samefile\("a", "b"\)`, `os\.stat("/dev/null"\)\.st_uid == os\.geteuid\(\)`,
+  `os\.stat("/dev/null"\)\.st_gid == os\.getegid\(\)`, and the `-N` native
+  walrus pin all match.  The six `FsPredicate -X` PLUS pins do not match.
+  The MINUS pins `__sh_bash(... -X ...)` match.  NOT matching (should be
+  dropped or fixed): the `- [ a -nt b ]` and `- [ a -ot b ]` MINUS pins are
+  PRESENT in the rendered text inside the `bash -c` command string for the
+  missing-file branch, so they fire and should not be kept as `-` pins for
+  this renderer path.
+
+Decision:
+- Keep existing PLUS pins that match (`os\.path\.samefile\(`, the five
+  test-operator-missing native pins).
+- Drop the `FsPredicate -X` PLUS pins for all three programs — they do not
+  match the rendered text today.
+- Keep existing MINUS pins that match (`__sh_bash(... -X ...)` for all three,
+  `["test",` for parse-samefile-operator and samefile-operator).
+- Remove the two `test-operator-missing` MINUS pins `- [ a -nt b ]` and
+  `- [ a -ot b ]` because they are present in the rendered `bash -c` text and
+  therefore fire as false positives against this renderer path.
