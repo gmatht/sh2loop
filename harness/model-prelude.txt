@@ -1,0 +1,21 @@
+// BEGIN model-prelude (generated from harness/model-prelude.txt by
+// harness/model-prelude.sh --write; do not edit this block by hand)
+// Variable names are interned to `nat` (the convention of the whole tree).
+pub type Name = nat;
+
+// A scalar store: variable -> value. Models with another value domain
+// (`Seq<int>`, `Str`, `Cell`) keep their own alias and state why.
+pub type Store = Map<Name, int>;
+
+// The observable trace: what the program prints and which externals it runs.
+pub enum Ev {
+    Print(int),
+    RunCall(Name),
+    Spawn,
+}
+
+// Membership in a sequence of names (the `srefs` / census predicate).
+pub open spec fn seq_has(s: Seq<Name>, n: Name) -> bool {
+    exists|k: int| 0 <= k < s.len() && s[k] == n
+}
+// END model-prelude

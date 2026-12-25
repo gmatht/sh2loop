@@ -1,0 +1,4 @@
+# a comment with the pattern ["bash", "-c", "skip"]
+x = ["bash", "-c", "echo hi"]
+def __sh_bash(text, pos, env):
+    r = subprocess.run(["bash", "-c", text], capture_output=True)
