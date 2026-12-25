@@ -36,18 +36,30 @@
 #       2 the Verus binary is absent (nothing was verified — do NOT read
 #         that as green).
 #
-# Env: VERUS_BIN (default /opt/verus-0.2026.10.18.7d82994/verus),
-#      RUSTUP_HOME/CARGO_HOME (defaults match the README), VERUS_TIMEOUT
-#      (seconds per file, default 600).
+# Env: VERUS_BIN (default: /opt/verus-<PIN>/verus, else $HOME/verus-<PIN>/verus),
+#      RUSTUP_HOME/CARGO_HOME (default: $HOME/.rustup, $HOME/.cargo, else
+#      /root/.rustup, /root/.cargo), VERUS_TIMEOUT (seconds per file,
+#      default 600).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PV="$root/sh2perl/proofs/verus"
-VERUS_BIN="${VERUS_BIN:-/opt/verus-0.2026.10.18.7d82994/verus}"
-export RUSTUP_HOME="${RUSTUP_HOME:-/root/.rustup}"
-export CARGO_HOME="${CARGO_HOME:-/root/.cargo}"
-TIMEOUT="${VERUS_TIMEOUT:-600}"
 PIN="0.2026.10.18.7d82994"
+if [ -z "${VERUS_BIN:-}" ]; then
+  if [ -x "/opt/verus-$PIN/verus" ]; then
+    VERUS_BIN="/opt/verus-$PIN/verus"
+  else
+    VERUS_BIN="$HOME/verus-$PIN/verus"
+  fi
+fi
+if [ -z "${RUSTUP_HOME:-}" ]; then
+  if [ -d "$HOME/.rustup" ]; then RUSTUP_HOME="$HOME/.rustup"; else RUSTUP_HOME=/root/.rustup; fi
+fi
+if [ -z "${CARGO_HOME:-}" ]; then
+  if [ -d "$HOME/.cargo" ]; then CARGO_HOME="$HOME/.cargo"; else CARGO_HOME=/root/.cargo; fi
+fi
+export RUSTUP_HOME CARGO_HOME
+TIMEOUT="${VERUS_TIMEOUT:-600}"
 
 # file(s):expected-verified:rlimit — `+` = verify as one crate.
 # NOTE: `interval.rs` / `i32_bounds_exec.rs` are RETIRED (see VERUS.md §(a)
