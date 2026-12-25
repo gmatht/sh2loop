@@ -6,7 +6,7 @@ package main
 // (.shir) as a first-class format in both directions.
 //
 //   otranspiler <input> [<output>] [flags]
-//     input  file.{py,c,pl,sh,zsh,fish,go,shir}   (no ext = sh)
+//     input  file.{py,c,pl,sh,zsh,fish,go,bat,rs,shir}   (no ext = sh)
 //     output {-,file}.{c,js,pl,sh,go,rs,zig,java,py,shir}  (no ext = sh, - = stdout)
 //   flags:
 //     --source-lang L   force the source language (a .sh could be zsh)
@@ -36,6 +36,7 @@ var sources = map[string]string{
 	".fish": "sh2perl/frontends/fish-sh-go/fish-sh-go",
 	".go":   "sh2perl/frontends/go-sh/go-sh",
 	".bat":  "sh2perl/frontends/bat-sh-go/bat-sh-go",
+	".rs":   "sh2perl/frontends/rust-frontend/target/release/rust-frontend", // release: debug is ~10x+ slower on real backend files (vulkan_backend.rs: debug >5min vs release ~30s)
 	// .sh and no-ext: the core itself (otranspilerl-cli --shir)
 }
 // target extension → the backend invocation: "flag:<lang>" = the main
@@ -75,6 +76,22 @@ var frontendBuilds = map[string][]string{
 func ensureFrontend(root, fe string) error {
 	bin := filepath.Join(root, fe)
 	if _, err := os.Stat(bin); err == nil {
+		return nil
+	}
+	// Rust frontend: built with cargo, not go.
+	if strings.Contains(fe, "rust-frontend") {
+		os.Remove(bin)
+		projDir := filepath.Dir(filepath.Dir(filepath.Dir(bin))) // .../rust-frontend
+		cmd := exec.Command("cargo", "build", "--offline", "--release")
+		cmd.Dir = projDir
+		cmd.Stdout = os.Stderr
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("building %s on first use: %w", fe, err)
+		}
+		if _, err := os.Stat(bin); err != nil {
+			return fmt.Errorf("building %s on first use: %s not produced", fe, bin)
+		}
 		return nil
 	}
 	args, ok := frontendBuilds[fe]
@@ -123,7 +140,7 @@ func run(cmd *exec.Cmd) ([]byte, error) {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `otranspiler <input> [<output>] [flags]
-  input  file.{py,c,pl,sh,zsh,fish,go,shir}   (no ext = sh; - = A1 from stdin)
+  input  file.{py,c,pl,sh,zsh,fish,go,bat,rs,shir}   (no ext = sh; - = A1 from stdin)
   output {-,file}.{c,js,pl,sh,go,rs,zig,java,py,shir}  (no ext = sh; - = stdout)
   --source-lang L   force the source language
   --target L        force the target language
@@ -244,13 +261,13 @@ func render(root, lang string, a1 []byte) ([]byte, error) {
 	var cmd *exec.Cmd
 	if strings.HasPrefix(kind, "flag:") {
 		l := strings.TrimPrefix(kind, "flag:")
-		bin := filepath.Join(root, "sh2perl/target/debug/otranspilerl-cli")
-		if l != "estree" && l != "perl" {
+		bin := filepath.Join(root, "otranspilerl/target/debug/otranspilerl-cli")
+		if false {
 			// the scaffold backends: the ingress flag lives on the
 			// WORKTREE's own otranspilerl-cli (sh2perl/backends/<lang>/...)
 			bin = filepath.Join(root, "sh2perl/backends/"+l+"/target/debug/otranspilerl-cli")
 		}
-		cmd = exec.Command(bin, "--shir-in-"+l, "-")
+		cmd = exec.Command(bin, "--target", l, "-")
 		cmd.Dir = filepath.Join(root, "sh2perl")
 	} else if strings.HasPrefix(kind, "bin:") {
 		cmd = exec.Command(filepath.Join(root, strings.TrimPrefix(kind, "bin:")), "-")

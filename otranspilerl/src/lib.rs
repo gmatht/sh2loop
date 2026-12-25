@@ -24,6 +24,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     (".zsh", "sh2perl/frontends/zsh-sh-go/zsh-sh-go"),
     (".fish", "sh2perl/frontends/fish-sh-go/fish-sh-go"),
     (".go", "sh2perl/frontends/go-sh/go-sh"),
+    (".rs", "sh2perl/frontends/rust-frontend/target/release/rust-frontend"), // release: debug is ~10x+ slower on real backend files
     // .sh and no-ext: the core itself (in-process)
 ];
 // target extension → the in-process backend renderer. `shir` = the
@@ -75,6 +76,31 @@ pub fn lang_of(path: &str) -> &'static str {
         "shir" => "shir",
         _ => "sh",
     }
+}
+
+/// Normalise an explicit/source-derived language name to the extension
+/// spelling `SOURCES` dispatches on. An unknown source language is refused
+/// instead of silently treating it as shell source (which used to miscompile
+/// e.g. `--source-lang python` as POSIX shell).
+fn normalize_source_lang(lang: &str) -> Result<String, String> {
+    let l = lang.strip_prefix('.').unwrap_or(lang);
+    let norm = match l {
+        "sh" | "bash" | "shell" => "sh",
+        "shir" => "shir",
+        "py" | "python" => "py",
+        "c" => "c",
+        "pl" | "perl" => "pl",
+        "zsh" => "zsh",
+        "fish" => "fish",
+        "go" => "go",
+        "rs" | "rust" => "rs",
+        other => {
+            return Err(format!(
+                "source language {other:?} not supported (known: sh, shir, py, c, pl, zsh, fish, go, rs)"
+            ));
+        }
+    };
+    Ok(norm.to_string())
 }
 
 /// Locate the workspace root: `OTRANSPILER_ROOT` env override, else walk
@@ -383,7 +409,7 @@ fn canonical_kind(lang: &str) -> Result<String, String> {
         .or_else(|| TARGETS.iter().find(|(_, k)| *k == lang))
         .map(|(_, k)| k.to_string())
         .ok_or_else(|| {
-            format!("target {lang:?} not wired (known: js, pl, c, go, py, sh, java, rs, zig, glsl, glslv, shir)")
+            format!("target {lang:?} not wired (known: js, pl, c, go, py, sh, java, rs, zig, glsl, glslv, fish, zsh, shir)")
         })
 }
 
@@ -420,6 +446,11 @@ fn ingest(a1: &str, lang: &str) -> Result<(debashl::ir::IrProgram, String), Stri
 /// carries the shell convention. `ingress_normalize` and `shir_opt` both
 /// run it, so the exported A1 is exactly what the renderers receive.
 pub fn frontend_ingress(prog: &mut debashl::ir::IrProgram) {
+    // A bash `${!prefix*}` / `${!prefix@}` name listing reads every
+    // matching variable, so copy-prop/DSE below must not drop those stores.
+    if debashl::shir_passes::optimize::has_var_prefix_listing(prog) {
+        return;
+    }
     // redundant-store-elim BEFORE the dead-store census: a frontend emits
     // an unconditional store the next unconditional store overwrites
     // (`x = "a"; x = "b"`, py-sh-go t07), which makes the name
@@ -1016,6 +1047,17 @@ pub fn shir_from(root: &Path, src: &str, src_lang: &str) -> Result<String, Strin
         .find(|(ext, _)| *ext == format!(".{src_lang}").as_str())
     {
         let exe = root.join(fe);
+        // Build the rust frontend on first use (cargo, not go).
+        if fe.contains("rust-frontend") && !exe.exists() {
+            let proj_dir = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).unwrap();
+            let status = std::process::Command::new("cargo")
+                .args(["build", "--offline", "--release"])
+                .current_dir(proj_dir)
+                .status();
+            if !status.map(|s| s.success()).unwrap_or(false) || !exe.exists() {
+                return Err(format!("building {} on first use failed", fe));
+            }
+        }
         let abs = abs_path(src);
         let out = run_process(&exe, &["--shir", &abs, "--raw"], &[])?;
         return Ok(String::from_utf8_lossy(&out).into_owned());
@@ -1034,7 +1076,7 @@ pub fn transpile(root: &Path, src: &str, src_lang: &str, tgt_lang: &str) -> Resu
 // ── CLI ───────────────────────────────────────────────────────────────
 
 const USAGE: &str = "otranspiler <input> [<output>] [flags]
-  input  file.{py,c,pl,sh,zsh,fish,go,shir}   (no ext = sh; - = A1 from stdin)
+  input  file.{py,c,pl,sh,zsh,fish,go,bat,rs,shir}   (no ext = sh; - = A1 from stdin)
   output {-,file}.{c,js,pl,sh,go,rs,zig,java,py,shir}  (no ext = sh; - = stdout)
   --source-lang L   force the source language
   --target L        force the target language
@@ -1084,6 +1126,10 @@ const USAGE: &str = "otranspiler <input> [<output>] [flags]
                     enclosing scope (reused as bare `$x`)
   --backtick        embed: Perl-qx semantics (preserve trailing newlines)
   --english         embed: emit English.pm names instead of $/ $! $@
+  --fil-c           C target: Fil-C-safe output — string-typed sh2.* stubs
+                    (no integer-to-pointer casts or dereferences); inline
+                    asm is left in the output for Fil-C to handle.
+                    Also SH2_FIL_C=1.
   --true64          exact 64-bit bash arithmetic (see docs/true64.md);
                     --bigint = the same plus bignum-source semantics
   -O0               no optimization (faithful, verbose: true64 BigInt)
@@ -1112,6 +1158,8 @@ pub fn cli_at(
     let mut do_library = false;
     let mut embed = false;
     let mut literal = false;
+    // --fil-c: C target emits Fil-C-safe code (see c_backend::fil_c_mode).
+    let mut fil_c = false;
     // --analyze: dump static-analysis facts as JSON (py2cy.js input).
     // None = off; Some(true) = Python reading, Some(false) = bash.
     let mut analyze: Option<bool> = None;
@@ -1162,6 +1210,7 @@ pub fn cli_at(
                 force_tgt = "perl".into();
             }
             "--literal" => literal = true,
+            "--fil-c" => fil_c = true,
             "--analyze" => analyze = Some(true),
             s if s == "--analyze=bash" || s == "--analyze=python" => {
                 analyze = Some(s == "--analyze=python");
@@ -1331,10 +1380,21 @@ pub fn cli_at(
     let input = positional[0].clone();
     let output = positional.get(1).cloned().unwrap_or_default();
 
-    let src_lang = if force_src.is_empty() {
+    let raw_src_lang = if literal {
+        // --literal treats the positional argument as source text, not a
+        // filename, so its extension must not select (or reject) a language.
+        "sh".to_string()
+    } else if force_src.is_empty() {
         lang_of(&input).to_string()
     } else {
         force_src.clone()
+    };
+    let src_lang = match normalize_source_lang(&raw_src_lang) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = writeln!(stderr, "otranspiler: {e}");
+            return 1;
+        }
     };
     let tgt_lang = if force_tgt.is_empty() {
         if output.is_empty() {
@@ -1345,6 +1405,75 @@ pub fn cli_at(
     } else {
         force_tgt.clone()
     };
+    // Resolve the target NOW so an unknown target fails before any source is
+    // read/rendered, and so option checks below see aliases (`python`, `rust`,
+    // `perl`, ...) through one canonical kind.
+    let tgt_kind = match canonical_kind(&tgt_lang) {
+        Ok(k) => k,
+        Err(e) => {
+            let _ = writeln!(stderr, "otranspiler: {e}");
+            return 1;
+        }
+    };
+    // Validate option combinations before any dispatch branch. Several of
+    // these used to be ignored on the direct estree/js path (silently
+    // accepting `--library --run`, `--cargo-dir` on js, etc.).
+    if regex_engine != "rust" && regex_engine != "posix" {
+        let _ = writeln!(
+            stderr,
+            "otranspiler: --regex-engine must be `rust` or `posix` (got `{regex_engine}`)"
+        );
+        return 1;
+    }
+    if runtime_mode != "inline" && runtime_mode != "module" {
+        let _ = writeln!(
+            stderr,
+            "otranspiler: --runtime must be `inline` or `module` (got `{runtime_mode}`)"
+        );
+        return 1;
+    }
+    if runtime_mode == "module" && tgt_kind != "rust" {
+        let _ = writeln!(
+            stderr,
+            "otranspiler: --runtime module is only supported for --target rs"
+        );
+        return 1;
+    }
+    if fil_c && tgt_kind != "c" {
+        let _ = writeln!(
+            stderr,
+            "otranspiler: --fil-c is only supported for --target c"
+        );
+        return 1;
+    }
+    if do_library && tgt_lang != "js" {
+        let _ = writeln!(
+            stderr,
+            "otranspiler: --library is only supported for --target js"
+        );
+        return 1;
+    }
+    if do_library && do_run {
+        let _ = writeln!(
+            stderr,
+            "otranspiler: --library and --run are mutually exclusive (a library has no driver to execute)"
+        );
+        return 1;
+    }
+    if do_run && tgt_lang != "js" {
+        let _ = writeln!(
+            stderr,
+            "otranspiler: --run is only supported for --target js"
+        );
+        return 1;
+    }
+    if cargo_dir.is_some() && tgt_kind != "rust" {
+        let _ = writeln!(
+            stderr,
+            "otranspiler: --cargo-dir is only supported for --target rs"
+        );
+        return 1;
+    }
     // Per-backend transform selection (PLAN §11.12): record the target so
     // `transforms::apply` can filter backend-specific transforms. The
     // thread-local lives for this CLI invocation; unset = every transform
@@ -1451,10 +1580,35 @@ pub fn cli_at(
                 return 1;
             }
         };
-        let commands = match debashl::Parser::new(&content).parse() {
-            Ok(c) => c,
-            Err(_) => {
+        let parse_res = debashl::Parser::new(&content).parse();
+        let estree_json = match parse_res {
+            Ok(commands) => {
+                // the corpus baseline (`file --estree`) is the estree module's
+                // AST-level emitter — debashl::estree::ast_to_estree_json — NOT the
+                // shIR path (shir_to_estree_json); they differ on process
+                // substitution etc. (verified on 012_process_substitution.sh).
+                match debashl::estree::ast_to_estree_json(&commands) {
+                    Ok(json) => json,
+                    Err(e) => {
+                        let _ = writeln!(stderr, "otranspiler: estree: {e}");
+                        return 1;
+                    }
+                }
+            }
+            Err(e) => {
+                if do_library {
+                    // A library needs real defines; emitting the exit-2
+                    // fallback here would silently export nothing.
+                    let _ = writeln!(
+                        stderr,
+                        "otranspiler: cannot build --library from unparseable shell source: {e}"
+                    );
+                    return 1;
+                }
                 let fallback = parse_error_estree_fallback();
+                if tgt_lang == "js" && do_run {
+                    return run_estree(root, &input, fallback.as_bytes(), stderr);
+                }
                 return if tgt_lang == "js" {
                     match estree_json_to_js(root, &fallback) {
                         Ok(js) => write_out(stdout, stderr, &output, js.as_bytes()),
@@ -1468,29 +1622,30 @@ pub fn cli_at(
                 };
             }
         };
-        // the corpus baseline (`file --estree`) is the estree module's
-        // AST-level emitter — debashl::estree::ast_to_estree_json — NOT the
-        // shIR path (shir_to_estree_json); they differ on process
-        // substitution etc. (verified on 012_process_substitution.sh).
-        return match debashl::estree::ast_to_estree_json(&commands) {
-            Ok(json) => {
-                if tgt_lang == "js" {
-                    match estree_json_to_js(root, &json) {
-                        Ok(js) => write_out(stdout, stderr, &output, js.as_bytes()),
-                        Err(e) => {
-                            let _ = writeln!(stderr, "otranspiler: {e}");
-                            1
-                        }
+        if tgt_lang == "js" && do_run {
+            return run_estree(root, &input, estree_json.as_bytes(), stderr);
+        }
+        if tgt_lang == "js" {
+            let src_json = if do_library {
+                match apply_library(root, &estree_json) {
+                    Ok(lib) => lib,
+                    Err(e) => {
+                        let _ = writeln!(stderr, "otranspiler: {e}");
+                        return 1;
                     }
-                } else {
-                    write_out(stdout, stderr, &output, json.as_bytes())
                 }
-            }
-            Err(e) => {
-                let _ = writeln!(stderr, "otranspiler: estree: {e}");
-                1
-            }
-        };
+            } else {
+                estree_json
+            };
+            return match estree_json_to_js(root, &src_json) {
+                Ok(js) => write_out(stdout, stderr, &output, js.as_bytes()),
+                Err(e) => {
+                    let _ = writeln!(stderr, "otranspiler: {e}");
+                    1
+                }
+            };
+        }
+        return write_out(stdout, stderr, &output, estree_json.as_bytes());
     }
 
     // the pipeline: A1 -> the target backend -> output
@@ -1501,76 +1656,55 @@ pub fn cli_at(
             return 1;
         }
     };
-    // ESTree parse-error parity with the old CLI: a shell source that fails to
-    // parse renders the process.exit(2) fallback (the plain empty Program
-    // exits 0 — gate "exit code (bash=2 estree=0)" failures). Only for
-    // in-process shell sources (a `-`/`.shir` A1 input has no parse).
-    if (tgt_lang == "estree" || (tgt_lang == "js" && !do_run)) && src_lang == "sh" {
-        if let Ok(content) = read_source(&input) {
-            if debashl::Parser::new(&content).parse().is_err() {
-                return write_out(
-                    stdout,
-                    stderr,
-                    &output,
-                    parse_error_estree_fallback().as_bytes(),
-                );
-            }
-        }
-    }
-    // The same parity for the Perl backend: bash exits 2 on a syntax error,
-    // so an unparseable source must not render the silent empty program
-    // (which exits 0 — the gate's "exit code (bash=2 perl=0)" verdicts).
-    if (tgt_lang == "pl" || tgt_lang == "perl") && src_lang == "sh" {
+    // Shell parse-error handling. Targets with a bash-parity exit-2 program
+    // keep that fallback; all other targets fail cleanly (non-zero + a
+    // diagnostic, no output) instead of rendering an empty program that exits
+    // 0 where the shell source was a syntax error.
+    if src_lang == "sh" {
         if let Ok(content) = read_source(&input) {
             if let Err(e) = debashl::Parser::new(&content).parse() {
-                return write_out(
-                    stdout,
-                    stderr,
-                    &output,
-                    parse_error_perl_fallback(&e.to_string()).as_bytes(),
-                );
-            }
-        }
-    }
-
-    // The same parity for the Python backend: an unparseable shell source
-    // must exit 2 like bash instead of running the empty program (rc 0).
-    if tgt_lang == "py" && src_lang == "sh" {
-        if let Ok(content) = read_source(&input) {
-            if let Err(e) = debashl::Parser::new(&content).parse() {
-                return write_out(
-                    stdout,
-                    stderr,
-                    &output,
-                    parse_error_python_fallback(&e.to_string()).as_bytes(),
-                );
-            }
-        }
-    }
-
-    // The same parity for the Rust backend: the `rs` target had no parse-error
-    // fallback, so an unparseable source rendered an empty program that exits
-    // 0 where bash exits 2 (five corpus reds in fail-rs).
-    if tgt_lang == "rs" && src_lang == "sh" {
-        if let Ok(content) = read_source(&input) {
-            if let Err(e) = debashl::Parser::new(&content).parse() {
-                let fb = parse_error_rust_fallback(&e.to_string());
-                if let Some(dir) = cargo_dir.as_deref() {
-                    if let Err(e) = write_cargo_project(Path::new(dir), &fb, &runtime_mode) {
-                        let _ = writeln!(stderr, "otranspiler: --cargo-dir: {e}");
+                match tgt_kind.as_str() {
+                    "estree" if tgt_lang == "js" || tgt_lang == "estree" => {
+                        return write_out(
+                            stdout,
+                            stderr,
+                            &output,
+                            parse_error_estree_fallback().as_bytes(),
+                        );
+                    }
+                    "perl" => {
+                        return write_out(
+                            stdout,
+                            stderr,
+                            &output,
+                            parse_error_perl_fallback(&e.to_string()).as_bytes(),
+                        );
+                    }
+                    "python" => {
+                        return write_out(
+                            stdout,
+                            stderr,
+                            &output,
+                            parse_error_python_fallback(&e.to_string()).as_bytes(),
+                        );
+                    }
+                    "rust" => {
+                        let fb = parse_error_rust_fallback(&e.to_string());
+                        if let Some(dir) = cargo_dir.as_deref() {
+                            if let Err(e) = write_cargo_project(Path::new(dir), &fb, &runtime_mode) {
+                                let _ = writeln!(stderr, "otranspiler: --cargo-dir: {e}");
+                                return 1;
+                            }
+                        }
+                        return write_out(stdout, stderr, &output, fb.as_bytes());
+                    }
+                    _ => {
+                        let _ = writeln!(stderr, "otranspiler: shell parse error: {e}");
                         return 1;
                     }
                 }
-                return write_out(stdout, stderr, &output, fb.as_bytes());
             }
         }
-    }
-    if regex_engine != "rust" && regex_engine != "posix" {
-        let _ = writeln!(
-            stderr,
-            "otranspiler: --regex-engine must be `rust` or `posix` (got `{regex_engine}`)"
-        );
-        return 1;
     }
     // `--library` exports the functions, so an external caller could pass
     // any argument — the interprocedural param-range analysis (drop the
@@ -1583,7 +1717,9 @@ pub fn cli_at(
         false
     };
     debashl::rust_backend::set_regex_engine_posix(regex_engine == "posix");
+    debashl::c_backend::set_fil_c(fil_c);
     let rendered = render_with_source(&a1, &tgt_lang, Some(&src_lang));
+    debashl::c_backend::set_fil_c(false);
     debashl::rust_backend::set_regex_engine_posix(false);
     let out = match rendered {
         Ok(out) => out,
@@ -1638,27 +1774,6 @@ pub fn cli_at(
         };
     }
     if let Some(dir) = cargo_dir.as_deref() {
-        if tgt_lang != "rs" {
-            let _ = writeln!(
-                stderr,
-                "otranspiler: --cargo-dir is only supported for --target rs"
-            );
-            return 1;
-        }
-        if runtime_mode != "inline" && runtime_mode != "module" {
-            let _ = writeln!(
-                stderr,
-                "otranspiler: --runtime must be `inline` or `module` (got `{runtime_mode}`)"
-            );
-            return 1;
-        }
-        if runtime_mode == "module" && tgt_lang != "rs" {
-            let _ = writeln!(
-                stderr,
-                "otranspiler: --runtime module is only supported for --target rs"
-            );
-            return 1;
-        }
         if let Err(e) = write_cargo_project(Path::new(dir), &out, &runtime_mode) {
             let _ = writeln!(stderr, "otranspiler: --cargo-dir: {e}");
             return 1;
@@ -1995,6 +2110,20 @@ mod tests {
         cli_captured(&root(), &args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
     }
 
+    /// Raw (unoptimized) shell -> A1 JSON with explicit A2 type verdicts.
+    /// Use this when a test needs the analysis to see the source expressions
+    /// themselves: shell_to_shir runs the constant-folding transforms and
+    /// analyze's ingress runs the typed fold, either of which can remove a
+    /// live constant variable or fold an overflowing RHS to a literal.
+    fn raw_a1(src: &str, types: &[(&str, debashl::ir::IrType)]) -> String {
+        let cmds = debashl::Parser::new(src).parse().expect("parse test source");
+        let mut prog = debashl::shir::ast_to_ir_raw(&cmds);
+        for (name, ty) in types {
+            prog.var_types.push((name.to_string(), ty.clone()));
+        }
+        debashl::shir_json::shir_to_shir_json(&prog)
+    }
+
     #[test]
     fn shell_parse_error_renders_an_exit_2_program_for_rust() {
         // bash exits 2 on a syntax error; the empty program exits 0. estree and
@@ -2073,8 +2202,17 @@ mod tests {
 
     #[test]
     fn analyze_json_shape() {
-        // shell source -> A1 -> facts: scopes, types, ranges, widths
-        let a1 = shell_to_shir("x=5\ny=$((x + 1))\necho $y");
+        // shell source -> raw A1 -> facts: scopes, types, ranges, widths.
+        // `5**1` keeps x as an Arith node that the typed ingress does not
+        // fold to a literal and dead-store; a plain `x=5` is folded away
+        // before the facts are built.
+        let a1 = raw_a1(
+            "x=$((5**1))\ny=$((x + 1))\necho $x $y\n",
+            &[
+                ("x", debashl::ir::IrType::Int),
+                ("y", debashl::ir::IrType::Int),
+            ],
+        );
         let facts = analyze(&a1, false).expect("analyze");
         let v: serde_json::Value = serde_json::from_str(&facts).expect("json");
         assert_eq!(v["mode"], "bash");
@@ -2132,8 +2270,13 @@ mod tests {
     #[test]
     fn analyze_vetoes_overflow() {
         // bash wrap is exact, but python mode quarantines narrow claims
-        // over inexactly-evaluable RHS (wrap artifacts)
-        let a1 = shell_to_shir("big=$((2**100))\necho $big");
+        // over inexactly-evaluable RHS (wrap artifacts). Use raw A1: the
+        // shell pipeline folds `2**100` to its wrapped 0 literal, which
+        // would leave nothing for quarantine to inspect.
+        let a1 = raw_a1(
+            "big=$((2**100))\necho $big\n",
+            &[("big", debashl::ir::IrType::Int)],
+        );
         let py = analyze(&a1, true).expect("analyze");
         let v: serde_json::Value = serde_json::from_str(&py).expect("json");
         assert!(v["scopes"][0]["vars"]["big"]["vetoed"].as_bool().unwrap());
@@ -2206,12 +2349,15 @@ mod tests {
             "default normalizes: {out_def}"
         );
         // --backtick preserves trailing newlines (drops the chomp the
-        // standalone $() semantics apply); default strips them
-        let snip2 = "x=$(echo hi); echo $x";
+        // standalone $() semantics apply); default strips them. Use the cat
+        // capability capture: `$(echo hi)` is now constant-folded before
+        // capture lowering, so it no longer carries a capture-strip marker.
+        let snip2 = "x=$(cat /etc/hostname); echo $x";
         let (_, out_bt, _) = embed(&["--embed-perl", "--backtick", snip2]);
         let (_, out_nb, _) = embed(&["--embed-perl", snip2]);
+        let strip = "$__sh_cap =~ s/\\n+\\z//";
         assert!(
-            !out_bt.contains("chomp $_r;") && out_nb.contains("chomp $_r;"),
+            !out_bt.contains(strip) && out_nb.contains(strip),
             "--backtick must drop the command-substitution chomp: {out_bt} / {out_nb}"
         );
     }
@@ -2291,5 +2437,122 @@ mod tests {
         let out = lib_reshape(vec![lib_call("f")]);
         assert!(!out.contains("ExportSpecifier"), "no export: {out}");
         assert!(!out.contains("CallExpression"), "driver dropped: {out}");
+    }
+
+    // ── Negative / unsupported-input contract ─────────────────────────
+    // A syntax error or unsupported input must fail cleanly (non-zero exit,
+    // clear stderr, empty stdout) instead of emitting a silently wrong empty
+    // program. Targets whose gate requires bash-parity keep their exit-2
+    // fallback program, and that fallback must also work through aliases.
+
+    #[test]
+    fn unsupported_shell_syntax_fails_cleanly_for_targets_without_fallback() {
+        let dir = std::env::temp_dir().join(format!("sh2-neg-parse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("bad.sh");
+        std::fs::write(&p, "echo hello;; echo world\n").unwrap();
+        let p = p.to_string_lossy().to_string();
+        for target in ["sh", "c", "go", "java", "zig", "fish", "zsh", "glsl", "glslv"] {
+            let (rc, out, err) = embed(&["--target", target, p.as_str()]);
+            assert_ne!(rc, 0, "{target}: syntax error must fail, stderr: {err}");
+            assert!(out.is_empty(), "{target}: emitted code on syntax error: {out}");
+            assert!(
+                err.contains("parse error"),
+                "{target}: diagnostics must name the parse error: {err}"
+            );
+        }
+        // `--library` cannot be built from an unparseable source: a library
+        // with the exit-2 driver stripped would silently export nothing.
+        let (rc, out, err) = embed(&["--target", "js", "--library", p.as_str()]);
+        assert_ne!(rc, 0, "library from syntax error must fail: {err}");
+        assert!(out.is_empty(), "library emitted on syntax error: {out}");
+        assert!(err.contains("unparseable shell source"), "stderr: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shell_parse_error_fallback_covers_target_aliases() {
+        let dir = std::env::temp_dir().join(format!("sh2-neg-alias-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("bad.sh");
+        std::fs::write(&p, "echo hello;; echo world\n").unwrap();
+        let p = p.to_string_lossy().to_string();
+        let (rc, out, err) = embed(&["--target", "python", p.as_str()]);
+        assert_eq!(rc, 0, "python alias fallback stderr: {err}");
+        assert!(out.contains("sys.exit(2)"), "python alias emitted wrong code:\n{out}");
+        let (rc, out, err) = embed(&["--target", "rust", p.as_str()]);
+        assert_eq!(rc, 0, "rust alias fallback stderr: {err}");
+        assert!(out.contains("ExitCode::from(2)"), "rust alias emitted wrong code:\n{out}");
+        let (rc, out, err) = embed(&["--target", "perl", p.as_str()]);
+        assert_eq!(rc, 0, "perl alias fallback stderr: {err}");
+        assert!(out.to_lowercase().contains("exit 2"), "perl alias emitted wrong code:\n{out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn malformed_a1_missing_input_and_unknown_languages_fail_cleanly() {
+        let dir = std::env::temp_dir().join(format!("sh2-neg-a1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("bad.shir");
+        std::fs::write(&bad, "not json\n").unwrap();
+        let bad_s = bad.to_string_lossy().to_string();
+        let empty = dir.join("empty.shir");
+        std::fs::write(&empty, "{}\n").unwrap();
+        let empty_s = empty.to_string_lossy().to_string();
+        let missing = dir.join("does-not-exist.sh");
+        let missing_s = missing.to_string_lossy().to_string();
+        let ok = dir.join("ok.sh");
+        std::fs::write(&ok, "echo ok\n").unwrap();
+        let ok_s = ok.to_string_lossy().to_string();
+        let cases: Vec<(Vec<&str>, &str)> = vec![
+            (vec!["--target", "rs", bad_s.as_str()], "invalid JSON"),
+            (vec!["--target", "rs", empty_s.as_str()], "missing field"),
+            (vec!["--target", "c", bad_s.as_str()], "invalid JSON"),
+            (vec!["--target", "nope", ok_s.as_str()], "not wired"),
+            (vec!["--target", "rs", missing_s.as_str()], "read"),
+            (vec!["--source-lang", "nope", ok_s.as_str()], "source language"),
+        ];
+        for (args, needle) in cases {
+            let (rc, out, err) = embed(&args);
+            assert_ne!(rc, 0, "{args:?}: must fail, stderr: {err}");
+            assert!(out.is_empty(), "{args:?}: emitted output on failure: {out}");
+            assert!(
+                err.contains(needle),
+                "{args:?}: stderr must contain {needle:?}: {err}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_and_conflicting_options_fail_cleanly() {
+        let dir = std::env::temp_dir().join(format!("sh2-neg-opt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = dir.join("ok.sh");
+        std::fs::write(&ok, "echo ok\n").unwrap();
+        let ok_s = ok.to_string_lossy().to_string();
+        let cargo = dir.join("cargo");
+        let cargo_s = cargo.to_string_lossy().to_string();
+        let cases: Vec<(Vec<&str>, &str)> = vec![
+            (vec!["--target", "js", "--library", "--run", ok_s.as_str()], "--library and --run"),
+            (vec!["--target", "estree", "--library", ok_s.as_str()], "--library"),
+            (vec!["--target", "js", "--runtime", "nope", ok_s.as_str()], "--runtime"),
+            (vec!["--target", "js", "--runtime", "module", ok_s.as_str()], "--runtime module"),
+            (vec!["--target", "js", "--cargo-dir", cargo_s.as_str(), ok_s.as_str()], "--cargo-dir"),
+            (vec!["--target", "rs", "--run", ok_s.as_str()], "--run"),
+            (vec!["--target", "rs", "--regex-engine", "nope", ok_s.as_str()], "--regex-engine"),
+            (vec!["--target", "rs", "--runtime", "nope", ok_s.as_str()], "--runtime"),
+        ];
+        for (args, needle) in cases {
+            let (rc, out, err) = embed(&args);
+            assert_ne!(rc, 0, "{args:?}: must fail, stderr: {err}");
+            assert!(out.is_empty(), "{args:?}: emitted output on failure: {out}");
+            assert!(
+                err.contains(needle),
+                "{args:?}: stderr must contain {needle:?}: {err}"
+            );
+        }
+        assert!(!cargo.exists(), "--cargo-dir was created for a rejected target");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
