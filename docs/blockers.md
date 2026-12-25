@@ -1,0 +1,230 @@
+# Blockers — Rust frontend (sh2perl)
+This file is the consolidated, complete list of blockers for transpiling Rust source (including the sh2perl backends) into JavaScript via the rust-frontend.
+Sources:
+- First-blocker histogram: harness/logs/rust-dogfood-2dcb756c51949cfb-summary.md (src hash 2dcb756c51949cfb, 292 files, score 13/292 = 4.5%).
+- Refuse template catalog: extracted from sh2perl/frontends/rust-frontend/src/main.rs (every refuse(...) call site).
+- High-level blockers: docs/rust-first-blocker-reranking-2dcb756c51949cfb.md and the conversation summary.
+## 1. High-level blockers (not yet implemented)
+- Module resolution: qualified crate::... paths, associated functions like Token::lexer, nested items shadowing top-level names.
+- Method dispatch: many methods have no proven JS-equivalent ("method on receiver" family, 94 first-blockers).
+- Assignment targets: only plain variables; no field/index/destructure assignment (20 first-blockers).
+- Collections: sets, maps, indexing base restrictions, push/clear/extend targets.
+- Closures and &mut borrows.
+- Structs/maps: field writes, tuple-index reads.
+- Iterators: filter/take/enumerate/rev and chain completeness.
+- Tuples: destructure, index read, patterns.
+- Macros: item-level and value-position macros.
+- Pattern matching: payload patterns, or-patterns in slices/tuples.
+- {:?} Debug on non-proven integers.
+- Casts.
+- Self-dogfooding of the transpiler itself (far): module resolution, borrows, structs, closures, etc.
+## 2. First-blocker histogram (48 classes, sum = 279 refused files)
+Each file stops at its first refusal, so this is a frontier, not a census.
+| 1 | call to unknown function `X` | 77 || 2 | method `X` on receiver (no proven JS-equivalent yet) | 67 || 3 | method `X` on array receiver (no proven JS-equivalent yet) | 23 || 4 | assignment target (only plain variables are supported) | 20 || 5 | expression kind `X` | 7 || 6 | `{:?}` on a non-proven-integer argument (Debug != Display) | 6 || 7 | tuple destructure (right-hand side must be a proven tuple) | 5 || 8 | payload field pattern (a plain name, `X`, a literal, or Some/None) | 4 || 8 | match pattern (only unit variants, payload variants of a registered enum, `X`/`X`, literals, and `X`) | 4 || 8 | macro `X` in value position | 4 || 8 | item-level macro invocation (creates state / selects code) | 4 || 12 | push target (a plain variable receiver is required) | 3 || 12 | iterator chain (only SRC.iter()[.map(closure-or-fn)].collect()) | 3 || 12 | is_empty on unproven receiver | 3 || 12 | indexing base (plain variables only) | 3 || 12 | condition operand (variable or integer literal only) | 3 || 12 | closure parameter pattern | 3 || 12 | cast to `X` | 3 || 12 | `X` pattern (only unit variants, or-patterns of them, and `X`) | 3 || 20 | vec! arguments: expected `X` | 2 || 20 | option map (one inline closure) | 2 || 20 | method `X` on string receiver (no proven JS-equivalent yet) | 2 || 20 | method `X` on option receiver (no proven JS-equivalent yet) | 2 || 20 | impl of generic/qualified type | 2 || 20 | for-loop iterator (ranges and Vec/array iteration only) | 2 || 26 | unwrap_or_else with a non-empty default (lazy default not lowered) | 1 || 26 | tuple-index field read | 1 || 26 | tuple pattern (plain names and `X` only) | 1 || 26 | statement form | 1 || 26 | semantic attribute on a function | 1 || 26 | pattern literal type (only strings, integers, bools) | 1 || 26 | no method `X` on struct `X` (dropped: method `X` on receiver) | 1 || 26 | no method `X` on struct `X` (dropped: assignment target) | 1 || 26 | iterator source length unproven (param-len arrays core request) | 1 || 26 | integer literal suffix | 1 || 26 | for-loop pattern (destructuring not supported) | 1 || 26 | for-loop iterator chain (iter/skip/take only — use .collect() for map/filter/enumerate/rev) | 1 || 26 | first() receiver (plain variable only) | 1 || 26 | filter predicate (must be a proven boolean) | 1 || 26 | clear target (a plain variable receiver is required) | 1 || 26 | call target path | 1 || 26 | `X` with an explicit return type | 1 || 26 | `X` with a value | 1 || 26 | `X` receiver (a proven string only) | 1 || 26 | `X` on an unproven (non-array) receiver | 1 || 26 | `X` on a compound subject in value/condition position | 1 || 26 | `X` (its initializer does not lower) | 1 |## 3. Parameterized (dynamic) blocker classes
+Produced with a runtime value substituted in. The histogram normalizes the backticked detail to `X`.
+- `call to unknown function \`X\`` — function path/name.
+- `method \`X\` on <type> receiver (no proven JS-equivalent yet)` — receiver types: (none/unknown), int, string, byte, bool, array, enum, tuple, option.
+- `method \`X\` on struct \`X\`` (dropped variants: method on receiver / assignment target).
+- `expression kind \`X\``.
+- `cast to \`X\``.
+- `macro \`X\` in value position`, `macro invocation \`X\`!`.
+- `\`X\` pattern (...)`, `\`X\` with a value`, `\`X\` with an explicit return type`, `\`X\` receiver (a proven string only)`, `\`X\` on an unproven (non-array) receiver`, `\`X\` on a compound subject ...`, `\`X\` (its initializer does not lower)`.
+- `vec! arguments: expected \`X\``.
+- `named format variable \`{{{id}}}\``.
+## 4. Complete refuse template catalog (188 templates)
+
+Extracted from every `refuse(...)` call site in `main.rs`. These are the concrete blocker messages the frontend can emit.
+
+- `{}` expects {} argument(s)
+- `clear` on an unproven (non-array) receiver
+- `Default::default()` for an unprovable declared type
+- `extend` on an unproven (non-array) receiver
+- `extend` source (a proven array, or SRC.iter()[.cloned/.map/…])
+- `main` with an explicit return type
+- `main` with arguments
+- `matches!` on a compound subject in value/condition position (the test grammar reads a $variable; re-evaluating the subject would not be exact)
+- `matches!` pattern (only unit variants, or-patterns of them, and `_`)
+- `push` on an unproven (non-array) receiver
+- `return` with a value
+- `Some()` pattern with no payload binding
+- @-alias pattern (unknown enum variant)
+- @-alias pattern with no alternatives
+- assert_eq!/assert_ne! (needs two operands)
+- assert_eq!/assert_ne! on an array-shaped operand (Rust compares element-wise)
+- assert! (needs a condition)
+- assignment target (only plain variables are supported)
+- assignment target path
+- atomic fetch_add target path
+- atomic load target path
+- atomic store target path
+- bare path statement
+- binary operator in arithmetic
+- binary operator in condition
+- binary-operator statement (only compound assigns)
+- block in value position (empty block)
+- block in value position (no tail expression)
+- boolean variable as a condition (type not proven)
+- break value or label (loop values not supported)
+- break with a value (loop values not supported)
+- call target path
+- Cell::replace target path
+- clear takes no arguments
+- clear target (a plain variable receiver is required)
+- clone with arguments
+- closure parameter pattern
+- closure parameter pattern (a simple name per slot)
+- compound `^=`/`<<=`/`>>=` on a bool (no logical form to lower to)
+- compound assignment operator
+- compound bitwise assign on an unproven type (bool vs integer)
+- condition expression
+- condition operand (a quote, backslash, `$` or backtick in the char)
+- condition operand (variable or integer literal only)
+- const block (single expression only)
+- destructured `let` without an initializer
+- duplicate parameter name
+- else form
+- else form in if-expression
+- enum tuple variant built with `{ … }`
+- enum variant arity (declared {}, given {})
+- enum variant field missing
+- enum variant pattern (a payload variant is matched with its fields)
+- enum variant pattern arity (declared {}, given {})
+- enum variant pattern (a struct variant is matched with `V { … }`)
+- enum variant pattern (a tuple variant is matched with `V(..)`)
+- enum variant positional field
+- enum variant with payload
+- expect expects exactly one argument
+- expression in arithmetic
+- extend expects exactly one argument
+- extend target (a plain variable receiver is required)
+- fetch_add expects (delta, ordering)
+- field not declared on this enum variant
+- filter predicate (must be a proven boolean)
+- first() receiver (plain variable only)
+- first() (the array's element type is not proven)
+- fmt: `matches!` argument form: {e}
+- fmt: `{name}` (its initializer does not lower)
+- fmt: assertion arguments: {e}
+- fmt: macro `{name}!` in value position
+- fmt: macro arguments: {e}
+- fmt: macro invocation `{other}!`
+- fmt: named format variable `{{{id}}}` (not a tracked binding)
+- fmt: vec! arguments: {e}
+- for-loop iterator chain (iter/skip/take/enumerate only — use .collect() for filter/rev)
+- for-loop iterator (ranges and Vec/array iteration only)
+- for-loop pattern (destructuring not supported)
+- for-loop pattern (destructuring not supported — a simple name per element)
+- format specifier '{inner}' unsupported
+- format string has {npos} placeholders but {} arguments
+- get() (the array's element type is not proven)
+- if-expression without else
+- if-let `Some()` pattern with no binding
+- if-let `Some(<non-name>)` (the binding must be a plain name)
+- if-let pattern (only Some(x) / None)
+- impl of generic/qualified type
+- indexing a non-array receiver
+- indexing base path
+- indexing base (plain variables only)
+- integer literal (out of i64 range)
+- integer literal out of range
+- integer literal suffix
+- is_empty on unproven receiver
+- is_empty receiver (plain variable only)
+- is_some_and (a bare fn item)
+- is_some_and (an inline closure or a fn item)
+- is_some_and (a plain parameter name)
+- is_some_and (one argument)
+- is_some_and (the parameter shadows a bound name)
+- item-level macro invocation (creates state / selects code)
+- items other than `fn`/`use`/`const`/`static`
+- iterator chain (only SRC.iter()[.map(closure-or-fn)].collect())
+- iterator chain produced no loop
+- iterator source length unproven (param-len arrays core request)
+- iterator source path
+- labeled break (labels are not representable)
+- labeled continue (labels are not representable)
+- labeled for
+- labeled loop (labels are not representable)
+- labeled while
+- literal in arithmetic
+- literal in condition
+- literal in condition operand
+- literal type (only integers, strings, bools)
+- lock accessor with arguments
+- match pattern (only unit variants, payload variants of a registered enum, `Some`/`None`, literals, and `_`)
+- method receiver outside an impl block
+- multiple map steps in for position
+- named format variable
+- nested item declarations
+- nested option pattern (the store models one Option level)
+- non-identifier `let` binding
+- non-plain `fn` (async/unsafe/const)
+- non-plain `fn main` (async/unsafe/const)
+- {:?} on a non-proven-integer argument (Debug != Display)
+- open-ended range
+- option map (a plain name or `_` in the tuple)
+- option map (a plain parameter name, or a tuple of them)
+- option map (a tuple pattern needs a proven tuple payload)
+- option map (one inline closure)
+- option map (tuple pattern arity)
+- option method with arguments
+- option payload pattern (a plain name or `_` only)
+- or-pattern binding (the variants store it in different slots)
+- parameter pattern (only plain identifiers)
+- path expression
+- path in arithmetic
+- path in condition operand
+- pattern literal (a quote, backslash, `$` or backtick in the value)
+- pattern literal type (only strings, integers, bools)
+- payload field pattern (a plain name, `_`, a literal, or Some/None)
+- payload field pattern (empty @-alias)
+- payload field pattern (unknown enum variant)
+- positional format argument
+- push expects exactly one argument
+- push_str expects exactly one argument
+- push target (a plain variable receiver is required)
+- qualified macro path
+- range without a start bound
+- replace_range expects a range and a replacement
+- replace_range target (a plain variable receiver is required)
+- replace_range without a range
+- semantic attribute on `fn main`
+- semantic attribute on a function
+- slice `let` without an initializer
+- slice destructure (right-hand side must be a proven array)
+- slice pattern (`rest @ ..` — a sub-slice binding)
+- slice pattern (an or-pattern inside an element needs grouping the test grammar lacks)
+- slice pattern subject
+- slice pattern (two `..` rests)
+- statement form
+- string index without a range (Rust str indexing is range-only)
+- string slice base path
+- string slice base (plain variables only)
+- struct-update syntax (`..base`)
+- tail control-flow expression in a value-returning fn (loop values not supported)
+- temporary name
+- trim_matches pattern (only char/str/closure of char comparisons)
+- tuple destructure (right-hand side must be a proven tuple)
+- tuple-index field read
+- tuple-index read on an untracked receiver
+- tuple pattern (an or-pattern inside an element needs grouping the test grammar lacks)
+- tuple pattern (plain names and `_` only)
+- tuple pattern subject
+- tuple-struct positional field
+- unary operator
+- unary operator in arithmetic
+- unary operator in condition
+- unescaped '}' in format string
+- unwrap_or_default for this inner type
+- unwrap_or_default on a non-option receiver
+- unwrap_or_default takes no arguments
+- unwrap_or_else with a non-empty default (lazy default not lowered)
+- unwrap_or expects one default
+- unwrap takes no arguments
+- variadic function
+- where clause on a function
+
+## 5. Notes
+- The catalog above is the set of messages the frontend can print as "unsupported Rust:". The first-blocker histogram groups files by their first such message.
+- A blocker appearing once in the catalog may still block many files; counts are in section 2.
+- Method blockers are collapsed into one template with a receiver-type qualifier (section 3).

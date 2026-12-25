@@ -1,0 +1,8 @@
+# Pre-M6a python_backend.rs herestring arm excerpt
+
+Source lines referenced: 13108-13160 (herestring ordinary-command arm).
+
+Before M6a, the herestring path tried `run_spec_parts` first and only used
+`__sh_here` when render_run_spec returned Some. The text fallback was the
+`__sh_bash_in(..., ((data) + chr(10))).stdout.decode()` path, which printed
+the capture and lost `$?`.
