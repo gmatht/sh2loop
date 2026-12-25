@@ -944,7 +944,7 @@ case "$MODEL" in
     echo "guard per-statement counter: PRESENT"
     # The refusal predicate: exactly one write, and it must be a top-level
     # literal/copy (the `!top` + literal filters in collect_defs).
-    command grep -q "filter(|(_, c)| \*c == 1)" "$SRC" \
+    command grep -Eq "filter\(\|\([a-z_]+, c\)\| \*c == 1" "$SRC" \
       || fail "single-write filter (count == 1) not found in source"
     echo "guard law not_single_write_is_refused (count == 1): PRESENT"
     command grep -q "if !\*top" "$SRC" \

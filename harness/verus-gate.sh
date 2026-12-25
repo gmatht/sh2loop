@@ -1591,6 +1591,18 @@ if [[ "$verus_version" != *"$PIN"* ]]; then
   echo "verus-gate: WARNING: binary is not the pinned $PIN — counts were measured with the pin" >&2
 fi
 
+# Disable errexit from here on: every check handles its own failure and
+# counts it. An unexpected non-zero command must not stop the remaining
+# checks or suppress the final summary. The exit status is decided by
+# $fail at the end.
+set +e
+summary_printed=0
+print_summary() {
+  echo "verus-gate: $pass passed, $fail failed, $skip skipped, $retired retired-record checks (excluded from the pass count)"
+  summary_printed=1
+}
+trap 'if [ "$summary_printed" = 0 ]; then print_summary; echo "verus-gate: WARNING: aborted before all checks completed" >&2; fi' EXIT
+
 pass=0; fail=0; skip=0; retired=0
 check_model() { # $1=entry [$2=retired]
   # NOTE: one `local` per line — a single `local a=.. b=$a` expands every
@@ -1678,10 +1690,15 @@ check_sync() { # $1=extractor $2=baseline(rel to root)
     pass=$((pass+1))
   else
     echo "FAIL  $name — baseline drifted from the live source:" >&2
-    diff <(command grep -v "$filt" "$base") <(command grep -v "$filt" "$tmp") 2>&1 | head -20 >&2
+    # Write the diff to a file, then print its first 20 lines. A
+    # `diff ... | head -20` pipeline fails under `pipefail` (diff exits 1
+    # on differences, or SIGPIPE when head closes early), which aborted the
+    # whole gate before the summary and the remaining checks.
+    diff <(command grep -v "$filt" "$base") <(command grep -v "$filt" "$tmp") >"$tmp.diff" 2>&1 || true
+    sed -n '1,20p' "$tmp.diff" >&2
     fail=$((fail+1))
   fi
-  rm -f "$tmp" "$tmp.err"
+  rm -f "$tmp" "$tmp.err" "$tmp.diff"
 }
 
 check_sync_cov() { # $1=script $2=model $3=baseline(rel to root)
@@ -1700,7 +1717,7 @@ check_sync_cov() { # $1=script $2=model $3=baseline(rel to root)
   # never read as green: the summary keeps SKIPs separate from passes.
   if [ "$rc" -ne 0 ] && command grep -q "is not a module of the crate" "$tmp.err"; then
     echo "SKIP  $name — source module not wired into the crate (model cannot execute):"
-    sed -n 's/.*FATAL: //p' "$tmp.err" | head -1
+    command grep -m1 'FATAL: ' "$tmp.err" | sed 's/.*FATAL: //' || true
     skip=$((skip+1)); rm -f "$tmp" "$tmp.err"; return 0
   fi
   if [ "$rc" -ne 0 ]; then
@@ -1726,10 +1743,15 @@ check_sync_cov() { # $1=script $2=model $3=baseline(rel to root)
     else
       echo "FAIL  $name — correspondence drifted from the live source:" >&2
     fi
-    diff <(command grep -v "^# source sha:" "$base") <(command grep -v "^# source sha:" "$tmp") 2>&1 | head -20 >&2
+    # Write the diff to a file, then print its first 20 lines. A
+    # `diff ... | head -20` pipeline fails under `pipefail` (diff exits 1
+    # on differences, or SIGPIPE when head closes early), which aborted the
+    # whole gate before the summary and the remaining checks.
+    diff <(command grep -v "^# source sha:" "$base") <(command grep -v "^# source sha:" "$tmp") >"$tmp.diff" 2>&1 || true
+    sed -n '1,20p' "$tmp.diff" >&2
     fail=$((fail+1))
   fi
-  rm -f "$tmp" "$tmp.err"
+  rm -f "$tmp" "$tmp.err" "$tmp.diff"
 }
 
 echo "== verus-gate: regeneration guards =="
@@ -1784,5 +1806,5 @@ for s in "${SYNCS[@]}"; do
     check_sync "${s%%:*}" "$rest"
   fi
 done
-echo "verus-gate: $pass passed, $fail failed, $skip skipped, $retired retired-record checks (excluded from the pass count)"
+print_summary
 [ "$fail" -eq 0 ]
