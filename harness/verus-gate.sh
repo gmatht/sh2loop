@@ -99,6 +99,40 @@ MODELS=(
   # gen_parse_find_args_spec.py re-derives the decision shapes and order
   # from the source (GUARDS loop).
   "parse_find_args_spec.rs:8:40"
+  # TRY_LOWER_SORT — the real `try_lower_sort` decision (`sort ARGS`):
+  # literal args only; `-n`/`-r`/`-u`/`-f`; combined short flags; `-t X`
+  # with a one-character separator; `-kN` with a positive u32 field and
+  # a separator. Refuses file operands, unknown flags, a missing or
+  # multi-char `-t` operand, a zero or non-digit `-k` field, and a field
+  # key without a separator. `accepted_args_are_literal` is general.
+  # `parse::<u32>` is unfolded over `Seq<char>`. 9 verified.
+  # gen_try_lower_sort_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_sort_spec.rs:9:40"
+  # TRY_LOWER_UNIQ — the real `try_lower_uniq` decision (`uniq ARGS`):
+  # literal args only; `-c` count; `-s N` with a literal operand that
+  # parses as a non-negative i64 (skip). Refuses non-literal arguments,
+  # file operands, combined forms (`-cs3`), filter flags (`-d`/`-u`),
+  # unknown flags, a missing `-s` operand, and a negative or non-numeric
+  # `-s` value. `accepted_args_are_literal` is general.
+  # `parse::<i64>` is unfolded over `Seq<char>`. 7 verified.
+  # gen_try_lower_uniq_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_uniq_spec.rs:7:40"
+  # TRY_LOWER_XARGS — the real `try_lower_xargs` decision (bare `xargs`):
+  # no arguments, a literal word, an offered `StringTrim`, and a trimmed
+  # text with no internal newline, tab, or double space. Refuses any
+  # argument, a dynamic word, a non-literal text, a forbidden whitespace
+  # run, and an unoffered `StringTrim`. `str::trim()` (Unicode White_Space)
+  # is unfolded over `Seq<char>` (`is_ws`, `trim_start_from`,
+  # `trim_end_from`) and the forbidden-substring check is a recursive
+  # range decision (`has_forbidden_range`), with no subrange constructed
+  # in a computed branch. Refusal/accepted shapes are pins;
+  # `accepted_means_ok`, `accepted_shape`, `clean_accepts` and
+  # `dirty_refuses` are general. 10 verified.
+  # gen_try_lower_xargs_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_xargs_spec.rs:10:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
