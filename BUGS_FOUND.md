@@ -216,6 +216,31 @@ functions are untouched; it failed before the fix (two definitions).
 With the transform-side refusal above, a `$(sq)` capture of a redefined
 name also stays on the runtime path, so the two halves now agree.
 
+### 12. `lifetime`: access walk shrank spans when positions were visited out of order
+**Found by:** the walk-level Verus model of the shipped span/escape walk
+(`proofs/verus/lifetime.rs`, 73 obligations) — the span-coverage invariant
+failed for a program whose later-walked nested expression carried a lower
+position, and the failure was real.
+**Defect:** `access` recorded `first` with `entry(..).or_insert(pos)` (so a
+later touch could not lower it) and overwrote `last = pos` (so a later
+touch with a smaller position shrank the end), while the walk does not visit
+positions in increasing order (elsif conditions, `ForInit` conditions,
+redirect targets, and an `Arrow` body before its enclosing operand).
+Witness: the CLI on `v=$1; if [ -n "$v" ]; then echo "$v"; elif [ -n "$v" ];
+then echo y; fi` reported `v` span `[1, 2]` although statement position 3
+reads `v`. A span that misses a read lets the C fixed-buffer transform size
+or bound a buffer too small.
+**Fix:** `access` now takes min/max at every touch; the
+`first.entry(...).or_insert(0)` side effect was removed from
+`mark_vars_escape`/`mark_stmt_vars_escape`/`mark_arith_vars_escape`. Two
+regression tests added: `if_elsif_span_is_not_shrunk` and
+`arrow_body_after_expr_span` (14 unit tests pass). The walk-level proof
+`lifetime_walk_sound` establishes every access is covered by its span and
+every escaping/retained variable is marked; `pre_fix_span_misses_the_elsif_read`
+keeps the old overwrite as a refuted witness. Gate-registered
+(`lifetime.rs:73:40`), sync manifest regenerated, mutant `escape_or_to_and`
+measured red 69v/4e.
+
 ## Guard-load-bearing refutations (the code was already right; the proofs
 show exactly which guard carries the soundness)
 

@@ -77,6 +77,10 @@ my %NON_TRANSFORM = (
     'bc_float_pin_tests'       => { why => 'generated pin tests for bc_float_clean; test-only module, no rewrite', evidence => 'unregistered' },
     'cnn_pin_tests'            => { why => 'generated pin tests for the capture-node fold; test-only module, no rewrite', evidence => 'unregistered' },
     'cp_pin_tests'             => { why => 'generated pin tests for copy_propagation; test-only module, no rewrite', evidence => 'unregistered' },
+    'copy_propagation_pin_tests' => { why => 'generated pin tests for copy_propagation; test-only module, no rewrite', evidence => 'unregistered' },
+    'loop_int_lift_pin_tests'   => { why => 'generated pin tests for loop_int_lift; test-only module, no rewrite', evidence => 'unregistered' },
+    'shir_native_oracle'       => { why => 'live-side oracle module for quoting; no program rewrite', evidence => 'unregistered' },
+    'shir_native_pin_extra'    => { why => 'extra pin-test module for shir_native_*; test-only module, no rewrite', evidence => 'unregistered' },
     'cv_pin_tests'             => { why => 'generated pin tests for the const-value fold; test-only module, no rewrite', evidence => 'unregistered' },
     'grep_pin_tests'           => { why => 'generated pin tests for the grep folds; test-only module, no rewrite', evidence => 'unregistered' },
     'native_pin_tests'         => { why => 'generated pin tests for the native-statement folds; test-only module, no rewrite', evidence => 'unregistered' },
@@ -98,7 +102,6 @@ my %NON_TRANSFORM = (
     'loop_range'       => { why => 'loop-range/sole-counter ANALYSIS (`range_of`, `sole_loop_counters`); consumers emit `range()`', evidence => 'unregistered' },
     'param_default'    => { why => 'parse of a one-command-substitution parameter default (`ParamDefault`); the renderer decides how to print it', evidence => 'unregistered' },
     'py_globals'       => { why => 'python-source helper that inserts `global name` lines; rewrites emitted TEXT, not the shIR', evidence => 'unregistered' },
-    'run_spec'         => { why => 'static-argv run-shape DECISION (`run_spec_parts`); the renderer prints the run', evidence => 'unregistered' },
     'status_register'  => { why => 'verdict: are the emitted status stores dead (`stores_are_dead`); line-level, no shIR rewrite', evidence => 'unregistered' },
     'status_site'      => { why => 'verdict: which statement a `$?` read observes (`bindings`); consumers inline the producer', evidence => 'unregistered' },
     'status_reads_pin_tests'           => { why => 'generated pin tests (gen_pin_tests.py) for status_reads; test-only module, no rewrite', evidence => 'unregistered' },
@@ -109,7 +112,8 @@ my %NON_TRANSFORM = (
 # step with VERUS.md's "registered transforms with no proof" paragraph; the
 # audit fails if a file here is also named by a table row.
 my %GAP = (
-    # empty since 2026-11-21: `grep_pcre` closed by P17.
+    # empty since 2026-11-21: `grep_pcre` closed by P17; method_lowerings
+    # closed 2026-12-15 by proofs/verus/method_lowerings.rs (29v/0e).
     # 2026-11-24: status_reads closed by proofs/verus/status_reads.rs (28v/0e):
     # the store-liveness and register-soundness laws are proved over the
     # three-fact reduction; the remaining `stmt_reads_status` traversal

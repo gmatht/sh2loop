@@ -90,6 +90,15 @@ MODELS=(
   # 17 verified. gen_text_ops_decisions_spec.py re-derives all five anchor
   # sets from the source (GUARDS loop).
   "text_ops_decisions_spec.rs:17:40"
+  # PARSE_FIND_ARGS — the real `parse_find_args` decision (`find ARGS`):
+  # one path, `-type f|d`, `-maxdepth N` parsed as i64, and one `-name`
+  # glob; refuses no path, a second path, a second `-name`, an unknown
+  # flag, a bad `-type`, a non-numeric `-maxdepth`, a missing operand and
+  # a non-literal argument. `accepted_path_is_an_arg` is general: any
+  # accepted path is one of the arguments. 8 verified.
+  # gen_parse_find_args_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "parse_find_args_spec.rs:8:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
@@ -100,8 +109,11 @@ MODELS=(
   # and trip-count laws through `fires`; descending loops, `continue` in
   # the body, the i64::MIN `end` corner and empty ranges are refused and
   # pinned as refusal theorems (the earlier divergences are fixed in the
-  # transform, not only recorded).
-  "for_recovery.rs:22:60"
+  # transform, not only recorded). Four correct-behaviour theorems are added
+  # on top, each refuted by the pre-fix decision function (descending Gt,
+  # continue, the i64::MIN wrap, the descending-empty Ge singleton) and
+  # passing now: 26 verified.
+  "for_recovery.rs:26:60"
   # P21: the big-integer range analysis (shir_passes/bigint_range.rs).
   # `range_sound` is the consumer law (reported interval bounds every value),
   # built from the floor-div/mod characterisation, the per-operator laws,
