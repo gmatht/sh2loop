@@ -1898,11 +1898,57 @@ export const sh2 = {
         // ${!map[@]} — keys/indices (the parser tags it as a slice of `!map`)
         if (name.startsWith('!')) {
           const real = name.slice(1);
-          // `${!prefix*[@]...}` — variable-name pattern + [@] is a bash
-          // "bad substitution": bash prints the error to stderr, SKIPS the
-          // whole command (status 1) and continues the script. The magic
-          // marker makes the surrounding exec() skip the command.
-          if (real.includes('*')) return BADSUB_MAGIC;
+          if (real === '') return this.getVar('!') ?? ''; // bare $! — not a slice shape we model here
+          // A `!`-prefixed name with a slice (offset and/or length) is bash's
+          // "bad substitution" / "invalid indirect expansion": bash prints
+          // the error to stderr, SKIPS the whole command (status 1) and
+          // continues the script. The magic marker makes the surrounding
+          // exec()/builtin() skip the command; for template-literal
+          // interpolations the `.join(" ")` on the marker throws, failing
+          // the command the same way.
+          //
+          // Distinguish the good indirect/key forms from the refused slice
+          // forms:
+          //   ok  `${!ref}`         — indirect read through the REF, not a slice param
+          //   ok  `${!a[@]}`        — keys/indices of an array ref
+          //   ok  `${!p*}` / `${!p@}` — variable-name listing (no slice)
+          //   bad `${!p*:0:2}`      — sliced name listing
+          //   bad `${!p*[@]}`       — sliced name listing (subscript on the listing)
+          //   bad `${!ref:0:2}`     — sliced indirect read
+          //   bad `${!prefix@[@]:0:2}` — sliced name listing with [@] subscript
+          const aOff = a !== undefined && a !== null && a !== '';
+          const hasSlice = aOff || (b !== undefined && b !== null && b !== '');
+          if (hasSlice) {
+            // bash message differs by whether the name is a name-listing (*)
+            // or an indirect read (no *): name-listing → "bad substitution",
+            // indirect read → "invalid indirect expansion".
+            const stripped = real.replace(/\[@|\[\*]\)$/, '');
+            const atIdx = stripped.indexOf('@');
+            const isNameListing = stripped.includes('*');
+            let displayName;
+            let msg;
+            if (atIdx !== -1) {
+              // indirect read through a name with @ (e.g. !prefix@ → prefix)
+              displayName = stripped.slice(0, atIdx);
+              msg = 'invalid indirect expansion';
+            } else if (isNameListing) {
+              // name listing with * (e.g. !prefix* → full expansion)
+              displayName = name;
+              msg = 'bad substitution';
+            } else {
+              // plain indirect read with optional subscript (e.g. !ref[@] → ref[@])
+              displayName = real;
+              msg = 'invalid indirect expansion';
+            }
+            process.stderr.write(`bash: ${displayName}: ${msg}\n`);
+            // Return a wrapper that throws on .join(" ") (template-literal
+            // interpolation path) so the command fails with the bash exit code
+            // instead of succeeding and printing the magic marker. The
+            // builtin/exec arg path keeps the raw marker string so the
+            // arg-flattener can skip the command.
+            return { join() { process.exit(1); }, toString() { return BADSUB_MAGIC; } };
+          }
+          if (real.includes('*')) return this.arrayItems(real);
           return this.arrayItems(real);
         }
         // ${@:off:len} / ${*:off:len} — positional slice. bash offsets are
@@ -4271,7 +4317,7 @@ function globExpand(pattern) {
     }
     dirs = next;
   }
-  return dirs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return dirs.sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base", ignorePunctuation: true }));
 }
 
 // ── printf ───────────────────────────────────────────────────────────

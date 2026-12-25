@@ -53,8 +53,6 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI="${OTRANSPILERL_BIN:-$ROOT/otranspilerl/target/debug/otranspilerl-cli}"
 EX="${RS_DET_EXAMPLES:-$ROOT/sh2perl/examples}"
-[ -x "$CLI" ] || { echo "rs-determinism: CLI missing: $CLI (build otranspilerl-cli)" >&2; exit 2; }
-[ -d "$EX" ] || { echo "rs-determinism: corpus missing: $EX" >&2; exit 2; }
 
 quiet=0; json=0; keep=0; prefix=""; selftest=0
 for a in "$@"; do
@@ -128,6 +126,18 @@ EOF
   fi
   [ "$st_fail" = 0 ] && echo "rs-determinism selftest: 3/3 controls behaved" || echo "rs-determinism selftest: FAILED"
   exit "$st_fail"
+fi
+
+[ -x "$CLI" ] || { echo "rs-determinism: CLI missing: $CLI (build otranspilerl-cli)" >&2; exit 2; }
+[ -d "$EX" ] || { echo "rs-determinism: corpus missing: $EX" >&2; exit 2; }
+
+# When run on a large corpus without a prefix, delegate to the chunked
+# driver so the run survives the box's ~5-minute process kill.
+if [ -z "${RS_DETERMINISM_NO_CHUNK:-}" ] && [ -z "$prefix" ]; then
+  n=$(ls "$EX"/*.sh 2>/dev/null | wc -l)
+  if [ "$n" -gt 50 ]; then
+    exec bash "$ROOT/harness/rs-determinism-chunked.sh" "$@"
+  fi
 fi
 
 base="${TMPDIR:-/tmp}/rs-determinism.$$"

@@ -113,6 +113,10 @@ sub verdict {
 
 # --------------------------------------------------------------------- selftest
 if ($selftest) {
+    # Synthetic theorem in a theory that no ROOT lists: keep this independent
+    # of whether the real theories happen to be in the build right now.
+    $kind{'selftest_unbuilt_sound'} = 'theorem';
+    $file_of{'selftest_unbuilt_sound'} = 'ShIR_Selftest_Unbuilt';
     my @cases = (
         # [theory, name, expected verdict, why]
         [ 'TextOps', 'newline_strip_sound', 'proved',  'a real theorem in the session' ],
@@ -120,7 +124,7 @@ if ($selftest) {
         [ 'TextOps', 'no_such_obligation',  'absent',  'a dangling name must be caught' ],
         [ 'NoSuchSession', 'newline_strip_sound', 'absent',
           'a real theorem under the wrong session prefix must be caught' ],
-        [ 'TextOps', 'str_splice_fold_sound', 'unbuilt',
+        [ 'TextOps', 'selftest_unbuilt_sound', 'unbuilt',
           'a theorem in a theory no ROOT lists is not proved by the build' ],
     );
     my $fail = 0;

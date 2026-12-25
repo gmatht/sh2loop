@@ -883,7 +883,43 @@ export const sh2 = {
   },
 
   // ── variables ──────────────────────────────────────────────────────
+  // `${!prefix*}` / `${!prefix@}` — sorted names of variables matching a
+  // prefix.  Store vars, arrays, associative arrays, inherited environment
+  // and the emitter's native-lifted bindings (passed by name in `lifted`).
+  varPrefix(pfx, lifted, star) {
+    const names = new Set();
+    for (const k of Object.keys(this.vars)) if (k.startsWith(pfx)) names.add(k);
+    if (this.arrays) for (const k of this.arrays.keys()) if (k.startsWith(pfx)) names.add(k);
+    if (this.assocNames) for (const k of this.assocNames) if (k.startsWith(pfx)) names.add(k);
+    for (const k of Object.keys(process.env)) if (k.startsWith(pfx)) names.add(k);
+    if (Array.isArray(lifted)) for (const k of lifted) if (typeof k === 'string') names.add(k);
+    const sep = star ? ((this.vars.IFS || ' ')[0] || ' ') : ' ';
+    return Array.from(names).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(sep);
+  },
+
+  // Locale-aware string comparison for native `sort` stages. GNU sort
+  // under a non-C locale ignores punctuation in its primary ordering, while
+  // C/POSIX uses byte order (and ICU's default collator does not match GNU).
+  collateCmp(a, b) {
+    const la = String(a), lb = String(b);
+    const lc = process.env.LC_ALL || process.env.LC_COLLATE || process.env.LANG || '';
+    const cLocale = lc === '' || /^(C|POSIX)(\.|$)/.test(lc);
+    if (cLocale) return la < lb ? -1 : la > lb ? 1 : 0;
+    try {
+      const loc = lc.replace(/_/g, '-').split('.')[0];
+      return la.localeCompare(lb, loc, { sensitivity: 'base', ignorePunctuation: true });
+    } catch (e) {
+      return la < lb ? -1 : la > lb ? 1 : 0;
+    }
+  },
+
   getVar(name) {
+    // `${!prefix*}` / `${!prefix@}` — list variable names matching a prefix
+    // (program vars, arrays, associative arrays and inherited environment).
+    if (typeof name === 'string' && name.charCodeAt(0) === 33) {
+      const pm = /^!([A-Za-z_][A-Za-z0-9_]*)([*@])$/.exec(name);
+      if (pm) return this.varPrefix(pm[1], null, pm[2] === '*');
+    }
     // The subscript regex is only reachable for a name carrying a `[` —
     // gate it on a plain `indexOf` so the PLAIN read (the common case, and
     // the one every arith subscript key now goes through — see
@@ -5117,6 +5153,9 @@ captureSync(fn) {
       case '//': return substGlob(this, v, a, b);
       case '/': return substGlobFirst(this, v, a, b);
       case ':-': return v !== '' ? v : expandWord(this, a ?? '');
+      // `${var-default}` (no colon): default when unset/empty in this
+      // smoke runtime (unset scalars initialize to "").
+      case '-': return v !== '' ? v : expandWord(this, a ?? '');
       // `${x:+y}` — the ALTERNATE-VALUE twin of `:-`: y only when x is
       // SET AND NON-EMPTY, else the empty string. Distinct from `:-`
       // (which yields the DEFAULT on empty); the A1 carries `:+` for it
@@ -8229,6 +8268,25 @@ builtins.sort = function (args) {
     else files.push(a);
   }
   const text = files.length ? files.map(f => readFileSafe(f)).join('') : readFd0(this);
+  // Delegate to the real `sort` binary so collation matches bash/glibc
+  // exactly (ICU localeCompare differs from glibc in punctuation handling).
+  try {
+    const env = { ...process.env };
+    const lcAll = (this && this.vars && this.vars.LC_ALL) || '';
+    const lcCollate = (this && this.vars && this.vars.LC_COLLATE) || '';
+    const lang = (this && this.vars && this.vars.LANG) || '';
+    if (lcAll) env.LC_ALL = lcAll;
+    if (lcCollate) env.LC_COLLATE = lcCollate;
+    if (lang) env.LANG = lang;
+    const r = spawnSync('sort', args, { encoding: 'utf8', input: text, env });
+    if (r.status === 0) {
+      const result = r.stdout || '';
+      if (outFile) { writeFileSync(outFile, result); }
+      else { emit(this, result); }
+      this.lastExit = 0;
+      return true;
+    }
+  } catch (e) { /* fall through to JS sort */ }
   const lines = text.split('\n');
   if (lines.length && lines[lines.length - 1] === '') lines.pop();
   // -h human-numeric value: `500` / `10K` / `2M` / `1.5G` → bytes
@@ -8258,7 +8316,18 @@ builtins.sort = function (args) {
     let c;
     if (human) { const na = humanVal(ka), nb = humanVal(kb); c = na < nb ? -1 : na > nb ? 1 : 0; }
     else if (numeric) { const na = parseFloat(ka) || 0, nb = parseFloat(kb) || 0; c = na < nb ? -1 : na > nb ? 1 : 0; }
-    else c = ka < kb ? -1 : ka > kb ? 1 : 0;
+    else {
+      const scriptLoc = (this && this.vars && (this.vars.LC_ALL || this.vars.LC_COLLATE || this.vars.LANG)) || '';
+      if (scriptLoc) {
+        const loc = scriptLoc.replace(/_/g, '-').replace(/\.UTF-8$/i, '').replace(/\.utf8$/i, '');
+        if (loc === 'C' || loc === 'POSIX') c = ka < kb ? -1 : ka > kb ? 1 : 0;
+        else { try { c = ka.localeCompare(kb, loc); } catch (e) { c = ka < kb ? -1 : ka > kb ? 1 : 0; } }
+      } else {
+        // No script locale: keep legacy byte-order default (matches prior
+        // inlined sort and avoids glibc-vs-ICU collation drift).
+        c = ka < kb ? -1 : ka > kb ? 1 : 0;
+      }
+    }
     return reverse ? -c : c;
   });
   if (unique) {
@@ -9259,10 +9328,13 @@ function ttyDeviceName(sh) {
 }
 builtins.tty = function (args) {
   if (!nativeToolsEnabled()) { this.lastExit = 127; return false; }
-  let silent = false;
+  let silent = false, seenSilent = false;
   for (const a of args) {
     if (a === '--') continue;
-    if (a === '--silent' || a === '--quiet' || a === '-s') { silent = true; continue; }
+    if (a === '--silent' || a === '--quiet' || a === '-s') {
+      if (seenSilent) { emitErr(this, "error: the argument '--silent' cannot be used multiple times\n\nFor more information, try '--help'.\n"); this.lastExit = 2; return false; }
+      seenSilent = true; silent = true; continue;
+    }
     if (typeof a === 'string' && /^-[a-z]+$/.test(a)) { silent = true; continue; }
     emitErr(this, `tty: extra operand '${a}'\n`);
     this.lastExit = 1;
@@ -9511,7 +9583,7 @@ builtins.realpath = function (args) {
     out += shown + term;
   }
   if (out) emit(this, out);
-  this.lastExit = failed ? 1 : 0;
+  this.lastExit = (failed && !quiet) ? 1 : 0;
   return !failed;
 };
 
@@ -9562,12 +9634,17 @@ function idGroupName(gid) {
 // The process's supplementary group set — /proc/self/status Groups (the
 // same getgroups(2) list GNU id prints); falls back to just the gid.
 function idProcessGroups(gid) {
+  let out = [];
   try {
     const st = fs.readFileSync('/proc/self/status', 'utf8');
     const m = /^Groups:\s*(.*)$/m.exec(st);
-    if (m && m[1].trim() !== '') return m[1].trim().split(/\s+/).map(Number);
+    if (m && m[1].trim() !== '') out = m[1].trim().split(/\s+/).map(Number);
   } catch { /* no proc */ }
-  return [gid];
+  if (out.length === 0) out = [gid];
+  // GNU id lists the primary group first.
+  // GNU id lists the primary group first.
+  const filtered = out.filter((g) => g !== gid);
+  return [gid, ...filtered];
 }
 // A named user's group set: primary gid first, then every /etc/group
 // entry listing them (GNU's order).
@@ -9617,7 +9694,7 @@ builtins.id = function (args) {
     operands.push(String(a));
   }
   if (context) {
-    emitErr(this, 'id: --context (-Z) works only on an SELinux-enabled kernel\n');
+    emitErr(this, 'id: --context (-Z) works only on an SELinux/SMACK-enabled kernel\n');
     this.lastExit = 1;
     return false;
   }
@@ -10414,6 +10491,29 @@ export function expandWord(sh, s) {
   // inner code has runtime variables expanded (unquoted parts only) so
   // `$(sort <<<"${config[*]}")` sees the runtime's values.
   out = runCmdSubst(out, sh);
+  // $((...)) arithmetic expansion in plain strings (heredocs expand through
+  // this function, and runCmdSubst deliberately leaves `$((...))` alone).
+  if (out.indexOf('$((') >= 0) {
+    let res = '';
+    let si = 0;
+    while (si < out.length) {
+      const k = out.indexOf('$((', si);
+      if (k < 0) { res += out.slice(si); break; }
+      res += out.slice(si, k);
+      let j = k + 3, depth = 2, inner = '';
+      while (j < out.length && depth > 0) {
+        const c = out[j];
+        if (c === '(') { depth++; inner += c; }
+        else if (c === ')') { depth--; if (depth >= 2) inner += c; }
+        else inner += c;
+        j++;
+      }
+      if (depth !== 0) { res += out.slice(k); break; }
+      try { res += String(evalArith(inner, sh)); } catch { /* empty like bash */ }
+      si = j;
+    }
+    out = res;
+  }
   // Each rewrite below is GATED on a substring its regex requires (Plan 42).
   // The gates are exact — `String.prototype.indexOf` scans the same text the
   // regex would — and they skip the scan outright for the common shapes: a
@@ -10693,7 +10793,13 @@ function globExpand(pattern) {
     }
     dirs = next;
   }
-  return dirs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  // glibc sorts punctuation-before-letter in C/POSIX locales, while the
+  // ICU English collation ignores punctuation; match bash per locale.
+  const lc = process.env.LC_ALL || process.env.LC_COLLATE || process.env.LANG || '';
+  const cLocale = lc === '' || /^(C|POSIX)(\.|$)/.test(lc);
+  return dirs.sort(cLocale
+    ? ((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    : ((a, b) => a.localeCompare(b, "en", { sensitivity: "base", ignorePunctuation: true })));
 }
 
 // ── printf ───────────────────────────────────────────────────────────

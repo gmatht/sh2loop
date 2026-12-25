@@ -109,7 +109,22 @@ esac
 # the blast radius is narrow — 45 of those 47 files were unaffected either way.
 # `env -u` EXECs (it does not fork), so setsid still lands in the same pid and
 # the SID == $child invariant below is unchanged.
-env -u BASH_ENV setsid "$@" &
+# Pinned PATH and locale for the child: see harness/hermetic-env.sh. This is
+# the single chokepoint for the fail/fail-estree/batch-triage/repro wrappers,
+# so BOTH sides of a comparison see the same standard commands and locale.
+_KILL_SESSION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -r "$_KILL_SESSION_DIR/hermetic-env.sh" ]; then
+    . "$_KILL_SESSION_DIR/hermetic-env.sh"
+else
+    SH2_HERMETIC_PATH=/usr/local/bin:/usr/bin:/bin
+    SH2_HERMETIC_LOCALE=C.UTF-8
+fi
+env -u BASH_ENV -u ENV -u CDPATH \
+    PATH="$SH2_HERMETIC_PATH" \
+    LC_ALL="$SH2_HERMETIC_LOCALE" \
+    LANG="$SH2_HERMETIC_LOCALE" \
+    LANGUAGE="$SH2_HERMETIC_LOCALE" \
+    setsid "$@" &
 child=$!
 
 # The SID is $child, and probing for it is pure cost.

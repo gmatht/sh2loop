@@ -30,7 +30,7 @@ my %whitelist = map { $_ => 1 } qw(
     memAlloc memFree ternary arrayStore memAdvance memTest line
     assocSet assocGet assocNames assocValues
     lit warn die
-    int lc uc
+    int lc uc collateCmp
     pyFloat
 );
 
@@ -401,7 +401,7 @@ sub walk {
                 # the fold is a native Array method on the plain string[] the
                 # store hands back: pure CPU, no dispatch, no I/O, exactly
                 # the class of `map`/`filter` two names earlier.
-                && ($prop->{name} // '') =~ /^(includes|startsWith|endsWith|toLowerCase|toUpperCase|charAt|slice|substring|split|join|flat|sort|then|catch|trim|replace|replaceAll|lastIndexOf|concat|filter|map|indexOf|test|exec|repeat|push|pop|charCodeAt|forEach|reduce)$/;
+                && ($prop->{name} // '') =~ /^(includes|startsWith|endsWith|toLowerCase|toUpperCase|charAt|slice|substring|split|join|flat|sort|then|catch|trim|replace|replaceAll|lastIndexOf|concat|filter|map|indexOf|test|exec|repeat|push|pop|charCodeAt|forEach|reduce|localeCompare)$/;
             # String.fromCharCode(n) — the native tr stage's contiguous
             # code-point shift (`A-Z` -> `a-z` is exactly `fromCharCode(+32)`,
             # src/shir.rs tr_stage). Pure-CPU, no I/O.

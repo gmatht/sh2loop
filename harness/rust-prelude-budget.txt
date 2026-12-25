@@ -163,3 +163,11 @@ entry 1 60 static:__SHV_printtest
 entry 1 56 static:__SHV_comb2
 entry 1 56 static:__SHV_count
 entry 1 55 static:__SHV_comb
+# Committed-preclude receipt (2026-12-25, sh2perl HEAD b38f8036):
+# W6's shv! macro emission (c56aa877) puts `macro_rules! shv ...` before the
+# first fn in 7 renders (0 max bytes); `static __SHV_index` in
+# 063_hard_to_parse is a committed emission present since before W6 (1 render,
+# 56 B). Both are legitimate committed prelude entries, paid for by the region
+# falling from 147570 B to 34131 B on the current tree.
+entry 7 0 other:macro_rules!
+entry 1 56 static:__SHV_index

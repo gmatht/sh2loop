@@ -82,14 +82,38 @@ CLI="${OTRANSPILERL_BIN:-$ROOT/otranspilerl/target/debug/otranspilerl-cli}"
 # so both halves always check one corpus — never set the override for a real
 # gate run.
 EX="${RS_GATE_EXAMPLES:-$ROOT/sh2perl/examples}"
+# When run on a large corpus without a prefix, delegate to the chunked
+# driver so the run survives the box's ~5-minute process kill.
+# Check if a prefix (positional arg) was given
+_has_prefix=0
+for a in "$@"; do
+  case "$a" in -*) ;; *) _has_prefix=1 ;; esac
+done
+if [ -z "${RS_FAIL_CHUNKED:-}" ] && [ "$_has_prefix" = 0 ]; then
+  n=$(ls "$EX"/*.sh 2>/dev/null | wc -l)
+  if [ "$n" -gt 50 ]; then
+    exec bash "$ROOT/harness/fail-rs-chunked.sh" "$@"
+  fi
+fi
 OUT="${RS_GATE_OUT:-/tmp/fail_rs}"
 LOG="$OUT/verdicts.log"
+[ -x "$ROOT/harness/hermetic-env.sh" ] || { echo "fail-rs: missing $ROOT/harness/hermetic-env.sh" >&2; exit 2; }
 mkdir -p "$OUT"; touch "$LOG"
 [ -x "$CLI" ] || { echo "fail-rs: CLI missing: $CLI" >&2; exit 2; }
 
-pass=0; fail=0; skip=0; resumed=0
+pass=0; fail=0; skip=0; resumed=0; prefix=""
+for a in "$@"; do
+  case "$a" in
+    --quiet) ;;  # handled separately
+    -*) ;;
+    *) prefix="$a" ;;
+  esac
+done
 for f in "$EX"/*.sh; do
   name=$(basename "$f" .sh)
+  if [ -n "$prefix" ] && [[ "$name" != "$prefix"* ]]; then
+    continue
+  fi
   if grep -q "^$name " "$LOG" 2>/dev/null; then resumed=$((resumed+1)); continue; fi
   if ! bash -n "$f" 2>/dev/null; then
     echo "$name SKIP-bashn" >> "$LOG"; skip=$((skip+1)); continue
@@ -144,9 +168,9 @@ for f in "$EX"/*.sh; do
   # redirect file) and the diff failed on a harness artifact.
   : >"$ref"; : >"$act"
   bash_rc=0
-  (cd "$d" && env -u BASH_ENV timeout 15 bash prog.sh > "$ref" 2>/dev/null) || bash_rc=$?
+  (cd "$d" && timeout 15 "$ROOT/harness/hermetic-env.sh" bash prog.sh > "$ref" 2>/dev/null) || bash_rc=$?
   eq_rc=0
-  (cd "$d" && timeout 15 bash -c "exec -a prog.sh '$bin'" > "$act" 2>/dev/null) || eq_rc=$?
+  (cd "$d" && timeout 15 "$ROOT/harness/hermetic-env.sh" bash -c "exec -a prog.sh '$bin'" > "$act" 2>/dev/null) || eq_rc=$?
   if [ "$eq_rc" != 124 ] && [ "$bash_rc" != 124 ] && [ "$eq_rc" = "$bash_rc" ] \
      && diff -q "$ref" "$act" >/dev/null 2>&1; then
     echo "$name PASS" >> "$LOG"; pass=$((pass+1)); rm -rf "$d" "$bin"
@@ -179,6 +203,10 @@ echo "FAIL-RS pass=$p fail=$f skip=$s resumed=$resumed (log: $LOG)"
 # `RS_COMPILE_EXAMPLES`, not this script's `RS_GATE_EXAMPLES`, and a
 # reduced-corpus control that the sweep ignored would be a control over the
 # loop only — measured: it checked all 556 while the loop saw 552.
+if [ "${RS_FAIL_SKIP_TAIL:-}" = "1" ]; then
+  [ "$f" = 0 ]
+  exit $?
+fi
 compile_bad=0
 if ! RS_COMPILE_EXAMPLES="$EX" "$ROOT/harness/rs-compile.sh" --quiet --cargo; then
   compile_bad=1

@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: Run perf-track regression checks
+        run: python3 harness/test_perf_track.py
       - name: Fetch backend branches
         run: |
           cd sh2perl
