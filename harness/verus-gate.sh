@@ -152,6 +152,21 @@ MODELS=(
   # from the source (GUARDS loop).
   "try_lower_head_tail_spec.rs:8:40"
   "try_lower_wc_spec.rs:7:40"
+  # TRY_LOWER_GREP — the real `try_lower_grep` decision (`grep ARGS`):
+  # quiet literal substring test only (`-q` plus one literal pattern),
+  # offered `StringContains`; the source's `filter_map` drops non-literal
+  # arguments (pinned quirk). 7 verified.
+  # gen_try_lower_grep_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_grep_spec.rs:7:40"
+  # TRY_LOWER_CUT — the real `try_lower_cut` decision (`cut ARGS`):
+  # literal `-d`/`-f` attached or separate, `-s`, last `-o` output
+  # delimiter, and the `-c`/`-b`/`--` refusal; the `parse_field_spec`
+  # verdict is a boolean input (proved in text_ops_field_spec.rs).
+  # 9 verified.
+  # gen_try_lower_cut_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_cut_spec.rs:9:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
