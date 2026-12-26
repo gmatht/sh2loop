@@ -1110,28 +1110,22 @@ MODELS=(
   # table. Negative control: dropping the stdout refusal lets a stdout-file
   # capture through. 22 pins, every one of the module's own unit tests. 35 verified.
   "run_spec.rs:35:40"
-  # Text->Int loop lift (Tier-1): a `for` over a LITERAL list of canonical
-  # decimal strings, when the variable carries an INT verdict and the body
-  # never reads it as text. THE LAW is a binding-agreement theorem —
-  # `lift_sound`: for every canonical element, every integer equal to its
-  # value, and every body with no text-read of the variable,
-  # eval(body, var := Text(s)) == eval(body, var := Int(k)). The model
-  # carries BOTH views of a value (`num` + `txt`) so the guard is
-  # load-bearing rather than decorative: under a text read the `txt` view is
-  # the original spelling `s` on one side and `render(canonical_value(s))` on
-  # the other; arithmetically the two collapse, and that collapse is the
-  # theorem. Plus a whole-list gate (`lift_iter_ok`: verdict AND every
-  # element canonical) and 12 pins (9 mapped, 3 UNMIRRORED — "0"/""/
-  # non-digit spellings have no isolating test; `pin_lift_keeps_value_live`
-  # is generated and executed). Mutants (measured 2026-12-16 on the
-  # 23-obligation file): body guard dropped from the law -> 22v/1e,
-  # precondition at the `stmt_agrees` call INSIDE `lift_sound`; guard
-  # DEFINITION widened (a bare Var not a text read) -> 21v/2e in
-  # `eval_agrees` + `pin_text_read_blocks`; `is_canonical` dropped from the
-  # law -> 22v/1e inside `lift_sound`; leading zeros accepted -> 20v/3e,
-  # caught by the pins (numerically "007" == 7, so the law alone does not
-  # see it — see the model header). Baseline: loop_int_lift_sync.txt.
-  "loop_int_lift.rs:23:40"
+  # Text->Int loop lift (Tier-1): full-fidelity model of
+  # transforms/loop_int_lift.rs. `canonical_int` over byte strings (optional
+  # '-', ASCII digits, leading zero, i64 range, "-0"); `mentions_var` /
+  # `expr_reads_as_text` / `stmts_read_as_text` over every live IrExpr/IrStmt
+  # walker arm plus the fail-closed Ext/unknown arms; the recursive `lift`
+  # walk with its `changed` flag, For arm, list all-or-nothing rewrite, nested
+  # containers and untouched leaf arms; `transform_with_types` empty-verdict
+  # no-op; and THE SEMANTIC LAW `lift_sound` over that real AST guard, carried
+  # by `stmt_agrees` / `eval_agrees`, plus `lift_for_semantics` and
+  # `lift_items_some_iff_ok` / `lift_items_values` /
+  # `lift_stmt_no_change_unchanged`. 12 pins (9 MAPPED and executed incl. the
+  # generated `pin_lift_keeps_value_live`, 3 UNMIRRORED by design). Mutant
+  # (measured 2026-12-27 on the 115-obligation file): drop `!` from the For
+  # arm's body guard -> 114v/1e in `lift_stmt_for_arm`. Baseline:
+  # loop_int_lift_sync.txt.
+  "loop_int_lift.rs:115:40"
   "status_reads.rs:28:40"
   # Cluster G* (Tier-1): the Perl-emission quoting law
   # (shir_native_perl_emit.rs 35 obligations). `perl -e CODE ARGS...` emits
