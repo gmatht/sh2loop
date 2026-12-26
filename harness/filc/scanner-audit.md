@@ -2,12 +2,9 @@
 
 Status: audit only, 2026-12-25. Read-only; no Qt source or scanner changed.
 
-Baseline checked with:
-
-```sh
-timeout 120 python3 harness/filc_pointer_roundtrip_scan.py \
-  --root ../qt32/stock-qt --tsv
-```
+Baseline checked with the legacy Python scanner, which was removed after the
+Go scanner parity corpus became the oracle. The old command used
+`--root ../qt32/stock-qt --tsv`.
 
 Result: 24 data rows, 4407 files scanned (excluding `src/3rdparty`).
 

@@ -139,9 +139,9 @@ dereference or forwarding path.
 - Generated the diff from clean copies of all nine changed files.
 - `patch --dry-run -p1 -d ../qt32/stock-qt < harness/filc/patches/0003-qmodelindex.patch`
   passed for all nine files.
-- Ran `harness/filc_pointer_roundtrip_scan.py --root /tmp/filc-qmodelindex2/edited --tsv`:
-  zero rows for these files, compared with the two stock rows at
-  `qabstractitemmodel.h:134,135`.
+- Ran the legacy Python scanner (since removed) on
+  `/tmp/filc-qmodelindex2/edited`: zero rows for these files, compared with
+  the two stock rows at `qabstractitemmodel.h:134,135`.
 - No Qt compile, full build, or unit test was run.
 
 ## Uncertainty

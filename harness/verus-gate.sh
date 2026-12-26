@@ -1065,6 +1065,62 @@ MODELS=(
   # gen_try_normalize_let_cond_spec.py re-extracts both functions and
   # emits the registered sync baseline `try_normalize_let_cond_sync.txt`.
   "try_normalize_let_cond_spec.rs:15:40"
+  # NORMALIZE_FRONTEND_CONSTRUCTS — the real `normalize_read`, `cond_let`
+  # and `wrap_unquoted_vars` helpers inside `normalize_frontend_constructs`:
+  # `read VAR` needs an exec/builtin call with one non-dash literal word;
+  # `let TEXT` needs the same call shape and `let_cond_from_text` acceptance;
+  # `wrap_unquoted_vars` turns bare `getVar` words into `split(getVar)` and
+  # reports `changed` iff a bare `getVar` exists (already-wrapped words stay
+  # alone). 21 verified.
+  # gen_normalize_frontend_constructs_spec.py re-extracts all four functions
+  # and the required spec fragments (GUARDS loop).
+  "normalize_frontend_constructs_spec.rs:21:40"
+  # COLLECT_ARRAY_NAMES — the real array-variable census: DeclareArray,
+  # indexed assigns, array/setArray/setArrayAppend RHS shared by every target,
+  # setArray/setArrayAppend/readarray/mapfile first Str argument with leading
+  # `-` stripped, and recursion into every nested body; membership `census`
+  # with a monotone fuel bound. 18 verified.
+  # gen_collect_array_names_spec.py re-extracts the statement arms, order and
+  # markers (GUARDS loop).
+  "collect_array_names_spec.rs:18:40"
+  # COLLECT_SCALAR_WRITES — the real `collect_scalar_writes` and
+  # `collect_scalar_writes_expr` walker: records plain scalar targets, the For
+  # loop variable, and the first Str argument of `assign(...)`; refuses
+  # indexed/sigiled targets (names recorded before the refusal stay), dynamic
+  # store calls, Arith Assign/IncDec, Capture, Function/Declare/DeclareArray
+  # and the wildcard; records names before a later refusal. Soundness: every
+  # recorded name is a plain scalar target, a For variable or an `assign` Str.
+  # 41 verified. gen_collect_scalar_writes_spec.py re-extracts both functions
+  # and the required spec fragments (GUARDS loop).
+  "collect_scalar_writes_spec.rs:41:40"
+  # STREAMING_LINE_COUNT — the real `streaming_line_count` and
+  # `loop_var_read`: refuses unless `ForEachLine` is offered; otherwise builds
+  # exactly a three-statement Block (`cnt = 0`, `ForEachLine` with the fresh
+  # loop var and guarded/bare `cnt = cnt + 1` body, `Output` counter plus
+  # newline); `loop_var_read` is a plain `Var`. 7 verified.
+  # gen_streaming_line_count_spec.py re-extracts both functions and the
+  # required spec fragments (GUARDS loop).
+  "streaming_line_count_spec.rs:7:40"
+  # LITERAL_TEXT — the real `literal_text`: accepts a `Str` with its own
+  # bytes and a non-empty all-`Lit` `Interpolate` as the concatenation; refuses
+  # an empty interpolation, any `Expr` part and every other shape; `all_lit`
+  # is exactly "has no `Expr` part". 13 verified.
+  # gen_literal_text_spec.py re-extracts the decision arms, order and final
+  # fallback (GUARDS loop).
+  "literal_text_spec.rs:13:40"
+  # APPEND_TRAILING_NEWLINE — the real `append_trailing_newline`: a `Str`
+  # gains exactly one newline with its style kept; every other expression is
+  # wrapped as `Interpolate [Expr(e), Lit("\n")]`; general law: the rendered
+  # output equals the input text followed by one newline. 9 verified.
+  # gen_append_trailing_newline_spec.py re-extracts the decision arms and
+  # order (GUARDS loop).
+  "append_trailing_newline_spec.rs:9:40"
+  # PARAM_VAR — the real `param_var` helper: a `Str` name yields the
+  # `param("", name)` call; every other shape refuses. The source marks the
+  # function `#[allow(dead_code)]` (live callers use `param_var_read`).
+  # 5 verified. gen_param_var_spec.py re-extracts the function and anchors
+  # (GUARDS loop).
+  "param_var_spec.rs:5:40"
   # TRY_LOWER_PARAM_OP — the scalar `param` op decision (`${var,,}`,
   # `${var^^}`, `${var:N:M}`): literal op and variable, non-array base,
   # two non-negative i64 operands, offered CaseTransform/SubStrExtract;

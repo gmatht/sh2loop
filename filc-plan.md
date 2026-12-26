@@ -42,16 +42,15 @@ The `Cannot load ... into a statically linked Qt library` plugin warnings are
 a separate limitation and are not this crash. The second KCrash crash is
 probably fallout from the first; confirm before treating it as a second bug.
 
-## Scanner baseline
+## Scanner baseline (historical)
 
-Command:
+The original baseline came from a legacy Python scanner that was removed
+after the Go scanner parity corpus became the oracle. Current scanner:
+`sh2perl/frontends/cpp-sh-go --filc-scan` (see
+`harness/filc/filc-scan-report.md` and
+`sh2perl/frontends/cpp-sh-go/testdata_filc/`).
 
-```sh
-FILC_SCAN_TIMING=1 timeout 120 python3 harness/filc_pointer_roundtrip_scan.py \
-  --root ../qt32/stock-qt --tsv
-```
-
-Result: 24 site rows in 16 files. Patterns:
+The legacy result was 24 site rows in 16 files. Patterns:
 
 - `local-roundtrip`: `qmalloc.cpp:55`
 - `pointer-or-id-field`: `qabstractitemmodel.h:134,135`
@@ -63,8 +62,9 @@ Result: 24 site rows in 16 files. Patterns:
 - `function-boundary`: `qproperty_p.h:472`, `qthread_p.h:137,152`
 - `alignment-roundtrip`: `qarraydata.h:169`, `qpaintengine_raster.cpp:3559`
 
-The scanner is heuristic. Use it to guide changes, not as proof. Rows marked
-`unproven`, `returned-pointer`, or `passed-pointer` need source confirmation.
+The old scanner was heuristic. Use scanner rows to guide changes, not as
+proof. Rows marked `unproven`, `returned-pointer`, or `passed-pointer` need
+source confirmation.
 
 ## Can / should / when
 

@@ -21,6 +21,9 @@ unsafe-idiom scanner:
   forms/origins, address-of and pointer-arithmetic origins, array fields,
   address-of filtering, mixed-use rejection, and stray-semicolon
   blanking.
+- `testdata_filc/` — shared parity corpus: `cases/*.cc`, `expected.tsv`,
+  and `refuse/bad_syntax.cc`; `TestFilcScanParityCorpus` checks it.
+  `harness/filc/filc-scan-corpus.sh` runs that test.
 - `Makefile` — `filc_scan.go` added to the CLI rebuild trigger so a stale
   `cpp-sh-go` binary is rebuilt.
 
@@ -47,6 +50,7 @@ with `confidence=uncertain` instead of being hidden.
 cd sh2perl/frontends/cpp-sh-go
 gofmt -l filc_scan.go filc_scan_test.go cmd/cpp-sh-go/main.go   # clean
 go test .                                                      # pass
+harness/filc/filc-scan-corpus.sh                               # pass
 go build -o /tmp/cpp-sh-go-scan ./cmd/cpp-sh-go
 /tmp/cpp-sh-go-scan --filc-scan testdata_cpp/t35_pointer_int_pointer.cc
 ```
@@ -132,10 +136,13 @@ generated files (for example `src/corelib/Core_autogen/include/moc_*.cpp`)
 that the live export does not. Raw tolerant numbers are therefore an
 overview only; use the targeted preprocessed table for regressions.
 
-### Python scanner baseline parity
+### Legacy Python scanner baseline and parity
 
-The heuristic Python baseline (`harness/filc/scanner-audit.md`) had 24
-rows in 16 files. All baseline files are covered by the targeted scan
+The legacy Python baseline (`harness/filc/scanner-audit.md`) had 24 rows in
+16 files. The Python scanner was removed after the shared parity corpus
+became the oracle. The Go scanner is canonical: add/sub plus mask is
+`alignment-roundtrip`, and `function-boundary` reports both the return cast
+and the cast-back call site. All baseline files are covered by the targeted scan
 except `qxcbnativeinterface.cpp` (raw tolerant scan covers it: 15 rows in
 stock, including the known `:303` timestamp `getTimestamp()` false
 positive; line 303 is `reinterpret_cast<void *>(quintptr(timestamp))`,
