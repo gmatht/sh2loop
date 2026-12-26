@@ -1049,6 +1049,22 @@ MODELS=(
   # gen_try_lower_yes_head_spec.py re-extracts the decision shapes and order
   # from the source and is run by the GUARDS loop above.
   "try_lower_yes_head_spec.rs:15:40"
+  # TRY_LOWER_FIND_STMT — the real `try_lower_find_stmt` wrapper and its
+  # `parse_find_args` parser for a statement-level `find ARGS`: one path,
+  # optional `-type f|d`, `-maxdepth N` and one `-name GLOB`; the wrapper
+  # passes the accepted fields into `WalkDir` and refuses when the parser
+  # refuses. 22 named pins + 6 general laws. 31 verified.
+  # gen_try_lower_find_stmt_spec.py re-extracts both functions and checks
+  # the shapes, order and every spec/law/pin name; it is run by GUARDS.
+  "try_lower_find_stmt_spec.rs:31:40"
+  # TRY_NORMALIZE_LET_COND — the real `try_normalize_let_cond` +
+  # `let_cond_from_text` decision for `let TEXT` in condition position:
+  # exactly [Str("let"), Array([Str(TEXT)])], then parse_arith accepts.
+  # The assignment-shaped guard is proved dead (trim removes `=`), so any
+  # valid shape accepts iff the parser accepts. 15 verified.
+  # gen_try_normalize_let_cond_spec.py re-extracts both functions and
+  # emits the registered sync baseline `try_normalize_let_cond_sync.txt`.
+  "try_normalize_let_cond_spec.rs:15:40"
   # TRY_LOWER_PARAM_OP — the scalar `param` op decision (`${var,,}`,
   # `${var^^}`, `${var:N:M}`): literal op and variable, non-array base,
   # two non-negative i64 operands, offered CaseTransform/SubStrExtract;
@@ -1118,11 +1134,12 @@ MODELS=(
   "loop_int_lift.rs:23:40"
   "status_reads.rs:28:40"
   # Cluster G* (Tier-1): the Perl-emission quoting law
-  # (shir_native_perl_emit.rs 23 obligations). `perl -e CODE ARGS...` emits
+  # (shir_native_perl_emit.rs 35 obligations). `perl -e CODE ARGS...` emits
   # `@ARGV = (perl_quote(w), ...)` and the CODE verbatim. The round trip for
   # every word, the list order/count, the print-prefix table and its
-  # conservative refusal, the `$?`-crossing law, and the escaping law (no
-  # live `$` in every emitted body). 3 model-level pins; mutant row red.
+  # conservative refusal, the `$?`-crossing law, the escaping law (no live `$`
+  # in every emitted body), and the `-ne` fold's byte law (blank lines kept,
+  # chomp vs plain, unterminated last record). 7 model-level pins; mutant rows red.
   "shir_native_perl_emit.rs:35:40"
   # uae_terminators: the ForInit arm has BOTH executed witnesses now
   # (`pin_trunc_forinit`: a const-true `for ((;;))` with a live tail, run
@@ -1187,7 +1204,7 @@ MODELS=(
   "shir_native_chain.rs:21:40"
   "shir_native_echo.rs:26:40"
   "shir_native_cond.rs:10:40"
-  "shir_native_status_folds.rs:73:40"
+  "shir_native_status_folds.rs:72:40"
   "shir_native_redirect.rs:21:40"
   "shir_native_quoting.rs:19:40"
   "shir_native_herestring.rs:20:40"
@@ -1678,7 +1695,7 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:frontend_capture_fold:sh2perl/proofs/verus/frontend_capture_fold_sync.txt"
   "harness/verus-sync-coverage.sh:fs_cmd_lift:sh2perl/proofs/verus/fs_cmd_lift_sync.txt"
   # 2026-12-16: shir_native_status_folds registered. The proof is gated
-  # (MODELS: shir_native_status_folds.rs:73:40) but no generator re-derived
+  # (MODELS: shir_native_status_folds.rs:72:40) but no generator re-derived
   # its 23 pins until now; they all live in the pass's generated
   # src/transforms/native_pin_tests.rs (the pin spec merged into the file the
   # F1 and pipelines specs also write), so every pin maps to a real test.
@@ -1699,7 +1716,7 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:shir_native_pipelines:sh2perl/proofs/verus/shir_native_pipelines_sync.txt"
   # The four previously-stale models (echo / files_invariant / perl_emit /
   # redirect). Their pins had real gated proofs but no matching test; the
-  # generated tests now exist (native_pin_tests.rs) and all 28 are MAPPED.
+  # generated tests now exist (native_pin_tests.rs) and all 32 are MAPPED.
   "harness/verus-sync-coverage.sh:shir_native_echo:sh2perl/proofs/verus/shir_native_echo_sync.txt"
   "harness/verus-sync-coverage.sh:shir_native_files_invariant:sh2perl/proofs/verus/shir_native_files_invariant_sync.txt"
   "harness/verus-sync-coverage.sh:shir_native_perl_emit:sh2perl/proofs/verus/shir_native_perl_emit_sync.txt"
@@ -1716,6 +1733,10 @@ SYNCS=(
   # the fact — a new arm or a reflowed guard fails until the model is
   # updated. Two-field entry: harness/fold-table-extract.sh takes no model.
   "harness/fold-table-extract.sh:sh2perl/proofs/verus/optimize_fold_sync.txt"
+  # try_normalize_let_cond: the guard emits a canonical manifest (anchors and
+  # proof fragments) for the two live functions it extracts; the
+  # provenance line is stripped, so only fact drift fails.
+  "sh2perl/proofs/verus/gen_try_normalize_let_cond_spec.py:sh2perl/proofs/verus/try_normalize_let_cond_sync.txt"
 )
 
 if [ "${1:-}" = "--list" ]; then

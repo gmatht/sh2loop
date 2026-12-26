@@ -4,6 +4,8 @@
 # Usage:
 #   harness/filc/smoke.sh core
 #   harness/filc/smoke.sh gui
+#   harness/filc/smoke.sh widgets
+#   harness/filc/smoke.sh kate
 #   harness/filc/smoke.sh qprocess
 #   harness/filc/smoke.sh signals
 #   harness/filc/smoke.sh qreadwritelock
@@ -25,7 +27,7 @@ host_moc=${QT_HOST_MOC:-/home/john/src/qt32/qtbase/build/libexec/moc}
 
 usage()
 {
-    echo "usage: $0 <core|gui|qprocess|signals|qreadwritelock|qsavefile|regex|concurrent|network|sql|xml|test|all>" >&2
+    echo "usage: $0 <core|gui|widgets|kate|qprocess|signals|qreadwritelock|qsavefile|regex|concurrent|network|sql|xml|test|all>" >&2
     exit 2
 }
 
@@ -35,6 +37,7 @@ run_one()
     local source
     local -a includes=("-I$qt_build/include")
     local -a libs=()
+    local -a exe_args=()
 
     case "$test" in
         core)
@@ -46,6 +49,15 @@ run_one()
             source="$here/qtgui-smoke.cpp"
             includes+=("-I$qt_build/include/QtGui" "-I$qt_build/include/QtCore")
             libs=("$qt_build/plugins/platforms/libqminimal.a"
+                  "$qt_build/src/gui/CMakeFiles/Gui_resources_1.dir/.qt/rcc/qrc_qpdf_init.cpp.o"
+                  "$qt_build/src/gui/CMakeFiles/Gui_resources_2.dir/.qt/rcc/qrc_gui_shaders_init.cpp.o"
+                  "$qt_build/lib/libQt6Gui.a" "$qt_build/lib/libQt6Core.a")
+            ;;
+        widgets)
+            source="$here/qtwidgets-smoke.cpp"
+            includes+=("-I$qt_build/include/QtWidgets" "-I$qt_build/include/QtGui" "-I$qt_build/include/QtCore")
+            libs=("$qt_build/lib/libQt6Widgets.a"
+                  "$qt_build/plugins/platforms/libqminimal.a"
                   "$qt_build/src/gui/CMakeFiles/Gui_resources_1.dir/.qt/rcc/qrc_qpdf_init.cpp.o"
                   "$qt_build/src/gui/CMakeFiles/Gui_resources_2.dir/.qt/rcc/qrc_gui_shaders_init.cpp.o"
                   "$qt_build/lib/libQt6Gui.a" "$qt_build/lib/libQt6Core.a")
@@ -98,6 +110,16 @@ run_one()
             includes+=("-I$qt_build/include/QtXml" "-I$qt_build/include/QtCore")
             libs=("$qt_build/lib/libQt6Xml.a" "$qt_build/lib/libQt6Core.a")
             ;;
+        kate)
+            source="$here/kate-smoke.cpp"
+            includes+=("-I$qt_build/include/QtWidgets" "-I$qt_build/include/QtGui" "-I$qt_build/include/QtCore")
+            libs=("$qt_build/lib/libQt6Widgets.a"
+                  "$qt_build/plugins/platforms/libqminimal.a"
+                  "$qt_build/src/gui/CMakeFiles/Gui_resources_1.dir/.qt/rcc/qrc_qpdf_init.cpp.o"
+                  "$qt_build/src/gui/CMakeFiles/Gui_resources_2.dir/.qt/rcc/qrc_gui_shaders_init.cpp.o"
+                  "$qt_build/lib/libQt6Gui.a" "$qt_build/lib/libQt6Core.a")
+            exe_args=("--smoke")
+            ;;
         test)
             source="$here/qttest-smoke.cpp"
             [ -x "$host_moc" ] || { echo "moc not found: $host_moc" >&2; exit 1; }
@@ -114,7 +136,7 @@ run_one()
 
     local exe="$tmp/${test}-smoke"
     "$filxx" -std=c++20 -O1 "${includes[@]}" "$source" "${libs[@]}" -o "$exe"
-    "$exe"
+    "$exe" "${exe_args[@]}"
 }
 
 [ $# -eq 1 ] || usage
@@ -127,12 +149,12 @@ export QT_QPA_PLATFORM=minimal
 
 case "$1" in
     all)
-        for test in core gui qprocess signals qreadwritelock qsavefile regex concurrent network sql xml test; do
+        for test in core gui widgets kate qprocess signals qreadwritelock qsavefile regex concurrent network sql xml test; do
             echo "== $test"
             run_one "$test"
         done
         ;;
-    core|gui|qprocess|signals|qreadwritelock|qsavefile|regex|concurrent|network|sql|xml|test)
+    core|gui|widgets|kate|qprocess|signals|qreadwritelock|qsavefile|regex|concurrent|network|sql|xml|test)
         run_one "$1"
         ;;
     *)

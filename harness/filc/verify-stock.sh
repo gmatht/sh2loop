@@ -3,10 +3,11 @@
 #
 # The script:
 #   1. copies STOCK_QT to a fresh work directory,
-#   2. applies patches 0001 through 0007,
+#   2. applies patches 0001 through 0008,
 #   3. configures a minimal static Qt build with Fil-C,
 #   4. builds the libraries and plugins needed by the smokes,
-#   5. runs `harness/filc/smoke.sh all`.
+#   5. runs `harness/filc/smoke.sh all`,
+#   6. builds the corelib tests and runs them with ctest.
 #
 # Usage:
 #   harness/filc/verify-stock.sh [work-dir]
@@ -31,7 +32,9 @@ filc_root=${FILC_ROOT:-/home/john/filc-0.687-linux-x86_64}
 filxx="$filc_root/build/bin/fil++"
 cmake=${CMAKE:-/home/john/src/v32/.tools/cmake-3.31.6-linux-x86_64/bin/cmake}
 ninja=${NINJA:-/home/john/src/v32/.tools/ninja}
+ctest=${CTEST:-$(dirname -- "$cmake")/ctest}
 jobs=${JOBS:-8}
+corelib_test_timeout=${CORELIB_TEST_TIMEOUT:-180}
 
 usage()
 {
@@ -67,7 +70,7 @@ cleanup()
 }
 trap cleanup EXIT
 
-for tool in "$cmake" "$ninja" "$filxx" "$host_moc"; do
+for tool in "$cmake" "$ninja" "$ctest" "$filxx" "$host_moc"; do
     [ -x "$tool" ] || die "not executable: $tool"
 done
 [ -d "$stock_qt" ] || die "stock tree not found: $stock_qt"
@@ -75,8 +78,8 @@ done
 [ -f "$here/smoke.sh" ] || die "smoke script not found: $here/smoke.sh"
 
 shopt -s nullglob
-patches=("$patches_dir"/000[1-7]-*.patch)
-[ "${#patches[@]}" -eq 7 ] || die "expected 7 patches 0001-0007, found ${#patches[@]}"
+patches=("$patches_dir"/000[1-8]-*.patch)
+[ "${#patches[@]}" -eq 8 ] || die "expected 8 patches 0001-0008, found ${#patches[@]}"
 
 src="$work/qtbase"
 build="$work/build"
@@ -84,7 +87,7 @@ mkdir -p "$src"
 cp -a "$stock_qt"/. "$src"/
 chmod -R u+w "$src"
 
-echo "== apply patches 0001-0007"
+echo "== apply patches 0001-0008"
 for patch_file in "${patches[@]}"; do
     echo "-- $(basename "$patch_file")"
     patch -p1 --batch --fuzz=0 -d "$src" -i "$patch_file"
@@ -107,7 +110,7 @@ echo "== configure"
     -DFEATURE_qtwaylandscanner=OFF \
     -DFEATURE_waylandscanner=OFF \
     -DFEATURE_gui=ON \
-    -DFEATURE_widgets=OFF \
+    -DFEATURE_widgets=ON \
     -DFEATURE_printsupport=OFF \
     -DFEATURE_vnc=OFF \
     -DINPUT_opengl=no \
@@ -181,6 +184,7 @@ targets=(
     lib/libQt6BundledZLIB.a
     lib/libQt6Core.a
     lib/libQt6Gui.a
+    lib/libQt6Widgets.a
     src/gui/CMakeFiles/Gui_resources_1.dir/.qt/rcc/qrc_qpdf_init.cpp.o
     src/gui/CMakeFiles/Gui_resources_2.dir/.qt/rcc/qrc_gui_shaders_init.cpp.o
     plugins/platforms/libqminimal.a
@@ -195,4 +199,16 @@ targets=(
 
 echo "== run smokes"
 QT_FILC_BUILD="$build" QT_HOST_MOC="$host_moc" bash "$here/smoke.sh" all
+
+echo "== build corelib tests"
+"$ninja" -C "$build" -j "$jobs" tests/auto/corelib/all
+
+echo "== run corelib tests"
+rc=0
+QT_ENABLE_REGEXP_JIT=0 "$ctest" --test-dir "$build/tests/auto/corelib" \
+    -j1 --timeout "$corelib_test_timeout" --output-on-failure || rc=$?
+if [ "$rc" -ne 0 ]; then
+    echo "verify-stock: corelib tests failed (ctest rc=$rc)" >&2
+    exit "$rc"
+fi
 echo "verify-stock: passed"

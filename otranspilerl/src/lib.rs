@@ -648,8 +648,10 @@ pub fn analyze(a1: &str, python: bool) -> Result<String, String> {
                 debashl::ir::IrType::Float(_) => "float",
                 debashl::ir::IrType::Int32 => "int32",
                 debashl::ir::IrType::Int64 => "int64",
+                debashl::ir::IrType::Int128 => "int128",
                 debashl::ir::IrType::UInt32 => "uint32",
                 debashl::ir::IrType::UInt64 => "uint64",
+                debashl::ir::IrType::UInt128 => "uint128",
                 // AsciiStr is a core IrType variant (sh2perl/src/ir.rs:64)
                 // carrying the ASCII-only annotation, not a distinct scalar
                 // type: it lowers exactly like Str. Without this arm the whole

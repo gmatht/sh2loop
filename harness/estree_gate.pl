@@ -29,6 +29,7 @@ my %whitelist = map { $_ => 1 } qw(
     trimCapture dirname basename uname date readlink hostname whoami mktempValue split readFile writeFile appendFile lstat access unlink rm mkdir mkdtemp addrOf memLoad memStore walkLines readLine eachLine readText writeText
     memAlloc memFree ternary arrayStore memAdvance memTest line
     assocSet assocGet assocNames assocValues
+    rustDebug
     lit warn die
     int lc uc collateCmp
     pyFloat
