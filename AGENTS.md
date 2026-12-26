@@ -33,9 +33,12 @@ revision history).
 - Not fixed by this transform (separate fixes): pointer-returning inline
   asm, PCRE2 JIT executable memory (`mmap` with `PROT_EXEC` returns
   `MAP_FAILED` under Fil-C), and `dlopen` plugin loading.
-- `sh2perl/frontends/cpp-sh-go` is parse-only for full C++ (`--parse`,
-  `--preprocess`). It has no C++ source transform yet. Do not add a
-  C++→C lowering path there for this port.
+- `sh2perl/frontends/cpp-sh-go` parses full C++ (`--parse`,
+  `--preprocess`) and emits C++ source (`--emit-cpp`, `emit.go`). The
+  emitter rewrites only safe local pointer→integer→pointer round trips to
+  pointer-typed locals; tagged pointer fields and tag math are still manual.
+  It also has the tree-sitter Fil-C scanner (`--filc-scan`, `filc_scan.go`).
+  Do not add a C++→C lowering path there for this port.
 
 ## Layout & dependency rule (one-way)
 
