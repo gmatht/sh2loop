@@ -1,0 +1,385 @@
+--- a/src/3rdparty/forkfd/forkfd_linux.c
++++ b/src/3rdparty/forkfd/forkfd_linux.c
+@@ -136,6 +136,11 @@
+ 
+ static int system_forkfd_availability(void)
+ {
++#ifdef __FILC__
++    /* Raw clone(CLONE_VFORK|CLONE_VM) child stacks are not safe under Fil-C.
++     * Decline the pidfd paths so forkfd()/vforkfd() use fork(). */
++    return -1;
++#endif
+     int state = ffd_atomic_load(&system_forkfd_state, FFD_ATOMIC_RELAXED);
+     if (state == 0) {
+         state = detect_clone_pidfd_support();
+--- a/src/3rdparty/pcre2/CMakeLists.txt
++++ b/src/3rdparty/pcre2/CMakeLists.txt
+@@ -71,6 +71,13 @@
+         PCRE2_DISABLE_JIT
+ )
+ 
++if (CMAKE_C_COMPILER MATCHES "(^|/)filcc$" OR CMAKE_CXX_COMPILER MATCHES "(^|/)fil\\+\\+$")
++    qt_internal_extend_target(BundledPcre2
++        DEFINES
++            PCRE2_DISABLE_JIT
++    )
++endif()
++
+ if (APPLE)
+     target_compile_options(BundledPcre2 PRIVATE "SHELL:-Xarch_arm64 -DPCRE2_DISABLE_JIT")
+ endif()
+--- a/src/corelib/global/qrandom.cpp
++++ b/src/corelib/global/qrandom.cpp
+@@ -242,9 +242,11 @@
+ 
+ #if QT_CONFIG(getauxval)
+     // works on Linux -- all modern libc have getauxval
+-#  ifdef AT_RANDOM
++#  if defined(AT_RANDOM) && !defined(__FILC__)
+     // ELF's auxv AT_RANDOM has 16 random bytes
+     // (other ELF-based systems don't seem to have AT_RANDOM)
++    // Fil-C returns auxv values as integers; converting AT_RANDOM back to a
++    // pointer would lose the capability. Other entropy sources are used there.
+     ulong auxvSeed = getauxval(AT_RANDOM);
+     if (auxvSeed) {
+         memcpy(end, reinterpret_cast<void *>(auxvSeed), 16);
+@@ -1285,7 +1287,7 @@
+  */
+ QRandomGenerator::InitialRandomData qt_initial_random_value() noexcept
+ {
+-#if QT_CONFIG(getauxval) && defined(AT_RANDOM)
++#if QT_CONFIG(getauxval) && defined(AT_RANDOM) && !defined(__FILC__)
+     auto at_random_ptr = reinterpret_cast<size_t *>(getauxval(AT_RANDOM));
+     if (at_random_ptr)
+         return qFromUnaligned<QRandomGenerator::InitialRandomData>(at_random_ptr);
+--- a/src/corelib/global/qsimd.cpp
++++ b/src/corelib/global/qsimd.cpp
+@@ -17,7 +17,7 @@
+ #endif
+ #include <assert.h>
+ 
+-#ifdef Q_OS_LINUX
++#if defined(Q_OS_LINUX) && !defined(__FILC__)
+ #  include "../testlib/3rdparty/valgrind/valgrind_p.h"
+ #endif
+ 
+@@ -263,6 +263,14 @@
+ {
+ #if defined(Q_CC_EMSCRIPTEN)
+     return 6; // All features supported by Emscripten
++#elif defined(__FILC__) && defined(Q_PROCESSOR_X86_64)
++    // Fil-C rejects the xchg-%rbx inline asm form. On x86_64 with Fil-C,
++    // rbx is a normal allocatable register, so use direct output constraints.
++    unsigned int eax, ebx, ecx, edx;
++    asm ("cpuid\n"
++        : "=a" (eax), "=b" (ebx), "=c" (ecx), "=d" (edx)
++        : "a" (0));
++    return int(eax);
+ #elif defined(Q_CC_GNU)
+     qregisterint tmp1;
+ 
+@@ -309,7 +317,12 @@
+ QT_FUNCTION_TARGET_BASELINE
+ static void cpuidFeatures01(uint &ecx, uint &edx)
+ {
+-#if defined(Q_CC_GNU) && !defined(Q_CC_EMSCRIPTEN)
++#if defined(__FILC__) && defined(Q_PROCESSOR_X86_64)
++    unsigned int eax, ebx;
++    asm ("cpuid\n"
++        : "=a" (eax), "=b" (ebx), "=c" (ecx), "=d" (edx)
++        : "a" (1));
++#elif defined(Q_CC_GNU) && !defined(Q_CC_EMSCRIPTEN)
+     qregisterint tmp1;
+     asm ("xchg " PICreg", %2\n"
+          "cpuid\n"
+@@ -339,7 +352,12 @@
+ QT_FUNCTION_TARGET_BASELINE
+ static void cpuidFeatures07_00(uint &ebx, uint &ecx, uint &edx)
+ {
+-#if defined(Q_CC_GNU) && !defined(Q_CC_EMSCRIPTEN)
++#if defined(__FILC__) && defined(Q_PROCESSOR_X86_64)
++    unsigned int eax;
++    asm ("cpuid\n"
++        : "=a" (eax), "=b" (ebx), "=c" (ecx), "=d" (edx)
++        : "a" (7), "c" (0));
++#elif defined(Q_CC_GNU) && !defined(Q_CC_EMSCRIPTEN)
+     qregisteruint rbx; // in case it's 64-bit
+     qregisteruint rcx = 0;
+     qregisteruint rdx = 0;
+@@ -377,7 +395,11 @@
+ #endif
+ static void xgetbv(uint in, uint &eax, uint &edx)
+ {
+-#if (defined(Q_CC_GNU) && !defined(Q_CC_EMSCRIPTEN)) || defined(Q_CC_GHS)
++#ifdef __FILC__
++    asm ("xgetbv" // xgetbv instruction; Fil-C rejects the .byte form
++        : "=a" (eax), "=d" (edx)
++        : "c" (in));
++#elif (defined(Q_CC_GNU) && !defined(Q_CC_EMSCRIPTEN)) || defined(Q_CC_GHS)
+     asm (".byte 0x0F, 0x01, 0xD0" // xgetbv instruction
+         : "=a" (eax), "=d" (edx)
+         : "c" (in));
+--- a/src/corelib/io/qfilesystemengine_unix.cpp
++++ b/src/corelib/io/qfilesystemengine_unix.cpp
+@@ -62,12 +62,17 @@
+ #if defined(Q_OS_LINUX)
+ #  include <sys/ioctl.h>
+ #  include <sys/sendfile.h>
+-#  include <linux/fs.h>
++#  if __has_include(<linux/fs.h>)
++#    include <linux/fs.h>
++#  endif
+ 
+-// in case linux/fs.h is too old and doesn't define it:
++// in case linux/fs.h is missing or too old and doesn't define these:
+ #ifndef FICLONE
+ #  define FICLONE       _IOW(0x94, 9, int)
+ #endif
++#ifndef BLKGETSIZE64
++#  define BLKGETSIZE64  _IOR(0x12, 114, size_t)
++#endif
+ #endif
+ 
+ #if defined(Q_OS_VXWORKS)
+--- a/src/corelib/io/qprocess_unix.cpp
++++ b/src/corelib/io/qprocess_unix.cpp
+@@ -349,11 +349,16 @@
+     template <typename Lambda> int doFork(Lambda &&childLambda)
+     {
+         pid_t pid;
++#ifdef __FILC__
++        // Fil-C's libc does not provide vfork(); always use fork().
++        pid = fork();
++#else
+         if (isUsingVfork) {
+             QT_IGNORE_DEPRECATIONS(pid = vfork();)
+         } else {
+             pid = fork();
+         }
++#endif
+         if (pid == 0)
+             _exit(childLambda());
+         return pid;
+@@ -665,12 +670,18 @@
+     return program;
+ }
+ 
++#ifndef __FILC__
+ extern "C" {
+ __attribute__((weak)) pid_t __interceptor_vfork();
+ }
++#endif
+ 
+ inline bool globalUsingVfork() noexcept
+ {
++#ifdef __FILC__
++    // Fil-C's libc does not provide vfork(); use the fork() path.
++    return false;
++#else
+ #if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+     // ASan writes to global memory, so we mustn't use vfork().
+     return false;
+@@ -699,6 +710,7 @@
+     // process' memory. We need this because the user's code may be compiled
+     // with ASan or TSan, but not Qt.
+     return __interceptor_vfork == nullptr;
++#endif
+ }
+ 
+ inline bool QChildProcess::usingVfork() const noexcept
+--- a/src/corelib/kernel/qeventloop.cpp
++++ b/src/corelib/kernel/qeventloop.cpp
+@@ -429,7 +429,7 @@
+     \internal
+ */
+ QEventLoopLocker::QEventLoopLocker(void *ptr, Type t) noexcept
+-    : p{quintptr(ptr) | quintptr(t)}
++    : p{ptr ? zorptr(ptr, static_cast<quintptr>(t)) : nullptr}
+ {
+     visit([](auto p) { p->d_func()->ref(); });
+ }
+--- a/src/corelib/kernel/qeventloop.h
++++ b/src/corelib/kernel/qeventloop.h
+@@ -6,6 +6,7 @@
+ 
+ #include <QtCore/qobject.h>
+ #include <QtCore/qdeadlinetimer.h>
++#include <stdfil.h>
+ 
+ QT_BEGIN_NAMESPACE
+ 
+@@ -64,7 +65,7 @@
+     Q_CORE_EXPORT ~QEventLoopLocker();
+ 
+     Q_NODISCARD_CTOR QEventLoopLocker(QEventLoopLocker &&other) noexcept
+-        : p{std::exchange(other.p, 0)} {}
++        : p{std::exchange(other.p, nullptr)} {}
+     QT_MOVE_ASSIGNMENT_OPERATOR_IMPL_VIA_MOVE_AND_SWAP(QEventLoopLocker)
+ 
+     void swap(QEventLoopLocker &other) noexcept { std::swap(p, other.p); }
+@@ -84,10 +85,13 @@
+         Application,
+     };
+     explicit QEventLoopLocker(void *ptr, Type t) noexcept;
+-    quintptr p;
++    void *p;
+     static constexpr quintptr TypeMask = 0x3;
+-    Type type() const { return Type(p & TypeMask); }
+-    void *pointer() const { return reinterpret_cast<void *>(p & ~TypeMask); }
++    Type type() const
++    {
++        return p ? Type(reinterpret_cast<quintptr>(p) & TypeMask) : Type(0);
++    }
++    void *pointer() const { return p ? zandptr(p, ~TypeMask) : nullptr; }
+     template <typename Func>
+     void visit(Func func) const;
+ };
+--- a/src/corelib/kernel/qvariant_p.h
++++ b/src/corelib/kernel/qvariant_p.h
+@@ -75,23 +75,24 @@
+ }
+ 
+ inline QVariant::Private::Private(const QtPrivate::QMetaTypeInterface *iface) noexcept
+-    : is_shared(false), is_null(false), packedType(quintptr(iface) >> 2)
++    : typeAndFlags(nullptr)
+ {
+-    Q_ASSERT((quintptr(iface) & 0x3) == 0);
++    setTypeInterface(iface);
+ }
+ 
+ template <typename T> inline
+ QVariant::Private::Private(std::piecewise_construct_t, const T &t)
+-    : is_shared(!CanUseInternalSpace<T>), is_null(std::is_same_v<T, std::nullptr_t>)
++    : typeAndFlags(nullptr)
+ {
++    setShared(!CanUseInternalSpace<T>);
++    setNull(std::is_same_v<T, std::nullptr_t>);
+     // confirm noexceptness
+     static constexpr bool isNothrowQVariantConstructible = noexcept(QVariant(t));
+     static constexpr bool isNothrowCopyConstructible = std::is_nothrow_copy_constructible_v<T>;
+     static constexpr bool isNothrowCopyAssignable = std::is_nothrow_copy_assignable_v<T>;
+ 
+     const QtPrivate::QMetaTypeInterface *iface = QtPrivate::qMetaTypeInterfaceForType<T>();
+-    Q_ASSERT((quintptr(iface) & 0x3) == 0);
+-    packedType = quintptr(iface) >> 2;
++    setTypeInterface(iface);
+ 
+     if constexpr (CanUseInternalSpace<T>) {
+         static_assert(isNothrowQVariantConstructible == isNothrowCopyConstructible);
+--- a/src/corelib/text/qbytearray.cpp
++++ b/src/corelib/text/qbytearray.cpp
+@@ -276,7 +276,9 @@
+         return int(Incomplete);
+     };
+ 
+-#if defined(__SSE4_1__) && !(defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer))
++#if defined(__SSE4_1__) && !defined(__FILC__) && !(defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer))
++    // Fil-C checks each load against the allocation bounds, so the 16-byte
++    // page-boundary loads below would read past a short string's allocation.
+     enum { PageSize = 4096, PageMask = PageSize - 1 };
+     const __m128i zero = _mm_setzero_si128();
+     forever {
+--- a/src/corelib/text/qstring.cpp
++++ b/src/corelib/text/qstring.cpp
+@@ -658,7 +658,10 @@
+ Q_NEVER_INLINE
+ qsizetype QtPrivate::qustrlen(const char16_t *str) noexcept
+ {
+-#if defined(__SSE2__) && !(defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)) && !(defined(__SANITIZE_THREAD__) || __has_feature(thread_sanitizer))
++    // Fil-C checks each load against the allocation bounds. The aligned
++    // SSE2 loads in qustrlen_sse2() can read before the string or past its
++    // terminating null within a short allocation.
++#if defined(__SSE2__) && !defined(__FILC__) && !(defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)) && !(defined(__SANITIZE_THREAD__) || __has_feature(thread_sanitizer))
+     return qustrlen_sse2(str);
+ #endif
+ 
+--- a/src/corelib/thread/qfutex_linux_p.h
++++ b/src/corelib/thread/qfutex_linux_p.h
+@@ -20,16 +20,45 @@
+ #include <qdeadlinetimer.h>
+ #include <qtsan_impl.h>
+ 
+-#include <asm/unistd.h>
++#if __has_include(<asm/unistd.h>)
++#  include <asm/unistd.h>
++#endif
+ #include <errno.h>
+ #include <limits.h>
+-#include <linux/futex.h>
++#if __has_include(<linux/futex.h>)
++#  include <linux/futex.h>
++#endif
+ #include <sys/syscall.h>
+ #include <unistd.h>
+ 
+ // RISC-V does not supply __NR_futex
+ #ifndef __NR_futex
+-#  define __NR_futex __NR_futex_time64
++#  ifdef SYS_futex
++#    define __NR_futex SYS_futex
++#  else
++#    define __NR_futex __NR_futex_time64
++#  endif
++#endif
++
++// Fall back to the Linux UAPI values when the kernel headers are unavailable
++// (for example in Fil-C's musl include tree).
++#ifndef FUTEX_WAIT
++#  define FUTEX_WAIT 0
++#endif
++#ifndef FUTEX_WAKE
++#  define FUTEX_WAKE 1
++#endif
++#ifndef FUTEX_WAKE_OP
++#  define FUTEX_WAKE_OP 5
++#endif
++#ifndef FUTEX_WAIT_BITSET
++#  define FUTEX_WAIT_BITSET 9
++#endif
++#ifndef FUTEX_PRIVATE_FLAG
++#  define FUTEX_PRIVATE_FLAG 128
++#endif
++#ifndef FUTEX_BITSET_MATCH_ANY
++#  define FUTEX_BITSET_MATCH_ANY 0xffffffff
+ #endif
+ 
+ #define QT_ALWAYS_USE_FUTEX
+@@ -39,7 +68,7 @@
+ namespace QtLinuxFutex {
+ constexpr inline bool futexAvailable() { return true; }
+ 
+-inline long _q_futex(int *addr, int op, int val, quintptr val2 = 0,
++inline long _q_futex(int *addr, int op, int val, const void *val2 = nullptr,
+                      int *addr2 = nullptr, int val3 = 0) noexcept
+ {
+     QtTsan::futexRelease(addr, addr2);
+@@ -72,7 +101,7 @@
+ {
+     auto timeout = deadline.deadline<std::chrono::steady_clock>().time_since_epoch();
+     struct timespec ts = durationToTimespec(timeout);
+-    long r = _q_futex(addr(&futex), FUTEX_WAIT_BITSET, qintptr(expectedValue), quintptr(&ts),
++    long r = _q_futex(addr(&futex), FUTEX_WAIT_BITSET, qintptr(expectedValue), &ts,
+                       nullptr, FUTEX_BITSET_MATCH_ANY);
+     return r == 0 || errno != ETIMEDOUT;
+ }
+@@ -87,7 +116,8 @@
+ template <typename Atomic> inline
+ void futexWakeOp(Atomic &futex1, int wake1, int wake2, Atomic &futex2, quint32 op)
+ {
+-    _q_futex(addr(&futex1), FUTEX_WAKE_OP, wake1, wake2, addr(&futex2), op);
++    _q_futex(addr(&futex1), FUTEX_WAKE_OP, wake1,
++             reinterpret_cast<const void *>(static_cast<quintptr>(wake2)), addr(&futex2), op);
+ }} // namespace QtLinuxFutex
+ namespace QtFutex = QtLinuxFutex;
+ 
+--- a/src/testlib/qbenchmark_p.h
++++ b/src/testlib/qbenchmark_p.h
+@@ -19,7 +19,7 @@
+ 
+ #include <QtCore/qglobal.h>
+ 
+-#if defined(Q_OS_LINUX) && !defined(QT_LINUXBASE) && !defined(Q_OS_ANDROID)
++#if defined(Q_OS_LINUX) && !defined(QT_LINUXBASE) && !defined(Q_OS_ANDROID) && !defined(__FILC__)
+ #define QTESTLIB_USE_PERF_EVENTS
+ #else
+ #undef QTESTLIB_USE_PERF_EVENTS

@@ -1651,7 +1651,8 @@ case "$MODEL" in
       || fail "shir_native_status_folds: subshell discard not found in source"
     echo "guard subshell discard requirement (fd1 -> /dev/null): PRESENT"
     law_row "law perl_e_law (ARGV preserved)" perl_e_law
-    law_row "law perl_ne_law (per-line bytes, both handler forms)" perl_ne_law
+    law_row "law perl_ne_law + perl_ne_law_t (chomp vs plain; blank lines kept)" perl_ne_law perl_ne_law_t
+    law_row "law chomp_changes_terminated_bytes + blank_lines_are_kept" chomp_changes_terminated_bytes blank_lines_are_kept
     law_row "law bash_script_law (Arg lines + \$# count)" bash_script_law
     law_row "law sort_keeps_every_line (permutation, both flag values)" sort_keeps_every_line
     # sort flag table (-n -h -r -nr -hr and reverses): the fold handles each.
@@ -2651,7 +2652,7 @@ EOF
   shir_native_perl_emit)
     for _law in perl_literal_roundtrip every_char_roundtrips dollar_question_crosses_literally \
                 argv_prelude_law decode_table_preserves_perl refusal_is_conservative \
-                code_is_emitted_verbatim; do
+                code_is_emitted_verbatim ne_prefix_scan_no_sigil perl_ne_law; do
       command grep -q "proof fn ${_law}(" "$PRF" \
         || fail "shir_native_perl_emit: proof fn ${_law} not found in the model"
     done
@@ -2664,7 +2665,8 @@ guard law decode_table_preserves_perl: PRESENT
 guard law refusal_is_conservative (an undefined escape is the character): PRESENT
 guard law code_is_emitted_verbatim (the CODE is not re-quoted): PRESENT
 guard source-side refusal: a non-literal argument keeps the shell-out: STATED
-guard native_perl_ne_stmt line model + its blank-line defect: OUT OF MODEL (recorded in the README)
+guard law ne_prefix_scan_no_sigil (accepted -ne prefix has no variable sigil): PRESENT
+guard law perl_ne_law (per-line bytes == Perl: blank lines kept, chomp vs plain, unterminated last): PRESENT
 guard renderer, parser, Perl runtime @ARGV and program behaviour: OUT OF MODEL
 EOF
     ;;

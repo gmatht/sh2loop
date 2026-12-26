@@ -1,0 +1,55 @@
+--- a/tests/auto/corelib/kernel/qvariant/tst_qvariant.cpp
++++ b/tests/auto/corelib/kernel/qvariant/tst_qvariant.cpp
+@@ -4783,7 +4783,7 @@
+ 
+         // check that it was stored inside the QVariant in both variables
+         // using internal API!
+-        QVERIFY(!d.is_shared);
++        QVERIFY(!d.isShared());
+         QCOMPARE_EQ(variant.constData(), static_cast<const void *>(d.data.data));
+         QCOMPARE_EQ(copy.constData(), &copy.data_ptr().data);
+     } else {
+@@ -4799,7 +4799,7 @@
+ 
+         // check that the address was shared (so copy-check above is redundant)
+         // using internal API!
+-        QVERIFY(d.is_shared);
++        QVERIFY(d.isShared());
+         QCOMPARE_NE(variant.constData(), static_cast<const void *>(d.data.data));
+         QCOMPARE_EQ(copy.constData(), variant.constData());
+     }
+@@ -6237,7 +6237,7 @@
+     {
+         // emplace can reuse storage
+         auto var = QVariant::fromValue(std::string{});
+-        QVERIFY(var.data_ptr().is_shared);
++        QVERIFY(var.data_ptr().isShared());
+         auto data = var.constData();
+         std::vector<int> &vec = var.emplace<std::vector<int>>(3, 42);
+         /* alignment is the same, so the pointer is exactly the same;
+@@ -6251,7 +6251,7 @@
+         // emplace can't reuse storage if the variant is shared
+         auto var = QVariant::fromValue(std::string{});
+         [[maybe_unused]] QVariant causesSharing = var;
+-        QVERIFY(var.data_ptr().is_shared);
++        QVERIFY(var.data_ptr().isShared());
+         auto data = var.constData();
+         var.emplace<std::vector<int>>(3, 42);
+         auto expected = std::vector<int>{42, 42, 42};
+@@ -6264,14 +6264,14 @@
+         QVERIFY(QVariant::Private::canUseInternalSpace(QMetaType::fromType<QString>().iface()));
+         QVariant var;
+         var.emplace<QString>(QChar('x'));
+-        QVERIFY(!var.data_ptr().is_shared);
++        QVERIFY(!var.data_ptr().isShared());
+     }
+     {
+         // emplace puts element into the correct place - shared
+         QVERIFY(!QVariant::Private::canUseInternalSpace(QMetaType::fromType<std::string>().iface()));
+         QVariant var;
+         var.emplace<std::string>(42, 'x');
+-        QVERIFY(var.data_ptr().is_shared);
++        QVERIFY(var.data_ptr().isShared());
+     }
+     {
+         // emplace does not reuse the storage if alignment is too large

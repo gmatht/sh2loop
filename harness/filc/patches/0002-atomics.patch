@@ -1,0 +1,293 @@
+--- a/src/corelib/kernel/qobject_p_p.h
++++ b/src/corelib/kernel/qobject_p_p.h
+@@ -23,6 +23,7 @@
+ #include <QtCore/qalloc.h>
+ #include <QtCore/qobject.h>
+ #include <QtCore/private/qobject_p.h>
++#include <stdfil.h>
+ 
+ QT_BEGIN_NAMESPACE
+ 
+@@ -37,23 +38,26 @@
+ 
+ struct QObjectPrivate::TaggedSignalVector
+ {
+-    quintptr c;
++    void *c;
+ 
+     TaggedSignalVector() = default;
+-    TaggedSignalVector(std::nullptr_t) noexcept : c(0) {}
+-    TaggedSignalVector(Connection *v) noexcept : c(reinterpret_cast<quintptr>(v)) { Q_ASSERT(v && (reinterpret_cast<quintptr>(v) & 0x1) == 0);   }
+-    TaggedSignalVector(SignalVector *v) noexcept : c(reinterpret_cast<quintptr>(v) | quintptr(1u)) { Q_ASSERT(v); }
++    TaggedSignalVector(std::nullptr_t) noexcept : c(nullptr) {}
++    TaggedSignalVector(Connection *v) noexcept : c(v)
++    {
++        Q_ASSERT(v && (reinterpret_cast<quintptr>(v) & 0x1) == 0);
++    }
++    TaggedSignalVector(SignalVector *v) noexcept : c(zorptr(v, 1u)) { Q_ASSERT(v); }
+     explicit operator SignalVector *() const noexcept
+     {
+-        if (c & 0x1)
+-            return reinterpret_cast<SignalVector *>(c & ~quintptr(1u));
++        if (reinterpret_cast<quintptr>(c) & 0x1)
++            return static_cast<SignalVector *>(zandptr(c, ~quintptr(1u)));
+         return nullptr;
+     }
+     explicit operator Connection *() const noexcept
+     {
+-        return reinterpret_cast<Connection *>(c);
++        return static_cast<Connection *>(c);
+     }
+-    operator uintptr_t() const noexcept { return c; }
++    operator uintptr_t() const noexcept { return reinterpret_cast<uintptr_t>(c); }
+ };
+ 
+ struct QObjectPrivate::ConnectionOrSignalVector
+@@ -136,6 +140,39 @@
+ 
+ struct QObjectPrivate::ConnectionData
+ {
++    struct TaggedSignalVectorAtomic
++    {
++        std::atomic<void *> value;
++
++        constexpr TaggedSignalVectorAtomic() noexcept : value(nullptr) {}
++        constexpr TaggedSignalVectorAtomic(std::nullptr_t) noexcept : value(nullptr) {}
++        TaggedSignalVectorAtomic(TaggedSignalVector v) noexcept : value(v.c) {}
++
++        TaggedSignalVector load(std::memory_order order = std::memory_order_seq_cst) const noexcept
++        {
++            TaggedSignalVector result;
++            result.c = value.load(order);
++            return result;
++        }
++
++        TaggedSignalVector exchange(TaggedSignalVector desired,
++                                    std::memory_order order = std::memory_order_seq_cst) noexcept
++        {
++            TaggedSignalVector result;
++            result.c = value.exchange(desired.c, order);
++            return result;
++        }
++
++        bool compare_exchange_strong(TaggedSignalVector &expected, TaggedSignalVector desired,
++                                     std::memory_order order = std::memory_order_seq_cst) noexcept
++        {
++            void *expectedPtr = expected.c;
++            const bool ok = value.compare_exchange_strong(expectedPtr, desired.c, order);
++            expected.c = expectedPtr;
++            return ok;
++        }
++    };
++
+     // the id below is used to avoid activating new connections. When the object gets
+     // deleted it's set to 0, so that signal emission stops
+     QAtomicInteger<uint> currentConnectionId;
+@@ -143,7 +180,7 @@
+     QAtomicPointer<SignalVector> signalVector;
+     Connection *senders = nullptr;
+     Sender *currentSender = nullptr; // object currently activating the object
+-    std::atomic<TaggedSignalVector> orphaned = {nullptr};
++    TaggedSignalVectorAtomic orphaned = {nullptr};
+ 
+     ~ConnectionData()
+     {
+--- a/src/corelib/thread/qthread_p.h
++++ b/src/corelib/thread/qthread_p.h
+@@ -32,6 +32,7 @@
+ #endif
+ 
+ #include <atomic>
++#include <stdfil.h>
+ 
+ QT_BEGIN_NAMESPACE
+ 
+@@ -105,7 +106,7 @@
+ public:
+     using List = std::vector<QObject *>;
+ 
+-    constexpr BindingStatusOrList() noexcept : data(0) {}
++    constexpr BindingStatusOrList() noexcept : data(nullptr) {}
+     explicit BindingStatusOrList(QBindingStatus *status) noexcept :
+         data(encodeBindingStatus(status)) {}
+     explicit BindingStatusOrList(List *list) noexcept : data(encodeList(list)) {}
+@@ -121,12 +122,15 @@
+     void setStatusAndClearList(QBindingStatus *status) noexcept;
+ 
+ 
+-    static bool isBindingStatus(quintptr data) noexcept
++    static bool isBindingStatus(void *data) noexcept
+     {
+         return !isNull(data) && !isList(data);
+     }
+-    static bool isList(quintptr data) noexcept { return data & 1; }
+-    static bool isNull(quintptr data) noexcept { return data == 0; }
++    static bool isList(void *data) noexcept
++    {
++        return (reinterpret_cast<quintptr>(data) & 1u) != 0;
++    }
++    static bool isNull(void *data) noexcept { return data == nullptr; }
+ 
+     // thread-safe:
+     QBindingStatus *bindingStatus() const noexcept
+@@ -134,7 +138,7 @@
+         // synchronizes-with the store-release in setStatusAndClearList():
+         const auto d = data.load(std::memory_order_acquire);
+         if (isBindingStatus(d))
+-            return reinterpret_cast<QBindingStatus *>(d);
++            return static_cast<QBindingStatus *>(d);
+         else
+             return nullptr;
+     }
+@@ -146,25 +150,25 @@
+     }
+ 
+ private:
+-    static List *decodeList(quintptr ptr) noexcept
++    static List *decodeList(void *ptr) noexcept
+     {
+         if (isList(ptr))
+-            return reinterpret_cast<List *>(ptr & ~1);
++            return static_cast<List *>(zandptr(ptr, ~quintptr(1u)));
+         else
+             return nullptr;
+     }
+ 
+-    static quintptr encodeBindingStatus(QBindingStatus *status) noexcept
++    static void *encodeBindingStatus(QBindingStatus *status) noexcept
+     {
+-        return quintptr(status);
++        return static_cast<void *>(status);
+     }
+ 
+-    static quintptr encodeList(List *list) noexcept
++    static void *encodeList(List *list) noexcept
+     {
+-        return quintptr(list) | 1;
++        return zorptr(list, 1u);
+     }
+ 
+-    std::atomic<quintptr> data;
++    std::atomic<void *> data;
+ };
+ 
+ } // namespace QtPrivate
+--- a/src/corelib/thread/qatomic_cxx11.h
++++ b/src/corelib/thread/qatomic_cxx11.h
+@@ -9,6 +9,7 @@
+ #include <QtCore/qgenericatomic.h>
+ #include <QtCore/qyieldcpu.h>
+ #include <atomic>
++#include <type_traits>
+ 
+ QT_BEGIN_NAMESPACE
+ 
+@@ -337,51 +338,108 @@
+     static inline bool isFetchAndAddNative() noexcept { return isTestAndSetNative(); }
+     static inline constexpr bool isFetchAndAddWaitFree() noexcept { return false; }
+ 
++#ifdef __FILC__
++    // Fil-C's atomic pointer arithmetic loses the pointer capability.
++    template <typename T, typename D>
++    static T pointerFetchAndAdd(std::atomic<T> &_q_value, D valueToAdd, std::memory_order order) noexcept
++    {
++        T current = _q_value.load(std::memory_order_relaxed);
++        while (true) {
++            T next = current + valueToAdd;
++            if (_q_value.compare_exchange_weak(current, next, order, std::memory_order_relaxed))
++                return current;
++        }
++    }
++
++    template <typename T, typename D>
++    static T pointerFetchAndSub(std::atomic<T> &_q_value, D valueToAdd, std::memory_order order) noexcept
++    {
++        T current = _q_value.load(std::memory_order_relaxed);
++        while (true) {
++            T next = current - valueToAdd;
++            if (_q_value.compare_exchange_weak(current, next, order, std::memory_order_relaxed))
++                return current;
++        }
++    }
++#endif
++
+     template <typename T> static inline
+     T fetchAndAddRelaxed(std::atomic<T> &_q_value, typename QAtomicAdditiveType<T>::AdditiveT valueToAdd) noexcept
+     {
++#ifdef __FILC__
++        if constexpr (std::is_pointer_v<T>)
++            return pointerFetchAndAdd(_q_value, valueToAdd, std::memory_order_relaxed);
++#endif
+         return _q_value.fetch_add(valueToAdd, std::memory_order_relaxed);
+     }
+ 
+     template <typename T> static inline
+     T fetchAndAddAcquire(std::atomic<T> &_q_value, typename QAtomicAdditiveType<T>::AdditiveT valueToAdd) noexcept
+     {
++#ifdef __FILC__
++        if constexpr (std::is_pointer_v<T>)
++            return pointerFetchAndAdd(_q_value, valueToAdd, std::memory_order_acquire);
++#endif
+         return _q_value.fetch_add(valueToAdd, std::memory_order_acquire);
+     }
+ 
+     template <typename T> static inline
+     T fetchAndAddRelease(std::atomic<T> &_q_value, typename QAtomicAdditiveType<T>::AdditiveT valueToAdd) noexcept
+     {
++#ifdef __FILC__
++        if constexpr (std::is_pointer_v<T>)
++            return pointerFetchAndAdd(_q_value, valueToAdd, std::memory_order_release);
++#endif
+         return _q_value.fetch_add(valueToAdd, std::memory_order_release);
+     }
+ 
+     template <typename T> static inline
+     T fetchAndAddOrdered(std::atomic<T> &_q_value, typename QAtomicAdditiveType<T>::AdditiveT valueToAdd) noexcept
+     {
++#ifdef __FILC__
++        if constexpr (std::is_pointer_v<T>)
++            return pointerFetchAndAdd(_q_value, valueToAdd, std::memory_order_acq_rel);
++#endif
+         return _q_value.fetch_add(valueToAdd, std::memory_order_acq_rel);
+     }
+ 
+     template <typename T> static inline
+     T fetchAndSubRelaxed(std::atomic<T> &_q_value, typename QAtomicAdditiveType<T>::AdditiveT valueToAdd) noexcept
+     {
++#ifdef __FILC__
++        if constexpr (std::is_pointer_v<T>)
++            return pointerFetchAndSub(_q_value, valueToAdd, std::memory_order_relaxed);
++#endif
+         return _q_value.fetch_sub(valueToAdd, std::memory_order_relaxed);
+     }
+ 
+     template <typename T> static inline
+     T fetchAndSubAcquire(std::atomic<T> &_q_value, typename QAtomicAdditiveType<T>::AdditiveT valueToAdd) noexcept
+     {
++#ifdef __FILC__
++        if constexpr (std::is_pointer_v<T>)
++            return pointerFetchAndSub(_q_value, valueToAdd, std::memory_order_acquire);
++#endif
+         return _q_value.fetch_sub(valueToAdd, std::memory_order_acquire);
+     }
+ 
+     template <typename T> static inline
+     T fetchAndSubRelease(std::atomic<T> &_q_value, typename QAtomicAdditiveType<T>::AdditiveT valueToAdd) noexcept
+     {
++#ifdef __FILC__
++        if constexpr (std::is_pointer_v<T>)
++            return pointerFetchAndSub(_q_value, valueToAdd, std::memory_order_release);
++#endif
+         return _q_value.fetch_sub(valueToAdd, std::memory_order_release);
+     }
+ 
+     template <typename T> static inline
+     T fetchAndSubOrdered(std::atomic<T> &_q_value, typename QAtomicAdditiveType<T>::AdditiveT valueToAdd) noexcept
+     {
++#ifdef __FILC__
++        if constexpr (std::is_pointer_v<T>)
++            return pointerFetchAndSub(_q_value, valueToAdd, std::memory_order_acq_rel);
++#endif
+         return _q_value.fetch_sub(valueToAdd, std::memory_order_acq_rel);
+     }
+ 

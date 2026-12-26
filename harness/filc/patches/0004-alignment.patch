@@ -1,0 +1,73 @@
+--- a/src/corelib/global/qmalloc.cpp
++++ b/src/corelib/global/qmalloc.cpp
+@@ -28,11 +28,10 @@
+         void **newptr = static_cast<void **>(realloc(actualptr, newsize + sizeof(void *)));
+         if (!newptr)
+             return nullptr;
+-        if (newptr == actualptr) {
+-            // realloc succeeded without reallocating
+-            return oldptr;
+-        }
+ 
++        // Derive the result from newptr so the returned pointer has the
++        // capability of the resized allocation. Under Fil-C, oldptr can
++        // still carry the capability of the old allocation.
+         *newptr = newptr;
+         return newptr + 1;
+     }
+@@ -50,14 +49,17 @@
+     if (!real)
+         return nullptr;
+ 
+-    quintptr faked = reinterpret_cast<quintptr>(real) + alignment;
+-    faked &= ~(alignment - 1);
+-    void **faked_ptr = reinterpret_cast<void **>(faked);
++    char *realBytes = static_cast<char *>(real);
++    const quintptr realAddress = reinterpret_cast<quintptr>(realBytes);
++    const quintptr alignedAddress =
++            (realAddress + alignment) & ~(quintptr(alignment) - 1);
++    char *fakedBytes = realBytes + (alignedAddress - realAddress);
++    void **faked_ptr = reinterpret_cast<void **>(fakedBytes);
+ 
+     if (oldptr) {
+-        qptrdiff newoffset = reinterpret_cast<char *>(faked_ptr) - static_cast<char *>(real);
++        qptrdiff newoffset = fakedBytes - realBytes;
+         if (oldoffset != newoffset)
+-            memmove(faked_ptr, static_cast<char *>(real) + oldoffset, qMin(oldsize, newsize));
++            memmove(faked_ptr, realBytes + oldoffset, qMin(oldsize, newsize));
+     }
+ 
+     // now save the value of the real pointer at faked-sizeof(void*)
+--- a/src/corelib/tools/qarraydata.h
++++ b/src/corelib/tools/qarraydata.h
+@@ -166,9 +166,13 @@
+     {
+         // Alignment is a power of two
+         Q_ASSERT(alignment >= qsizetype(alignof(QArrayData)) && !(alignment & (alignment - 1)));
+-        void *start =  reinterpret_cast<void *>(
+-            (quintptr(data) + sizeof(QArrayData) + alignment - 1) & ~(alignment - 1));
+-        return static_cast<T *>(start);
++        char *base = reinterpret_cast<char *>(data);
++        char *start = base + sizeof(QArrayData);
++        const quintptr alignmentMask = quintptr(alignment) - 1;
++        const quintptr misalignment = reinterpret_cast<quintptr>(start) & alignmentMask;
++        if (misalignment)
++            start += quintptr(alignment) - misalignment;
++        return reinterpret_cast<T *>(start);
+     }
+ 
+     constexpr static qsizetype maxSize() noexcept
+--- a/src/gui/painting/qpaintengine_raster.cpp
++++ b/src/gui/painting/qpaintengine_raster.cpp
+@@ -3556,7 +3556,10 @@
+ 
+ static inline uchar *alignAddress(uchar *address, quintptr alignmentMask)
+ {
+-    return (uchar *)(((quintptr)address + alignmentMask) & ~alignmentMask);
++    const quintptr misalignment = reinterpret_cast<quintptr>(address) & alignmentMask;
++    if (misalignment)
++        address += (alignmentMask + 1) - misalignment;
++    return address;
+ }
+ 
+ void QRasterPaintEnginePrivate::rasterize(QT_FT_Outline *outline,

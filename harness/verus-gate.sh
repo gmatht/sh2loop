@@ -158,7 +158,7 @@ MODELS=(
   # arguments (pinned quirk). 7 verified.
   # gen_try_lower_grep_spec.py re-derives the decision shapes and order
   # from the source (GUARDS loop).
-  "try_lower_grep_spec.rs:7:40"
+  "try_lower_grep_spec.rs:8:40"
   # TRY_LOWER_CUT — the real `try_lower_cut` decision (`cut ARGS`):
   # literal `-d`/`-f` attached or separate, `-s`, last `-o` output
   # delimiter, and the `-c`/`-b`/`--` refusal; the `parse_field_spec`
@@ -166,7 +166,7 @@ MODELS=(
   # 9 verified.
   # gen_try_lower_cut_spec.py re-derives the decision shapes and order
   # from the source (GUARDS loop).
-  "try_lower_cut_spec.rs:9:40"
+  "try_lower_cut_spec.rs:13:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
@@ -1002,7 +1002,7 @@ MODELS=(
   # predicate and shows each refusal keeps the original command. 10 proofs.
   # gen_try_lower_sed_spec.py re-derives the accepted set from the source
   # and is run by the GUARDS loop above, so the spec cannot drift.
-  "try_lower_sed_spec.rs:10:40"
+  "try_lower_sed_spec.rs:13:40"
   # EXPAND_TR_SET — the `tr` set decision of the real source: accepts a
   # whole-set class it carries ([:lower:]/[:upper:]/[:digit:]) or a dash-free
   # ASCII string whose escapes decode; refuses a mixed class, an unknown
@@ -1052,7 +1052,7 @@ MODELS=(
   # every word, the list order/count, the print-prefix table and its
   # conservative refusal, the `$?`-crossing law, and the escaping law (no
   # live `$` in every emitted body). 3 model-level pins; mutant row red.
-  "shir_native_perl_emit.rs:23:40"
+  "shir_native_perl_emit.rs:35:40"
   # uae_terminators: the ForInit arm has BOTH executed witnesses now
   # (`pin_trunc_forinit`: a const-true `for ((;;))` with a live tail, run
   # through the real transform; `pin_escapable_forinit_keeps_the_tail`: the
@@ -1116,7 +1116,7 @@ MODELS=(
   "shir_native_chain.rs:21:40"
   "shir_native_echo.rs:26:40"
   "shir_native_cond.rs:10:40"
-  "shir_native_status_folds.rs:71:40"
+  "shir_native_status_folds.rs:73:40"
   "shir_native_redirect.rs:21:40"
   "shir_native_quoting.rs:19:40"
   "shir_native_herestring.rs:20:40"
@@ -1607,7 +1607,7 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:frontend_capture_fold:sh2perl/proofs/verus/frontend_capture_fold_sync.txt"
   "harness/verus-sync-coverage.sh:fs_cmd_lift:sh2perl/proofs/verus/fs_cmd_lift_sync.txt"
   # 2026-12-16: shir_native_status_folds registered. The proof is gated
-  # (MODELS: shir_native_status_folds.rs:71:40) but no generator re-derived
+  # (MODELS: shir_native_status_folds.rs:73:40) but no generator re-derived
   # its 23 pins until now; they all live in the pass's generated
   # src/transforms/native_pin_tests.rs (the pin spec merged into the file the
   # F1 and pipelines specs also write), so every pin maps to a real test.
