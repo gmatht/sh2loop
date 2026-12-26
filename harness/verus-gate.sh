@@ -1040,6 +1040,40 @@ MODELS=(
   # gen_try_lower_tr_spec.py re-derives the decision shapes and order from
   # the source and is run by the GUARDS loop above, so the spec cannot drift.
   "try_lower_tr_spec.rs:47:40"
+  # TRY_LOWER_YES_HEAD — the real `try_lower_yes_head` + `head_count`
+  # decision for `yes X | head ARGS`: one exec/builtin yes call with a
+  # literal or single-literal-interpolate first word (extra yes args are
+  # ignored), head_count over literal head args (`-n`/`-c`, attached `-K`,
+  # non-Str skipped), and an offered RepeatStr. Pins `-c` as a line count,
+  # negative counts accepted and `-1x` skipped. 15 verified.
+  # gen_try_lower_yes_head_spec.py re-extracts the decision shapes and order
+  # from the source and is run by the GUARDS loop above.
+  "try_lower_yes_head_spec.rs:15:40"
+  # TRY_LOWER_PARAM_OP — the scalar `param` op decision (`${var,,}`,
+  # `${var^^}`, `${var:N:M}`): literal op and variable, non-array base,
+  # two non-negative i64 operands, offered CaseTransform/SubStrExtract;
+  # extra args ignored; `${var^}` and `${var,}` refuse. 23 verified.
+  # gen_try_lower_param_op_spec.py is run by the GUARDS loop.
+  "try_lower_param_op_spec.rs:23:40"
+  # LOWER_TEXT_CMD — the guard/dispatch matrix for the text commands:
+  # cut/sed need a single-line literal, tr/head/tail a trailing newline,
+  # grep !stmt_level; wc/xargs/sort/uniq have no guard; unknown refuses.
+  # 10 verified. gen_lower_text_cmd_spec.py is run by the GUARDS loop.
+  "lower_text_cmd_spec.rs:10:40"
+  # TRY_LOWER_CHAIN — multi-stage pipeline folding: <2 refuses, 2 delegates,
+  # 3+ keeps intermediate stage allowlist, line_structured from sort/uniq/
+  # sed, stmt_level only on the last stage. 23 verified.
+  # gen_try_lower_chain_spec.py is run by the GUARDS loop.
+  "try_lower_chain_spec.rs:23:40"
+  # CAPTURE_TRIM_ONE_NEWLINE — RepeatStr capture fold: literal unit ending
+  # in newline, non-negative Int count k, output unit repeated k-1 times
+  # plus unit without its final newline (empty for k=0). 8 verified.
+  # gen_capture_trim_one_newline_spec.py is run by the GUARDS loop.
+  "capture_trim_one_newline_spec.rs:8:40"
+  # TRY_LOWER_CAT_PIPE — `cat F | wc -l` / `cat F | cut ...` streaming
+  # ForEachLine decisions, with the wc-only offered(ForEachLine) asymmetry.
+  # 9 verified. gen_try_lower_cat_pipe_spec.py is run by the GUARDS loop.
+  "try_lower_cat_pipe_spec.rs:9:40"
   # EXPAND_TR_SET — the `tr` set decision of the real source: accepts a
   # whole-set class it carries ([:lower:]/[:upper:]/[:digit:]) or a dash-free
   # ASCII string whose escapes decode; refuses a mixed class, an unknown
