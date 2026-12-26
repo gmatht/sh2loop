@@ -3,7 +3,7 @@
 //! Exit codes: 0 success (or the JIT-run program's own exit code),
 //! 1 compile/lower error, 2 usage, 3 GPU-force failure, 4 fetch refusal.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::candidacy;
 use crate::fetch::{self, FetchPolicy};
@@ -255,6 +255,11 @@ pub fn run(args: &[String]) -> i32 {
     };
     let prog_path = PathBuf::from(&prog);
 
+    // `SH2_TIMING=1`: per-phase wall-clock on stderr (diagnostic only —
+    // deliberately NOT part of any cache key, since it changes no output).
+    let timing = std::env::var_os("SH2_TIMING").is_some();
+    let t_start = std::time::Instant::now();
+
     // ① parse → A1.
     let src = match crate::pipeline::read_source(&prog_path) {
         Ok(s) => s,
@@ -264,6 +269,13 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let (a1, shir_hit) = crate::pipeline::parse_to_shir_cached(&src, &cache_root);
+    if timing {
+        eprintln!(
+            "bash-O4: timing: parse+shir {:.2}s (shir cache {})",
+            t_start.elapsed().as_secs_f64(),
+            if shir_hit { "hit" } else { "miss" }
+        );
+    }
     verbose(
         &o,
         &format!("shir cache {}", if shir_hit { "hit" } else { "miss" }),
@@ -416,6 +428,7 @@ pub fn run(args: &[String]) -> i32 {
     let opt_level = o.common.opt_level.clone();
     let true64 = o.common.true64;
     let src_name = prog_path.display().to_string();
+    let t_render = std::time::Instant::now();
     let cached = match crate::cache::cached_c(&cache_root, &key, &a1, || {
         crate::pipeline::render_c_with_named(&a1, &opt_level, true64, Some(&src_name))
     }) {
@@ -425,6 +438,13 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
+    if timing {
+        eprintln!(
+            "bash-O4: timing: render {:.2}s (C cache {})",
+            t_render.elapsed().as_secs_f64(),
+            if cached.hit { "hit" } else { "miss" }
+        );
+    }
     verbose(
         &o,
         &format!("cache {} {}", if cached.hit { "hit" } else { "miss" }, key),
@@ -441,21 +461,66 @@ pub fn run(args: &[String]) -> i32 {
     // ~minute gcc link of a game-sized render entirely. Any cache
     // problem falls back to the uncached path, so caching can never
     // fail a run that would otherwise work.
+    //
+    // Timed (SH2_TIMING=1) because the link is a second multi-minute
+    // phase on a loaded box: seeing render vs cc separately is the
+    // difference between "the transpiler is slow" and "the compiler is".
+    let build_cached_exe = |dst: &Path| {
+        let t = std::time::Instant::now();
+        let r = crate::tcc::build_aot(&tc, &c_file, dst, &cached.c_src, &cache_root).map(|_| ());
+        if timing {
+            eprintln!("bash-O4: timing: cc {:.2}s", t.elapsed().as_secs_f64());
+        }
+        r
+    };
     if let Some(out) = o.common.out_exe.clone() {
         verbose(&o, &format!("AOT via {}", tc_id));
         let out = PathBuf::from(&out);
-        match crate::cache::cached_exe(&cached.dir, |dst| {
-            crate::tcc::build_aot(&tc, &c_file, dst, &cached.c_src, &cache_root).map(|_| ())
-        }) {
+        match crate::cache::cached_exe(&cached.dir, &build_cached_exe) {
             Ok(hit) => {
                 verbose(
                     &o,
                     &format!("exe cache {}", if hit.hit { "hit" } else { "miss" }),
                 );
-                match std::fs::copy(&hit.path, &out)
-                    .map_err(|e| format!("copy cached exe: {e}"))
-                    .and_then(|_| chmod_x(&out))
-                {
+                // Atomic install via temp + rename: avoids ETXTBUSY from
+                // copy_file_range on some kernels/filesystems (btrfs + Linux
+                // 7.x) when the target sits under a cargo target dir.
+                let tmp = {
+                    let mut p = out.to_path_buf();
+                    let stem = p.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    p.set_file_name(format!(".{stem}.{}.tmp", std::process::id()));
+                    p
+                };
+                let _ = std::fs::remove_file(&tmp);
+                let mut src = match std::fs::File::open(&hit.path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        eprintln!("bash-O4: open cached exe: {e}");
+                        return 1;
+                    }
+                };
+                let mut dst = match std::fs::File::create(&tmp) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        eprintln!("bash-O4: create temp exe: {e}");
+                        return 1;
+                    }
+                };
+                if let Err(e) = std::io::copy(&mut src, &mut dst) {
+                    let _ = std::fs::remove_file(&tmp);
+                    eprintln!("bash-O4: copy to temp: {e}");
+                    return 1;
+                }
+                drop(dst);
+                if let Err(e) = std::fs::rename(&tmp, &out) {
+                    let _ = std::fs::remove_file(&tmp);
+                    eprintln!("bash-O4: rename temp to out: {e}");
+                    return 1;
+                }
+                match chmod_x(&out) {
                     Ok(()) => 0,
                     Err(e) => {
                         eprintln!("bash-O4: {e}");
@@ -488,9 +553,7 @@ pub fn run(args: &[String]) -> i32 {
                 None
             }
         };
-        match crate::cache::cached_exe(&cached.dir, |dst| {
-            crate::tcc::build_aot(&tc, &c_file, dst, &cached.c_src, &cache_root).map(|_| ())
-        }) {
+        match crate::cache::cached_exe(&cached.dir, &build_cached_exe) {
             Ok(hit) => {
                 verbose(
                     &o,
@@ -534,7 +597,7 @@ pub fn run(args: &[String]) -> i32 {
 /// usage-showing skip — CPU gates must never fail on hardware drift);
 /// exit 1 on any real dispatch failure.
 ///
-/// `arg` empty means 64x64; otherwise `WIDTHxHEIGHT` (both ≤ 4096).
+/// `arg` empty means 64x64; otherwise `WIDTHxHEIGHT` (both ≤ 8192).
 fn cmd_fb_proof(arg: &str) -> i32 {
     if let Some(rest) = arg.strip_prefix("fps:") {
         return cmd_fb_proof_fps(rest);
@@ -547,7 +610,7 @@ fn cmd_fb_proof(arg: &str) -> i32 {
             return 2;
         };
         match (ws.parse::<u32>(), hs.parse::<u32>()) {
-            (Ok(w), Ok(h)) if w > 0 && h > 0 && w <= 4096 && h <= 4096 => (w, h),
+            (Ok(w), Ok(h)) if w > 0 && h > 0 && w <= 8192 && h <= 8192 => (w, h),
             _ => {
                 eprintln!("bash-O4: --fb-proof wants WxH (1..4096), got {arg:?}");
                 return 2;
@@ -614,7 +677,7 @@ fn cmd_fb_proof_fps(arg: &str) -> i32 {
                 return 2;
             };
             match (ws.parse::<u32>(), hs.parse::<u32>()) {
-                (Ok(w), Ok(h)) if w > 0 && h > 0 && w <= 4096 && h <= 4096 => (w, h),
+                (Ok(w), Ok(h)) if w > 0 && h > 0 && w <= 8192 && h <= 8192 => (w, h),
                 _ => {
                     eprintln!("bash-O4: --fb-proof=fps:N@WxH wants 1..4096, got {g:?}");
                     return 2;
@@ -673,7 +736,7 @@ pub fn fb_proof_fps(frames: u32, w: u32, h: u32) -> Result<f64, String> {
     let n_cubes: usize = std::env::var("SH2_FB_PROOF_CUBES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0 && *n <= 4096)
+        .filter(|n| *n > 0 && *n <= 8192)
         .unwrap_or(1);
     let blocks = proof_blocks(n_cubes, w, h);
     let overlay = [0.0, 0.0, 2.0, 2.0, 0.0, 1.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0];
@@ -705,11 +768,14 @@ pub fn fb_proof_fps(frames: u32, w: u32, h: u32) -> Result<f64, String> {
 
     let (mut t_draw, mut t_close) = (0f64, 0f64);
     let t0 = std::time::Instant::now();
+    let no_overlay = std::env::var_os("SH2_FB_PROOF_NO_OVERLAY").is_some();
     for _ in 0..frames {
         let a = std::time::Instant::now();
         runner.begin_frame()?;
         runner.draw_blocks(&bv, &bf, &blocks, &push, view)?;
-        runner.draw_overlay(&ov, &of_, &overlay, &push, view)?;
+        if !no_overlay {
+            runner.draw_overlay(&ov, &of_, &overlay, &push, view)?;
+        }
         let b = std::time::Instant::now();
         // One submit + one fence wait + one readback + the BGRX write:
         // the whole close half of a player frame.

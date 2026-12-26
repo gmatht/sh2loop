@@ -27,6 +27,8 @@ mod fb_spv {
     pub const BLOCKS_FRAG: &[u8] = include_bytes!("fb_spv/blocks.frag.spv");
     pub const OVERLAY_VERT: &[u8] = include_bytes!("fb_spv/overlay.vert.spv");
     pub const OVERLAY_FRAG: &[u8] = include_bytes!("fb_spv/overlay.frag.spv");
+    pub const COMPOSITE_VERT: &[u8] = include_bytes!("fb_spv/composite.vert.spv");
+    pub const COMPOSITE_FRAG: &[u8] = include_bytes!("fb_spv/composite.frag.spv");
     pub const TRIS_VERT: &[u8] = include_bytes!("fb_spv/tris.vert.spv");
     pub const TRIS_FRAG: &[u8] = include_bytes!("fb_spv/tris.frag.spv");
     /// Full-oracle vertex program as hardware triangles (parity path).
@@ -59,6 +61,9 @@ struct GpuState {
     #[allow(dead_code)]
     of_: &'static [u8],
     last_err: CString,
+    /// Optional X11 window for WSI swapchain present (SH2_FB_WSI=1).
+    wsi_display: *mut c_void,
+    wsi_window: u64,
 }
 
 static ERR: Mutex<Option<CString>> = Mutex::new(None);
@@ -172,7 +177,7 @@ pub(crate) fn grey_atlas() -> (Vec<u8>, u32, u32) {
 #[no_mangle]
 pub extern "C" fn bash_o4_fb_gpu_open(w: c_int, h: c_int) -> *mut c_void {
     let res = catch_unwind(AssertUnwindSafe(|| -> Result<*mut c_void, String> {
-        if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) {
+        if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) {
             return Err(format!("gpu open: invalid size {w}x{h}"));
         }
         if !vkffi::has_graphics_device() {
@@ -195,6 +200,8 @@ pub extern "C" fn bash_o4_fb_gpu_open(w: c_int, h: c_int) -> *mut c_void {
             ov,
             of_,
             last_err: CString::new("").unwrap(),
+            wsi_display: ptr::null_mut(),
+            wsi_window: 0,
         });
         Ok(Box::into_raw(st) as *mut c_void)
     }));
@@ -211,6 +218,70 @@ pub extern "C" fn bash_o4_fb_gpu_open(w: c_int, h: c_int) -> *mut c_void {
     }
 }
 
+/// Open a Vulkan device+runner for WSI present to an X11 window. On any
+/// failure returns null and records a reason (caller falls back to offscreen).
+#[no_mangle]
+pub extern "C" fn bash_o4_fb_gpu_open_wsi(
+    w: c_int,
+    h: c_int,
+    display: *mut c_void,
+    window: u64,
+) -> *mut c_void {
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<*mut c_void, String> {
+        if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) {
+            return Err(format!("gpu open: invalid size {w}x{h}"));
+        }
+        if display.is_null() || window == 0 {
+            return Err("gpu open_wsi: null display/window".to_string());
+        }
+        let (vk, inst) = vkffi::create_xlib_wsi_instance()?;
+        let probe_surface = vkffi::create_xlib_surface(&vk, inst, display, window)?;
+        let od = match vkffi::open_queue_device_for_xlib_wsi(vk, inst, probe_surface) {
+            Ok(v) => v,
+            Err(e) => {
+                // vk+inst already destroyed by helper; probe_surface leaked (minor, error path)
+                return Err(e);
+            }
+        };
+        // probe surface no longer needed; init_wsi_xlib will create the real one.
+        vkffi::destroy_surface(&od.vk, od.inst, probe_surface);
+        let (bv, bf, ov, of_) = embedded_shaders();
+        let mut runner = RasterRunner::new_with_device(w as u32, h as u32, od)?;
+        let (atlas, nlayers, size) = grey_atlas();
+        let (atlas_img, atlas_mem, atlas_view) = runner.upload_atlas(&atlas, nlayers, size)?;
+        // store surface; init swapchain on the runner (uses same instance/device)
+        let mut st = Box::new(GpuState {
+            texused: Vec::new(),
+            runner,
+            width: w as u32,
+            height: h as u32,
+            atlas_img: atlas_img as u64,
+            atlas_mem: atlas_mem as u64,
+            atlas_view: atlas_view as u64,
+            bv,
+            bf,
+            ov,
+            of_,
+            last_err: CString::new("").unwrap(),
+            wsi_display: display,
+            wsi_window: window,
+        });
+        // Try to initialize swapchain; on failure keep handle but WSI inactive.
+        if let Err(e) = st.runner.init_wsi_xlib(display, window) {
+            let msg = format!("WSI init failed: {e}");
+            eprintln!("fb_gpu: {msg}");
+            set_err(msg.clone());
+            st.last_err = CString::new(msg).unwrap_or_else(|_| CString::new("WSI init failed").unwrap());
+        }
+        Ok(Box::into_raw(st) as *mut c_void)
+    }));
+    match res {
+        Ok(Ok(p)) => p,
+        Ok(Err(e)) => { set_err(e); std::ptr::null_mut() }
+        Err(_) => { set_err("open_wsi panicked".to_string()); std::ptr::null_mut() }
+    }
+}
+
 /// Close a handle returned by `bash_o4_fb_gpu_open`. Null is a no-op.
 #[no_mangle]
 pub unsafe extern "C" fn bash_o4_fb_gpu_close(handle: *mut c_void) {
@@ -220,6 +291,113 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_close(handle: *mut c_void) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         drop(Box::from_raw(handle as *mut GpuState));
     }));
+}
+
+/// Provide the X11 window target for opt-in WSI swapchain present.
+/// `display` is the Xlib Display* (void*), `window` is the X11 Window (XID).
+/// Stores handles on state and, when `SH2_FB_WSI=1`, attempts swapchain init.
+/// Returns 0 on success (WSI active or stored for later), nonzero if WSI was
+/// requested but init failed (a diagnostic is recorded; offscreen path remains
+/// usable as fallback).
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_set_wsi_window(
+    handle: *mut c_void,
+    display: *mut c_void,
+    window: u64,
+) -> c_int {
+    if handle.is_null() {
+        set_err("set_wsi_window: null handle");
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        st.wsi_display = display;
+        st.wsi_window = window;
+        let want = std::env::var("SH2_FB_WSI").map(|v| v == "1").unwrap_or(false);
+        if !want {
+            // Handles stored; init deferred until SH2_FB_WSI=1 is observed.
+            return Ok(());
+        }
+        st.runner.init_wsi_xlib(display, window)
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            // Fallback: keep offscreen path alive, but record diagnostic.
+            let msg = format!("WSI init failed (falling back to offscreen readback): {e}");
+            if !handle.is_null() {
+                let st = &mut *(handle as *mut GpuState);
+                state_err(st, msg.clone());
+            }
+            set_err(msg);
+            -1
+        }
+        Err(_) => {
+            set_err("set_wsi_window panicked");
+            -1
+        }
+    }
+}
+
+/// Present the current frame via WSI swapchain (opt-in, SH2_FB_WSI=1).
+/// Ends/submits the frame and presents. Returns 0 on success, nonzero on
+/// failure (caller should fall back to readback+fbwin_present path).
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_wsi_present(handle: *mut c_void) -> c_int {
+    if handle.is_null() {
+        set_err("wsi_present: null handle");
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        st.runner.present_wsi()
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            let st = &mut *(handle as *mut GpuState);
+            state_err(st, e.clone());
+            set_err(e);
+            -1
+        }
+        Err(_) => {
+            set_err("wsi_present panicked");
+            -1
+        }
+    }
+}
+
+/// Upload CPU-composited BGRX pixels into the GPU color image (for WSI present).
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_upload_bgrx(
+    handle: *mut c_void,
+    src: *const u8,
+    len: usize,
+) -> c_int {
+    if handle.is_null() || src.is_null() { set_err("upload_bgrx: null"); return -1; }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        let bytes = std::slice::from_raw_parts(src, len);
+        st.runner.upload_bgrx_to_color(bytes)
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(&e); -1 }
+        Err(_) => { set_err("upload_bgrx panicked"); -1 }
+    }
+}
+
+/// 1 if WSI swapchain present is active on this handle, else 0.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_wsi_active(handle: *mut c_void) -> c_int {
+    if handle.is_null() {
+        return 0;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let st = &mut *(handle as *mut GpuState);
+        if st.runner.wsi_active() { 1 } else { 0 }
+    }));
+    match res { Ok(v) => v, Err(_) => 0 }
 }
 
 /// One pass over the read-back RGBA frame: mirror both axes (undoing the
@@ -248,7 +426,7 @@ fn mk_push(
 
 /// Upload/replace the atlas (real texture data). `rgba` is RGBA8 bytes,
 /// length must be `nlayers*size*size*4`. Stable layer mapping: slot == layer,
-/// crack is layer 9 (fbdev.c CRACK_TEX). Uniform `size` across layers.
+/// crack is layer FB_PROG_CRACK_SLOT. Uniform `size` across layers.
 /// Returns 0 on success, nonzero on error (caller keeps prior atlas / falls back).
 #[no_mangle]
 pub unsafe extern "C" fn bash_o4_fb_gpu_upload_atlas(
@@ -394,7 +572,7 @@ fn parse_blocks_payload(payload: *const c_char) -> Result<Vec<f32>, String> {
         // TEXTURE SLOT: the record's own, field 9 of the payload (`tx`).
         // It used to be pinned to 0, the identity layer of grey_atlas(),
         // because that was the only atlas and fbdev.c's block rasterizer
-        // never applied a texture: passing 9 there sampled CRACK_TEX and
+        // never applied a texture: passing the crack slot there sampled it and
         // tinted the frame (measured: 577k pixels, max_abs=497, refused by
         // the parity gate). Both sides texture now — the host uploads the
         // game's atlas (bash_o4_fb_gpu_upload_atlas) and fbdev.c samples
@@ -580,16 +758,14 @@ fn drop_eye_inside(records: &mut Vec<f32>, ex: f64, ey: f64, ez: f64) -> usize {
 /// never set it) keeps every face, preserving prior behaviour.
 #[allow(dead_code)]
 fn apply_face_cull_mask(records: &mut [f32], cam_x: f64, cam_y: f64, cam_z: f64, cos_yaw: f64, sin_yaw: f64) {
-    const CUBE_I: [usize; 36] = [0,1,2,0,2,3,4,5,6,4,6,7,8,9,10,8,10,11,12,13,14,12,14,15,16,17,18,16,18,19,20,21,22,20,22,23];
-    const CUBE_P: [f64; 72] = [-500.,500.,500.,500.,500.,500.,500.,500.,-500.,-500.,500.,-500.,-500.,-500.,500.,500.,-500.,500.,500.,-500.,-500.,-500.,-500.,-500.,-500.,500.,500.,500.,500.,500.,500.,-500.,500.,-500.,-500.,500.,-500.,-500.,-500.,500.,-500.,-500.,500.,500.,-500.,-500.,500.,-500.,500.,-500.,500.,500.,500.,500.,500.,500.,-500.,500.,-500.,-500.,-500.,-500.,500.,-500.,500.,500.,-500.,500.,-500.,-500.,-500.,-500.];
-    const FACE_N: [[f64; 3]; 6] = [[0.,1.,0.],[0.,-1.,0.],[0.,0.,1.],[0.,0.,-1.],[1.,0.,0.],[-1.,0.,0.]];
+    use crate::fb_program_gen::{CUBE_I, CUBE_P, FACE_N, FB_PROG_THIN_Y};
     let wide_x = crate::devices::fb_wide_x_milli().unwrap_or(1100) as f64;
     for i in 0..records.len() / 12 {
         let o = i * 12;
         let (ox, oy, oz) = (records[o] as f64, records[o + 1] as f64, records[o + 2] as f64);
         let (sx, sy, sz) = (records[o + 3] as f64, records[o + 4] as f64, records[o + 5] as f64);
         let wide = sx > wide_x;
-        let thin = !wide && sy < 100.0;
+        let thin = !wide && sy < FB_PROG_THIN_Y as f64;
         let mut mask: i32 = 4096;
         // Per-TRIANGLE test, exactly as draw_cube: it runs inside the
         // per-triangle (sorted) loop, `if (!front && !wide_box) continue;`
@@ -675,6 +851,23 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_draw_blocks_text(
             set_err("draw_blocks panicked");
             -1
         }
+    }
+}
+
+/// Wait for the pending frame's fence without reading pixels back. Used by
+/// the zero-copy present path, where the frame was rendered into the mapped
+/// host-visible surface and only completion needs to be awaited.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_end_frame_wait(handle: *mut c_void) -> c_int {
+    if handle.is_null() { set_err("end_frame_wait: null"); return -1; }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        st.runner.end_frame_wait()
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(&e); -1 }
+        Err(_) => { set_err("end_frame_wait panicked"); -1 }
     }
 }
 
@@ -835,7 +1028,14 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_readback_bgrx(
         // round trip every frame (the tris path never opens a batched frame, so
         // frame_stage would otherwise stay None).
         let rgba = st.runner.readback()?;
-        write_bgrx(&rgba, out, st.width as usize, st.height as usize);
+        if st.runner.last_frame_raw_final() {
+            let w = st.width as usize;
+            let h = st.height as usize;
+            let dst = std::slice::from_raw_parts_mut(out, w * h * 4);
+            crate::fb_draw::RasterRunner::raw_to_bgrx(&rgba, dst, w, h);
+        } else {
+            write_bgrx(&rgba, out, st.width as usize, st.height as usize);
+        }
         Ok(())
     }));
     match res {
@@ -850,6 +1050,35 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_readback_bgrx(
             set_err("readback panicked");
             -1
         }
+    }
+}
+
+/// Persistent host-visible staging surface (BGRX, final fb0 orientation) for
+/// a zero-copy framebuffer alias. Returns 0 on success and fills `out`, `w`,
+/// `h`; -1 if the host cannot expose one (e.g. RGBA attachment mode).
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_staging_surface(
+    handle: *mut c_void, out: *mut *mut c_void, w: *mut c_int, h: *mut c_int,
+) -> c_int {
+    if handle.is_null() || out.is_null() {
+        set_err("staging_surface: null");
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        if std::env::var("SH2_FB_GPU_BGRX").map(|v| v == "0").unwrap_or(false) {
+            return Err("staging_surface: RGBA mode has no direct BGRX surface".to_string());
+        }
+        let st = &mut *(handle as *mut GpuState);
+        let (p, sw, sh) = st.runner.staging_surface()?;
+        *out = p as *mut c_void;
+        if !w.is_null() { *w = sw as c_int; }
+        if !h.is_null() { *h = sh as c_int; }
+        Ok(())
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(e); -1 }
+        Err(_) => { set_err("staging_surface panicked"); -1 }
     }
 }
 
@@ -963,6 +1192,7 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_draw_tris(
         let cstr = std::ffi::CStr::from_ptr(payload);
         let text = cstr.to_str().map_err(|e| format!("draw_tris: {}", e))?;
         let bytes = parse_tris_payload(text);
+        st.runner.begin_frame()?;
         st.runner.draw_tris_pass(&bytes, w as u32, h as u32, flags as u32, vw as u32, vh as u32, crack, clear != 0, fb_spv::TRIS_VERT, fb_spv::TRIS_FRAG, st.atlas_view as _)?;
         // readback
         let dst = std::slice::from_raw_parts_mut(out, out_len);
@@ -973,6 +1203,66 @@ Ok(())
         Ok(Ok(())) => 0,
         Ok(Err(e)) => { set_err(&e); -1 }
         Err(_) => { set_err("draw_tris panicked"); -1 }
+    }
+}
+
+/// Draw the 2D overlay records into the OPEN GPU frame (no readback):
+/// `records` is `n` OvRecs of OV_REC_WORDS f32 each. The overlay vertex
+/// stage places the quads/triangles in viewport `view_w`x`view_h`, and the
+/// fragment stage samples the atlas for image records.
+#[no_mangle]
+pub unsafe extern "C" fn bash_o4_fb_gpu_draw_overlay(
+    handle: *mut c_void,
+    records: *const f32,
+    n_records: u32,
+    view_w: f32,
+    view_h: f32,
+) -> c_int {
+    if handle.is_null() || records.is_null() || n_records == 0 {
+        set_err("draw_overlay: null/empty");
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let st = &mut *(handle as *mut GpuState);
+        if !st.runner.frame_is_open() {
+            return Err("draw_overlay: no open GPU frame".to_string());
+        }
+        if st.atlas_view == 0 {
+            return Err("draw_overlay: no atlas uploaded".to_string());
+        }
+        let words = (n_records as usize)
+            .checked_mul(crate::fb_draw::OV_REC_WORDS)
+            .ok_or("draw_overlay: record count overflow")?;
+        let recs = std::slice::from_raw_parts(records, words);
+        if st.runner.hud_direct_enabled() {
+            // The runtime's GPU-HUD recorder submits the frame's complete
+            // record list (static under dynamic, erase markers included) at
+            // frame close; rasterize it straight into the world colour image
+            // — no HUD layer, no full-screen composite, no extra pass.
+            st.runner.draw_hud_direct(
+                fb_spv::OVERLAY_VERT,
+                fb_spv::OVERLAY_FRAG,
+                recs,
+                view_w as u32,
+                view_h as u32,
+                st.atlas_view as _,
+            )?;
+            return Ok(());
+        }
+        st.runner.draw_hud_overlay(
+            fb_spv::OVERLAY_VERT,
+            fb_spv::OVERLAY_FRAG,
+            recs,
+            view_w as u32,
+            view_h as u32,
+            st.atlas_view as _,
+        )?;
+        st.runner.composite_hud(fb_spv::COMPOSITE_VERT, fb_spv::COMPOSITE_FRAG)
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => { set_err(&e); -1 }
+        Err(_) => { set_err("draw_overlay panicked"); -1 }
     }
 }
 
@@ -992,6 +1282,7 @@ pub unsafe extern "C" fn bash_o4_fb_gpu_draw_tris_submit(
         let cstr = std::ffi::CStr::from_ptr(payload);
         let text = cstr.to_str().map_err(|e| format!("draw_tris_submit: {}", e))?;
         let bytes = parse_tris_payload(text);
+        st.runner.begin_frame()?;
         st.runner.draw_tris_pass(&bytes, w as u32, h as u32, flags as u32, vw as u32, vh as u32, crack, clear != 0, fb_spv::TRIS_VERT, fb_spv::TRIS_FRAG, st.atlas_view as _)?;
         st.runner.end_frame_submit_only()?;
         Ok(())

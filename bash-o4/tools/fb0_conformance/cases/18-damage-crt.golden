@@ -7,6 +7,6 @@ size 64 48
 # and not a stale first surface.
 px 5 45 f03030
 # a covered pixel on row 24: 24 % 6 == 0, so the CRT scanline dims it
-px 10 24 ff7395
+px 10 24 913949
 # the pixel below it, off the scanline, keeps the undimmed texture
-px 10 25 ff80a6
+px 10 25 a13f51

@@ -1,0 +1,13 @@
+case	size	mode	diff_px	total_px	pct	max_abs	mean_abs	verdict
+320x240-frame	320x240	frame	72661	76800	94.6107	255	49.364852	differs
+320x240-3d	320x240	3d	76543	76800	99.6654	255	55.064362	differs
+480-frame	854x480	frame	384856	409920	93.8856	255	49.152869	differs
+480-3d	854x480	3d	408631	409920	99.6855	255	55.072450	differs
+600-frame	800x600	frame	451136	480000	93.9867	255	49.292047	differs
+600-3d	800x600	3d	478396	480000	99.6658	255	55.038578	differs
+720-frame	1280x720	frame	864301	921600	93.7827	255	49.260291	differs
+720-3d	1280x720	3d	918727	921600	99.6883	255	55.089798	differs
+1080-frame	1920x1024/1920x1080	frame	-	-	-	-	not-comparable: pixels 1920x1024 vs device 1920x1080 (pixels row store caps at 1024 rows)
+1080-3d	1920x1024/1920x1080	3d	-	-	-	-	not-comparable: pixels 1920x1024 vs device 1920x1080 (pixels row store caps at 1024 rows)
+1440-frame	2560x1024/2560x1440	frame	-	-	-	-	not-comparable: pixels 2560x1024 vs device 2560x1440 (pixels row store caps at 1024 rows)
+1440-3d	2560x1024/2560x1440	3d	-	-	-	-	not-comparable: pixels 2560x1024 vs device 2560x1440 (pixels row store caps at 1024 rows)

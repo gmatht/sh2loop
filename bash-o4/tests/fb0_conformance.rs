@@ -27,11 +27,14 @@ const MIN_PIXEL_GOLDENS: usize = 14;
 /// The exact core total: the original 197 checks, the fourteen whole-frame
 /// pixel goldens, the nine damage-parity checks (seven `SH2_FB_DAMAGE` states
 /// x frames 1/2/4 on the GPU-vs-CPU gate, plus the two written-frame-vs-
-/// pending-world arms), and the four damage-class fixture pairs (a program
-/// plus its whole-frame golden for CRT, corrupt, crack and flash). A section
-/// that stops running still exits 0, so pin the sum rather than only the
-/// individual cases it was meant to test.
-const EXPECTED_CORE_CHECKS: usize = 228;
+/// pending-world arms), the four damage-class fixture pairs (a program
+/// plus its whole-frame golden for CRT, corrupt, crack and flash), the
+/// treasure-placement pin (the level's board must carry `TREASURE_TOTAL`
+/// `?` cells — no pixel golden can see that, since frame 1 has no treasure
+/// cell on screen) and the HUD pin (a rendered frame must carry real HUD
+/// colours). A section that stops running still exits 0, so pin the sum
+/// rather than only the individual cases it was meant to test.
+const EXPECTED_CORE_CHECKS: usize = 230;
 
 /// The total is the sum of the counts in the final verdict. The all-pass form
 /// has one count; the oracle-unavailable form separates passes and SKIPs, but
@@ -47,11 +50,11 @@ fn core_total(verdict: &str) -> usize {
 #[test]
 fn core_total_counts_pass_and_skip_forms() {
     assert_eq!(
-        core_total("== fb0 conformance: 228 checks, all pass =="),
+        core_total("== fb0 conformance: 230 checks, all pass =="),
         EXPECTED_CORE_CHECKS
     );
     assert_eq!(
-        core_total("== fb0 conformance: 177 checks pass, 51 SKIP (oracle unavailable) =="),
+        core_total("== fb0 conformance: 179 checks pass, 51 SKIP (oracle unavailable) =="),
         EXPECTED_CORE_CHECKS
     );
 }
@@ -135,10 +138,17 @@ fn fb0_device_contract_corpus() {
     check_goldens(&cases);
     let pixel_cases = check_pixel_goldens(&cases);
 
+    let bin = std::env::var("CARGO_BIN_EXE_bash-O4").unwrap_or_else(|_| {
+        root.join("target")
+            .join(if cfg!(debug_assertions) { "debug" } else { "release" })
+            .join("bash-O4")
+            .to_string_lossy()
+            .into_owned()
+    });
     let out = Command::new("bash")
         .arg(&runner)
         .arg("core")
-        .env("BASH_O4_BIN", env!("CARGO_BIN_EXE_bash-O4"))
+        .env("BASH_O4_BIN", bin)
         .current_dir(&root)
         .output()
         .expect("could not start the fb0 conformance corpus");

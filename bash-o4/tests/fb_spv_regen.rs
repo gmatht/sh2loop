@@ -1,12 +1,12 @@
 //! Embedded SPIR-V ↔ GLSL source drift gate (bash-o4/src/fb_spv).
 //!
 //! The runtime and `--fb-proof` execute the bytes committed in
-//! `src/fb_spv/*.spv`; the GLSL that is supposed to produce them lives in
-//! `fb_frag.rs`. Until now nothing tied the two together, so a shader fix
-//! could land without the bytes (or vice versa) and every gate would stay
-//! green. This test compiles each shader from source with the pinned
-//! glslang (manifest entry `glslang`, fetched + sha256-verified + unpacked
-//! through `fetch`) and byte-compares the result with the committed file.
+//! `src/fb_spv/*.spv`; the GLSL that produces them is either emitted by
+//! `fb_frag.rs` (blocks/overlay) or generated from the `.glsl.in` templates
+//! by `tools/gen_cube_tables.py` (oracleblocks/tris/oracleclip). This test
+//! compiles each shader from source with the pinned glslang (manifest entry
+//! `glslang`, fetched + sha256-verified + unpacked through `fetch`) and
+//! byte-compares the result with the committed file.
 //!
 //! Modes:
 //!   * default        — regenerate and compare; mismatch FAILS with both
@@ -24,12 +24,47 @@ fn spv_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fb_spv")
 }
 
+fn shader_source(dir: &Path, file: &str) -> String {
+    std::fs::read_to_string(dir.join(file)).expect("generated GLSL source")
+}
+
 fn shaders() -> Vec<(&'static str, &'static str, String)> {
+    let dir = spv_dir();
     vec![
-        ("blocks.vert.spv", "vert", bash_o4::fb_frag::blocks_vertex()),
         ("blocks.frag.spv", "frag", bash_o4::fb_frag::blocks_fragment()),
-        ("overlay.vert.spv", "vert", bash_o4::fb_frag::overlay_vertex()),
+        ("composite.frag.spv", "frag", shader_source(&dir, "composite.frag.glsl")),
+        ("finalize.frag.spv", "frag", shader_source(&dir, "finalize.frag.glsl")),
+        ("composite.vert.spv", "vert", shader_source(&dir, "composite.vert.glsl")),
+        ("blocks.vert.spv", "vert", bash_o4::fb_frag::blocks_vertex()),
+        ("flip.frag.spv", "frag", shader_source(&dir, "flip.frag.glsl")),
+        ("flip.vert.spv", "vert", shader_source(&dir, "flip.vert.glsl")),
+        (
+            "oracleblocks.frag.spv",
+            "frag",
+            shader_source(&dir, "oracleblocks.frag.glsl"),
+        ),
+        (
+            "oracleblocks.vert.spv",
+            "vert",
+            shader_source(&dir, "oracleblocks.vert.glsl"),
+        ),
+        (
+            "oracleclip.geom.spv",
+            "geom",
+            shader_source(&dir, "oracleclip.geom.glsl"),
+        ),
         ("overlay.frag.spv", "frag", bash_o4::fb_frag::overlay_fragment()),
+        ("overlay.vert.spv", "vert", bash_o4::fb_frag::overlay_vertex()),
+        (
+            "tris.frag.spv",
+            "frag",
+            shader_source(&dir, "tris.frag.glsl"),
+        ),
+        (
+            "tris.vert.spv",
+            "vert",
+            shader_source(&dir, "tris.vert.glsl"),
+        ),
     ]
 }
 

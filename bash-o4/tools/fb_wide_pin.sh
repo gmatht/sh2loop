@@ -79,8 +79,15 @@ grep -q 'fn fb_wide_x_milli() -> Option<i32>' src/devices.rs \
     || die "devices.rs has no FB_WIDE_X parser for the shader"
 grep -q 'int fb_wide_box(double sx_milli) { return sx_milli > FB_WIDE_X; }' "$RT/fbdev.c" \
     || die "fbdev.c fb_wide_box is not the macro comparison"
-grep -q 'int wide_uv = fb_wide_box(sx);' "$RT/fbdev.c" \
+# draw_cube asks the macro about the box's x extent and decides the uv rule
+# from that verdict. The verdict is CACHED in `wide_box` (the perspective uv
+# work needs it on both the near and the clipped path), so the shape is a call
+# plus a use, not the old one-line `int wide_uv = fb_wide_box(sx)`. Pin both
+# halves: a reintroduced literal in either place still fails here.
+grep -q 'wide_box = fb_wide_box(sx);' "$RT/fbdev.c" \
     || die "fbdev.c draw_cube does not use fb_wide_box(sx)"
+grep -q 'int wide_uv = wide_box;' "$RT/fbdev.c" \
+    || die "fbdev.c draw_cube does not decide wide_uv from the fb_wide_box verdict"
 if grep -q 'sc\.x > [0-9]' src/fb_frag.rs; then
     die "the vertex stage compares sc.x against a bare literal"
 fi

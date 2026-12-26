@@ -27,13 +27,54 @@
 # with the same settings gates (CRT_ON/CORRUPT_ON, canvas centre).
 # The HUD is drawn the same way (immediate 2D fills: rects, rotated
 # gun/flash, texture blits, pixel text — no overlay records). Sound
-# goes through plain players (aplay, else headless ffplay, else silent
-# — no card is not an error) with bash-synthesized triangle blips and
-# WAVs rendered from the generator TSVs. Keys come from the
-# $MIMECROFT_KEYS queue file, consumed head-first.
+# goes through the runtime's ASYNC sound device (runtime/fbsound.c):
+# fb_note queues an oscillator voice and fb_samples queues a cached
+# generator TSV, both played on the device's own thread — no player
+# process, no stall on the frame thread, and no card is not an error.
+# Keys come from the $MIMECROFT_KEYS queue file, consumed head-first.
 # `mimecroft --sounds bash` / the settings menu's SOUND MODE row selects
 # the sample-accurate examples/sounds/sound-*.sh generators, whose PCM
-# renders to WAV the same way.
+# is cached as a TSV and queued through fb_samples.
+#
+# ─── mood music (optional, OFF by default) ─────────────────────────
+# `mimecroft --music` (or MIMECROFT_MUSIC=1) starts the adaptive cave
+# ambience in examples/foley/cavegen.sh ONCE as a DETACHED child and
+# drives it from game state through a FIFO. The frame loop never
+# synthesizes audio: it only writes one short command line when the mood
+# actually changes, so the cost is zero on steady frames. It is its own
+# player process, so it does not fight the game's own effects, which are
+# queued to the in-process fbsound device and never spawn a player (the
+# game's sound effects go through play() unchanged).
+#
+# Gating / failure: OFF unless requested; if cavegen.sh is missing, no
+# audio player (aplay/ffplay/mpv) is present, or the FIFO/engine cannot
+# start, music is a silent no-op (MUSIC drops to 0, the game runs).
+# Set MIMECROFT_MUSIC_ENGINE=/path/to/engine to override the engine (a
+# fake engine is handy for tests; it bypasses the player check).
+# There is no settings-menu row: the card is a fixed 12-row layout, so
+# the toggle stays on the command line / environment (`--music`,
+# `--no-music`, MIMECROFT_MUSIC=1) rather than forcing a card re-layout.
+#
+# Mood mapping (computed once per loop iteration in music_tick):
+#   danger  hp <= 1/3 maxhp, OR licence <= 1, OR a MIME within 3 cells
+#           (Manhattan) of the player
+#   happy   for ~15 s after LEVEL CLEARED (and ~5 s after a treasure
+#           claim), unless danger wins
+#   spooky  everything else (default exploration)
+#   injured overlay ON while hp > 0 and hp <= 1/2 maxhp; OFF when healed
+#   drop    one water drop at discrete events (level cleared, treasure
+#           claimed), rate-limited to one per ~8 s. cavegen also has its
+#           own occasional drop scheduler, so there is no in-game timer.
+# Menus/popups DUCK: the settings menu asks for calm (spooky, injured
+# off) and the per-frame tick restores the state after it closes; the
+# level-clear popup forces happy, mined-out/game-over force danger.
+#
+# Lifecycle: the engine runs in its OWN SESSION (setsid), so music_stop
+# kills the whole tree — cavegen, its awk synthesiser and the aplay/ffplay
+# player — with one group signal, without touching the game. The same
+# session holds an orphan guard that reaps the tree within ~2 s if the game
+# process dies without running music_stop. (A stale FIFO/PID/log can be
+# left by a signal that kills the guard's session too; those are inert.)
 #
 # Language discipline (verified against bash2js + sh2runtime):
 #   • arrays are declared with a literal (name=(...)) before any element
@@ -279,10 +320,38 @@ nat=0
 # transpiled $(( g_now - g_t0 )) skip print_stats' whole body
 # (even the GAME DONE line) on that path
 g_t0=0
-DEMO_FRAMES=1200  # `--demo`: auto-play ~10s of movement, then quit + print the stats
+DEMO_FRAMES=${MIMECROFT_DEMO_FRAMES:-1200}  # `--demo`: auto-play ~10s of movement, then quit + print the stats
+if [ "${MIMECROFT_DEMO_FRAMES:-}" != "" ]; then
+  DEMO_MAX_US=${MIMECROFT_DEMO_MAX_US:-999999999}  # explicit frame count: don't cap by 10s wall clock
+else
+  DEMO_MAX_US=${MIMECROFT_DEMO_MAX_US:-10000000}  # default demo: ~10s of movement
+fi
 SOUND_MODE=notes    # notes = fb_note oscillator blips (default);
                     # bash = the sample-accurate examples/sounds
                     # generators, played through fb_samples
+# ─── mood music (optional) ─────────────────────────────────────────
+# OFF by default: `--music` or MIMECROFT_MUSIC=1 turns the cavegen
+# ambience on. The engine runs as a detached child fed by a FIFO; the
+# game loop only writes a line when the mood changes (see music_tick).
+MUSIC=0
+if [ "${MIMECROFT_MUSIC:-0}" = "1" ]; then MUSIC=1; fi
+music_started=0
+music_engine=""
+music_fifo=""
+music_pid_file=""
+music_log=""
+music_mood=""
+music_mood_frame=-100000
+music_injured=-1
+music_happy_until=0
+music_drop_frame=-100000
+music_has_timeout=0
+if command -v timeout >/dev/null 2>&1; then music_has_timeout=1; fi
+# the engine is launched in its own session (setsid) so music_stop can
+# kill the WHOLE tree — cavegen's aplay/awk grandchildren included —
+# without touching the game's own process group
+music_has_setsid=0
+if command -v setsid >/dev/null 2>&1; then music_has_setsid=1; fi
 # CLI: `mimecroft --sounds bash|notes` — the sound backend (also
 # toggleable in the pre-game settings menu). `mimecroft --demo` — the
 # page's auto-start demo mode: skip the settings menu, print the
@@ -313,6 +382,12 @@ while [ "$cl_i" -lt 64 ]; do
       shift; shift ;;
     --demo)
       demo=1
+      shift ;;
+    --music)
+      MUSIC=1
+      shift ;;
+    --no-music)
+      MUSIC=0
       shift ;;
     --first-frame)
       ff_frame_file=$2
@@ -435,6 +510,10 @@ anim_ms=200         # the CURRENT glide's duration (moves slow when crouched)
 crouched=0          # 1 when the ceiling overhead is low — the eye ducks
 an=(0 0 0 0 0 0)   # the glide state: an[0..2]=start x/z/yaw, an[3..5]=target (an ARRAY — the transpiled lift desyncs scalar anim vars; arrays stay store-consistent)
 anim_ayd=0
+pending_key=""        # one non-turn key consumed during a glide, applied when it ends
+turn_held_frame=-100  # last frame a rotate key was seen (key-repeat coalescing)
+anim_kind=0           # 1 = the current glide is a quarter turn
+anim_turn_tt=0        # its direction (1=right, 3=left)
 fps=0               # rendered frames/sec (measured over ~10-frame windows)
 fps_t0=0
 fps_rendered=0
@@ -604,192 +683,24 @@ $ss_pre$ss_post" > /tmp/sound-$cs_base.sh
   echo "$cs_x" > /tmp/mimecroft-snd-$cs_name.tsv
 }
 
-# ── sound: plain players, no device ──────────────────────────────────
-# fb_note/fb_samples left with fbsound. Every play funnels into
-# rb_play_wav FILE: aplay when present (first choice), else headless
-# ffplay, else SILENT — a box with no sound card is not an error (the
-# same contract as before: the game runs on mute, rc 0 throughout).
-# Notes (the default mode) are synthesized here as triangle blips
-# (integer DSP, 8kHz mono 16-bit; pitch follows fbsound.c's MIDI table,
-# timbre is the synth's own and documented as such). Bash mode renders
-# the cached generator TSVs (22050Hz mono 16-bit) the same way.
-RB_SR_NOTE=8000
-RB_HAS_APLAY=0
-RB_HAS_FFPLAY=0
-rb_snd_init() {
-  if command -v aplay >/dev/null 2>&1; then RB_HAS_APLAY=1; fi
-  if command -v ffplay >/dev/null 2>&1; then RB_HAS_FFPLAY=1; fi
-}
-rb_play_wav() {
-  rb_pw=$1
-  if [ "$RB_HAS_APLAY" -eq 1 ]; then aplay -q "$rb_pw" >/dev/null 2>&1; return 0; fi
-  if [ "$RB_HAS_FFPLAY" -eq 1 ]; then ffplay -nodisp -autoexit -loglevel quiet "$rb_pw" >/dev/null 2>&1; return 0; fi
-  return 0
-}
-# samples in RB_WAV[0..nsamp) -> 16-bit mono WAV at RATE. Hex chunks +
-# one small-argv xxd, the same binary-write path as the framebuffer.
-RB_WAV=(0)
-rb_wav_write() {
-  rbw_p=$1
-  rbw_rate=$2
-  rbw_n=$3
-  rbw_data=$((rbw_n * 2))
-  rbw_size=$((rbw_data + 36))
-  rbw_hex="52494646"
-  rb_wav_le32 $rbw_size
-  rbw_hex="${rbw_hex}${rb_wav_b}"
-  rbw_hex="${rbw_hex}57415645666d7420"
-  rb_wav_le32 16
-  rbw_hex="${rbw_hex}${rb_wav_b}"
-  rb_wav_le16 1
-  rbw_hex="${rbw_hex}${rb_wav_b}"
-  rb_wav_le16 1
-  rbw_hex="${rbw_hex}${rb_wav_b}"
-  rb_wav_le32 $rbw_rate
-  rbw_hex="${rbw_hex}${rb_wav_b}"
-  rbw_byps=$((rbw_rate * 2))
-  rb_wav_le32 $rbw_byps
-  rbw_hex="${rbw_hex}${rb_wav_b}"
-  rb_wav_le16 2
-  rbw_hex="${rbw_hex}${rb_wav_b}"
-  rb_wav_le16 16
-  rbw_hex="${rbw_hex}${rb_wav_b}"
-  rbw_hex="${rbw_hex}64617461"
-  rb_wav_le32 $rbw_data
-  rbw_hex="${rbw_hex}${rb_wav_b}"
-  : > /tmp/rb-snd.hex
-  echo "$rbw_hex" >> /tmp/rb-snd.hex
-  rbw_body=""
-  rbw_count=0
-  rbw_i=1
-  rbw_v=""
-  while [ "$rbw_i" -le "$rbw_n" ]; do
-    rbw_v=${RB_WAV[$rbw_i]}
-    if [ "$rbw_v" -lt -32768 ]; then rbw_v=-32768; fi
-    if [ "$rbw_v" -gt 32767 ]; then rbw_v=32767; fi
-    if [ "$rbw_v" -lt 0 ]; then rbw_v=$((rbw_v + 65536)); fi
-    rbw_lo=$((rbw_v % 256))
-    rbw_hi=$((rbw_v / 256))
-    rbw_body="${rbw_body}${RBHEX[$rbw_lo]}${RBHEX[$rbw_hi]}"
-    rbw_count=$((rbw_count + 1))
-    if [ "$rbw_count" -ge 8000 ]; then
-      echo "$rbw_body" >> /tmp/rb-snd.hex
-      rbw_body=""
-      rbw_count=0
-    fi
-    rbw_i=$((rbw_i + 1))
-  done
-  if [ "$rbw_body" != "" ]; then echo "$rbw_body" >> /tmp/rb-snd.hex; fi
-  xxd -r -p /tmp/rb-snd.hex > "$rbw_p"
-}
-# little-endian appends (out: rb_wav_b hex). Values are non-negative
-# sizes/rates here — no sign handling needed.
-rb_wav_le32() {
-  rbw_w=$1
-  rbw_b0=$((rbw_w % 256))
-  rbw_b1=$((rbw_w / 256 % 256))
-  rbw_b2=$((rbw_w / 65536 % 256))
-  rbw_b3=$((rbw_w / 16777216 % 256))
-  rb_wav_b="${RBHEX[$rbw_b0]}${RBHEX[$rbw_b1]}${RBHEX[$rbw_b2]}${RBHEX[$rbw_b3]}"
-}
-rb_wav_le16() {
-  rbw_w=$1
-  rbw_b0=$((rbw_w % 256))
-  rbw_b1=$((rbw_w / 256))
-  rb_wav_b="${RBHEX[$rbw_b0]}${RBHEX[$rbw_b1]}"
-}
-# rb_note NAME SECSDEC ("C3", "0.15"): triangle blip at the MIDI pitch.
-# Frequencies (milli-Hz) follow fbsound.c's 440*2^((m-69)/12); unknown
-# names are silent (the caller's contract for bad notes).
-rb_note() {
-  rbn_n=$1
-  # width steering: the backend typed rbn_f uint8 from the bare 0 and
-  # truncated every frequency (130810 -> 250). First literal must cover
-  # the real range (73420..783990 milli-Hz, all non-negative).
-  rbn_f=100000
-  case $rbn_n in
-    "D2") rbn_f=73420 ;;
-    "E2") rbn_f=82410 ;;
-    "G2") rbn_f=98000 ;;
-    "C3") rbn_f=130810 ;;
-    "E3") rbn_f=164810 ;;
-    "C4") rbn_f=261630 ;;
-    "C5") rbn_f=523250 ;;
-    "D5") rbn_f=587330 ;;
-    "E5") rbn_f=659250 ;;
-    "G5") rbn_f=783990 ;;
-    *) return 0 ;;
-  esac
-  rbv_s=$2
-  rb_vdec
-  rbn_nsamp=$((rbv_v * 8000 / 1000000))
-  if [ "$rbn_nsamp" -le 0 ]; then return 0; fi
-  if [ "$rbn_nsamp" -gt 48000 ]; then rbn_nsamp=48000; fi
-  RB_WAV=(0)
-  rbn_i=0
-  while [ "$rbn_i" -lt "$rbn_nsamp" ]; do
-    rbn_ph=$((rbn_i * rbn_f / 8000 % 1000))
-    if [ "$rbn_ph" -lt 500 ]; then rbn_t=$((rbn_ph * 2)); else rbn_t=$((2000 - rbn_ph * 2)); fi
-    rbn_tc=$((rbn_t - 500))
-    rbn_nd=$((rbn_nsamp - rbn_i))
-    rbn_s1=$((rbn_tc * 32))
-    rbn_s2=$((rbn_s1 * rbn_nd))
-    rbn_sv=$((rbn_s2 / rbn_nsamp))
-    RB_WAV+=("$rbn_sv")
-    rbn_i=$((rbn_i + 1))
-  done
-  rb_wav_write /tmp/rb-note.wav $RB_SR_NOTE $rbn_nsamp
-  rb_play_wav /tmp/rb-note.wav
-}
-# rb_tsv_wav TSVPATH WAVPATH: cached generator TSV (22050Hz ints)
-# -> 16-bit mono WAV. Parsed by WORD-SPLITTING the whole payload
-# (`for w in $tsv`): runs of tabs/newlines collapse in IFS splitting,
-# so the 32-sample line wraps and the header's trailing separator need
-# no special handling — exactly like the C decoder, which skips all
-# separator runs. (An earlier take-fields-in-a-loop version hit an
-# unlowerable shape — takes went stale inside the loop — so this uses
-# only the game's own production shapes.)
-rb_tsv_wav() {
-  rbt_tsv=$(cat "$1")
-  rbt_wavp=$2
-  rbt_k=0
-  rbt_rate=22050
-  rbt_nsamp=0
-  for rbt_v in $rbt_tsv; do
-    rbt_k=$((rbt_k + 1))
-    if [ "$rbt_k" -eq 3 ]; then rbt_rate=$rbt_v; fi
-    if [ "$rbt_k" -eq 7 ]; then rbt_nsamp=$rbt_v; fi
-  done
-  if [ "$rbt_rate" -le 0 ]; then rbt_rate=22050; fi
-  if [ "$rbt_nsamp" -le 0 ]; then return 0; fi
-  if [ "$rbt_nsamp" -gt 60000 ]; then rbt_nsamp=60000; fi
-  RB_WAV=(0)
-  rbt_got=0
-  rbt_k=0
-  # NOTE: `break`/`continue` do NOT lower inside `for` loops (measured:
-  # silently ignored — the loop runs to completion). They are fine in
-  # `while` loops. So the skip/cap below is nested `if`s instead.
-  for rbt_v in $rbt_tsv; do
-    rbt_k=$((rbt_k + 1))
-    if [ "$rbt_k" -gt 7 ]; then
-      if [ "$rbt_got" -lt "$rbt_nsamp" ]; then
-        rbt_vn=$((rbt_v + 0))
-        RB_WAV+=("$rbt_vn")
-        rbt_got=$((rbt_got + 1))
-      fi
-    fi
-  done
-  rb_wav_write "$rbt_wavp" $rbt_rate $rbt_got
-}
-play_sound() { ps_name=$1
-  if [ "$ps_name" = "-" ] || [ "$ps_name" = "" ]; then return; fi
-  cache_sound $ps_name
-  if [ -f /tmp/mimecroft-snd-$ps_name.tsv ]; then
-    rb_tsv_wav /tmp/mimecroft-snd-$ps_name.tsv /tmp/rb-snd.wav
-    rb_play_wav /tmp/rb-snd.wav
-  fi
-}
-
+# ── sound: the async fbsound DEVICE, not a per-event player ──────────
+# Every play funnels into the runtime's sound device (runtime/fbsound.c):
+#   fb_note NAME SECS   one oscillator voice, synthesised by the device
+#   fb_samples PAYLOAD  a cached generator TSV played as-is
+# Both QUEUE and return: the blocking ALSA write and the synthesis-parser
+# work run on the device's own playback thread. This is what removes the
+# per-effect stall — the previous path synthesised the waveform in bash
+# and then ran `aplay` (or ffplay) SYNCHRONOUSLY on the frame thread, so a
+# 150ms blip stopped the game for 150ms. It also means an effect is NO
+# process at all: nothing to reap, nothing to leak, and no player left
+# running after the effect or after a quit.
+#
+# Notes (the default mode) are the device's own oscillator; the note NAME
+# and duration go through verbatim, so the pitch stays the device's
+# transcription (fbsound.c's note table), not a second synthesiser here.
+# Bash mode hands the cached generator payload to fb_samples; the device
+# parses it on the playback side. A box with no sound card is not an
+# error: fb_note/fb_samples return 0 and the game runs silent.
 # ─── background sound pre-cache ───────────────────────────────────
 # As soon as bash sounds are enabled (the settings menu's SOUND MODE
 # row → BASH, or `--sounds bash`), warm the /tmp sound cache in the
@@ -802,9 +713,8 @@ play_sound() { ps_name=$1
 # hit materials) ahead of the long ones. treasure/shatter jump right
 # after the hit materials: the FIRST claim/shatter plays the treasure
 # sound then, and a COLD cache would otherwise run the ~10K-sample
-# generator synchronously inside the game loop (a multi-second freeze
-# that stalls every swap and lets the webgl device's 2s keyboard-
-# capture window expire mid-game).
+# generator inside the game loop (a multi-second freeze that stalls
+# every swap and lets the keyboard-capture window expire mid-game).
 PRECACHE_N=15
 PRECACHE_LIST=(hit hit-stone hit-dirt hit-wood hit-gold hit-gem treasure shatter thud break shoot walk damage kill mime)
 precache_sounds() {
@@ -815,6 +725,30 @@ precache_sounds() {
   done
 }
 
+# play_sound NAME: queue one cached bash-generated sound. Sets ps_hit=1
+# when the buffer was queued; 0 means the cache is cold and the caller
+# should fall back to the device oscillator. It NEVER generates a sound
+# here: the generator is a real-bash run that takes seconds, and running
+# it on the frame thread is exactly the freeze this path removes. A cold
+# cache asks the SHARED pre-cache worker once (it is idempotent) and the
+# current effect plays as a note instead of waiting.
+play_sound() { ps_name=$1
+  ps_hit=0
+  if [ "$ps_name" = "-" ] || [ "$ps_name" = "" ]; then return 0; fi
+  ps_f=/tmp/mimecroft-snd-$ps_name.tsv
+  if [ -s "$ps_f" ]; then
+    ps_pcm=$(cat "$ps_f")
+    fb_samples "$ps_pcm"
+    ps_hit=1
+    return 0
+  fi
+  if [ "$precache_done" -eq 0 ]; then
+    precache_done=1
+    precache_sounds &
+  fi
+  return 0
+}
+
 play() { pl_note=$1; pl_mat=$2
   # the settings menu is silent — the AI preview runs the game behind it,
   # and its sounds (or a stray claim) must not leak into the menu
@@ -822,20 +756,255 @@ play() { pl_note=$1; pl_mat=$2
   if [ "$sound" -eq 1 ]; then
     if [ "$SOUND_MODE" = "bash" ]; then
       snd_of_note "$pl_note"
+      # "-" is a note a multi-note sample already contains: skip it.
+      if [ "$snd" = "-" ]; then return; fi
+      ps_hit=0
       if [ "$snd" = "hit" ] && [ "$pl_mat" != "" ]; then
         play_sound "hit-$pl_mat"
-      else
+      elif [ "$snd" != "" ]; then
         play_sound $snd
       fi
-      if [ "$snd" != "" ]; then return; fi
+      # a queued sample is the whole sound; a cold cache or "no bash sound
+      # for this note" falls through to the device oscillator below.
+      if [ "$ps_hit" -eq 1 ]; then return; fi
     fi
-    # the note arrives as "NAME SECS" ("C3 0.15") — synth + player
-    # take the name and the duration as separate arguments
+    # the note arrives as "NAME SECS" ("C3 0.15") — the device takes the
+    # name and the duration as separate arguments and QUEUES the voice.
     pl_name=${pl_note%% *}
     pl_secs=${pl_note#* }
-    rb_note "$pl_name" $pl_secs
+    fb_note "$pl_name" $pl_secs
   fi
 }
+
+# ─── mood music: cavegen as a detached, FIFO-driven child ───────────
+# The engine (examples/foley/cavegen.sh play) owns all synthesis and its
+# own audio player. The game writes ONE command line per state change:
+#   mood spooky|happy|danger · injured on|off · drop · quit
+# A FIFO is used because cavegen's play mode reads commands from stdin.
+# A separate `sleep 86400 > FIFO` holds the write end open: without it
+# cavegen sees stdin EOF between commands and quits. Everything runs in
+# a real /bin/sh child so the game's own shell/transpiler never has to
+# open a blocking FIFO. The launcher also starts an orphan guard that
+# kills both helpers ~2 s after this game process disappears.
+#
+# music_send is non-blocking in practice: it checks the recorded engine
+# pid first, and wraps the FIFO write in `timeout 1` (when available) so
+# an engine that dies between the check and the write cannot wedge the
+# frame loop. Writes are tiny and only happen on a mood transition.
+music_send() { ms_line=$1
+  if [ ! -p "$music_fifo" ]; then return; fi
+  if [ -f "$music_pid_file" ]; then
+    ms_mp=$(cat "$music_pid_file" 2>/dev/null)
+    if [ "$ms_mp" = "" ]; then return; fi
+    # pid file: "<group> <engine> <holder>"
+    ms_rest=${ms_mp#* }
+    ms_e=${ms_rest%% *}
+    if [ "$ms_e" = "" ]; then return; fi
+    if kill -0 "$ms_e" 2>/dev/null; then
+      if [ "$music_has_timeout" -eq 1 ]; then
+        timeout 1 sh -c 'printf "%s\n" "$1" > "$2"' sh "$ms_line" "$music_fifo" >/dev/null 2>&1
+      else
+        sh -c 'printf "%s\n" "$1" > "$2"' sh "$ms_line" "$music_fifo" >/dev/null 2>&1
+      fi
+    fi
+  fi
+}
+
+music_start() {
+  if [ "$MUSIC" -ne 1 ]; then return; fi
+  if [ "$music_started" -eq 1 ]; then return; fi
+  # engine: MIMECROFT_MUSIC_ENGINE (explicit) wins; otherwise the
+  # examples dir play.sh exports, then a couple of cwd-relative guesses.
+  ms_eng="${MIMECROFT_MUSIC_ENGINE:-}"
+  ms_custom=0
+  if [ "$ms_eng" != "" ]; then
+    ms_custom=1
+  else
+    if [ "${MIMECROFT_EXAMPLES:-}" != "" ]; then
+      ms_eng="${MIMECROFT_EXAMPLES}/foley/cavegen.sh"
+    elif [ -f "examples/foley/cavegen.sh" ]; then
+      ms_eng="examples/foley/cavegen.sh"
+    elif [ -f "./bash-o4/examples/foley/cavegen.sh" ]; then
+      ms_eng="./bash-o4/examples/foley/cavegen.sh"
+    fi
+  fi
+  if [ "$ms_eng" = "" ] || [ ! -f "$ms_eng" ]; then
+    echo "  music: cavegen not found (set MIMECROFT_MUSIC_ENGINE) — staying silent"
+    MUSIC=0
+    return
+  fi
+  if [ "$music_has_setsid" -eq 0 ]; then
+    echo "  music: setsid not found (needed for a clean engine tree) — staying silent"
+    MUSIC=0
+    return
+  fi
+  # the real engine needs one of the players its play mode supports
+  # (aplay/ffplay/mpv). A custom/fake engine does not, so skip the gate.
+  if [ "$ms_custom" -eq 0 ]; then
+    ms_player=0
+    if command -v aplay >/dev/null 2>&1; then ms_player=1; fi
+    if command -v ffplay >/dev/null 2>&1; then ms_player=1; fi
+    if command -v mpv >/dev/null 2>&1; then ms_player=1; fi
+    if [ "$ms_player" -eq 0 ]; then
+      echo "  music: no audio player (aplay/ffplay/mpv) — staying silent"
+      MUSIC=0
+      return
+    fi
+  fi
+  music_engine=$ms_eng
+  music_fifo="/tmp/mimecroft-music-$$.fifo"
+  music_pid_file="/tmp/mimecroft-music-$$.pid"
+  music_log="/tmp/mimecroft-music-$$.log"
+  rm -f "$music_fifo" "$music_pid_file" "$music_log"
+  # Detached launcher in its own session. $1..$5 are passed AFTER the
+  # sh -c text so the outer shell never has to touch a FIFO. The `&`
+  # inside this child returns control to the game immediately (the whole
+  # sh -c exits). GROUP=$$ is the session/process-group id music_stop
+  # signals; the guard shares that session, so a group kill aimed at the
+  # GAME cannot take the guard with it.
+  setsid /bin/sh -c '
+set -u
+FIFO=$1
+PIDF=$2
+LOG=$3
+ENG=$4
+PARENT=$5
+GROUP=$$
+rm -f "$FIFO" "$PIDF"
+mkfifo "$FIFO" || exit 1
+sleep 86400 >"$FIFO" </dev/null 2>/dev/null &
+HOLDER=$!
+"$ENG" play >"$LOG" 2>&1 <"$FIFO" &
+ENGINE=$!
+printf "%s %s %s\n" "$GROUP" "$ENGINE" "$HOLDER" >"$PIDF"
+# orphan guard: the game died without music_stop (crash/SIGKILL). It is
+# in the engine session, so even a group TERM to the game does not kill
+# it. Remove the bookkeeping first, then kill the whole session.
+if kill -0 "$PARENT" 2>/dev/null; then
+  ( while kill -0 "$PARENT" 2>/dev/null; do sleep 2; done
+    rm -f "$FIFO" "$PIDF" "$LOG"
+    kill -TERM "-$GROUP" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+fi
+exit 0' sh "$music_fifo" "$music_pid_file" "$music_log" "$music_engine" "$$"
+  ms_mp=$(cat "$music_pid_file" 2>/dev/null)
+  if [ "$ms_mp" = "" ]; then
+    echo "  music: engine failed to start — staying silent"
+    MUSIC=0
+    rm -f "$music_fifo" "$music_log"
+    return
+  fi
+  music_started=1
+  music_mood=""
+  music_mood_frame=-100000
+  music_injured=-1
+  music_happy_until=0
+  music_drop_frame=-100000
+  echo "  music: cavegen ambience on ($music_engine)"
+  music_tick
+}
+
+music_stop() {
+  if [ "$music_started" -ne 1 ]; then return; fi
+  music_started=0
+  if [ -p "$music_fifo" ]; then music_send "quit"; fi
+  if [ -f "$music_pid_file" ]; then
+    ms_mp=$(cat "$music_pid_file" 2>/dev/null)
+    if [ "$ms_mp" != "" ]; then
+      # "<group> <engine> <holder>" — the group signal takes the engine,
+      # its player/synth children AND the guard in one shot
+      ms_g=${ms_mp%% *}
+      ms_rest=${ms_mp#* }
+      ms_e=${ms_rest%% *}
+      if [ "$ms_g" != "" ] && [ "$ms_g" != "$ms_mp" ]; then
+        kill -TERM "-$ms_g" 2>/dev/null
+      fi
+      kill "$ms_e" 2>/dev/null
+    fi
+  fi
+  rm -f "$music_fifo" "$music_pid_file"
+  if [ "${MIMECROFT_MUSIC_DEBUG:-}" != "1" ]; then rm -f "$music_log"; fi
+}
+
+# calm the engine while a menu/popup is up; music_tick restores the
+# state-driven mood after it closes
+music_duck() {
+  if [ "$music_started" -ne 1 ]; then return; fi
+  music_send "injured off"
+  music_injured=0
+  if [ "$music_mood" != "spooky" ]; then
+    music_send "mood spooky"
+    music_mood="spooky"
+    music_mood_frame=$frame
+  fi
+}
+
+# force a mood for a popup (bypasses the change cooldown)
+music_force_mood() { mfm_mood=$1
+  if [ "$music_started" -ne 1 ]; then return; fi
+  if [ "$mfm_mood" != "$music_mood" ]; then
+    music_send "mood $mfm_mood"
+    music_mood=$mfm_mood
+    music_mood_frame=$frame
+  fi
+}
+
+# a single accent drop at a discrete event, rate-limited (cavegen has
+# its own ambient drop scheduler; this only marks level/treasure beats)
+music_event_drop() {
+  if [ "$music_started" -ne 1 ]; then return; fi
+  med_gap=$((frame - music_drop_frame))
+  if [ "$med_gap" -lt 480 ]; then return; fi
+  music_send "drop"
+  music_drop_frame=$frame
+}
+
+# per-loop-iteration state check. Cheap: mime_count <= MIME_CAP and it
+# writes ONLY on a change (plus a ~0.5 s cooldown on mood changes so a
+# MIME pacing the 3-cell boundary cannot thrash the 2 s crossfade).
+music_tick() {
+  if [ "$MUSIC" -ne 1 ]; then return; fi
+  if [ "$music_started" -ne 1 ]; then return; fi
+  mt_near=0
+  if [ "$MIMES_ON" -eq 1 ]; then
+    mt_i=0
+    while [ "$mt_i" -lt "$mime_count" ]; do
+      mt_mx=${mx[$mt_i]}
+      mt_mz=${mz[$mt_i]}
+      mt_d=$((mt_mx - px)); abs $mt_d; mt_dx=$av
+      mt_d=$((mt_mz - pz)); abs $mt_d; mt_dz=$av
+      mt_dist=$((mt_dx + mt_dz))
+      if [ "$mt_dist" -le 3 ]; then mt_near=1; fi
+      mt_i=$((mt_i + 1))
+    done
+  fi
+  mt_hp3=$((hp * 3))
+  mt_mood="spooky"
+  if [ "$mt_hp3" -le "$maxhp" ] || [ "$license" -le 1 ] || [ "$mt_near" -eq 1 ]; then
+    mt_mood="danger"
+  elif [ "$frame" -lt "$music_happy_until" ]; then
+    mt_mood="happy"
+  fi
+  if [ "$mt_mood" != "$music_mood" ]; then
+    mt_gap=$((frame - music_mood_frame))
+    if [ "$mt_gap" -ge 30 ]; then
+      music_send "mood $mt_mood"
+      music_mood=$mt_mood
+      music_mood_frame=$frame
+    fi
+  fi
+  mt_hp2=$((hp * 2))
+  mt_inj=0
+  if [ "$hp" -gt 0 ] && [ "$mt_hp2" -le "$maxhp" ]; then mt_inj=1; fi
+  if [ "$mt_inj" -ne "$music_injured" ]; then
+    if [ "$mt_inj" -eq 1 ]; then
+      music_send "injured on"
+    else
+      music_send "injured off"
+    fi
+    music_injured=$mt_inj
+  fi
+}
+
 
 # ─── keyboard: the native fb0 input device ───────────────────────────
 # On the WebGL path the game read its queued keys with
@@ -1238,6 +1407,7 @@ start_anim() { an[0]=$1; an[1]=$2; an[2]=$3; an[3]=$4; an[4]=$5; an[5]=$6
   esac
   anim_t0=$g_now
   anim=1
+  anim_kind=0
   afr[0]=0
   afr[1]=0
 }
@@ -1273,6 +1443,8 @@ try_anim_move() { ta_dx=$1; ta_dz=$2
 start_turn() { tt=$1
   ty=$(((yaw + tt) % 4))
   start_anim $px $pz $yaw $px $pz $ty
+  anim_kind=1
+  anim_turn_tt=$tt
 }
 
 # the display state the renderer uses: fractional camera position/yaw
@@ -1469,6 +1641,12 @@ claim_treasure() { ct_a=$1; ct_b=$2; ct_t=0
         maxhp=$((maxhp + 1))
         hp=$((hp + 1))
         digits_dirty=1
+        # music: a claim is a small happy beat + one accent drop (no-op
+        # when music is off; skipped in the silent menu AI preview)
+        if [ "$music_started" -eq 1 ]; then
+          music_happy_until=$((frame + 300))
+          music_event_drop
+        fi
         # the recovered artifact is dug out — the block vanishes so the
         # label/radar stop showing it
         set_cell $ct_a 1 $ct_b $AIR
@@ -1866,6 +2044,14 @@ RBTEX_TOTAL=1
 RBTEX_OFF=(0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)
 RBTEX_SZ=(0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)
 RBTEX_RGBA=(0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)
+# RBTEX_OPAQUE[idx] = 1 when EVERY texel's alpha is 0 or 255 (the block
+# and RGB textures, the crack aside). rb_o_image may then fill one
+# rectangle per texel in blocks mode: an I record is axis-aligned, so each
+# destination pixel belongs to exactly one texel, the fills cannot
+# interact, and their order cannot change a pixel (see rb_o_image). The
+# gate is conservative — translucent textures keep the strict per-pixel
+# loop, which is the reference the fast path was verified against.
+RBTEX_OPAQUE=(0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)
 # the fragment state the dynamic shader would have baked in: effect
 # switches (set from the game's CRT_ON/CORRUPT_ON) and the canvas the
 # vignette centres on (set from disp_w/disp_h, like the --view arg).
@@ -1873,6 +2059,34 @@ RBF_CRT=0
 RBF_CORRUPT=0
 RBF_VW=320
 RBF_VH=240
+
+# Fragment / projection program parameters. ONE DEFINITION: rb_project,
+# rb_frag and the device runtime all read these (the device copies them
+# through bash-o4/tools/gen_cube_tables.py, which transpiles this script
+# with otranspiler; never transcribe them into C, Rust or GLSL by hand).
+RB_TINT_MAX=127
+RB_TINT_DIV=1000
+RB_TEX_DIV=128
+RB_CRT_PERIOD=6
+RB_CRT_NUM=90
+RB_CRT_DEN=100
+RB_CRACK_SLOT=9
+RB_CRACK_DIV=4
+RB_MIX_MAX=127
+RB_MIX_DIV=128
+RB_CORRUPT_X=7
+RB_CORRUPT_Y=13
+RB_CORRUPT_MOD=97
+RB_VIG_EDGE=450
+RB_VIG_MAX=30
+RB_VIG_DIV=256
+RB_PROJ_XNUM=7
+RB_PROJ_XDEN=10
+RB_PROJ_YNUM=45
+RB_PROJ_YDEN=100
+RB_PROJ_SHIFT_DIV=1000000
+RB_PROJ_Z_DIV=64
+RB_THIN=100
 # camera state (VSC units + VSC cos/sin)
 RBC_X=0
 RBC_Y=0
@@ -2360,6 +2574,7 @@ rb_tex_load() {
   RBTEX_RGBA[$rbx_idx]=$rbx_rgba
   rbx_total=$((rbx_n * rbx_n))
   rbx_k=0
+  rbx_op=1
   while [ "$rbx_k" -lt "$rbx_total" ]; do
     case $rbx_rp in
       *" "*) rbx_rv=${rbx_rp%% *}; rbx_rp=${rbx_rp#* } ;;
@@ -2383,9 +2598,13 @@ rb_tex_load() {
     RBTEX_G+=("$rbx_gv")
     RBTEX_B+=("$rbx_bv")
     if [ "$rbx_rgba" -ne 0 ]; then RBTEX_A+=("$rbx_bv"); else RBTEX_A+=("255"); fi
+    if [ "$rbx_rgba" -ne 0 ]; then
+      if [ "$rbx_bv" -ne 0 ] && [ "$rbx_bv" -ne 255 ]; then rbx_op=0; fi
+    fi
     rbx_off=$((rbx_off + 1))
     rbx_k=$((rbx_k + 1))
   done
+  RBTEX_OPAQUE[$rbx_idx]=$rbx_op
   RBTEX_TOTAL=$rbx_off
 }
 
@@ -2418,6 +2637,7 @@ rb_tex_load4() {
   RBTEX_RGBA[$rbx4_idx]=1
   rbx4_total=$((rbx4_n * rbx4_n))
   rbx4_k=0
+  rbx4_op=1
   while [ "$rbx4_k" -lt "$rbx4_total" ]; do
     case $rbx4_rp in
       *" "*) rbx4_rv=${rbx4_rp%% *}; rbx4_rp=${rbx4_rp#* } ;;
@@ -2447,9 +2667,11 @@ rb_tex_load4() {
     RBTEX_G+=("$rbx4_gv")
     RBTEX_B+=("$rbx4_bv")
     RBTEX_A+=("$rbx4_av")
+    if [ "$rbx4_av" -ne 0 ] && [ "$rbx4_av" -ne 255 ]; then rbx4_op=0; fi
     rbx4_off=$((rbx4_off + 1))
     rbx4_k=$((rbx4_k + 1))
   done
+  RBTEX_OPAQUE[$rbx4_idx]=$rbx4_op
   RBTEX_TOTAL=$rbx4_off
 }
 
@@ -3935,19 +4157,18 @@ rb_o_rect_rot() {
   rb_o_fillquad
 }
 
-# rb_o_image CX CY W H SLOT [ROW] — the I record: unrotated texture blit
+# rb_o_image CX CY W H SLOT — the I record: unrotated texture blit
 # with the texel's own alpha (0 = skip, 255 = opaque, else blend).
-# SHARED, THREE CALLERS: the treasure nameplates (draw_treasure_labels),
-# the mime nameplates (draw_mime_labels) and the settings-menu texture
-# thumbs (sm_tex_thumb_line). The sixth argument is opt-in and empty for
-# every caller but the mime nameplate: see the putrun note below.
+# SHARED, TWO CALLERS: the treasure nameplates (draw_treasure_labels)
+# and the settings-menu texture thumbs (sm_tex_thumb_line). Every texel is
+# written straight (destination x from u, y from v); see the orientation
+# note below.
 rb_o_image() {
   rbov_qcx=$1
   rbov_qcy=$2
   rbov_qw=$3
   rbov_qh=$4
   rbov_ts=$5
-  rbov_qrow=$6
   rbov_tsz=${RBTEX_SZ[$rbov_ts]}
   if [ "$rbov_tsz" -le 0 ]; then return; fi
   rb_o_ndc $rbov_qcx $rbov_qcy
@@ -3971,10 +4192,101 @@ rb_o_image() {
   rbov_bh=$((RFBH - 1))
   if [ "$rbov_maxx" -gt "$rbov_bw" ]; then rbov_maxx=$rbov_bw; fi
   if [ "$rbov_maxy" -gt "$rbov_bh" ]; then rbov_maxy=$rbov_bh; fi
+  # BLOCKS MODE, TEXEL-MAJOR BLIT, for textures with NO PARTIAL ALPHA.
+  # rb_o_corners was called with 0 above, so an I record is axis-aligned
+  # and its box is exactly the set of covered pixels: every destination
+  # pixel belongs to one texture texel, and the mapping
+  # (tu = (x-x0)*tsz/denx, tv = (y-y0)*tsz/deny, clamped) is monotone, so
+  # each texel's destination is a CONTIGUOUS rectangle. One C fill per
+  # texel replaces one SHELL iteration + two shell calls PER PIXEL (a 4K
+  # upscaled plate is ~a million pixels; a 64×64 plate is 4k texels).
+  #
+  # THE FAST PATH REQUIRES THAT THE WRITES CANNOT INTERACT. An I record is
+  # unrotated, so a destination pixel is covered by exactly one texel and
+  # one fill cannot land on another texel's pixel; that is what makes the
+  # per-texel fills identical to the strict per-pixel loop for ANY texture
+  # (opaque or blended). It is still GATED ON RBTEX_OPAQUE as a cheap,
+  # provable subset: the strict path stays the reference for translucent
+  # textures, and a pixel-for-pixel comparison of both paths on the
+  # settings-menu chest thumbnail (32×32 upscaled, blocks mode) is
+  # identical — no texel is skipped, doubled, or off by a stride.
+  #
+  # ORIENTATION: the texel at (tu,tv) is sampled and written STRAIGHT —
+  # destination x from tu, destination y from tv. (The old opaque branch
+  # of the strict path passed rb_putrun (x,y) instead of (y,x), mirroring
+  # every OPAQUE texel across the diagonal while translucent texels stayed
+  # straight: the chest/label thumbnails came out transposed and shifted,
+  # and a treasure nameplate's ink no longer sat on its own plate. Both
+  # paths now agree, and the fast path's rectangle decomposition has the
+  # same orientation as the strict loop.)
+  rbov_area=$(( (rbov_maxx - rbov_minx + 1) * (rbov_maxy - rbov_miny + 1) ))
+  rbov_tsz2=$(( rbov_tsz * rbov_tsz ))
+  rbov_fast=0
+  if [ "$RBD_BLOCKS" -eq 1 ] && [ "$rbov_area" -gt "$rbov_tsz2" ]; then
+    if [ "${RBTEX_OPAQUE[$rbov_ts]}" -eq 1 ]; then
+      # The device's fb_quad_fill turns the four corners into a BBOX and
+      # sizes it (max-min) instead of (max-min+1) on the GPU HUD path, so
+      # a per-texel fill would there be one pixel short on each axis. The
+      # image records this path serves are drawn with no persistent HUD
+      # layer (the menu); when a layer IS live, keep the strict per-pixel
+      # loop, whose fb_span calls are exact on that path.
+      if [ "$hud_layer" -ne 1 ]; then rbov_fast=1; fi
+    fi
+  fi
+  if [ "$rbov_fast" -eq 1 ]; then
+    rbov_ts1=$(( rbov_tsz - 1 ))
+    rbov_xem=$(( rbov_maxx + 1 ))
+    rbov_yem=$(( rbov_maxy + 1 ))
+    rbx_s=$rbov_ts
+    rbov_tv=0
+    while [ "$rbov_tv" -lt "$rbov_tsz" ]; do
+      # destination rows for this texel row: [ys, ye) clipped to the box
+      rbov_ys=$(( rbov_y0 + (rbov_tv * rbov_deny + rbov_tsz - 1) / rbov_tsz ))
+      rbov_ye=$(( rbov_y0 + ((rbov_tv + 1) * rbov_deny + rbov_tsz - 1) / rbov_tsz ))
+      if [ "$rbov_tv" -eq 0 ]; then rbov_ys=$rbov_y0; fi
+      if [ "$rbov_tv" -eq "$rbov_ts1" ]; then rbov_ye=$rbov_yem; fi
+      if [ "$rbov_ys" -lt "$rbov_miny" ]; then rbov_ys=$rbov_miny; fi
+      if [ "$rbov_ye" -gt "$rbov_yem" ]; then rbov_ye=$rbov_yem; fi
+      if [ "$rbov_ys" -lt "$rbov_ye" ]; then
+      rbov_vv=$(( rbov_tv * 1000 / rbov_tsz ))
+      rbov_tu=0
+      while [ "$rbov_tu" -lt "$rbov_tsz" ]; do
+        rbov_xs=$(( rbov_x0 + (rbov_tu * rbov_denx + rbov_tsz - 1) / rbov_tsz ))
+        rbov_xe=$(( rbov_x0 + ((rbov_tu + 1) * rbov_denx + rbov_tsz - 1) / rbov_tsz ))
+        if [ "$rbov_tu" -eq 0 ]; then rbov_xs=$rbov_x0; fi
+        if [ "$rbov_tu" -eq "$rbov_ts1" ]; then rbov_xe=$rbov_xem; fi
+        if [ "$rbov_xs" -lt "$rbov_minx" ]; then rbov_xs=$rbov_minx; fi
+        if [ "$rbov_xe" -gt "$rbov_xem" ]; then rbov_xe=$rbov_xem; fi
+        if [ "$rbov_xs" -lt "$rbov_xe" ]; then
+          rbov_uu=$(( rbov_tu * 1000 / rbov_tsz ))
+          rb_tex_sample $rbx_s $rbov_uu $rbov_vv
+          rbov_xh=$(( rbov_xe - 1 ))
+          rbov_yh=$(( rbov_ye - 1 ))
+          if [ "$rbx_a" -ge 255 ]; then
+            fb_quad_fill $rbov_xs $rbov_ys $rbov_xh $rbov_ys $rbov_xh $rbov_yh $rbov_xs $rbov_yh $rbx_r $rbx_g $rbx_b 255
+          elif [ "$rbx_a" -gt 0 ]; then
+            fb_quad_fill $rbov_xs $rbov_ys $rbov_xh $rbov_ys $rbov_xh $rbov_yh $rbov_xs $rbov_yh $rbx_r $rbx_g $rbx_b $rbx_a
+          fi
+        fi
+        rbov_tu=$((rbov_tu + 1))
+      done
+      fi
+      rbov_tv=$((rbov_tv + 1))
+    done
+    return 0
+  fi
   rbov_y=$rbov_miny
   while [ "$rbov_y" -le "$rbov_maxy" ]; do
     rbov_x=$rbov_minx
     while [ "$rbov_x" -le "$rbov_maxx" ]; do
+      # An I record is unrotated (rb_o_corners 0 above), so its four edge
+      # half-planes are axis-aligned and this loop's box IS the quad: every
+      # pixel in it is covered. The four rb_o_cover calls per pixel were
+      # pure repetition here (the rotated branch below stays for any
+      # rotated record that ever uses it).
+      if [ "$rbov_rot" -eq 0 ]; then
+        rbov_in=1
+      else
       rb_o_cover $rbov_x0 $rbov_y0 $rbov_x1 $rbov_y1 $rbov_x $rbov_y
       rbov_c0=$rbov_hit
       rb_o_cover $rbov_x1 $rbov_y1 $rbov_x2 $rbov_y2 $rbov_x $rbov_y
@@ -3988,6 +4300,7 @@ rb_o_image() {
       if [ "$rbov_c1" -eq 0 ]; then rbov_in=0; fi
       if [ "$rbov_c2" -eq 0 ]; then rbov_in=0; fi
       if [ "$rbov_c3" -eq 0 ]; then rbov_in=0; fi
+      fi
       if [ "$rbov_in" -eq 1 ]; then
         rbov_tu=$(( (rbov_x - rbov_x0) * rbov_tsz / rbov_denx ))
         rbov_tv=$(( (rbov_y - rbov_y0) * rbov_tsz / rbov_deny ))
@@ -4005,24 +4318,15 @@ rb_o_image() {
         else
           if [ "$rbx_a" -ge 255 ]; then
             rb_mkhex $rbx_r $rbx_g $rbx_b
-            # putrun takes (Y, X0, N) — row first — and this call passes
-            # (x, y), i.e. it is mirrored across the diagonal. That is
-            # HEAD's behaviour and it STAYS that way for the default
-            # case: the routine is shared with the treasure nameplates
-            # (draw_treasure_labels) and the settings menu's texture
-            # thumbs (sm_tex_thumb_line), so a correction here re-renders
-            # their opaque texels as well.
-            # The mime nameplate cannot live with the mirrored call: its
-            # ink landed outside its own plate (and clipped off the
-            # bottom of the frame) while the translucent plate stayed
-            # put, so the name was illegible at every quad size. It opts
-            # in with the sixth argument; every other caller keeps the
-            # HEAD call byte for byte.
-            if [ "$rbov_qrow" = "row" ]; then
-              rb_putrun $rbov_y $rbov_x 1 "$rb_pxhex"
-            else
-              rb_putrun $rbov_x $rbov_y 1 "$rb_pxhex"
-            fi
+            # putrun takes (Y, X0, N) — row first. The texel (tu,tv) is
+            # written STRAIGHT (x from tu, y from tv); the old call passed
+            # (x, y), mirroring every OPAQUE texel across the diagonal.
+            # That transposed the settings-menu texture thumbnails (the
+            # chest's horizontal iron band came out vertical and its
+            # planks horizontal) and slid a treasure nameplate's ink off
+            # its translucent plate. Translucent texels were already
+            # straight, so the two halves of an RGBA image disagreed.
+            rb_putrun $rbov_y $rbov_x 1 "$rb_pxhex"
           else
             rbov_fr=$rbx_r
             rbov_fg=$rbx_g
@@ -4398,6 +4702,19 @@ tex_bg_submit() { tbn_name=$1
   # unreaped children. Harvest it from the file instead.
   lt_size_of $tbn_name
   tbn_f=/tmp/mimecroft-bg-$tbn_name.tsv
+  # Final cache already valid: no generation needed. Mark bg TSV "done" so
+  # drain won't poll; drain skips harvest when final cache exists.
+  tbn_fc=/tmp/mimecroft-tex-$tbn_name-$lt_eff-$tex_seed-$tex_ver
+  # `[ -s ]` is the shell's own stat: this test used to run `wc -c` per
+  # texture, i.e. 15 fork/execs on the menu-entry path (~120ms before the
+  # first card frame). The payload's own header is validated at harvest,
+  # so a truncated cache still cannot be uploaded.
+  if [ -s "$tbn_fc" ]; then
+    if [ ! -s "$tbn_f" ]; then echo "#cached" > "$tbn_f"; fi
+    tex_bg_jobs[$tex_bg_n]=$tbn_name
+    tex_bg_n=$((tex_bg_n + 1))
+    return 0
+  fi
   if [ -s "$tbn_f" ]; then
     tex_bg_jobs[$tex_bg_n]=$tbn_name
     tex_bg_n=$((tex_bg_n + 1))
@@ -4407,7 +4724,6 @@ tex_bg_submit() { tbn_name=$1
   # fork heuristic routes a nested bash script exec to a WORKER THREAD
   # (fresh runtime, no parent state copied), so the menu never blocks.
   # The TSV lands in /tmp; the menu polls for it.
-  lt_size_of $tbn_name
   bash "$gen_root/textures/texture-$tbn_name.sh" --tsv --size $lt_eff --seed $tex_seed > /tmp/mimecroft-bg-$tbn_name.tsv &
   tex_bg_jobs[$tex_bg_n]=$tbn_name
   tex_bg_n=$((tex_bg_n + 1))
@@ -4468,6 +4784,26 @@ load_textures() {
   # any mid-game regen) uses the plain loading-screen geometry
   lt_menu=0
   lt_menu_slot=0
+  # If nothing was submitted by the menu, start all texture generations in
+  # background now so they run in parallel (cold cache would otherwise be
+  # ~0.8s each, sequential). Drain below harvests in order as they land.
+  if [ "$tex_bg_n" -eq 0 ]; then
+    tex_bg_submit stone
+    tex_bg_submit sandstone
+    tex_bg_submit water
+    tex_bg_submit brick
+    tex_bg_submit grass
+    tex_bg_submit leaves
+    tex_bg_submit wood
+    tex_bg_submit dirt
+    tex_bg_submit obsidian
+    tex_bg_submit chest
+    tex_bg_submit jpeg
+    tex_bg_submit png
+    tex_bg_submit octet
+    tex_bg_submit text
+    tex_bg_submit crack
+  fi
   # drain any background generations the menu submitted but didn't
   # harvest (the player started early): each harvest is fast (the
   # worker already computed the TSV), so the loading screen never
@@ -4479,7 +4815,8 @@ load_textures() {
     tex_bg_done $sm_bg_i
     if [ "$tbg" -eq 1 ]; then
       sm_bg_name=${sm_tex_name[$sm_bg_i]}
-      if [ ! -f /tmp/mimecroft-tex-$sm_bg_name-$tex_size-$tex_seed-$tex_ver ]; then
+      lt_size_of $sm_bg_name
+      if [ ! -f /tmp/mimecroft-tex-$sm_bg_name-$lt_eff-$tex_seed-$tex_ver ]; then
         if [ "${sm_tex_rgba[$sm_bg_i]}" -eq 1 ]; then
           tex_bg_harvest $sm_bg_i $sm_bg_name ${sm_tex_idx[$sm_bg_i]} 4
         else
@@ -5309,15 +5646,40 @@ draw_rect() { dr_cx=$1; dr_cy=$2; dr_w=$3; dr_h=$4
 }
 
 
-# an erase rect — the device clears this area of the PERSISTENT HUD
-# layer (transparent → the world shows through), so a cell or label can
-# be redrawn without wiping the whole map. Args in milli (cx cy w h).
-# erase_rect: intentionally a NO-OP, loudly. Every frame starts from
-# a fresh rb_clear + world redraw, so there is no persistent overlay
-# layer whose stale cells an erase would clear — the region already
-# shows the world. (The E record only exists for retained layers.)
+# ─── HUD damage tracking ─────────────────────────────────────────────
+# THE DYNAMIC HUD LAYER IS PERSISTENT (fb_hud_layer keeps its pixels
+# between presents). An element is therefore redrawn only when it
+# changed, and the rect it vacated is erased first; the elements that
+# did not change are re-marked for the composite footprint with
+# hud_keep_rect. Per-frame HUD work then scales with the CHANGED area,
+# not the whole canvas — at 4K the old rule repainted every radar blip,
+# every digit and every label plate on every presented frame.
+#
+# Units are MILLI-NDC (0..2000 across the canvas, +y up — the units
+# fmt_ndc produces) with w/h as full extents.
+# erase_rect CX CY W H — clear a rect of the dynamic layer back to
+# transparent, so the static layer/world shows through again.
 erase_rect() { er_cx=$1; er_cy=$2; er_w=$3; er_h=$4
-  er_noop=1
+  # no persistent layer (pixels path / a real fb0): there is nothing to
+  # erase, the fresh world already shows the old position's background
+  if [ "$hud_layer" -ne 1 ]; then return 0; fi
+  fb_hud_erase $er_cx $er_cy $er_w $er_h
+}
+# hud_keep_rect CX CY W H — an unchanged element is already in the layer;
+# mark its rect so this frame's composite still carries it.
+hud_keep_rect() { hk_cx=$1; hk_cy=$2; hk_w=$3; hk_h=$4
+  if [ "$hud_layer" -ne 1 ]; then return 0; fi
+  fb_hud_keep $hk_cx $hk_cy $hk_w $hk_h
+}
+# hud_release: a NON-GAME screen (settings menu, level/game-over popups)
+# owns the canvas. Drop the persistent HUD layer so its panels are not
+# composited over the old game HUD, and force a full rebuild when the
+# game resumes (hud_static_dirty -> fb_hud_invalidate -> full redraw).
+hud_release() {
+  fb_hud_invalidate
+  hud_static_dirty=1
+  hud_dyn_full=1
+  hud_layer=0
 }
 
 # the viewmodel gun — a 3D-looking rectangular shape, bottom-right at 3/4
@@ -5513,99 +5875,54 @@ draw_mime_blip() { mb_i=$1
 
 draw_minimap() {
   if [ "$MINIMAP_MODE" -eq 0 ]; then return 0; fi
-  # the radar BASE (walls + treasure cells) is in the static layer —
-  # per frame only the CHANGED squares update: erase the old cell, draw
-  # the new. The player is a triangle pointing the way they face
-  # (yaw 0 = up on the radar = -z, the world direction the camera
-  # starts in); display yaw (unwrapped, can be negative) so it glides
-  # through the SHORT arc during a turn, mirroring the view.
+  # The persistent dynamic layer keeps every blip that did not move:
+  # only a mime whose radar CELL changed is erased at its old cell and
+  # redrawn at the new one. A dead mime's slot (mime_count shrank — the
+  # kill swaps the last mime in, keeping rmx/rmz with it) has its blip
+  # erased and its "already drawn" cell reset.
   dm_deg=$((dpyw_raw_ms / 1000))
-  if [ "$prev_px" -ne "$dpx" ] || [ "$prev_pz" -ne "$dpz" ] || [ "$prev_deg" -ne "$dm_deg" ]; then
-    if [ "$prev_px" -ge 0 ]; then
-      if [ "$prev_deg" -ne "$dm_deg" ]; then
-        # rotating: the triangle's widest sweep is ~47 milli (its 42
-        # milli bbox grows to √1.25×42 mid-glide), so erase a 62×60 box
-        # — at least 2 px (5 milli) beyond it left/right and 1 px
-        # (3.3 milli) above/below, so no ghost pixels survive a turn
-        # (the old 132-wide row wiped the whole LEFT/RIGHT neighbour
-        # cells) — then restore the base cells (walls/treasures) and
-        # any mimes the box grazed
-        erase_rect $((RADAR_X + prev_px*44)) $((1720 - prev_pz*60)) 62 60
-        draw_radar_cell $((prev_px - 1)) $prev_pz
-        draw_radar_cell $prev_px $prev_pz
-        draw_radar_cell $((prev_px + 1)) $prev_pz
-        dm_ai=0
-        while [ "$dm_ai" -lt "$mime_count" ]; do
-          dm_mx=${mx[$dm_ai]}
-          dm_mz=${mz[$dm_ai]}
-          if [ "$dm_mz" -eq "$prev_pz" ]; then
-            if [ "$dm_mx" -eq "$prev_px" ] || [ "$dm_mx" -eq "$((prev_px - 1))" ] || [ "$dm_mx" -eq "$((prev_px + 1))" ]; then
-              draw_mime_blip $dm_ai
-            fi
-          fi
-          dm_ai=$((dm_ai + 1))
-        done
-      else
-        # a move (angle unchanged): the triangle is 42×42 — erase a 44
-        # box (the cell width), no longer clearing into the neighbour
-        # cells left/right like the old 64 box did
-        erase_rect $((RADAR_X + prev_px*44)) $((1720 - prev_pz*60)) 44 44
-      fi
-    fi
-    prev_px=$dpx
-    prev_pz=$dpz
-    prev_deg=$dm_deg
-  fi
-  # the player square must be clear BEFORE each turn animation frame:
-  # the rotating triangle leaves ghost pixels when the cell it is about
-  # to be drawn in still carries the previous frame's orientation (the
-  # state-change erase above targets the PREVIOUS cell, which can differ
-  # from the display cell the triangle is drawn at). Erase the current
-  # square + restore its base/mimes, then draw the triangle.
-  if [ "$anim" -eq 1 ]; then
-    erase_rect $((RADAR_X + dpx*44)) $((1720 - dpz*60)) 62 60
-    draw_radar_cell $((dpx - 1)) $dpz
-    draw_radar_cell $dpx $dpz
-    draw_radar_cell $((dpx + 1)) $dpz
-    dm_bi=0
-    while [ "$dm_bi" -lt "$mime_count" ]; do
-      dm_mx=${mx[$dm_bi]}
-      dm_mz=${mz[$dm_bi]}
-      if [ "$dm_mz" -eq "$dpz" ]; then
-        if [ "$dm_mx" -eq "$dpx" ] || [ "$dm_mx" -eq "$((dpx - 1))" ] || [ "$dm_mx" -eq "$((dpx + 1))" ]; then
-          draw_mime_blip $dm_bi
-        fi
-      fi
-      dm_bi=$((dm_bi + 1))
-    done
-  fi
-  dm_cxm=$((RADAR_X + dpx*44))
-  dm_cym=$((1720 - dpz*60))
-  fmt_ndc $dm_cxm
-  dm_cxs=$fv
-  fmt_ndc $dm_cym
-  dm_cys=$fv
-  rb_o_tdrop
-  # mimes — bright red blips (ring + coloured core); only MOVED cells
-  # are erased and redrawn (they step every |mime_speed| frames)
+  prev_px=$dpx
+  prev_pz=$dpz
+  prev_deg=$dm_deg
   mi=0
-  while [ "$mi" -lt "$mime_count" ]; do
-    dm_mx=${mx[$mi]}
-    dm_mz=${mz[$mi]}
+  while [ "$mi" -lt 12 ]; do
     dm_rmx=${rmx[$mi]}
     dm_rmz=${rmz[$mi]}
-    if [ "$dm_rmx" -ne "$dm_mx" ] || [ "$dm_rmz" -ne "$dm_mz" ]; then
+    if [ "$mi" -ge "$mime_count" ]; then
+      # a blip left behind by a dead mime
       if [ "$dm_rmx" -ge 0 ]; then
-        # erase just the blip's cell (40×52 covers the 36×48 ring without
-        # punching into the neighbouring cells' static base)
-        erase_rect $((RADAR_X + dm_rmx*44)) $((1720 - dm_rmz*60)) 40 52
+        dm_oxm=$((RADAR_X + dm_rmx*44))
+        dm_oym=$((1720 - dm_rmz*60))
+        erase_rect $dm_oxm $dm_oym 44 56
+        rmx[$mi]=-1
+        rmz[$mi]=-1
       fi
-      rmx[$mi]=$dm_mx
-      rmz[$mi]=$dm_mz
-      draw_mime_blip $mi
+    else
+      dm_mx=${mx[$mi]}
+      dm_mz=${mz[$mi]}
+      if [ "$hud_dyn_full" -eq 1 ] || [ "$hud_radar_hit" -eq 1 ] || [ "$dm_mx" -ne "$dm_rmx" ] || [ "$dm_mz" -ne "$dm_rmz" ]; then
+        if [ "$dm_rmx" -ge 0 ]; then
+          dm_oxm=$((RADAR_X + dm_rmx*44))
+          dm_oym=$((1720 - dm_rmz*60))
+          erase_rect $dm_oxm $dm_oym 44 56
+        fi
+        draw_mime_blip $mi
+        hud_redraws=$((hud_redraws + 1))
+        rmx[$mi]=$dm_mx
+        rmz[$mi]=$dm_mz
+      else
+        dm_cxm=$((RADAR_X + dm_mx*44))
+        dm_cym=$((1720 - dm_mz*60))
+        hud_keep_rect $dm_cxm $dm_cym 44 56
+      fi
     fi
     mi=$((mi + 1))
   done
+  # The player marker is a T record this device path drops on purpose
+  # (rb_o_tdrop, counted): prev_px/prev_pz/prev_deg are still maintained
+  # so a future marker can use the same change gate — and so the
+  # minimap's "did anything move?" state is complete.
+  rb_o_tdrop
 }
 
 # MIMEs carry their own type TEXTURE on the cube (texture-jpeg/png/octet/
@@ -5614,6 +5931,15 @@ draw_minimap() {
 # the whole on-canvas dashboard: score line, radar, instructions
 hud_static_dirty=1   # the radar base must be built before the first frame
 hud_static_built=0   # 0 until the static layer's fills have been recorded
+hud_dyn_full=1       # 1 = every dynamic element must be redrawn this frame
+                     # (first frame / invalidate / no persistent layer)
+hud_layer=0          # 1 while the persistent HUD layer is active
+hud_redraws=0        # dynamic HUD elements redrawn (damage-tracking metric)
+hud_static_builds=0  # static HUD rebuilds (once per level, not per frame)
+g_hudstatic=0        # µs spent rebuilding the static HUD
+g_huderase=0         # µs spent erasing the previous label plates
+hud_digits_hit=0     # a moved label plate was erased over the digit strip
+hud_radar_hit=0      # ... or over the radar, so that group redraws too
 digits_dirty=1       # the score/hp/art/fps digits — redrawn only when they change
 prev_score=""       # previous values for conditional erase+redraw
 prev_hp=""
@@ -5666,6 +5992,33 @@ hud_build_static() {
   d_c_dx=$((d_c_x+d_W/2+d_W/2))
   d_lic_x=$((d_c_dx+3*d_W+2*d_W+d_W/2))
   d_lic_dx=$((d_lic_x+3*d_W+d_W/2))
+  # absolute x of every dynamic digit, resolved ONCE here instead of
+  # re-derived per presented frame (draw_digits only issues the draws)
+  d_s0=$d_score_dx; d_s1=$((d_score_dx+d_W)); d_s2=$((d_score_dx+2*d_W)); d_s3=$((d_score_dx+3*d_W))
+  d_h0=$d_hp_dx;    d_h1=$((d_hp_dx+d_W))
+  d_hs0=$d_hp_sx;   d_h2=$((d_hp_sx+d_W));   d_h3=$((d_hp_sx+2*d_W))
+  d_a0=$d_art_dx;   d_a1=$((d_art_dx+d_W))
+  d_as0=$d_art_sx;  d_a2=$((d_art_sx+d_W));  d_a3=$((d_art_sx+2*d_W))
+  d_w0=$d_w_dx;     d_w1=$((d_w_dx+d_W));    d_w2=$((d_w_dx+2*d_W))
+  d_c0=$d_c_dx;     d_c1=$((d_c_dx+d_W));    d_c2=$((d_c_dx+2*d_W))
+  # damage boxes for the digit GROUPS (milli-NDC, full extents): a group
+  # is erased as a whole before its new glyphs are drawn, so the box is
+  # the group's ink span plus a small margin. A glyph spans 3 cells of
+  # d_W/2 pitch, plus one cell of ink, so the box is (n-1)*d_W + 28 wide.
+  d_g_cy=$((d_Y - 22))
+  d_g_h=68
+  d_sg_cx=$((d_s0 + 56));   d_sg_w=124   # 4 digits
+  d_hg_cx=$((d_h0 + 72));   d_hg_w=156   # 5 chars: nn/nn
+  d_ag_cx=$((d_a0 + 72));   d_ag_w=156   # 5 chars: nn/nn
+  d_wg_cx=$((d_w0 + 40));   d_wg_w=92    # 3 digits
+  d_cg_cx=$((d_c0 + 40));   d_cg_w=92    # 3 digits
+  d_lg_cx=$((d_lic_dx + 8)); d_lg_w=28   # 1 digit
+  # the whole digit strip's bbox, so a label plate erased over it can
+  # force the digit groups to redraw (the erase takes their pixels too)
+  d_strip_x0=$((d_score_x - 12))
+  d_strip_x1=$((d_lic_dx + 40))
+  d_strip_y0=$((d_Y - 56))
+  d_strip_y1=$((d_Y + 12))
   # THE STATIC LAYER IS CACHED IN PRINCIPLE, but the live render paths clear
   # the target every frame: render_frame wipes the pixel surface, and the
   # blocks HUD layer is cleared on activation. Replaying an empty retained
@@ -5736,6 +6089,7 @@ hud_build_static() {
   # end the recording: from here the cached op list replays the layer
   fb_hud_capture 0
   hud_static_built=1
+  hud_static_builds=$((hud_static_builds + 1))
 }
 
 
@@ -5743,71 +6097,114 @@ hud_build_static() {
 # the score/hp/art/fps digit groups — erase + redraw only when a value
 # changed (digits_dirty); the digits are small, so the per-frame cost is
 # zero most frames
+# cached digit state: the glyph CODES change only when a value does, so
+# the per-frame cost is 21 draws and no division/modulo. prev_* are reset
+# by hud_build_static (the C-clear wipes the digits) and force a recompute.
+prev_fps=-1
+prev_afps=-1
+dg_s0=26; dg_s1=26; dg_s2=26; dg_s3=26
+dg_h0=26; dg_h1=26; dg_h2=26; dg_h3=26
+dg_a0=26; dg_a1=26; dg_a2=26; dg_a3=26
+dg_w0=26; dg_w1=26; dg_w2=26
+dg_c0=26; dg_c1=26; dg_c2=26
+dg_lic=26
 draw_digits() {
-  # reuse d_W, d_Y and d_*_dx positions computed in hud_build_static
-  # erase the full digit span for each group (never the label), then redraw.
+  # GROUPS REDRAW ON CHANGE. The persistent layer keeps an unchanged
+  # group's glyphs, so each group below is erased + redrawn only when its
+  # value changed (or on a full refresh), and merely re-marked for the
+  # composite footprint otherwise. The 21 glyph codes are re-derived only
+  # when their group is actually redrawn.
   # score digits (4 digits)
   dh_val=$((score))
-    erase_rect $d_score_dx $((d_Y-24)) $((4*d_W)) 62
-    dh_t=$((dh_val/1000%10+26))
-    dh_a=$((dh_val/100%10+26))
-    dh_b=$((dh_val/10%10+26))
-    dh_c=$((dh_val%10+26))
-    draw_char $dh_t $d_score_dx $d_Y 8 11 0.95 0.85 0.30
-    draw_char $dh_a $((d_score_dx+d_W)) $d_Y 8 11 0.95 0.85 0.30
-    draw_char $dh_b $((d_score_dx+2*d_W)) $d_Y 8 11 0.95 0.85 0.30
-    draw_char $dh_c $((d_score_dx+3*d_W)) $d_Y 8 11 0.95 0.85 0.30
+  if [ "$hud_dyn_full" -eq 1 ] || [ "$hud_digits_hit" -eq 1 ] || [ "$dh_val" != "$prev_score" ]; then
+    hud_redraws=$((hud_redraws + 1))
+    erase_rect $d_sg_cx $d_g_cy $d_sg_w $d_g_h
+    dg_s0=$((dh_val/1000%10+26))
+    dg_s1=$((dh_val/100%10+26))
+    dg_s2=$((dh_val/10%10+26))
+    dg_s3=$((dh_val%10+26))
     prev_score=$dh_val
+    draw_char $dg_s0 $d_s0 $d_Y 8 11 0.95 0.85 0.30
+    draw_char $dg_s1 $d_s1 $d_Y 8 11 0.95 0.85 0.30
+    draw_char $dg_s2 $d_s2 $d_Y 8 11 0.95 0.85 0.30
+    draw_char $dg_s3 $d_s3 $d_Y 8 11 0.95 0.85 0.30
+  else
+    hud_keep_rect $d_sg_cx $d_g_cy $d_sg_w $d_g_h
+  fi
   # HP digits (current / max, slash between)
   dh_val=$((hp*1000+maxhp))
-    erase_rect $d_hp_dx $((d_Y-24)) $((2*d_W)) 62
-    dh_a=$((hp/10+26))
-    dh_b=$((hp%10+26))
-    draw_char $dh_a $d_hp_dx $d_Y 8 11 0.35 0.90 0.40
-    draw_char $dh_b $((d_hp_dx+d_W)) $d_Y 8 11 0.35 0.90 0.40
-    draw_char 37 $d_hp_sx $d_Y 8 11 0.35 0.90 0.40
-    dh_a=$((maxhp/10+26))
-    dh_b=$((maxhp%10+26))
-    erase_rect $((d_hp_sx+d_W)) $((d_Y-24)) $((2*d_W)) 62
-    draw_char $dh_a $((d_hp_sx+d_W)) $d_Y 8 11 0.35 0.90 0.40
-    draw_char $dh_b $((d_hp_sx+2*d_W)) $d_Y 8 11 0.35 0.90 0.40
+  if [ "$hud_dyn_full" -eq 1 ] || [ "$hud_digits_hit" -eq 1 ] || [ "$dh_val" != "$prev_hp" ]; then
+    hud_redraws=$((hud_redraws + 1))
+    erase_rect $d_hg_cx $d_g_cy $d_hg_w $d_g_h
+    dg_h0=$((hp/10+26))
+    dg_h1=$((hp%10+26))
+    dg_h2=$((maxhp/10+26))
+    dg_h3=$((maxhp%10+26))
     prev_hp=$dh_val
+    draw_char $dg_h0 $d_h0 $d_Y 8 11 0.35 0.90 0.40
+    draw_char $dg_h1 $d_h1 $d_Y 8 11 0.35 0.90 0.40
+    draw_char 37 $d_hs0 $d_Y 8 11 0.35 0.90 0.40
+    draw_char $dg_h2 $d_h2 $d_Y 8 11 0.35 0.90 0.40
+    draw_char $dg_h3 $d_h3 $d_Y 8 11 0.35 0.90 0.40
+  else
+    hud_keep_rect $d_hg_cx $d_g_cy $d_hg_w $d_g_h
+  fi
   # ART digits (found / total, slash between)
   dh_val=$((found_count*1000+TREASURE_TOTAL))
-    erase_rect $d_art_dx $((d_Y-24)) $((2*d_W)) 62
-    dh_a=$((found_count/10+26))
-    dh_b=$((found_count%10+26))
-    draw_char $dh_a $d_art_dx $d_Y 8 11 0.60 0.75 0.95
-    draw_char $dh_b $((d_art_dx+d_W)) $d_Y 8 11 0.60 0.75 0.95
-    draw_char 37 $d_art_sx $d_Y 8 11 0.60 0.75 0.95
-    dh_a=$((TREASURE_TOTAL/10+26))
-    dh_b=$((TREASURE_TOTAL%10+26))
-    erase_rect $((d_art_sx+d_W)) $((d_Y-24)) $((2*d_W)) 62
-    draw_char $dh_a $((d_art_sx+d_W)) $d_Y 8 11 0.60 0.75 0.95
-    draw_char $dh_b $((d_art_sx+2*d_W)) $d_Y 8 11 0.60 0.75 0.95
+  if [ "$hud_dyn_full" -eq 1 ] || [ "$hud_digits_hit" -eq 1 ] || [ "$dh_val" != "$prev_art" ]; then
+    hud_redraws=$((hud_redraws + 1))
+    erase_rect $d_ag_cx $d_g_cy $d_ag_w $d_g_h
+    dg_a0=$((found_count/10+26))
+    dg_a1=$((found_count%10+26))
+    dg_a2=$((TREASURE_TOTAL/10+26))
+    dg_a3=$((TREASURE_TOTAL%10+26))
     prev_art=$dh_val
+    draw_char $dg_a0 $d_a0 $d_Y 8 11 0.60 0.75 0.95
+    draw_char $dg_a1 $d_a1 $d_Y 8 11 0.60 0.75 0.95
+    draw_char 37 $d_as0 $d_Y 8 11 0.60 0.75 0.95
+    draw_char $dg_a2 $d_a2 $d_Y 8 11 0.60 0.75 0.95
+    draw_char $dg_a3 $d_a3 $d_Y 8 11 0.60 0.75 0.95
+  else
+    hud_keep_rect $d_ag_cx $d_g_cy $d_ag_w $d_g_h
+  fi
   # fps digits: Wnnn/Annn — wall-clock first, then active, bright white.
-  # Always redrawn (no prev gate) — digits_dirty fires at every glide
-  # completion and every 60-frame window, so the readout tracks.
-  erase_rect $d_w_dx $((d_Y-24)) $((3*d_W)) 62
-  dh_a=$((fps/100+26))
-  dh_b=$((fps/10%10+26))
-  dh_c=$((fps%10+26))
-  draw_char $dh_a $d_w_dx $d_Y 8 11 0.95 0.95 0.95
-  draw_char $dh_b $((d_w_dx+d_W)) $d_Y 8 11 0.95 0.95 0.95
-  draw_char $dh_c $((d_w_dx+2*d_W)) $d_Y 8 11 0.95 0.95 0.95
-  dh_a=$((afps/100+26))
-  dh_b=$((afps/10%10+26))
-  dh_c=$((afps%10+26))
-  erase_rect $d_c_dx $((d_Y-24)) $((3*d_W)) 62
-  draw_char $dh_a $d_c_dx $d_Y 8 11 0.95 0.95 0.95
-  draw_char $dh_b $((d_c_dx+d_W)) $d_Y 8 11 0.95 0.95 0.95
-  draw_char $dh_c $((d_c_dx+2*d_W)) $d_Y 8 11 0.95 0.95 0.95
+  # They are re-derived (and redrawn) only when the sampled value changes.
+  if [ "$hud_dyn_full" -eq 1 ] || [ "$hud_digits_hit" -eq 1 ] || [ "$fps" != "$prev_fps" ]; then
+    hud_redraws=$((hud_redraws + 1))
+    erase_rect $d_wg_cx $d_g_cy $d_wg_w $d_g_h
+    dg_w0=$((fps/100+26))
+    dg_w1=$((fps/10%10+26))
+    dg_w2=$((fps%10+26))
+    prev_fps=$fps
+    draw_char $dg_w0 $d_w0 $d_Y 8 11 0.95 0.95 0.95
+    draw_char $dg_w1 $d_w1 $d_Y 8 11 0.95 0.95 0.95
+    draw_char $dg_w2 $d_w2 $d_Y 8 11 0.95 0.95 0.95
+  else
+    hud_keep_rect $d_wg_cx $d_g_cy $d_wg_w $d_g_h
+  fi
+  if [ "$hud_dyn_full" -eq 1 ] || [ "$hud_digits_hit" -eq 1 ] || [ "$afps" != "$prev_afps" ]; then
+    hud_redraws=$((hud_redraws + 1))
+    erase_rect $d_cg_cx $d_g_cy $d_cg_w $d_g_h
+    dg_c0=$((afps/100+26))
+    dg_c1=$((afps/10%10+26))
+    dg_c2=$((afps%10+26))
+    prev_afps=$afps
+    draw_char $dg_c0 $d_c0 $d_Y 8 11 0.95 0.95 0.95
+    draw_char $dg_c1 $d_c1 $d_Y 8 11 0.95 0.95 0.95
+    draw_char $dg_c2 $d_c2 $d_Y 8 11 0.95 0.95 0.95
+  else
+    hud_keep_rect $d_cg_cx $d_g_cy $d_cg_w $d_g_h
+  fi
   # licence digit (right of LIC label — strikes remaining)
-  dh_val=$((license))
-    erase_rect $d_lic_dx $((d_Y-24)) $d_W 62
-    draw_char $((dh_val+26)) $d_lic_dx $d_Y 8 11 0.95 0.60 0.30
-    prev_lic=$dh_val
+  if [ "$hud_dyn_full" -eq 1 ] || [ "$hud_digits_hit" -eq 1 ] || [ "$license" != "$prev_lic" ]; then
+    hud_redraws=$((hud_redraws + 1))
+    erase_rect $d_lg_cx $d_g_cy $d_lg_w $d_g_h
+    dg_lic=$((license+26))
+    prev_lic=$license
+    draw_char $dg_lic $d_lic_dx $d_Y 8 11 0.95 0.60 0.30
+  else
+    hud_keep_rect $d_lg_cx $d_g_cy $d_lg_w $d_g_h
+  fi
 }
 
 # ─── treasure name labels ───────────────────────────────────────────
@@ -5994,19 +6391,88 @@ restore_under() { ru_cx=$1; ru_cy=$2; ru_w=$3; ru_h=$4
   done
 }
 
-# draw every visible treasure's name label on the HUD layer: erase the
-# previous frame's labels first (healing the radar), then project and
-# draw the current ones. Runs only when the 3D view changed
-# (labels_dirty — the layer is persistent otherwise).
+# erase the label plates drawn last time. The persistent dynamic layer
+# keeps them, so a camera move (dtl_moved) must take them out BEFORE the
+# other dynamic elements are redrawn: a plate painted over the digits or
+# the radar must not be erased after those have already been drawn.
+# A plate rect that overlaps the digit strip or the radar also forces
+# that group to redraw (the erase removes what the plate covered), which
+# is the only reason a "changed" label costs digit/blip work.
+hud_digits_hit=0
+hud_radar_hit=0
+hud_erase_labels() {
+  hud_digits_hit=0
+  hud_radar_hit=0
+  he_rx0=$((RADAR_X - 28))
+  he_rx1=$((RADAR_X + MAP_W*44 + 28))
+  he_ry0=$((1720 - MAP_D*60 - 28))
+  he_ry1=1748
+  he_t=0
+  while [ "$he_t" -lt "$TREASURE_TOTAL" ]; do
+    he_lx=${ltlx[$he_t]}
+    if [ "$he_lx" -ge 0 ]; then
+      he_ly=${ltly[$he_t]}
+      he_w=${ltlw[$he_t]}
+      he_h=${ltlh[$he_t]}
+      erase_rect $he_lx $he_ly $he_w $he_h
+      # does the erased plate reach the digit strip / the radar?
+      he_x0=$((he_lx - he_w/2))
+      he_x1=$((he_lx + he_w/2))
+      he_y0=$((he_ly - he_h/2))
+      he_y1=$((he_ly + he_h/2))
+      if [ "$he_x0" -lt "$d_strip_x1" ] && [ "$he_x1" -gt "$d_strip_x0" ] && [ "$he_y0" -lt "$d_strip_y1" ] && [ "$he_y1" -gt "$d_strip_y0" ]; then
+        hud_digits_hit=1
+      fi
+      if [ "$he_x0" -lt "$he_rx1" ] && [ "$he_x1" -gt "$he_rx0" ] && [ "$he_y0" -lt "$he_ry1" ] && [ "$he_y1" -gt "$he_ry0" ]; then
+        hud_radar_hit=1
+      fi
+      ltlx[$he_t]=-1
+    fi
+    he_t=$((he_t + 1))
+  done
+}
+
+# draw every visible treasure's name label on the HUD layer. Runs when the
+# 3D view changed (dtl_moved) — the old plates were already erased by
+# hud_erase_labels — and does NOTHING when the camera is unchanged: the
+# persistent layer still carries the plates, so they are only re-marked
+# for this frame's composite footprint.
+# Cached camera pose for the label change gate. NUMERIC compares (not a
+# per-frame "${a}_${b}_${c}_${d}" string build, which allocated every
+# presented frame). dtl_n = the number of labels drawn last projection.
+dtl_ok=0
+dtl_pcx=0
+dtl_pcz=0
+dtl_pyw=0
+dtl_pcr=0
+dtl_n=0
+dtl_moved=0
 draw_treasure_labels() {
+  if [ "$dtl_moved" -eq 0 ]; then
+    # Camera unchanged: keep the plates in this frame's footprint (no
+    # ray-cast, no projection, no re-blit).
+    dtl_t=0
+    while [ "$dtl_t" -lt "$TREASURE_TOTAL" ]; do
+      dtl_lx=${ltlx[$dtl_t]}
+      if [ "$dtl_lx" -ge 0 ] 2>/dev/null; then
+        dtl_ly=${ltly[$dtl_t]}
+        dtl_w=${ltlw[$dtl_t]}
+        dtl_h=${ltlh[$dtl_t]}
+        hud_keep_rect $dtl_lx $dtl_ly $dtl_w $dtl_h
+      fi
+      dtl_t=$((dtl_t + 1))
+    done
+    return 0
+  fi
+  dtl_ok=1
+  dtl_pcx=$dpcx_ms
+  dtl_pcz=$dpcz_ms
+  dtl_pyw=$dpyw_ms
+  dtl_pcr=$crouched
+  dtl_n=0
   dtl_t=0
   while [ "$dtl_t" -lt "$TREASURE_TOTAL" ]; do
-    dtl_px=${ltlx[$dtl_t]}
-    if [ "$dtl_px" -ge 0 ]; then
-      erase_rect ${ltlx[$dtl_t]} ${ltly[$dtl_t]} ${ltlw[$dtl_t]} ${ltlh[$dtl_t]}
-      restore_under ${ltlx[$dtl_t]} ${ltly[$dtl_t]} ${ltlw[$dtl_t]} ${ltlh[$dtl_t]}
-      ltlx[$dtl_t]=-1
-    fi
+    ltlx[$dtl_t]=-1
     treasure_label_visible $dtl_t
     if [ "$tlv" -eq 1 ]; then
       project_label $dtl_t
@@ -6021,11 +6487,13 @@ draw_treasure_labels() {
         dtl_h=$fv
         dtl_idx=$((LABEL_TEX0 + dtl_t))
         rb_o_image $dtl_cx $dtl_cy $dtl_w $dtl_h $dtl_idx
+        hud_redraws=$((hud_redraws + 1))
 
         ltlx[$dtl_t]=$pndc_x_ms
         ltly[$dtl_t]=$pndc_y_ms
         ltlw[$dtl_t]=$pndc_w_ms
         ltlh[$dtl_t]=$pndc_h_ms
+        dtl_n=$((dtl_n + 1))
       fi
     fi
     dtl_t=$((dtl_t + 1))
@@ -6039,45 +6507,39 @@ draw_treasure_labels() {
 draw_flash() {
   # TRANSIENT flash payload: two R records routed to the separate
   # flash layer (cleared every swap) rather than the persistent HUD layer.
-  fb_overlay_flash "8 0.580 -0.11 0.44 0.44 30 1.0 0.82 0.2 0.45
-8 0.575 -0.11 0.10 0.10 75 1.0 1.0 0.9 1.0
+  if [ "$muzzle" -le 0 ]; then return 0; fi
+  fb_overlay_flash "0.580 -0.11 0.44 0.44 30 1.0 0.82 0.2 0.45
+0.575 -0.11 0.10 0.10 75 1.0 1.0 0.9 1.0
 "
 }
 
 
 draw_hud_canvas() {
-  # NO RETAINED HUD LAYER ON THE SIMPLE PATH. render_frame's leading
-  # rb_clear wipes every pixel and then repaints the world, so the STATIC
-  # base — labels, instructions, radar base, gun — has to be re-drawn on
-  # EVERY presented frame. Gating this on hud_static_dirty (the rule for a
-  # device that keeps a persistent HUD layer between swaps) left frame 1
-  # complete and every later frame showing only the dynamic parts: the
-  # "HUD disappears" bug. hudb = this rebuild; the main loop's later gspan
-  # "hud" then measures only the per-frame part (minimap + digits +
-  # labels).
-  # THE HUD IS BUILT IN THE DEVICE'S OWN LAYER on the blocks path
-  # (fb_hud_layer): the primitives below then write a clean layer instead
-  # of the surface, so the HUD is drawn WHILE the GPU is still rendering
-  # the world it will sit on and fb_present composites the two after the
-  # read-back. That is the whole point — the read-back is where a Full HD
-  # frame's time goes (measured 15 ms at 1920x1080), and the HUD used to be
-  # serialised behind it. The layer is ERASED on activation, so every
-  # presented frame draws the whole HUD: no state carries between frames,
-  # and nothing may be skipped (a skipped element is a hole, not a stale
-  # pixel).
+  # THE HUD IS BUILT IN THE DEVICE'S PERSISTENT LAYERS (fb_hud_layer).
+  # The static part (labels, instructions, radar base, gun) is captured
+  # ONCE per level into O_static and only rebuilt when hud_static_dirty;
+  # the dynamic part (radar blips, digits, label plates) lives in a
+  # second layer that SURVIVES between presents, so each element is
+  # erased + redrawn only when it changed and merely re-marked (fb_hud_keep)
+  # when it did not. Per-frame HUD work therefore scales with the CHANGED
+  # area instead of the whole canvas — the old rule repainted the entire
+  # dynamic HUD on every presented frame.
   #
-  # Without that layer (pixels mode, a real /dev/fb0) the world must land
-  # FIRST, because its readback is written into the SAME surface this
-  # function draws into — collecting after the HUD would overwrite every
-  # HUD pixel with the world. No pending frame = a cheap no-op.
+  # A static rebuild means the level/resolution/textures changed, so the
+  # dynamic layer is invalidated too (no blip or plate from the old
+  # screen may survive) and every group redraws this frame.
   #
-  # THE DEVICE DECIDES, not the draw backend. fb_hud_layer returns 1 only
-  # when the layer really exists: it refuses on a real /dev/fb0 (whose HUD
-  # has to reach the device mapping, which a layer never does) and when
-  # the layer's memory cannot be had. `if fb_hud_layer 1` makes that
-  # verdict the branch, so a refusal falls back to collecting the world
-  # FIRST — the pixels-path order below — instead of trusting a layer that
-  # is not there and letting the read-back paint the HUD away.
+  # FRAME-PACING FALLBACK: nothing here must ever draw a partial HUD. A
+  # frame that is not ready simply leaves the layer untouched, and
+  # fb_present composites the previous COMPLETE HUD set.
+  #
+  # Without the layer (a real /dev/fb0, or no overlay memory) the world
+  # must land FIRST and the HUD is drawn straight onto the surface; that
+  # path has no persistence, so it keeps the full-redraw rule
+  # (hud_dyn_full=1).
+  if [ "$hud_static_dirty" -eq 1 ]; then
+    fb_hud_invalidate
+  fi
   hud_layer=0
   if [ "$RBD_BLOCKS" -eq 1 ]; then
     if fb_hud_layer 1; then
@@ -6086,45 +6548,51 @@ draw_hud_canvas() {
   fi
   if [ "$hud_layer" -eq 0 ]; then
     fb_world_collect
-  fi
-  hud_static_was=$hud_static_dirty
-  gspan "hudb"
-  hud_build_static
-  hud_static_dirty=0
-  # The simple fb0 path clears the WHOLE frame every render (rb_clear in
-  # render_frame wipes pixels, not a retained HUD layer), so every HUD
-  # element must be redrawn each presented frame.  The static base is
-  # replayed above; the dynamic parts below must not be gated on "dirty"
-  # flags that assume a persistent surface — a cleared frame with a
-  # skipped digit redraw is a blank/flash.
-  if [ "$hud_static_was" -eq 1 ] || [ "$hud_layer" -eq 1 ]; then
-    # the rebuild wiped the whole layer — reset the dynamic-cell state
-    # so the triangle, mime blips and labels are redrawn this frame
-    prev_px=-1
-    prev_pz=-1
-    prev_deg=-1
-    dm_i=0
-    while [ "$dm_i" -lt "$MIME_CAP" ]; do
-      rmx[$dm_i]=-1
-      rmz[$dm_i]=-1
-      dm_i=$((dm_i + 1))
-    done
-    # the rebuild cleared the labels too — redraw them
-    labels_dirty=1
+    hud_dyn_full=1
   fi
   gspan "hudb"
-  # ONE fb_overlay payload per frame on the blocks path: the static HUD
-  # and all dynamic parts (minimap + digits + labels) go through a single
-  # device write, and fb_present composites it over the world readback.
-  # The flash is a separate fb_overlay_flash so it clears every swap.
+  if [ "$hud_layer" -eq 1 ] && [ "$hud_static_built" -eq 1 ] && [ "$hud_static_dirty" -eq 0 ]; then
+    # Static HUD already captured in the persistent O_static layer: skip
+    # the expensive shell-side rebuild (map scan + text/glyph draws).
+    :
+  else
+    gtick
+    hb_t0=$g_now
+    hud_build_static
+    gtick
+    g_hudstatic=$((g_hudstatic + g_now - hb_t0))
+    hud_static_dirty=0
+    hud_dyn_full=1
+  fi
+  gspan "hudb"
+  # Did the camera (and therefore every projected label) move? The label
+  # plates are part of the dynamic layer, so they are erased/re-projected
+  # only when something they depend on changed.
+  dtl_moved=0
+  if [ "$hud_dyn_full" -eq 1 ] || [ "$dtl_ok" -eq 0 ] || [ "$dpcx_ms" -ne "$dtl_pcx" ] || [ "$dpcz_ms" -ne "$dtl_pcz" ] || [ "$dpyw_ms" -ne "$dtl_pyw" ] || [ "$crouched" -ne "$dtl_pcr" ]; then
+    dtl_moved=1
+  fi
+  # Erase the old plates FIRST: they were painted over the digits and the
+  # radar, and those groups are redrawn (or kept) below. A plate rect that
+  # overlaps either group sets hud_digits_hit / hud_radar_hit so the erase
+  # cannot leave a hole in an otherwise unchanged group.
+  hud_digits_hit=0
+  hud_radar_hit=0
+  if [ "$dtl_moved" -eq 1 ]; then
+    gtick
+    he_t0=$g_now
+    hud_erase_labels
+    gtick
+    g_huderase=$((g_huderase + g_now - he_t0))
+  fi
+  gspan "hudb"
   draw_minimap
   draw_flash
   draw_digits
   digits_dirty=0
-  if [ "$labels_dirty" -eq 1 ]; then
-    draw_treasure_labels
-    labels_dirty=0
-  fi
+  draw_treasure_labels
+  labels_dirty=0
+  hud_dyn_full=0
   if [ "$hud_layer" -eq 1 ]; then
     fb_hud_layer 0
   fi
@@ -6585,11 +7053,12 @@ draw_settings_menu() {
   esac
   if [ "$sm_sel" -eq 11 ]; then sm_mark=">"; else sm_mark=" "; fi
   echo "  $sm_mark  difficulty  : $sm_diff_s"
-  # canvas card — the card draw lives in draw_settings_card (below),
-  # which the menu loop calls every frame AFTER the 3D render/clear
-  # and before the single present. The terminal echoes above run once
-  # per call (not per frame), so they stay here.
-  draw_settings_card
+  # The canvas card is NOT drawn here. This function is the TERMINAL copy
+  # (echoed on menu entry and on a key change); draw_settings_card is the
+  # canvas half and is called by the menu loop AFTER the clear/preview wipe
+  # and before the single present. Drawing it here as well was a second
+  # full card raster (≈40ms of per-glyph device calls) on the frame that
+  # opens the menu — exactly the entry stall this path removes.
 }
 
 # the menu's canvas card, drawn over the current rows (the 3D preview
@@ -6835,25 +7304,40 @@ preview_frame() {
 
 settings_menu() {
   if [ "$headless" -eq 1 ]; then return; fi
+  hud_release
   menu_active=1
+  # music ducks while the card is up (calm layer, no heartbeat); the
+  # game loop's music_tick restores the state-driven mood afterwards
+  music_duck
   sm_mode=$1
   sm_disp_old=$disp_size
+  # NOTHING SLOW BEFORE THE FIRST FRAME. The menu has to come up at the
+  # speed of one card draw, so the entry only echoes the terminal copy and
+  # the loop's first iteration draws the card (one draw, no 3D preview):
+  #   • the 15 texture-thumbnail jobs are deferred until after that first
+  #     present (sm_tex_pending). They used to be submitted HERE, and each
+  #     cache-hit check ran `wc -c` — 15 fork/execs that blocked the frame
+  #     thread for ~120ms before the card could be drawn;
+  #   • the pre-game 3D preview (start_level + a full render) is deferred
+  #     the same way (sm_prev_pending), so the card is the FIRST frame
+  #     instead of the frame after the maze regeneration.
   tex_bg_n=0
   sm_bg_i=0
-  while [ "$sm_bg_i" -lt "$sm_tex_total" ]; do
-    tex_bg_submit ${sm_tex_name[$sm_bg_i]}
-    sm_bg_i=$((sm_bg_i + 1))
-  done
-  # the first loop iteration draws the card over the fresh rows and
-  # presents it (draw_settings_menu echoes the terminal copy once here;
-  # the per-frame card redraw + present is the loop tail below).
+  sm_tex_pending=1
+  sm_first=1
+  sm_prev_pending=0
+  if [ "$sm_mode" != "live" ]; then sm_prev_pending=1; fi
+  # the current size/seed are the baseline: the first loop iteration must
+  # not mistake "unset" for "changed" and submit all 15 jobs a second time.
+  sm_told_size=$tex_size
+  sm_told_seed=$tex_seed
+  # terminal copy only — the canvas card is drawn by the loop, after the
+  # clear/preview wipe and before the single present.
   draw_settings_menu
   # the PRE-GAME menu runs the 3D AI preview in the background (the
-  # mid-game "live" menu is over the real game, so no preview there)
+  # mid-game "live" menu is over the real game, so no preview there);
+  # it starts after the first card frame (sm_prev_pending, loop tail).
   sm_prev_key=""
-  if [ "$sm_mode" != "live" ]; then
-    preview_start
-  fi
   sm_done=0
   while [ "$sm_done" -eq 0 ]; do
     # THE WINDOW'S CLOSE. This is a separate loop from the game loop, so
@@ -6930,6 +7414,9 @@ settings_menu() {
     # menu never blocks on generation (the worker computes it); the
     # parse + upload on harvest is fast. Falls back to the synchronous
     # load_tex (one per iteration) when a job's TSV never lands.
+    # SKIPPED on the first iteration: that one is the card's first frame
+    # (the jobs are launched at the tail, after it is on screen).
+    if [ "$sm_first" -eq 0 ]; then
     if [ "$tex_size" -ne "$sm_told_size" ] || [ "$tex_seed" -ne "$sm_told_seed" ]; then
       sm_tex_n=0
       sm_told_size=$tex_size
@@ -6956,6 +7443,7 @@ settings_menu() {
         sm_tex_n=$((sm_tex_n + 1))
       fi
     fi
+    fi
     # composite + present, once per iteration: the 3D preview (or the
     # clear when there is no preview) wipes the rows, so the card is
     # redrawn AFTER the wipe and before the single present. Drawing the
@@ -6977,6 +7465,25 @@ settings_menu() {
     fi
     draw_settings_card
     rb_present
+    # the card is on screen. NOW do the deferred work: launch the texture
+    # thumbnail jobs (background) and start the pre-game AI preview. Both
+    # are off the first-frame path, so Esc/entry latency is one card draw.
+    if [ "$sm_first" -eq 1 ]; then
+      sm_first=0
+      if [ "$sm_tex_pending" -eq 1 ]; then
+        sm_tex_pending=0
+        tex_bg_n=0
+        sm_bg_i=0
+        while [ "$sm_bg_i" -lt "$sm_tex_total" ]; do
+          tex_bg_submit ${sm_tex_name[$sm_bg_i]}
+          sm_bg_i=$((sm_bg_i + 1))
+        done
+      fi
+      if [ "$sm_prev_pending" -eq 1 ]; then
+        sm_prev_pending=0
+        preview_start
+      fi
+    fi
     fb_sleep_us 8000
   done
   # the preview is done — restore the full brightness; the real game
@@ -6986,6 +7493,8 @@ settings_menu() {
   fi
   # the menu is over — game sounds are unmuted
   menu_active=0
+  # restore the state-driven music mood now (the game loop also ticks)
+  music_tick
   # the menu's background load is done — main's load_textures replays
   # the /tmp cache with the plain loading-screen geometry
   lt_menu=0
@@ -7121,6 +7630,11 @@ start_level() {
 # q quits). Heals 1 HP (capped) and advances the level.
 level_clear_popup() {
   echo ""
+  hud_release
+  # music: a clean win gets the happy layer and one celebratory drop
+  music_happy_until=$((frame + 900))
+  music_force_mood "happy"
+  music_event_drop
   echo "═══════════════════════════════════════════════"
   echo "   LEVEL $level CLEARED — all $TREASURE_TOTAL artifacts recovered!"
   echo "   score $score · hp $hp/$maxhp"
@@ -7168,6 +7682,9 @@ level_clear_popup() {
 # the licence strike carries the penalty (3 strikes revoke it = game over).
 mined_out_popup() {
   echo ""
+  hud_release
+  # music: a lost artifact is a danger beat
+  music_force_mood "danger"
   echo "═══════════════════════════════════════════════"
   echo "   MINED OUT — an artifact was SHATTERED!"
   echo "   score $score · hp $hp/$maxhp · licence $license / 3"
@@ -7215,6 +7732,13 @@ mined_out_popup() {
 # after the dismissal.
 game_over_popup() {
   echo ""
+  hud_release
+  # music: the losing beat — danger plus the heartbeat overlay
+  music_force_mood "danger"
+  if [ "$music_started" -eq 1 ]; then
+    music_send "injured on"
+    music_injured=1
+  fi
   echo "═══════════════════════════════════════════════"
   if [ "$hp" -le 0 ]; then
     echo "   GAME OVER — the MIMEs got you on level $level!"
@@ -7309,6 +7833,12 @@ print_stats() {
     # there is no device to read. The line is kept as an explicit
     # "not applicable" so the stats block keeps its shape.
     echo "#stats:   gl-hud: n/a (native fb0 — no GL counters)"
+    # damage-tracking observability: how much dynamic HUD was actually
+    # redrawn (elements) and the exact HUD microseconds (the ms/f figure
+    # above rounds to whole milliseconds and hides the change).
+    s_hudus=$((g_hud / frame))
+    s_hudbus=$((g_hudb / frame))
+    echo "#stats:   hud-work: redraws=${hud_redraws} static_builds=${hud_static_builds} hud=${s_hudus}us/f (${g_hud}us) hudb=${s_hudbus}us/f (${g_hudb}us) static=${g_hudstatic}us erase=${g_huderase}us frames=${frame}"
     # vsync deadline breakdown (separate section): how many frames missed
     # the 16.67ms refresh slot — each miss costs 2+ refresh periods, which
     # is the 55fps drop. avg-period = the mean top→top frame interval;
@@ -7360,16 +7890,11 @@ main() {
   headless=0
   if [ "$FB_DUMP" != "" ]; then sound=$((0)); headless=1; fi
   # --demo is a headless BENCHMARK: scripted play, no window, no listener,
-  # and (on a box like this one) no audio device at all — but it was still
-  # spawning aplay for every note (measured: 12 spawns per 10s run, each a
-  # fork+exec that only fails) and, worse, paying the treasure fanfare's
-  # 200ms of `sleep 0.05` spacing. Sound is off there for the same reason
-  # the PPM dump path turns it off: nobody can hear it.
+  # and (on a box like this one) no audio device at all. Sound is off there
+  # for the same reason the PPM dump path turns it off: nobody can hear it
+  # (and the fanfare's 200ms of `sleep 0.05` spacing would pace the bench).
   if [ "$demo" = "1" ]; then sound=$((0)); fi
   if [ "$FBWIN" = "1" ]; then headless=1; fi
-  # probe the plain audio players once (aplay, else headless ffplay,
-  # else silent): every play() below funnels through the result.
-  rb_snd_init
   # the stats clock starts at the GAME LOOP, not here: g_total used to
   # include the whole startup phase (shader compile, maze gen, texture
   # + label generation, the "ready." sleep) while no gspan bucket did —
@@ -7427,6 +7952,15 @@ main() {
   else
     echo "  fb0: simple framebuffer ${disp_w}x${disp_h} -> ${RFB_PATH} (bash rasterizer)"
   fi
+  # OPEN THE SOUND DEVICE DURING STARTUP, not on the first effect.
+  # fb_sound_ready dlopen()s libasound and snd_pcm_open()s the default
+  # device; on this box that is ~100-400ms, and paying it when the first
+  # shot lands is a visible one-frame hitch even though every later effect
+  # is queued and asynchronous. A no-card box answers 0 here and the game
+  # runs silent, exactly as before.
+  if [ "$sound" -eq 1 ]; then
+    fb_sound_ready
+  fi
   if [ "$FBWIN" = "1" ]; then
     echo "  fb0: window — none on the simple path (use FB_DUMP for a PPM)"
   fi
@@ -7449,6 +7983,7 @@ main() {
       echo "== Quit."
       print_stats
       rb_present
+      music_stop
       return
     fi
     # the pre-game menu can change the DISPLAY row — apply the new canvas
@@ -7480,6 +8015,9 @@ main() {
   frame=$((0))
   quit=$((0))
   dirty=1
+  # mood music: the world exists — start the detached cavegen ambience
+  # (a no-op unless --music / MIMECROFT_MUSIC=1; sends the opening mood)
+  music_start
   # vsync deadline tracking: measure the actual frame period (frame-top →
   # frame-top) against the 60Hz refresh (16667µs). A period that clears
   # 20ms means the frame missed its vsync slot — it cost 2+ refresh
@@ -7516,7 +8054,7 @@ main() {
     # fps; DEMO_FRAMES stays as a safety cap.
     if [ "$demo" -eq 1 ]; then
       demo_el=$((g_now - g_t0))
-      if [ "$demo_el" -ge 10000000 ] || [ "$frame" -ge "$DEMO_FRAMES" ]; then quit=1; fi
+      if [ "$demo_el" -ge "$DEMO_MAX_US" ] || [ "$frame" -ge "$DEMO_FRAMES" ]; then quit=1; fi
     fi
     gtick
     g_last=$g_now
@@ -7568,6 +8106,19 @@ main() {
       case $wr_h in ''|*[!0-9]*) wr_ok=0 ;; esac
       if [ "$wr_ok" -eq 1 ]; then win_resize $wr_w $wr_h; fi
     fi
+    # While a glide runs, keep DRAINING the key queue. A held turn key
+    # auto-repeats (~30/s); leaving those events queued made the camera keep
+    # turning for many steps after the key was released. Turns are coalesced
+    # to "still held" (turn_held_frame); one non-turn key is remembered and
+    # applied when the glide ends.
+    if [ "$anim" -eq 1 ]; then
+      _k=$(key_name)
+      case $_k in
+        *ArrowLeft*|*ArrowRight*) turn_held_frame=$frame ;;
+        "") ;;
+        *) [ -z "$pending_key" ] && pending_key=$_k ;;
+      esac
+    fi
     # one action at a time: input is queued until the current glide ends
     if [ "$anim" -eq 0 ]; then
       # demo auto-play: scripted patrol so the demo exercises MOVEMENT + the
@@ -7580,7 +8131,7 @@ main() {
         # no input (the default) this changes nothing, but a bench that keeps
         # a movement key in the queue gets a scene whose view changes on EVERY
         # iteration — the only way a frame rate can be measured on this path.
-        keys=$(key_name)
+        if [ -n "$pending_key" ]; then keys=$pending_key; pending_key=""; else keys=$(key_name); fi
         if [ "$keys" = "" ]; then
         case $((frame % 200)) in
           25)  keys="w" ;;
@@ -7594,7 +8145,7 @@ main() {
         esac
         fi
       else
-        keys=$(key_name)
+        if [ -n "$pending_key" ]; then keys=$pending_key; pending_key=""; else keys=$(key_name); fi
       fi
       # THE CLOSE BUTTON (native window only). fb_window_closed returns 0
       # when there is no window at all, so this test is false on every
@@ -7666,6 +8217,18 @@ main() {
         pz=${an[4]}
         yaw=${an[5]}
         anim=0
+        # A quarter turn ENDS exactly on a cardinal. Continue to the next one
+        # only if a rotate key was seen in the last few frames (still held);
+        # a release stops right here instead of replaying queued repeats.
+        if [ "$anim_kind" -eq 1 ] && [ $((frame - turn_held_frame)) -le 3 ]; then
+          turn_held_frame=-100
+          start_turn "$anim_turn_tt"
+        else
+          anim_kind=0
+        fi
+        if [ "${SH2_TURN_DEBUG:-}" != "" ]; then
+          echo "turn: frame=$frame yaw=$yaw anim_kind=$anim_kind" >&2
+        fi
         # the glide just completed — refresh the FPS readouts from THIS
         # animation: W = frames / glide duration, A = frames / (glide
         # duration − sleeps). The old fixed 60-frame window sampled wall
@@ -7722,6 +8285,8 @@ main() {
         if [ "$mimes_moved" -eq 1 ]; then dirty=1; fi
       fi
     fi
+    # mood music: at most one FIFO write on a mood/injured transition
+    music_tick
     gspan "mime"
     # The 3D view is a pure function of the camera pose + the map + the
     # mime positions, so it is CACHED: re-render (the ~768 cell scan +
@@ -7950,6 +8515,8 @@ main() {
     # `--first-frame FILE`: frame 1 just presented — dump + quit. Lands
     # after the rb_present above and before frame 2 moves anything.
     if [ "$ff_frame_file" != "" ] && [ "$frame" -eq $ff_frame_n ]; then
+      draw_hud_canvas
+      fb_present
       rb_dump_ppm "$ff_frame_file"
       echo "first-frame: wrote $ff_frame_file frame $frame"
       quit=1
@@ -8011,6 +8578,8 @@ main() {
     frame=0
     quit=0
     dirty=1
+    music_happy_until=0
+    music_drop_frame=0
     vsync_miss=0; vsync_extra=0; vsync_sum=0; vsync_max=0; vsync_n=0
     fp_prev_top=0
     vm_in=0; vm_anim=0; vm_disp=0; vm_mime=0; vm_render=0; vm_hudb=0
@@ -8066,6 +8635,9 @@ main() {
     rb_dump_ppm "$FB_DUMP"
     echo "  frame dumped: $FB_DUMP"
   fi
+  # stop the mood-music engine (fade-out request + kill; the launcher's
+  # orphan guard is the backstop if this never runs)
+  music_stop
 }
 
 main

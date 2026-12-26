@@ -1,7 +1,8 @@
 # recorded from the device and pinned: a face-on white cube at 4 blocks
-# fills the centre with the front face's shade (255 -> 204 for shade 800)
+# fills the centre with the front face's shade through the oracle chain
+# (white 1x1 texture for the unbound slot: int(800*127/1000)*255/128 = 201)
 size 32 24
-px 16 12 cccccc
+px 16 12 c9c9c9
 # the frame's corners are the clear colour
 px 0 0 000000
 px 31 23 000000

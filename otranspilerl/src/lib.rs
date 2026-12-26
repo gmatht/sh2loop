@@ -184,13 +184,16 @@ fn read_source(src: &str) -> Result<String, String> {
 /// `--shir <file> --raw` takes: `ast_to_ir`, A2 `var_types` included). A
 /// parse failure emits the canonical empty Program — never empty stdout.
 pub fn shell_to_shir(content: &str) -> String {
+    let mut t = PhaseTimer::new("parse");
     let (commands, lines) = match debashl::Parser::new(content).parse_with_lines() {
         Ok(p) => p,
         Err(_) => {
             return debashl::shir_json::shir_to_shir_json(&debashl::shir::ast_to_ir(&[]));
         }
     };
+    t.lap("ast_to_ir(transforms)");
     let prog = debashl::shir::ast_to_ir_with_lines(&commands, &lines);
+    t.lap("shir_json");
     debashl::shir_json::shir_to_shir_json(&prog)
 }
 
@@ -367,6 +370,35 @@ fn canonical_kind(lang: &str) -> Result<String, String> {
         .ok_or_else(|| {
             format!("target {lang:?} not wired (known: js, pl, c, go, py, sh, java, rs, zig, glsl, glslv, shir)")
         })
+}
+
+/// Env-gated phase timer (`SH2_TIMING=1`). Diagnostic only — it changes no
+/// output, so it is deliberately not part of any cache key.
+pub(crate) struct PhaseTimer(Option<(&'static str, std::time::Instant)>);
+
+impl PhaseTimer {
+    pub(crate) fn new(name: &'static str) -> Self {
+        if std::env::var_os("SH2_TIMING").is_some() {
+            PhaseTimer(Some((name, std::time::Instant::now())))
+        } else {
+            PhaseTimer(None)
+        }
+    }
+    pub(crate) fn lap(&mut self, name: &'static str) {
+        if let Some((prev, t)) = self.0.as_mut() {
+            eprintln!("sh2: timing: {prev} {:.3}s", t.elapsed().as_secs_f64());
+            *prev = name;
+            *t = std::time::Instant::now();
+        }
+    }
+}
+
+impl Drop for PhaseTimer {
+    fn drop(&mut self) {
+        if let Some((name, t)) = self.0 {
+            eprintln!("sh2: timing: {name} {:.3}s", t.elapsed().as_secs_f64());
+        }
+    }
 }
 
 fn ingest(a1: &str, lang: &str) -> Result<(debashl::ir::IrProgram, String), String> {
@@ -811,6 +843,33 @@ pub fn render(a1: &str, lang: &str) -> Result<String, String> {
     render_with_source(a1, lang, None)
 }
 
+/// True when the runtime is asked to lower to the GPU. `SH2_FB_GPU=0` wins;
+/// `SH2_FB_GPU_HUD` / `SH2_FB_WSI` opt into GPU lowering too.
+fn shader_gpu_mode() -> bool {
+    if std::env::var("SH2_FB_GPU").map(|v| v == "0").unwrap_or(false) {
+        return false;
+    }
+    ["SH2_FB_GPU", "SH2_FB_GPU_HUD", "SH2_FB_WSI"]
+        .iter()
+        .any(|k| std::env::var(k).map(|v| v != "0").unwrap_or(false))
+}
+
+/// Install the accepted `#@shader` region hints for a GLSL render. The
+/// pragmas live in the shell SOURCE, so the report is computed from the
+/// source file when the caller has one (an A1 from stdin has none). Only
+/// under GPU lowering, and only for shader targets: an unmarked program's
+/// emitted shader is byte-identical to before.
+fn install_shader_hints(prog: &debashl::ir::IrProgram, kind: &str, source: Option<&str>) {
+    debashl::shir_passes::shader_exact::clear_hints();
+    if !matches!(kind, "glsl" | "glslv") || !shader_gpu_mode() {
+        return;
+    }
+    let Some(path) = source else { return };
+    let Ok(src) = std::fs::read_to_string(path) else { return };
+    let report = debashl::shir_passes::shader_exact::analyze_src(&src, prog, true);
+    debashl::shir_passes::shader_exact::set_hints(report.hints().clone());
+}
+
 /// [`render_with_source`] with the SOURCE FILE's name, so an fbdev-frame
 /// refusal names `file:line` instead of only the line. Every sentence keeps
 /// its line-only spelling when the caller has no file (A1 from stdin, a
@@ -837,8 +896,12 @@ pub fn render_with_source(a1: &str, lang: &str, src_lang: Option<&str>) -> Resul
 }
 
 fn render_ingested(a1: &str, lang: &str, source: Option<&str>) -> Result<String, String> {
+    let mut t = PhaseTimer::new("ingest(dispatch)");
     let (prog, kind) = ingest(a1, lang)?;
-    render_kind(&prog, &kind, a1, source)
+    t.lap("ingress(ir)");
+    let r = render_kind(&prog, &kind, a1, source);
+    t.lap("backend");
+    r
 }
 
 /// The backend dispatch: lowered A1 + canonical kind -> target source.
@@ -864,10 +927,9 @@ fn render_kind(
             return Err(e);
         }
     }
+    install_shader_hints(&prog, kind, source);
     let target = match kind {
-        "estree" => {
-            debashl::shir::shir_to_estree_json(&prog).map_err(|e| format!("estree: {e}"))?
-        }
+        "estree" => debashl::shir::shir_to_estree_json(&prog).map_err(|e| format!("estree: {e}"))?,
         "perl" => debashl::perl_generator_fixed::generate(&prog),
         "c" => debashl::c_backend::shir_to_c_named(&prog, source),
         "go" => debashl::go_backend::shir_to_go(&prog),
@@ -916,6 +978,7 @@ fn render_kind(
             return Err(format!("backend {other:?} not wired"));
         }
     };
+    debashl::shir_passes::shader_exact::clear_hints();
     Ok(target)
 }
 
@@ -1080,6 +1143,18 @@ const USAGE: &str = "otranspiler <input> [<output>] [flags]
                     POSIX's, which is what bash's glibc `=~` means. The posix
                     engine is bigger (embedded locale data) and its crate must
                     be fetched once.
+  --hud-report      list functions that are pure HUD producers (fb_rect/
+                    fb_overlay/… only, no shared state) and refused HUD
+                    emitters with the reason; then exit. The C renderer can
+                    record the accepted ones on a worker HUD buffer under
+                    SH2_HUD_THREAD=1.
+  --shader-report   print the `#@shader` exactness-contract report and exit:
+                    each region's effective mode/precision, where it was
+                    inherited from, and any refused/fallback/downgraded
+                    region. GPU-mode verdicts need SH2_FB_GPU=1; device
+                    caps come from SH2_SHADER_CAPS=int64,float64.
+                    Pragmas: #@shader exact | approx=f32|f64|i32 |
+                    approx=fixed:Qm.n | fallback=cpu | default …
   --shir            output the raw A1 contract (same as output ext .shir)
   --raw             with --shir: the byte-equality oracle path (shell →
                     ast_to_ir → shir_to_shir_json, no stmt_lines; the old
@@ -1128,6 +1203,12 @@ pub fn cli_at(
     let mut do_library = false;
     let mut embed = false;
     let mut literal = false;
+    // --hud-report: print the pure-HUD-producer verdicts (the
+    // `hud-threadable` analysis) and exit without rendering.
+    let mut hud_report = false;
+    // --shader-report: print the `#@shader` exactness-contract report and
+    // exit without rendering.
+    let mut shader_report = false;
     // --analyze: dump static-analysis facts as JSON (py2cy.js input).
     // None = off; Some(true) = Python reading, Some(false) = bash.
     let mut analyze: Option<bool> = None;
@@ -1175,6 +1256,8 @@ pub fn cli_at(
                 force_tgt = "perl".into();
             }
             "--literal" => literal = true,
+            "--hud-report" => hud_report = true,
+            "--shader-report" => shader_report = true,
             "--analyze" => analyze = Some(true),
             s if s == "--analyze=bash" || s == "--analyze=python" => {
                 analyze = Some(s == "--analyze=python");
@@ -1355,6 +1438,78 @@ pub fn cli_at(
     // applies (the historical default), so non-CLI entry points (render,
     // transpile, the estree worker) are unaffected.
     debashl::transforms::set_target(Some(&tgt_lang));
+
+    if hud_report {
+        // The `hud-threadable` analysis: which functions are PURE HUD
+        // producers (safe to record on a worker HUD buffer), and which
+        // HUD emitters are refused and why. Report-only: no render.
+        let a1 = match shir_from(root, &input, &src_lang) {
+            Ok(a1) => a1,
+            Err(e) => {
+                let _ = writeln!(stderr, "otranspiler: {e}");
+                return 1;
+            }
+        };
+        let prog = match debashl::shir_json_in::shir_json_to_ir(&a1) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = writeln!(stderr, "otranspiler: hud-report: {e}");
+                return 1;
+            }
+        };
+        let (mut only, mut refused) = (0usize, 0usize);
+        for (name, v) in debashl::transforms::hud_threadable::candidate_report(&prog.stmts) {
+            match v {
+                debashl::transforms::hud_threadable::HudVerdict::HudOnly => {
+                    let _ = writeln!(stdout, "HUD_ONLY {name}");
+                    only += 1;
+                }
+                debashl::transforms::hud_threadable::HudVerdict::Refused(why) => {
+                    let _ = writeln!(stdout, "HUD_REFUSED {name}: {}", why.join("; "));
+                    refused += 1;
+                }
+                debashl::transforms::hud_threadable::HudVerdict::PureHelper => {}
+            }
+        }
+        let _ = writeln!(stdout, "HUD_ONLY={only} HUD_REFUSED={refused}");
+        return 0;
+    }
+
+    if shader_report {
+        // The `#@shader` exactness contract: which regions are exact, which
+        // are approximate (and at what precision), where each mode was
+        // inherited from, and what must stay on the CPU. Report-only.
+        let a1 = match shir_from(root, &input, &src_lang) {
+            Ok(a1) => a1,
+            Err(e) => {
+                let _ = writeln!(stderr, "otranspiler: {e}");
+                return 1;
+            }
+        };
+        let prog = match debashl::shir_json_in::shir_json_to_ir(&a1) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = writeln!(stderr, "otranspiler: shader-report: {e}");
+                return 1;
+            }
+        };
+        let src = match read_source(&input) {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = writeln!(stderr, "otranspiler: shader-report: {e}");
+                return 1;
+            }
+        };
+        let report = debashl::shir_passes::shader_exact::analyze_src(
+            &src,
+            &prog,
+            shader_gpu_mode(),
+        );
+        for line in report.lines() {
+            let _ = writeln!(stdout, "{line}");
+        }
+        return 0;
+    }
 
     if embed {
         // embed profile: snippet A1 → embeddable Perl fragment. Fragment on

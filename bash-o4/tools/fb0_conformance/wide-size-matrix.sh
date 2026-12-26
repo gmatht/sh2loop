@@ -8,7 +8,7 @@
 #
 #   * the device   — fbdev.c `fb_wide_box`, compiled and CALLED here;
 #   * the vertex   — the emitted `blocks` GLSL (`const float WIDE_X` +
-#                    `sc.x > WIDE_X`), read out of `--emit-shader fb_blocks`;
+#                    `abs(sc.x) > WIDE_X`), read out of `--emit-shader fb_blocks`;
 #   * the painter  — the generated `rbc_is_wide()` in src/sh/cube_tables.sh,
 #                    sourced and CALLED here.
 #

@@ -40,6 +40,14 @@
 # wide-size-matrix.sh runs the boundary sizes through all three. Each size is
 # a check.
 #
+# Also: the level's treasure count. `print_map_once` prints the board before
+# the demo loop with one `?` per treasure cell, so the board IS the placed
+# count; tools/fb_treasure_pin.sh counts those cells and compares them with the
+# script's own `TREASURE_TOTAL`. Frame 1 cannot answer this — no treasure cell
+# is on screen there — so a front-end fold that rewrites `$TREASURE_TOTAL`
+# through `$TREASURE` (the guard becomes `"7_TOTAL"`, which reads as 7) left
+# every pixel golden green and the level unplayable. One check.
+#
 # Third section: the same fixtures through the NON-C backends (perl js go
 # python rust). Every backend REFUSES the write at compile time — the C
 # target inside the generated program (`#error`), every other target before
@@ -574,6 +582,51 @@ run_wide_matrix() {
     fi
 }
 
+# The level's treasure count, end to end, through the binary under test.
+# tools/fb_treasure_pin.sh owns the count: it builds the game as it ships
+# (the map prints before the demo loop, and `--demo` quits on its own 10 s
+# wall clock) and reads the board. This section hands it `$BIN` as the
+# COMPILER through BASH_O4_BIN — not as a game binary, which is what the pin's
+# positional argument means — so the fold that produces the board is the one
+# cargo built, and the pin never falls back to target/release behind the
+# gate's back.
+run_treasure_pin() {
+    echo "== treasure placement: the board's ? cells are the placed count"
+    local out rc why
+    out=$(FBWIN=off BASH_O4_BIN="$BIN" bash "$HERE/../fb_treasure_pin.sh" 2>&1); rc=$?
+    why=$(printf '%s\n' "$out" | command grep -E '^== placed [0-9]+/[0-9]+ ==$' | tail -n 1)
+    if [ $rc -eq 0 ] && [ -n "$why" ]; then
+        echo "  ok   treasure pin: $why"
+        ok=$((ok + 1))
+        return
+    fi
+    # No verdict is the same verdict as the wrong count: the pin prints its
+    # board and its FAIL/FATAL line, and neither may read as a pass.
+    why=$(printf '%s\n' "$out" | command grep -E '^(FAIL|FATAL):' | tail -n 1)
+    echo "  FAIL treasure pin: ${why:-no verdict (the pin exited $rc)}"
+    printf '%s\n' "$out" | tail -n 12 | sed 's/^/       /'
+    fail=$((fail + 1))
+}
+
+# The HUD pin: a real rendered frame must contain HUD colour hits in the HUD
+# rows. This catches the old false pass (sky counted as HUD) and catches a
+# missing HUD render path.
+run_hud_pin() {
+    echo "== HUD: rendered frame contains real HUD pixels"
+    local out rc why
+    out=$(FBWIN=off BASH_O4_BIN="$BIN" bash "$HERE/../fb_hud_pin.sh" 2>&1); rc=$?
+    why=$(printf '%s\n' "$out" | command grep -E '^== hud pin: PASS' | tail -n 1)
+    if [ $rc -eq 0 ] && [ -n "$why" ]; then
+        echo "  ok   hud pin: $why"
+        ok=$((ok + 1))
+        return
+    fi
+    why=$(printf '%s\n' "$out" | command grep -E '^(FAIL|FATAL):' | tail -n 1)
+    echo "  FAIL hud pin: ${why:-no verdict (the pin exited $rc)}"
+    printf '%s\n' "$out" | tail -n 12 | sed 's/^/       /'
+    fail=$((fail + 1))
+}
+
 # The CLI's verb vocabulary is the compiler's roster (`gpu_lift::DRAW_CALLS`),
 # so one case per real draw call, the retired spellings refused by name, and
 # a `--check` case whose output NAMES the fb_* draw sites. A verb that is
@@ -791,6 +844,8 @@ core)
     run_cli_verbs
     run_escape_section
     run_wide_matrix
+    run_treasure_pin
+    run_hud_pin
     run_damage_parity
     run_non_c
     ;;
@@ -801,6 +856,8 @@ core)
     run_cli_verbs
     run_escape_section
     run_wide_matrix
+    run_treasure_pin
+    run_hud_pin
     run_damage_parity
     run_non_c
     ;;

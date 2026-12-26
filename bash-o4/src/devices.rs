@@ -34,6 +34,8 @@ use std::path::{Path, PathBuf};
 /// tree — the same tree the `debashl` path dependency builds against.
 const FBDEV_C: &str = include_str!("../../sh2perl/runtime/fbdev.c");
 pub(crate) const FBDEV_H: &str = include_str!("../../sh2perl/runtime/fbdev.h");
+const FBDEV_PROGRAM_GEN_H: &str =
+    include_str!("../../sh2perl/runtime/fbdev_program_gen.h");
 
 /// `FB_WIDE_X` (milli world units) read out of the embedded device header.
 ///
@@ -67,9 +69,10 @@ const FB_GPU_H: &str = include_str!("../../sh2perl/runtime/fb_gpu.h");
 /// too: the render does `#include <fbdev.h>` and the sources do
 /// `#include "fbdev.h"`, and both need a real header on disk for the C
 /// compiler to find.
-const ALL: [(&str, &str); 10] = [
+const ALL: [(&str, &str); 11] = [
     ("fbdev.c", FBDEV_C),
     ("fbdev.h", FBDEV_H),
+    ("fbdev_program_gen.h", FBDEV_PROGRAM_GEN_H),
     ("fbinput.c", FBINPUT_C),
     ("fbinput.h", FBINPUT_H),
     ("fbwin.c", FBWIN_C),
@@ -175,6 +178,10 @@ mod tests {
     fn embedded_sources_are_the_device() {
         assert!(FBDEV_C.contains("fb_open"), "fbdev.c lost its entry point");
         assert!(FBDEV_C.contains("#include \"fbdev.h\""));
+        assert!(
+            FBDEV_C.contains("#include \"fbdev_program_gen.h\""),
+            "fbdev.c lost its generated program header"
+        );
         assert!(
             FBINPUT_C.contains("fb_input_line"),
             "fbinput.c lost its reader"

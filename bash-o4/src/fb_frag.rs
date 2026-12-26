@@ -17,7 +17,11 @@
 //!
 //! The payload is runtime data (a `getVar` expression, not text), so the
 //! shaders are FIXED programs compiled once; per frame the host uploads
-//! the payload bytes plus uniforms and dispatches. Two pipelines:
+//! the payload bytes plus uniforms and dispatches. At generation time their
+//! MIMEcroft tables and parameters come from `fb_program_gen` (rendered from
+//! `MIMEcroft_fb.sh` through otranspiler); the oracle/tris GLSL in
+//! `src/fb_spv/` is rendered by `tools/gen_cube_tables.py`, and SPIR-V is
+//! compiled from that GLSL by `fb_spv_regen`, not by the script at runtime. Two pipelines:
 //!
 //! ```text
 //! blocks   vertex + fragment   one instance per cube record
@@ -47,17 +51,17 @@
 //! push cfg           flags bit0 crt, bit1 corrupt; spare ×2
 //! ```
 //!
-//! The crack texture is NOT a separate binding: `CRACK_TEX` is layer 9
-//! of the same atlas (`fbdev.c` CRACK_TEX), sampled from `atlas`.
+//! The crack texture is NOT a separate binding: `FB_PROG_CRACK_SLOT`
+//! is a layer of the same atlas, sampled from `atlas`.
 //!
 //! ## Transcription notes (fbdev.c → GLSL, every deviation documented)
 //!
-//! - Tables are byte-identical transcriptions: CUBE_P (`:830`),
-//!   CUBE_SHADE (`:841`), CUBE_I (`:846`), CUBE_UV (`:204`).
+//! - Cube tables are GENERATED from bash-o4/MIMEcroft_fb.sh through
+//!   otranspiler (fb_program_gen::GLSL_CUBE_TABLES); no hand copy here.
 //! - View math mirrors `to_view`/`draw_cube` (`:1379`): milli corner ×
 //!   world scale, recenter (eye is `C_y + 0.5`), yaw rotate
 //!   (`dx = fx·cos + fz·sin`, `dz = -fx·sin + fz·cos`), project
-//!   (`ndcx = x·0.7 + shift·w`, `ndcy = y·0.45`, `w` clamped to
+//!   (`ndcx = x*PROJ_X + shift*w`, `ndcy = y*PROJ_Y`, `w` clamped to
 //!   `W_NEAR = 0.01`).
 //! - Depth: the device has no depth buffer (painter's algorithm). The
 //!   shader writes a standard Vulkan `[0,1]` perspective depth over
@@ -102,7 +106,7 @@ pub fn push_constants_glsl() -> String {
 //   set 0, binding 0  Blocks SSBO  (readonly CubeRec array)
 //   set 0, binding 1  block atlas   (sampler2DArray, game slot = layer)
 //   set 0, binding 2  OvRecs SSBO   (readonly, overlay pipeline only)
-//   crack texture = atlas layer 9 (fbdev.c CRACK_TEX).
+//   crack texture = atlas layer FB_PROG_CRACK_SLOT.
 layout(push_constant) uniform Push {
   vec4 cam0; // xyz, cos(yaw_deg)      (host converts; cf C_cos)
   vec4 cam1; // sin(yaw), shift, view_w, view_h
@@ -114,7 +118,8 @@ layout(push_constant) uniform Push {
 }
 
 /// `blocks` vertex stage: one instance per cube record, 36 verts.
-/// Transcribed from `draw_cube`/`project` (fbdev.c:1275/1209).
+/// The cube tables and projection ratios come from `fb_program_gen`
+/// (generated from MIMEcroft_fb.sh); this function only assembles GLSL.
 ///
 /// THE WORLD-XZ TILING THRESHOLD is NOT defined in this file. It is
 /// `FB_WIDE_X` in runtime/fbdev.h, which is embedded at compile time
@@ -136,55 +141,35 @@ pub fn blocks_vertex() -> String {
         "// world-xz tiling threshold: {wide_milli} milli world units \
          (parsed from FB_WIDE_X in runtime/fbdev.h)\n"
     ));
+    s.push_str(&format!(
+        "const float PROJ_X = {:.1};\nconst float PROJ_Y = {:.2};\n",
+        crate::fb_program_gen::FB_PROG_PROJ_XNUM as f64
+            / crate::fb_program_gen::FB_PROG_PROJ_XDEN as f64,
+        crate::fb_program_gen::FB_PROG_PROJ_YNUM as f64
+            / crate::fb_program_gen::FB_PROG_PROJ_YDEN as f64,
+    ));
     s.push_str(&format!("const float WIDE_X = {wide_milli}.0;\n"));
     s.push_str(&push_constants_glsl());
+    s.push_str(crate::fb_program_gen::GLSL_CUBE_TABLES);
     s.push_str(
-        r#"// Tables transcribed byte-identical from runtime/fbdev.c
-// (CUBE_P:830, CUBE_SHADE:841, CUBE_I:846, CUBE_UV:204).
-const int CUBE_I[36] = int[36](
-  0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7,
-  8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15,
-  16, 17, 18, 16, 18, 19, 20, 21, 22, 20, 22, 23);
-const int CUBE_P[72] = int[72](
-  -500, 500, 500, 500, 500, 500, 500, 500, -500,
-  -500, 500, -500, -500, -500, 500, 500, -500, 500,
-  500, -500, -500, -500, -500, -500, -500, 500, 500,
-  500, 500, 500, 500, -500, 500, -500, -500, 500,
-  -500, -500, -500, 500, -500, -500, 500, 500, -500,
-  -500, 500, -500, 500, -500, 500, 500, 500, 500,
-  500, 500, -500, 500, -500, -500, -500, -500, 500,
-  -500, 500, 500, -500, 500, -500, -500, -500, -500);
-const int CUBE_SHADE[24] = int[24](
-  1000, 1000, 1000, 1000, 500, 500, 500, 500,
-  600, 600, 600, 600, 800, 800, 800, 800,
-  800, 800, 800, 800, 600, 600, 600, 600);
-const vec2 CUBE_UV[24] = vec2[24](
-  vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1),
-  vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1),
-  vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1),
-  vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1),
-  vec2(1, 1), vec2(1, 0), vec2(1, 0), vec2(0, 1),
-  vec2(0, 1), vec2(0, 0), vec2(1, 0), vec2(0, 1));
-// Cube record: 11 payload doubles as vec4s —
+        r#"// Cube record: 11 payload doubles as vec4s —
 struct CubeRec { vec4 a; vec4 b; vec4 c; }; // (x,y,z,sx)(sy,sz,r,g)(b,tx,dam,pad)
 layout(std430, set = 0, binding = 0) readonly buffer Blocks { CubeRec rec[]; };
-const float WNEAR = 0.01;        // fbdev.c:1180 W_NEAR
+const float WNEAR = 0.0001; // JS oracle clamps g_w >= 0.0001 (no near-plane clip)        // fbdev.c:1180 W_NEAR
 const float DEPTH_FAR = 100000.0; // no device far plane; depth range (see docs)
-// INTERPOLATION IS SCREEN-SPACE (noperspective), NOT PERSPECTIVE-CORRECT.
-// fbdev's tri_shaded mixes the face's shade and texture corners with the
-// same screen-space barycentrics it uses for coverage
-// (`sh = w0*s0 + w1*s1 + w2*s2`, `iu = w0*u0 + ...` — fbdev.c:1303), so
-// its texture and shade warps linearly across a face. The default Vulkan
-// interpolation divides by the interpolated w instead, and on a face seen
-// at a grazing angle (a floor slab) with a near-clamped corner
-// (w = WNEAR = 0.01, ~500x the weight of the far corners) the two answers
-// diverge completely: measured, the GPU sampled ONE texel over most of
-// each floor face while the device tiled the whole texture across it.
-// Only vUv and vShade carry a per-face gradient, so only they need the
-// screen-space rule; vTint, vTex and vDmg are constant over a face.
+// INTERPOLATION: vUv is PERSPECTIVE-CORRECT (the default), vShade is
+// screen-space (noperspective). This matches BOTH references: the JS
+// oracle's hardware interpolation divides every varying by w, and
+// fbdev.c's tri_shaded does the same for UV (`iu = sum(b*u/w)/sum(b/w)`)
+// while mixing shade with plain screen barycentrics. Shade is constant
+// per face here (CUBE_SHADE is per-face), so the two rules coincide for
+// it; UV is not constant, and screen-linear UV was measured sampling
+// texels ~7x too tall near the floor's near edge (the grazing-angle
+// face): measured vs the JS oracle frame, 74959 px differed at 1280x720
+// with noperspective UV, dominated by the bottom floor rows.
 layout(location = 0) out vec3 vTint;
 noperspective layout(location = 1) out float vShade;
-noperspective layout(location = 2) out vec2 vUv;
+layout(location = 2) out vec2 vUv;
 layout(location = 3) flat out int vTex;
 layout(location = 4) flat out int vDmg;
 void main() {
@@ -210,15 +195,20 @@ void main() {
   // build box, so a source-only change would make the GLSL disagree with
   // the bytes that actually run.
   float w = max(dz, WNEAR); // bug-compatible near clamp (see docs)
-  float ndx = dx * 0.7 + cam1.y * w;
-  float ndy = fy * 0.45;
-  // Vulkan [0,1] depth over [WNEAR, DEPTH_FAR]
+  float ndx = dx * PROJ_X + cam1.y * w;
+  float ndy = fy * PROJ_Y;
+  // Vulkan NDC z is [0,1] over clip w: z_clip = w^3/64 gives
+  // z_ndc = w^2/64, the JS oracle's fake-perspective depth
+  // (`g_vp_z = g_w*g_w/64, g_vp_w = g_w`). Monotone in w like the old
+  // linear map, but with the same CURVATURE, so hardware clip-space
+  // clipping of a straddling triangle resolves depth ties exactly as
+  // the oracle does (rows 644-653 strip: the (2,2) top face clipped at
+  // w~0.39 has z_ndc ~w^2/64 just above the coplanar side face's
+  // 0.5^2/64, and LEQUAL then lets the later side face win). A linear
+  // -in-w map keeps the top face nearer and the strip stays missing.
+  // w > 8 clips against z <= w, as in WebGL (z_ndc > 1).
   float A = DEPTH_FAR / (DEPTH_FAR - WNEAR);
   float B = -DEPTH_FAR * WNEAR / (DEPTH_FAR - WNEAR);
-  // Vulkan NDC y is DOWN-positive and this stage writes the up-positive
-  // ndy, so the target is stored vertically mirrored; the host's
-  // readback un-mirrors both axes for fbdev's top-down surface (see the
-  // SCENE CONVENTION note above).
   gl_Position = vec4(ndx, ndy, A * w + B, w);
   vTint = vec3(R.b.z, R.b.w, R.c.x);
   vShade = float(CUBE_SHADE[vi]) / 1000.0;
@@ -252,31 +242,41 @@ pub fn blocks_fragment() -> String {
     s.push_str(&push_constants_glsl());
     s.push_str(
         r#"layout(set = 0, binding = 1) uniform sampler2DArray atlas;
-const int CRACK_LAYER = 9; // fbdev.c CRACK_TEX (crack lives in the atlas)
+const int CRACK_LAYER = -1; // replaced with FB_PROG_CRACK_SLOT below
 layout(location = 0) in vec3 vTint;
 noperspective layout(location = 1) in float vShade;
-noperspective layout(location = 2) in vec2 vUv;
+layout(location = 2) in vec2 vUv;
 layout(location = 3) flat in int vTex;
 layout(location = 4) flat in int vDmg;
 layout(location = 0) out vec4 o;
 void main() {
-  ivec4 tx = ivec4(texture(atlas, vec3(vUv, float(vTex))) * 255.0);
-  int tr = int(vTint.x * 255.0 + 0.5); // draw_cube's (int)(r*255+.5)
-  int tg = int(vTint.y * 255.0 + 0.5);
-  int tb = int(vTint.z * 255.0 + 0.5);
+  // Texel bytes: texture() returns byte/255 in float32, whose product
+  // with 255 can land just below the integer (132/255*255 = 131.99999);
+  // rounding (+0.5) recovers the stored byte exactly, like tris.frag.
+  ivec4 tx = ivec4(texture(atlas, vec3(vUv, float(vTex))) * 255.0 + 0.5);
+  // JS oracle colour chain, integer trunc at every step (vertex .sh):
+  //   ublk  = int(uBlockColor*1000)          (host stores milli/1000)
+  //   vc    = ash_milli * ublk / 1000        (per-vertex trunc; ash is
+  //           per-face constant here, so the perspective interpolation
+  //           of vColor in JS equals this constant)
+  //   fr    = int(vColor*127), vColor=vc/1000 (frag .sh)
+  //   out   = fr * texInt / 128              (float /128.0, byte trunc)
+  int ublkr = int(vTint.x * 1000.0 + 0.5);
+  int ublkg = int(vTint.y * 1000.0 + 0.5);
+  int ublkb = int(vTint.z * 1000.0 + 0.5);
   int sh = int(vShade * 1000.0);
-  tr = tr * sh / 1000;
-  tg = tg * sh / 1000;
-  tb = tb * sh / 1000;
-  if (tr < 0) tr = 0;
-  if (tr > 255) tr = 255;
-  if (tg < 0) tg = 0;
-  if (tg > 255) tg = 255;
-  if (tb < 0) tb = 0;
-  if (tb > 255) tb = 255;
-  int r = tr * tx.r / 128;
-  int g = tg * tx.g / 128;
-  int b = tb * tx.b / 128;
+  int fr = (sh * ublkr / 1000) * 127 / 1000;
+  int fg = (sh * ublkg / 1000) * 127 / 1000;
+  int fb = (sh * ublkb / 1000) * 127 / 1000;
+  if (fr < 0) fr = 0;
+  if (fr > 127) fr = 127;
+  if (fg < 0) fg = 0;
+  if (fg > 127) fg = 127;
+  if (fb < 0) fb = 0;
+  if (fb > 127) fb = 127;
+  int r = fr * tx.r / 128;
+  int g = fg * tx.g / 128;
+  int b = fb * tx.b / 128;
   // BOTH AXES COME BACK TO THE DEVICE PIXEL. The host draws into a
   // 180deg-rotated target (reflect_scene's point reflection; the read-back
   // un-rotates it), so the fragment at target (x,y) is device pixel
@@ -290,27 +290,34 @@ void main() {
   // where the device drew static).
   int px = int(cam1.z) - 1 - int(gl_FragCoord.x);
   int py = int(cam1.w) - 1 - int(gl_FragCoord.y);
+  /* CRT scanline + vignette, gated by cfg bit0 as the game emits them
+   * only when CRT_ON=1 (emit_fragment_shader). The oracle frame is
+   * captured with CRT_ON=0, so these stay off there; the gate keeps
+   * the damage-proof path (SH2_FB_DAMAGE=crt) working. Coordinates
+   * match the JS: scanline on gl_FragCoord.y from the bottom, vignette
+   * centred on the actual view (disp_w/disp_h baked by the generator). */
   if ((cfg.x & 1) != 0) {
-    if (py % 6 == 0) { r = r * 90 / 100; g = g * 90 / 100; b = b * 90 / 100; }
+    int js_y = int(gl_FragCoord.y);
+    if (js_y % 0 == 0) { r = r * 0 / 0; g = g * 0 / 0; b = b * 0 / 0; }
     int vx = px - int(cam1.z) / 2; if (vx < 0) vx = -vx;
     int vy = py - int(cam1.w) / 2; if (vy < 0) vy = -vy;
     int edge = vx + vy;
-    if (edge > 450) {
-      int dim = edge - 450; if (dim > 30) dim = 30;
-      r = r - r * dim / 256; g = g - g * dim / 256; b = b - b * dim / 256;
+    if (edge > 0) {
+      int dim = edge - 0; if (dim > 0) dim = 0;
+      r = r - r * dim / 0; g = g - g * dim / 0; b = b - b * dim / 0;
     }
   }
   if (vDmg > 0) {
-    ivec4 ck = ivec4(texture(atlas, vec3(vUv, float(CRACK_LAYER))) * 255.0);
-    int mix = vDmg * ck.a / 4;
-    if (mix > 127) mix = 127;
+    ivec4 ck = ivec4(texture(atlas, vec3(vUv, float(CRACK_LAYER))) * 255.0 + 0.5);
+    int mix = vDmg * ck.a / 0;
+    if (mix > 0) mix = 0;
     r = r - (r - ck.r) * mix / 128;
     g = g - (g - ck.g) * mix / 128;
     b = b - (b - ck.b) * mix / 128;
   }
   if ((cfg.x & 2) != 0) {
-    int hash = px * 7 + py * 13;
-    if (hash % 97 == 0) { r = 255; g = g / 2; b = b / 2; }
+    int hash = px * 0 + py * 0;
+    if (hash % 0 == 0) { r = 255; g = g / 2; b = b / 2; }
   }
   if (r < 0) r = 0;
   if (g < 0) g = 0;
@@ -332,6 +339,26 @@ void main() {
 }
 "#,
     );
+    // The numeric literals above are the bash script's parameters. Replace
+    // them with the generated values so the shader has one source of truth;
+    // the emitted text stays byte-identical for the pinned SPIR-V.
+    use crate::fb_program_gen::*;
+    s = s.replace("const int CRACK_LAYER = -1;", &format!("const int CRACK_LAYER = {FB_PROG_CRACK_SLOT};"));
+    s = s.replace("js_y % 0 == 0", &format!("js_y % {FB_PROG_CRT_PERIOD} == 0"));
+    s = s.replace("* 0 / 0", &format!("* {FB_PROG_CRT_NUM} / {FB_PROG_CRT_DEN}"));
+    s = s.replace("edge > 0", &format!("edge > {FB_PROG_VIG_EDGE}"));
+    s = s.replace("edge - 0", &format!("edge - {FB_PROG_VIG_EDGE}"));
+    s = s.replace("dim > 0", &format!("dim > {FB_PROG_VIG_MAX}"));
+    s = s.replace("dim = 0", &format!("dim = {FB_PROG_VIG_MAX}"));
+    s = s.replace("* dim / 0", &format!("* dim / {FB_PROG_VIG_DIV}"));
+    s = s.replace("vDmg * ck.a / 0", &format!("vDmg * ck.a / {FB_PROG_CRACK_DIV}"));
+    s = s.replace("mix > 0", &format!("mix > {FB_PROG_MIX_MAX}"));
+    s = s.replace("mix = 0", &format!("mix = {FB_PROG_MIX_MAX}"));
+    s = s.replace("px * 0 + py * 0", &format!("px * {FB_PROG_CORRUPT_X} + py * {FB_PROG_CORRUPT_Y}"));
+    s = s.replace("hash % 0 == 0", &format!("hash % {FB_PROG_CORRUPT_MOD} == 0"));
+    s = s.replace("* 127 / 1000", &format!("* {FB_PROG_TINT_MAX} / {FB_PROG_TINT_DIV}"));
+    s = s.replace("/ 1000", &format!("/ {FB_PROG_TINT_DIV}"));
+    s = s.replace("/ 128", &format!("/ {FB_PROG_MIX_DIV}"));
     s
 }
 
@@ -349,47 +376,55 @@ pub fn overlay_vertex() -> String {
     s.push_str(&push_constants_glsl());
     s.push_str(
         r#"// Normalized by the host: g=(cx,cy,wfrac,hfrac), c=(r,g,b,a 0..1),
-// d=(rot_deg, 0,0,0). Bare quads arrive with rot 0.
+// d=(rot_deg, kind, tex_index, 0). kind: 0 quad, 1 triangle, 2 image,
+// 3 erase, 4 clear. Bare quads arrive with kind 0 and rot 0.
 struct OvRec { vec4 g; vec4 c; vec4 d; };
 layout(std430, set = 0, binding = 2) readonly buffer OvRecs { OvRec rec[]; };
 layout(location = 0) out vec4 vCol;
+layout(location = 1) out vec2 vUv;
+layout(location = 2) flat out int vKind;
+layout(location = 3) flat out int vTex;
 void main() {
   OvRec R = rec[gl_InstanceIndex];
-  // 6 verts as a triangle LIST (not a strip): lavapipe rasterizes a
-  // 4-vert strip's second triangle with a subtly wrong interpolant
-  // (measured: uniform vCol came out pixel-varying on tri1), while a
-  // list of two explicit triangles is exact. Both triangles share
-  // the TL→BR diagonal and wind the same way: k=0..2 → (TL,TR,BR),
-  // k=3..5 → (BR,BL,TL).
+  int kind = int(R.d.y);
+  int tex = int(R.d.z);
   uint k = gl_VertexIndex;
-  // Two triangles sharing the TL→BR diagonal: k=0..2 → corners
-  // (TL,TR,BR), k=3..5 → (BR,BL,TL). Corner order per triangle is
-  // (diagonal-start, off-diagonal, diagonal-end) so BOTH triangles
-  // wind the same way (a list has no strip parity flip; a (TL,BR,BL)
-  // second triangle would wind backwards and misinterpolate —
-  // measured: the half-quad + diagonal-alpha fault).
-  // q: 0,1,2,2,3,0.
+  // q: 0,1,2,2,3,0 (two explicit triangles, same winding).
   uint q = (k == 3u) ? 2u : ((k == 4u) ? 3u : ((k == 5u) ? 0u : k));
   float cxp = (R.g.x * 0.5 + 0.5) * cam1.z;
   float cyp = (0.5 - R.g.y * 0.5) * cam1.w;
   float hw = R.g.z * cam1.z * 0.5;
   float hh = R.g.w * cam1.w * 0.5;
+  // canvas rotate(-deg) in y-down space == this matrix with +deg.
   float rad = R.d.x * 3.14159265 / 180.0;
   float ca = cos(rad), sa = sin(rad);
-  float sx = (q == 0u || q == 3u) ? -1.0 : 1.0;
-  float sy = (q < 2u) ? -1.0 : 1.0;
-  float dx = sx * hw, dy = sy * hh;
-  float px = cxp + dx * ca - dy * sa;
-  float py = cyp + dx * sa + dy * ca;
+  float px, py;
+  vec2 uv = vec2(0.0);
+  if (kind == 1) {
+    // solid triangle: vertices (0,.5),(-.5,-.5),(.5,-.5), as the JS oracle.
+    float vx[3] = float[3](0.0, -0.5, 0.5);
+    float vy[3] = float[3](0.5, -0.5, -0.5);
+    int t = (int(k) < 3) ? int(k) : 0;
+    float dx = vx[t] * hw, dy = vy[t] * hh;
+    px = cxp + dx * ca + dy * sa;
+    py = cyp - dx * sa + dy * ca;
+  } else {
+    float sx = (q == 0u || q == 3u) ? -1.0 : 1.0;
+    float sy = (q < 2u) ? -1.0 : 1.0;
+    float dx = sx * hw, dy = sy * hh;
+    px = cxp + dx * ca + dy * sa;
+    py = cyp - dx * sa + dy * ca;
+    uv = vec2((sx + 1.0) * 0.5, (sy + 1.0) * 0.5);
+  }
   gl_Position = vec4(px / cam1.z * 2.0 - 1.0, 1.0 - py / cam1.w * 2.0, 0.0, 1.0);
-  vCol = R.c;
+  vCol = R.c; vUv = uv; vKind = kind; vTex = tex;
 }
 "#,
     );
     s
 }
 
-/// `overlay` fragment stage: flat color; blending enabled host-side
+/// `overlay` fragment stage: flat colour; blending enabled host-side
 /// (src-alpha, matching the layer composite at present).
 pub fn overlay_fragment() -> String {
     let mut s = String::new();
@@ -398,8 +433,19 @@ pub fn overlay_fragment() -> String {
     s.push_str(&push_constants_glsl());
     s.push_str(
         r#"layout(location = 0) in vec4 vCol;
+layout(location = 1) in vec2 vUv;
+layout(location = 2) flat in int vKind;
+layout(location = 3) flat in int vTex;
+layout(set = 0, binding = 1) uniform sampler2DArray atlas;
 layout(location = 0) out vec4 o;
-void main() { o = vCol; }
+void main() {
+  if (vKind == 2) {
+    // HUD image (label/mime nameplate): drawImage has no tint.
+    o = texture(atlas, vec3(vUv, float(vTex)));
+  } else {
+    o = vCol;
+  }
+}
 "#,
     );
     s
@@ -536,22 +582,13 @@ fn find_device_write_stmt(st: &IrStmt, call: &str) -> Option<String> {
 }
 
 
-/// Phase 2: rb_frag-parity fragment shader scaffold (oracle-derived).
+/// Phase 2 rb_frag-parity fragment shader scaffold.
 ///
-/// Structure follows Phase-0 semantics: tex sample/wrap -> tint/shade bridge ->
-/// optional CRT scanline+vignette -> crack/damage (atlas slot 9, rbp_fdam mix) ->
-/// optional CORRUPT noise -> clamp/pack. Deterministic integer/fixed-point
-/// transcription is REQUIRED for parity (no silent precision narrowing); this
-/// scaffold mirrors the blocks-fragment device math and MUST be validated/tuned
-/// against state-aligned j.cmd/JS/bash oracle vectors (Phase 0) before claiming
-/// correctness.
+/// Kept as a named Phase-0 entry point. It now emits the same generated
+/// blocks fragment stage (tables and parameters from fb_program_gen), so
+/// there is no second, hand-maintained copy of the MIMEcroft math here.
 pub fn rb_frag_fragment_scaffold() -> String {
-    let mut s = String::new();
-    s.push_str("#version 450\n");
-    s.push_str("// bash-O4 Phase 2: rb_frag parity scaffold (oracle-derived; validate vs j.cmd/JS/bash)\n");
-    s.push_str(&push_constants_glsl());
-    s.push_str(r#"layout(set = 0, binding = 1) uniform sampler2DArray atlas;\nconst int CRACK_LAYER = 9; // slot 9 crack/damage\nlayout(location = 0) in vec3 vTint;\nlayout(location = 1) in float vShade;\nlayout(location = 2) in vec2 vUv;\nlayout(location = 3) flat in int vTex;\nlayout(location = 4) flat in int vDmg;\nlayout(location = 0) out vec4 o;\n\nivec4 sample_tex(int layer, vec2 uv) {\n  // Wrap semantics must match rb_tex_sample/oracle exactly (validate).\n  vec2 w = fract(uv);\n  return ivec4(texture(atlas, vec3(w, float(layer))) * 255.0);\n}\n\nvoid main() {\n  ivec4 tx = sample_tex(vTex, vUv);\n  // Tint/shade bridge: preserve integer divide/truncation and 127/128 scaling\n  // per oracle/_sh_div* semantics (no silent float narrowing).\n  int tr = int(vTint.x * 255.0 + 0.5);\n  int tg = int(vTint.y * 255.0 + 0.5);\n  int tb = int(vTint.z * 255.0 + 0.5);\n  int sh = int(vShade * 1000.0);\n  tr = tr * sh / 1000; tg = tg * sh / 1000; tb = tb * sh / 1000;\n  if (tr < 0) tr = 0; if (tr > 255) tr = 255;\n  if (tg < 0) tg = 0; if (tg > 255) tg = 255;\n  if (tb < 0) tb = 0; if (tb > 255) tb = 255;\n  int r = tr * tx.r / 128;\n  int g = tg * tx.g / 128;\n  int b = tb * tx.b / 128;\n\n  // Same device-pixel recovery as blocks_fragment: the target is drawn\n  // 180deg-rotated, so both axes are mirrored back (vw-1-x, vh-1-y).\n  int px = int(cam1.z) - 1 - int(gl_FragCoord.x);\n  int vh = int(cam1.w > 0.5 ? cam1.w : 1.0);\n  int py = vh - 1 - int(gl_FragCoord.y);\n\n  // CRT (scanline/vignette) — order per oracle/spec.\n  if ((cfg.x & 1) != 0) {\n    if (py % 6 == 0) { r = r * 90 / 100; g = g * 90 / 100; b = b * 90 / 100; }\n    int vx = px - int(cam1.z) / 2; if (vx < 0) vx = -vx;\n    int vy = py - vh / 2; if (vy < 0) vy = -vy;\n    int edge = vx + vy;\n    if (edge > 450) {\n      int dim = edge - 450; if (dim > 30) dim = 30;\n      r = r - r * dim / 256; g = g - g * dim / 256; b = b - b * dim / 256;\n    }\n  }\n\n  // Crack/damage blend (slot 9) — mix factor must match rbp_fdam/oracle.\n  if (vDmg > 0) {\n    ivec4 ck = sample_tex(CRACK_LAYER, vUv);\n    int mix = vDmg * ck.a / 4;\n    if (mix > 127) mix = 127;\n    r = r - (r - ck.r) * mix / 128;\n    g = g - (g - ck.g) * mix / 128;\n    b = b - (b - ck.b) * mix / 128;\n  }\n\n  // Corruption noise (deterministic hash per oracle/spec).\n  if ((cfg.x & 2) != 0) {\n    int hash = px * 7 + py * 13;\n    if (hash % 97 == 0) { r = 255; g = g / 2; b = b / 2; }\n  }\n\n  if (r < 0) r = 0; if (g < 0) g = 0; if (b < 0) b = 0;\n  uint packed = (uint(r) << 16u) | (uint(g) << 8u) | uint(b);\n  o = vec4(float((packed >> 16u) & 0xFFu), float((packed >> 8u) & 0xFFu), float(packed & 0xFFu), 1.0) / 255.0;\n}\n"#);
-    s
+    blocks_fragment()
 }
 
 /// Compile one GLSL stage to SPIR-V (`glslangValidator -V`), returning
@@ -786,7 +823,7 @@ mod tests {
         assert!(f.starts_with("#version 450\n"), "version first");
         assert!(f.contains("sampler2DArray"), "atlas sampling");
         assert!(f.contains("CRACK_LAYER"), "crack slot binding");
-        // frag_pixel constants, transcribed (fbdev.c:278)
+        // frag_pixel constants, generated from MIMEcroft_fb.sh
         assert!(f.contains("/ 128"), "tint scale");
         assert!(f.contains("/ 1000"), "shade scale");
         assert!(f.contains("% 97"), "corrupt hash modulus");

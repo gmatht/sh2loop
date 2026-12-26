@@ -128,6 +128,46 @@ pub(crate) fn render_env_key() -> String {
         "SH2_DEBUG_REC",
         "SH2_DEBUG_SVARS",
         "SH2_T",
+        // ── Later render-affecting gates (audited 2026-12-26 against
+        // `env::var` in sh2perl/src): each changes emitted C or the
+        // diagnostic stream, so leaving one out risks serving a render
+        // produced under the other setting. SH2_HUD_THREAD is the
+        // motivating case: it classifies HUD producers in c_backend and
+        // wraps calls in the threadable helper, yet was absent from this
+        // key (unchanged scripts could be served the other variant).
+        "SH2_HUD_THREAD",
+        "SH2_DEBUG_HUD",
+        "SH2_NO_ACC_LEN",
+        "SH2_NO_DIVMULHU",
+        "SH2_NO_ECHOFIX",
+        "SH2_NO_FUSEGRAB",
+        "SH2_NO_ITOA_FASTDIV",
+        "SH2_NO_SPLICE",
+        "SH2_NO_GPU_ROWS",
+        "SH2_DBG_ACC",
+        "SH2_DBG_CHOP",
+        "SH2_DBG_COVER",
+        "SH2_DIVMULHU_NOASM",
+        "SH2_GPU_LIFT_DUMP_DIR",
+        "SH2_SHADER_CAPS",
+        "SH2_SHADER_FLOAT64",
+        "SH2_SHADER_INT64",
+        "SH2_TL_DEBUG",
+        "SH2GLOB",
+        "SH2_EOF",
+        "SH2BADSUBST",
+        "SH2_BASH",
+        // …and the ShIR-layer-only gates (read by the parser/parse-time
+        // transforms, not the C renderer). They live here anyway so the
+        // parse cache (`parse_key` folds this string) is safe too — the
+        // cost of an extra constant is nil.
+        "SH2_ASSOC_DEBUG",
+        "SH2_ASSUME_FN_DYNAMIC",
+        "SH2_ASSUME_NATIVE_ASSOC",
+        "SH2_ASSUME_POSITIONAL_LOCAL",
+        "SH2_ASSUME_SYNC_FS",
+        "SH2_DBG_FOLD",
+        "SH2_DBG_POSL",
     ];
     let mut parts = Vec::new();
     for k in keys {
@@ -284,7 +324,24 @@ fn hex_of(digest: &[u8]) -> String {
 }
 
 /// Compute the artifact key for (ShIR, options, toolchain). The
-/// renderer revision is folded in (see RENDERER_REV).
+/// renderer revision is folded in (see RENDERER_REV), and so is
+/// `PIPELINE_REV` — a BUILD-time content hash of the compiler sources
+/// (HEAD + tracked diffs + untracked inventory of bash-o4, otranspilerl
+/// and the sh2perl submodule; see build.rs). That is the transpiler's
+/// identity inside this process: it changes whenever the code that
+/// produces a render changes, so a cache entry can never be served
+/// across a compiler upgrade. It deliberately does NOT use
+/// `CARGO_PKG_VERSION`, which dev builds keep constant.
+///
+/// The other build identity — the bytes of the `bash-O4` executable
+/// actually invoked (debug vs release, flags, target triple) — is not
+/// recomputable here cheaply, and for cache correctness it does not need
+/// to be: two binaries with the same PIPELINE_REV render the same C.
+/// Callers that must decide whether an ALREADY-BUILT artifact is still
+/// valid without invoking the compiler (play.sh) additionally fold a
+/// SHA-256 of the binary into their own key, plus the runtime sources cc
+/// links from the source tree (which are not embedded in the driver).
+/// See `bash-o4/play.sh` "game build: content-addressed skip".
 pub fn artifact_key(shir: &str, opts: &str, toolchain_id: &str) -> String {
     let mut h = Sha256::new();
     h.update(format!("bash-o4-cache-r{RENDERER_REV}:{PIPELINE_REV}\0").as_bytes());

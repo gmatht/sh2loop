@@ -23,7 +23,7 @@ layout(location = 4) flat in ivec3 iWide[]; layout(location = 4) flat out ivec3 
 layout(location = 5) flat in ivec3 iObj[]; layout(location = 5) flat out ivec3 oObj;
 layout(location = 6) flat in ivec3 iVc[]; layout(location = 6) flat out ivec3 oVc;
 layout(location = 7) noperspective in float iZndc[]; layout(location = 7) noperspective out float oDepth;
-layout(location = 8) flat out dvec3 oPlane; // depth plane zndc = A*sx + B*sy + C (logical px, per fan tri)
+layout(location = 8) flat out vec3 oPlane; // depth plane zndc = A*sx + B*sy + C (logical px, per fan tri; f32 pipe in FS)
 struct CV { dvec4 p; dvec4 uvw; };
 CV lerpV(CV a, CV b, double t){ CV r; r.p = a.p + (b.p-a.p)*t; r.uvw = a.uvw + (b.uvw-a.uvw)*t; return r; }
 dvec3 g_plane;
@@ -56,7 +56,7 @@ dvec3 planeOf(CV a, CV b, CV c){
 }
 void emitV(CV v){
     gl_Position = vec4(v.p);
-    oPlane = g_plane;
+    oPlane = vec3(g_plane);
     oCol = iCol[0]; oUvW = vec4(v.uvw); oTex = iTex[0]; oDmg = iDmg[0];
     oWide = iWide[0]; oObj = iObj[0]; oVc = iVc[0];
     oDepth = float(v.p.z / v.p.w);

@@ -26,7 +26,145 @@
 > Every "swapchain / no-readback" sentence below is the historical design,
 > not shipped behaviour.
 
-## Status (this workspace snapshot)
+## Exactness contract — GPU lowering is APPROXIMATE by definition
+
+> Added 2026-12-26. This section is the contract; it is grounded in the code
+> and tests actually in the tree (`bash-o4/src/fb_frag.rs`, `fb_gpu.c`,
+> `tools/gpu_tris_parity.sh`, `tools/fb_damage_parity.sh`,
+> `sh2perl/src/shir_passes/shader_exact.rs`, `glsl_backend.rs`), not in the
+> historical design text below.
+
+### The rule
+
+`SH2_FB_GPU=1`, `SH2_FB_GPU_HUD=1` and `SH2_FB_WSI=1` opt into a GPU
+execution leg whose **shader math is approximate**:
+
+- bash arithmetic is 64-bit integer / fixed-point; the shader legs lower it
+  to **float32** (and, where the device supports it, `int64`/`float64`).
+  Interpolants cross the boundary as float varyings/attributes
+  (`vColor = float(g_vc_r)/1000.0`, `int(vUv.x*32.0)`, …), so a value that
+  was exact as an integer can round on the way in or out.
+- Rasterization differs: coverage/edge pixels, sub-texel sampling, and
+  anti-aliasing are the device's rules, not the CPU rasterizer's.
+
+**The CPU / fixed-point path is the exact reference.** A GPU frame is an
+approximation of it, never a second definition of correct. `SH2_FB_CPU_ONLY=1`
+or `SH2_FB_GPU=0` always wins and runs the reference.
+
+**Parity gates stay at tolerance 0.** `tools/gpu_tris_parity.sh` compares
+frame bytes exactly; `tools/fb_damage_parity.sh` runs with `TOL_CH=0` and
+reports differing pixels (0 expected in the checked states);
+`SH2_FB_GPU_PROVE=compare` restores the CPU frame on any mismatch. These are
+the tripwires: measured GPU frames have in fact matched the CPU frame
+byte-for-byte for the benchmark scenes on both Lavapipe and the RTX 2070
+(`PLAN.md` v158/v159), but **that is measured evidence for those scenes, not
+a promise of the contract**. The contract is "approximate"; a tolerance is
+never widened to accommodate a GPU frame.
+
+### Expected divergence classes (approximation, not bugs)
+
+- float rounding: `f32` has a 24-bit mantissa; `approx=f64` has 53
+  (`shaderFloat64` only). Integer division/modulo results that are exact in
+  bash can round once they travel through a float varying/uniform.
+- anti-aliasing and edge pixels: exact-coverage vs analytic AA, and
+  sub-texel sampling, differ at primitive boundaries.
+- rasterizer rules: tie-breaking on edges, interpolation precision, and
+  texture filtering are device rules.
+- fixed-point quantisation: `approx=fixed:Qm.n` truncates to the declared
+  grid (rounding toward zero).
+
+**Anything outside those classes is a bug, not a tolerance question** — a
+wrong colour, a missing object, a lost damage/CRT state, a frame that stops
+advancing. Report it; do not widen the gate.
+
+### Declaring exactness in the `.sh` — `#@shader`
+
+The `.sh` stays the true transpile source: pragmas are comments, inert to
+bash. Grammar:
+
+```text
+#@shader exact                      bit-exact with bash integer semantics
+#@shader approx=f32|f64|i32         documented approximation
+#@shader approx=fixed:Qm.n          explicit fixed-point (e.g. fixed:16.16)
+#@shader fallback=cpu               use the CPU reference if unavailable
+#@shader default exact|approx=...   file-level default (rest of file)
+```
+
+**Scope is lexical and block-inherited.** A pragma applies to the NEXT
+SYNTACTIC BLOCK — a function body (the normal unit) or an explicit `{ … }`
+shader block — and inherits into nested blocks. A nearer pragma overrides
+the mode/precision for its own subtree; unmarked code inherits the nearest
+enclosing mark. There is deliberately **no "until the next pragma line"**
+semantics: a mark ends with its block. `#@shader default …` is the only
+file-scoped form and may appear only at file scope.
+
+A pragma immediately before a plain statement is a per-statement escape
+hatch. It tightens the enclosing region (exact is the stronger
+requirement); codegen granularity is the enclosing function today.
+
+`fallback=cpu` is a second directive that merges onto the same block
+(`#@shader exact` + `#@shader fallback=cpu` before one function). It
+inherits like the mode and can only be switched on.
+
+### Default policy
+
+- CPU path: exact by definition (no lowering, no change).
+- GPU mode (`SH2_FB_GPU=1`): a GPU-lowered **draw** function (one that calls
+  `fb_blocks`/`fb_overlay`/`fb_overlay_flash`/`fb_tris`) defaults to
+  **approx=f32** — the raster/shade is what the GPU changed. Any other
+  shader-shaped region defaults to **exact** when its computation is
+  parity-sensitive and integer-valued (div/mod, bit ops, `**`,
+  i64-magnitude literals, width-unknown integer arithmetic), otherwise
+  **approx=f32**. Float-provenance regions are approximate by default: the
+  value is already float, so "exact" is not a reachable claim inside the
+  shader.
+- `#@shader default exact` makes every GPU-lowered region exact unless a
+  nearer pragma overrides it (correctness-first GPU lowering).
+
+### Precision table (implemented subset + TODO)
+
+| requested | satisfied by | on a device without the capability |
+|---|---|---|
+| `exact`, i32-range ints | integer GLSL (`int`, i32) — matches bash div/mod for i32 operands | — (always available) |
+| `exact`, wider than i32 / unknown width | `shaderInt64` → 64-bit integer GLSL (**emitter TODO**; split-i32 is the documented alternative) | `fallback=cpu` → CPU, else **refused** |
+| `exact`, float-provenance value | never exact inside a shader | `fallback=cpu` → CPU, else **refused** |
+| `exact`, `bc`/arbitrary precision | never exact on GPU float/int | `fallback=cpu` → CPU, else **refused** |
+| `approx=f32` (and bare `approx`) | f32 GLSL, always | — |
+| `approx=f64` | `shaderFloat64` | `fallback=cpu` → CPU, else **refused** |
+| `approx=i32` | i32 GLSL + overflow diagnostic on the report | — |
+| `approx=fixed:Qm.n` | fixed-point GLSL, `Q+n <= 32`; range and truncation reported | — |
+
+`exact` never downgrades silently to `f64` (53 bits is not 64). A requested
+width downgrade is a diagnostic (`SHADER_NOTE …`), a missing capability is
+`SHADER_FALLBACK … reason=…` (with `fallback=cpu`) or `SHADER_REFUSED …`.
+
+Device capabilities are exported by the driver, not guessed:
+`SH2_SHADER_CAPS=int64,float64` (or `SH2_SHADER_INT64=1` /
+`SH2_SHADER_FLOAT64=1`) mirrors Vulkan `shaderInt64`/`shaderFloat64` and
+GLSL `GL_EXT_shader_explicit_arithmetic_types_*`. Unset = unavailable (the
+conservative ES 3.00 answer).
+
+### Diagnostic
+
+```bash
+SH2_FB_GPU=1 otranspilerl-cli MIMEcroft_fb.sh --shader-report
+```
+
+prints one line per region (`SHADER_EXACT` / `SHADER_APPROX` /
+`SHADER_REFUSED` / `SHADER_FALLBACK`) with the effective mode, precision,
+inheritance source, verdict, and any downgrade notes, plus
+`SHADER_DEFAULT`, `SHADER_CAPS`, `SHADER_ERROR` and a totals line. The
+report is analysis-only and never renders; the CPU path is unchanged.
+Under GPU mode the GLSL renderer annotates accepted regions
+(`/* @shader exact: … */`, `/* @shader approx=… */`) and an unmarked
+program's shader is byte-identical to before.
+
+TODO: emit 64-bit integer GLSL for `shaderInt64` (verdict exists,
+emitter does not), and the documented split-i32 lowering; hoisting an
+`exact` computation to a CPU-computed uniform (the alternative strategy)
+is not emitted either — an unsatisfiable exact region is refused instead.
+
+
 
 This worktree is a partial snapshot: oracle artifacts (`bash-o4/oracles/phase0`, `jcmd-ref`), the Phase-1 `RFB_PIX` refactor state described in historical memory, and `/tmp/fb0-phase1-work/prog.c` are not present. `bash-o4/MIMEcroft_fb.sh` here drives the fb0 device via high-level `fb_*` calls (`fb_open/blocks/present/dump/frag_flags/view`) rather than embedding the `rb_face/rb_tri/rb_frag/rb_o_blend` software rasterizer inline. Cached AOT `prog.c` files under `/root/.cache/bash-o4/*/prog.c` *do* contain the full CPU `rb_*`/`RFB_ROWS`-hex renderer (e.g. `rb_face` → `rb_tri` → `rb_frag` per covered pixel, `rb_o_blend` overlay, `rb_present`/`rb_dump_ppm` via `/tmp/rb-frame.hex` + `xxd`), so seam analysis below is grounded in generated call/state structure from those artifacts.
 
@@ -83,7 +221,7 @@ This worktree is a partial snapshot: oracle artifacts (`bash-o4/oracles/phase0`,
 - **Device/runtime embedding:** `bash-o4/src/devices.rs` now embeds and materializes `fb_gpu.c/.h` alongside `fbdev/fbwin/fbinput/fbsound`; `content_digest()` exposed so the materialized device dir is content-addressed over the full embedded runtime set.
 - **Cache key pinned to inputs affecting the binary:** `bash-o4/src/cache.rs` adds `runtime_fingerprint()` (folded into `artifact_key` via `cli.rs` opts) covering: selected fbdev runtime dir — **`BASH_O4_FBDEV_DIR` override path + contents** of all device/runtime sources (`fbdev/fbwin/fbinput/fbsound/fb_gpu` [+ uu_run if present]) **or** the embedded `devices::content_digest()`; any `fb_spv/*.spv` shaders + manifest discovered (cwd / `BASH_O4_SH2PERL`); GPU/selection envs (`SH2_FB_CPU_ONLY`, `SH2_FB_GPU`, `SH2_FB_GPU_PROVE`, `SH2_FB_GPU_ACCEPT`, `BASH_O4_FBDEV_DIR`); and link-relevant compile flags/env (`CC/CFLAGS/LDFLAGS/BASH_O4_TCC/BASH_O4_CC`). This ensures a runtime/SPIR-V/override/flag change invalidates the cached exe (no stale-cache serving). `prog.c`/ShIR, opts, toolchain and render env remain in the existing key.
 - **Override honored:** `tcc.rs` continues to select the fbdev TU from `BASH_O4_FBDEV_DIR` when set (with an explicit error if required sources are missing) else from materialized embedded devices; the fingerprint now keys on that same selection so a diagnosis override cannot be masked by a stale cache entry.
-- **SPIR-V/embed consistency:** no `fb_spv/*.spv`+manifest files are present in this snapshot; when added, they are fingerprinted and must remain consistent with runtime dispatch (regenerated builds must not mix old shaders with new runtime).
+- **SPIR-V/embed consistency:** `fb_spv/*.spv` + `manifest.json` are checked in and fingerprinted. `tests/fb_spv_regen.rs` compiles the GLSL sources (blocks/overlay from `fb_frag.rs`; oracleblocks/tris/oracleclip from the generated `fb_spv/*.glsl`) with the pinned glslang and byte-compares them; `SH2_FB_SPV_UPDATE=1` rewrites the bytes and manifest. Regenerated builds must not mix old shaders with new runtime.
 
 ### Diagnostics & profiling (stable surface)
 - **Fallback/selection logging (file, not stderr):** `fb_gpu` logs init/mode, ICD env hints (`VK_ICD_FILENAMES`/`VK_DRIVER_FILES`, prefer discrete Nvidia, Lavapipe correctness-only), and refusal/fallback reasons to `SH2_FB_GPU_LOG` (default `/tmp/sh2-fb-gpu.log`). Reason also queryable via `fb_gpu_reason()` / `fb_dev_gpu_reason()`.

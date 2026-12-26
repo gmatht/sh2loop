@@ -312,6 +312,38 @@ in PASS/SKIP/FAIL, and it never calls sudo.
   unsupported counts) over all 650 scripts
 - `git submodule update --init` — after a fresh clone
 
+## MIMEcroft program data: generated, never transcribed
+
+`bash-o4/MIMEcroft_fb.sh` is the source of truth for MIMEcroft's program
+values: cube tables (`CUBE_P`, `CUBE_SHADE`, `CUBE_I`, `CUBE_UV`, `FACE_N`),
+projection ratios, fragment-effect parameters, the crack atlas slot and the
+thin-box threshold. Do **not** copy those values by hand into C, Rust, GLSL
+or another bash file.
+
+- Generate them with `python3 bash-o4/tools/gen_cube_tables.py` (it calls
+  otranspiler: `bash-O4 --dump-shir`).
+- Outputs: `sh2perl/runtime/fbdev_program_gen.h`,
+  `bash-o4/src/fb_program_gen.rs`, and `bash-o4/src/sh/cube_tables.sh`.
+  These are build artifacts, not committed source. `bash-o4/build.rs`
+  regenerates them before compiling, so a clean checkout builds without a
+  manual step. They say DO NOT EDIT; change the script and regenerate.
+- Fixed GPU shader strings in `bash-o4/src/fb_frag.rs` (`blocks_vertex`,
+  `blocks_fragment`, `overlay_vertex`, `overlay_fragment`,
+  `rb_frag_fragment_scaffold`) consume the generated values. The checked-in
+  oracle/tris GLSL in `bash-o4/src/fb_spv/*.glsl` is rendered from the
+  `.glsl.in` templates by the same generator. Thus the GLSL sources are
+  derived from `MIMEcroft_fb.sh` through otranspiler at generation time;
+  never hand-copy MIMEcroft values into these shaders or templates.
+- Compiled SPIR-V in `bash-o4/src/fb_spv/*.spv` and `manifest.json` is
+  verified/regenerated from that GLSL by `cargo test --test fb_spv_regen`
+  (`SH2_FB_SPV_UPDATE=1` rewrites the bytes and manifest). `emit_fragment_shader`
+  in `MIMEcroft_fb.sh` only sets the device flags/view; it does not compile
+  a shader at runtime, and SPIR-V is not emitted by the bash script.
+- `python3 bash-o4/tools/gen_cube_tables.py --check` must pass before a
+  commit. `bash-o4/tools/fb_wide_pin.sh` also checks the generated block.
+- The device code in `sh2perl/runtime/fbdev.c` is generic: it consumes the
+  generated header. A new MIMEcroft constant belongs in the script first.
+
 ## Guardrails
 
 - Never `git add .` here either — untracked scratch files abound; stage

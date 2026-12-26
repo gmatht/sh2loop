@@ -42,6 +42,7 @@ pub mod fbnode;
 pub mod fetch;
 pub mod fb_frag;
 pub mod fb_gpu_ffi;
+pub mod fb_program_gen;
 pub mod int_cycles;
 pub mod pipeline;
 pub mod py;

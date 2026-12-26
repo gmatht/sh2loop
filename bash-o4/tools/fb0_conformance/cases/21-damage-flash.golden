@@ -3,7 +3,7 @@
 # run needs, not the game's timing (which is not deterministic off-screen).
 size 64 48
 # the flash over the frame-2 HUD span (frame 1's span is two pixels wide)
-px 5 45 9b6c6c
+px 5 45 6b3c3c
 # the flash over the clear colour, at the frame's corners
-px 0 0 606060
-px 63 47 606060
+px 0 0 303030
+px 63 47 303030

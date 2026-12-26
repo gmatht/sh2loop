@@ -42,7 +42,6 @@ opt-level = 2
 [[bin]]
 name = "play"
 path = "src/bin/play.rs"
-
 [[bin]]
 name = "python-O4"
 path = "src/main_py.rs"

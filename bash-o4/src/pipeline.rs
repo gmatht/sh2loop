@@ -275,6 +275,11 @@ fn inject_stage_split(c: String, a1: &str) -> String {
     }
     let (vspv, fspv, vname, fname) = match compile_bound_stage_spirv(a1) {
         Ok(x) => x,
+        Err(e) if e == "stage-pair-unmappable: no bound vertex+fragment pair" => {
+            // No stage pair in this program: the draw split (if any) is the
+            // only GPU path. This is normal, not a broken build.
+            return c;
+        }
         Err(e) => {
             eprintln!("bash-O4: {e}");
             return c;

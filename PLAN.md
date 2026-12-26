@@ -10801,8 +10801,10 @@ tarball, `sha256 2c34071f…`, size 7923164); `fetch` re-verifies it on
 use, `toolchain` entries unpack to `<cache>/bash-o4-fetch/glslang/bin/`
 (the path `find_spirv_compiler` already probes), and
 `--prefetch --fetch-libs=auto` warms it. `tests/fb_spv_regen.rs`
-recompiles all four shaders from `fb_frag.rs` and byte-compares them
-with `src/fb_spv/*.spv`; flipping one byte fails with both sha256s, and
+recompiles all checked-in shaders (blocks/overlay from `fb_frag.rs`;
+oracleblocks/tris/oracleclip from the generated `src/fb_spv/*.glsl`) and
+byte-compares them with `src/fb_spv/*.spv`; flipping one byte fails with
+both sha256s, and
 `SH2_FB_SPV_UPDATE=1` regenerates files + `manifest.json`. 16.6.0
 reproduces the committed bytes exactly (proving the pin does not change
 runtime behaviour), and with a compiler now reachable the lavapipe

@@ -4,6 +4,6 @@
 size 64 48
 px 5 45 f03030
 # a pixel the hash selects: its colour is pushed to r=255, g/2, b/2
-px 21 26 ff3d46
+px 21 26 ff1e22
 # a covered neighbour the hash does not select, still the plain texture
-px 10 24 ff80a6
+px 10 24 a13f51

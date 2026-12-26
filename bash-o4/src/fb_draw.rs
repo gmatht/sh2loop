@@ -35,10 +35,14 @@
 use std::ffi::{c_void, CString};
 use std::ptr;
 
+use crate::fb_program_gen::{
+    CUBE_I, CUBE_P, CUBE_SHADE, CUBE_UV, FB_PROG_PROJ_XDEN, FB_PROG_PROJ_XNUM,
+    FB_PROG_PROJ_YDEN, FB_PROG_PROJ_YNUM, FB_PROG_PROJ_Z_DIV, FB_PROG_THIN_Y,
+};
 use crate::vkffi::{
     self, OpenDevice, VkBuffer, VkCommandBuffer, VkCommandPool, VkDescriptorPool, VkDescriptorSet,
-    VkDescriptorSetLayout, VkDevice, VkDeviceMemory, VkFence, VkPipeline, VkPipelineLayout,
-    VkQueue, VkResult, VkShaderModule, VkShaderModuleCreateInfo,
+    VkDescriptorSetLayout, VkDevice, VkDeviceMemory, VkFence, VkPhysicalDevice,
+    VkPipeline, VkPipelineLayout, VkQueue, VkResult, VkShaderModule, VkShaderModuleCreateInfo,
 };
 
 // ---- local handles ----------------------------------------------------
@@ -73,11 +77,17 @@ const STYPE_IMAGE_BARRIER: u32 = 45;
 use crate::vkffi::QUEUE_GRAPHICS_BIT;
 const FORMAT_RGBA8: u32 = 37; // VK_FORMAT_R8G8B8A8_UNORM
 const FORMAT_D32: u32 = 126; // VK_FORMAT_D32_SFLOAT
-const FORMAT_BGRA8: u32 = 44; // VK_FORMAT_B8G8R8A8_UNORM (memory B,G,R,X)
+const FORMAT_BGRA8: u32 = 44;
+const FINALIZE_VERT: &[u8] = include_bytes!("fb_spv/composite.vert.spv");
+const FINALIZE_FRAG: &[u8] = include_bytes!("fb_spv/finalize.frag.spv"); // VK_FORMAT_B8G8R8A8_UNORM (memory B,G,R,X)
+/// Straight blit (no 180 flip). Used for WSI present when color_img already
+/// contains fb0-oriented CPU-composited BGRX (upload_bgrx_to_color path).
+const FINALIZE_NOFLIP_FRAG: &[u8] = include_bytes!("fb_spv/composite.frag.spv");
 const IMAGE_TYPE_2D: u32 = 1;
 const VIEW_TYPE_2D: u32 = 1;
 const VIEW_TYPE_2D_ARRAY: u32 = 5;
 const TILING_OPTIMAL: u32 = 0;
+const TILING_LINEAR: u32 = 1;
 const SHARING_EXCLUSIVE: u32 = 0;
 const LAYOUT_UNDEFINED: u32 = 0;
 const LAYOUT_COLOR_OPTIMAL: u32 = 2;
@@ -92,6 +102,7 @@ const USAGE_TRANSFER_DST: u32 = 2;
 const USAGE_SAMPLED: u32 = 4;
 const USAGE_COLOR_ATTACH: u32 = 16;
 const USAGE_DEPTH_ATTACH: u32 = 32;
+const BUFFER_USAGE_TRANSFER_SRC: u32 = 1;
 const BUFFER_USAGE_TRANSFER_DST: u32 = 2;
 const BUFFER_USAGE_STORAGE: u32 = 0x20;
 // NOTE: lavapipe reports HOST_VISIBLE=2/COHERENT=4 (vulkan_core.h), NOT
@@ -106,6 +117,7 @@ const MEM_HOST_CACHED_BIT: u32 = 8;
 const DESC_STORAGE_BUFFER: u32 = 7;
 const DESC_COMBINED_SAMPLER: u32 = 1;
 const STAGE_VERTEX: u32 = 0x1;
+const STAGE_GEOMETRY: u32 = 0x8;
 const STAGE_FRAGMENT: u32 = 0x10;
 const BIND_GRAPHICS: u32 = 0;
 const TOPO_TRIANGLE_LIST: u32 = 3;
@@ -114,6 +126,7 @@ const CULL_NONE: u32 = 0;
 const FRONT_CCW: u32 = 0;
 #[allow(dead_code)]
 const COMPARE_LESS: u32 = 1;
+const LOAD_LOAD: u32 = 0;
 const LOAD_CLEAR: u32 = 1;
 const LOAD_DONT_CARE: u32 = 2;
 const STORE_STORE: u32 = 0;
@@ -128,6 +141,7 @@ const COLOR_G_BIT: u32 = 2;
 const COLOR_B_BIT: u32 = 4;
 const COLOR_A_BIT: u32 = 8;
 const FILTER_NEAREST: u32 = 0;
+const FILTER_LINEAR: u32 = 1;
 const MIPMAP_NEAREST: u32 = 0;
 const ADDRESS_CLAMP: u32 = 2;
 const ADDRESS_REPEAT: u32 = 0;
@@ -148,6 +162,7 @@ const SWIZZLE_IDENTITY: u32 = 0;
 // ---- structs (C layout, sizes verified by /tmp/vk_sizes) --------------
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct VkExtent2D {
     width: u32,
     height: u32,
@@ -525,6 +540,36 @@ struct VkClearValue {
 } // 16 (union — color float[4] covers depth/stencil use)
 
 #[repr(C)]
+struct VkClearAttachment {
+    aspect_mask: u32,
+    color_attachment: u32,
+    clear_value: VkClearValue,
+}
+
+#[repr(C)]
+struct VkImageSubresource {
+    aspect_mask: u32,
+    mip_level: u32,
+    array_layer: u32,
+}
+
+#[repr(C)]
+struct VkSubresourceLayout {
+    offset: u64,
+    size: u64,
+    row_pitch: u64,
+    array_pitch: u64,
+    depth_pitch: u64,
+}
+
+#[repr(C)]
+struct VkClearRect {
+    rect: VkRect2D,
+    base_array_layer: u32,
+    layer_count: u32,
+}
+
+#[repr(C)]
 struct VkRenderPassBeginInfo {
     s_type: u32,
     p_next: *const c_void,
@@ -719,6 +764,12 @@ struct GfxFns {
     cmd_push_constants:
         unsafe extern "C" fn(VkCommandBuffer, VkPipelineLayout, u32, u32, u32, *const c_void) -> (),
     cmd_draw: unsafe extern "C" fn(VkCommandBuffer, u32, u32, u32, u32) -> (),
+    cmd_clear_attachments: unsafe extern "C" fn(
+        VkCommandBuffer, u32, *const VkClearAttachment, u32, *const VkClearRect,
+    ) -> (),
+    get_image_subresource_layout: unsafe extern "C" fn(
+        VkDevice, VkImage, *const VkImageSubresource, *mut VkSubresourceLayout,
+    ) -> (),
     cmd_pipeline_barrier: unsafe extern "C" fn(
         VkCommandBuffer,
         u32,
@@ -778,6 +829,7 @@ pub struct PushConstants {
 /// (x,y,z,sx)(sy,sz,r,g)(b,tx,dam,pad).
 pub const CUBE_REC_WORDS: usize = 12;
 /// OvRec = 3 vec4s = 12 f32s (g=cx,cy,wfrac,hfrac)(c=r,g,b,a)(d=rot,0,0,0).
+
 pub const OV_REC_WORDS: usize = 12;
 
 // ---- the runner -------------------------------------------------------
@@ -801,11 +853,12 @@ pub struct RasterRunner {
     depth_mem: VkDeviceMemory,
     depth_view: VkImageView,
     sampler: VkSampler,
+    /// LINEAR/CLAMP sampler for HUD image records (canvas drawImage smooths).
+    sampler_linear: VkSampler,
     render_pass: VkRenderPass,
     framebuffer: VkFramebuffer,
     cmd_pool: VkCommandPool,
     cmd: VkCommandBuffer,
-    blocks_pipe: Option<CompiledPipe>,
     overlay_pipe: Option<CompiledPipe>,
     /// Pipeline compiled from a generated C2/C3 stage pair (vertex
     /// input assembly enabled), cached per SPIR-V hash.
@@ -815,6 +868,70 @@ pub struct RasterRunner {
     /// create/destroy segfaults lavapipe; see record_overlay_pass).
     load_rp: Option<VkRenderPass>,
     load_fb: Option<VkFramebuffer>,
+    /// Second colour target for the GPU 180-degree flip post-pass.
+    flip_img: VkImage,
+    flip_mem: VkDeviceMemory,
+    flip_view: VkImageView,
+    flip_rp: VkRenderPass,
+    flip_fb: VkFramebuffer,
+    flip_pipe: Option<CompiledPipe>,
+    /// Offscreen HUD layer: overlay records render here, then composite over
+    /// the world colour image on the GPU.
+    hud_img: VkImage,
+    hud_mem: VkDeviceMemory,
+    hud_view: VkImageView,
+    hud_rp: VkRenderPass,
+    hud_fb: VkFramebuffer,
+    hud_pipe: Option<CompiledPipe>,
+    hud_erase_pipe: Option<CompiledPipe>,
+    _hud_clear_pipe: Option<CompiledPipe>,
+    hud_comp_pipe: Option<CompiledPipe>,
+    /// Deferred HUD composite: overlay records may arrive in several
+    /// payloads per frame, and each `composite_hud` call must NOT blend the
+    /// cumulative layer onto the world again (that double-blends earlier
+    /// HUD elements). Instead mark the frame dirty and composite ONCE, at
+    /// frame end/present. Stores the shader pair for that single pass.
+    hud_composite_pending: bool,
+    hud_comp_vert: Vec<u8>,
+    hud_comp_frag: Vec<u8>,
+    hud_inited: bool,
+    hud_need_clear: bool,
+    /// DIRECT HUD (`SH2_FB_GPU_HUD`): the runtime's GPU-HUD recorder submits
+    /// the frame's complete overlay record list at frame close, so the records
+    /// can be rasterized straight into the world colour image — no separate
+    /// HUD layer pass and no full-screen composite pass. The world render pass
+    /// is left OPEN after the blocks/stages draw so those records join it
+    /// (zero extra passes). Erase (kind 3) and layer-clear (kind 4) records are
+    /// consumed by the runtime's record bookkeeping; they are not rasterized
+    /// here because the world is redrawn every frame, so no stale HUD pixel
+    /// survives to erase.
+    hud_direct: bool,
+    /// A world render pass (blocks/stages) is currently open in `cmd` in
+    /// direct-HUD mode. Everything that records, resets or submits the
+    /// command buffer must close it first (`close_world_rp`).
+    world_rp_open: bool,
+    /// Overlay pipeline for records drawn INSIDE the world render pass
+    /// (colour+depth attachments, kind 1 = src-alpha over the world).
+    hud_direct_pipe: Option<CompiledPipe>,
+    /// Current HUD image layout. draw_hud_overlay leaves it COLOR_OPTIMAL;
+    /// composite_hud/upload_rgba_to_hud move it to READ_ONLY. Tracked so the
+    /// next pass issues the correct transition instead of declaring a layout
+    /// it is not in (undefined behaviour: stale/blocky HUD, driver faults).
+    hud_layout: u32,
+    /// Zero-copy present: a LINEAR host-visible BGRA image that S_px aliases.
+    zerocopy: bool,
+    final_img: VkImage,
+    final_mem: VkDeviceMemory,
+    final_view: VkImageView,
+    final_rp: VkRenderPass,
+    final_fb: VkFramebuffer,
+    final_pipe: Option<CompiledPipe>,
+    final_map: *mut u8,
+    final_row_pitch: u64,
+    /// Pipelines whose descriptor sets may still be referenced by commands
+    /// already recorded in the open command buffer. Freed only after the
+    /// frame fence is waited, never at replace time.
+    retired_pipes: Vec<CompiledPipe>,
     /// Has this runner's target been drawn into since the frame began?
     /// `draw_stages_over` LOADS the existing frame (a stage split is a
     /// draw in the frame, not the start of a new one), but a stage pair
@@ -843,6 +960,38 @@ pub struct RasterRunner {
     /// Cached readback staging buffer (w*h*4) for the batched path: one
     /// allocation per runner, not one per frame.
     frame_stage: Option<(VkBuffer, VkDeviceMemory)>,
+    /// Byte size `frame_stage` was created for. Every accessor is checked
+    /// against it. `S_px` in the runtime aliases this mapping when the GPU
+    /// surface is active, so handing out a too-small staging region for a
+    /// larger frame would be a device-memory overwrite, not a rendering
+    /// error; the guard makes that impossible even if a runner is ever
+    /// resized.
+    frame_stage_bytes: u64,
+    /// Persistent host mapping of `frame_stage`; mapped once and reused.
+    frame_stage_map: *mut u8,
+    /// The fb0-oriented BGRX surface the CPU sees as `S_px`
+    /// (`staging_surface()`), separate from `frame_stage` (the raw GPU
+    /// read-back target). A submit-only frame copies the colour image into
+    /// `frame_stage` in GPU orientation and may leave it pending for a while;
+    /// `S_px` must never alias that raw image, or a CPU overlay drawn on it
+    /// (or a later upload present) inherits the 180-degree world rotation.
+    present_stage: Option<(VkBuffer, VkDeviceMemory)>,
+    present_stage_bytes: u64,
+    present_stage_map: *mut u8,
+    /// Frame sequence and the sequence whose pixels `present_stage` holds.
+    /// An upload present whose source is `present_stage` is only authoritative
+    /// when the two match; otherwise it is a stale surface (the WSI direct
+    /// present consumed the frame without a read-back) and the last raw GPU
+    /// frame in `frame_stage` is presented through the flip instead.
+    frame_seq: u64,
+    present_seq: u64,
+    /// `frame_stage` holds a completed raw colour-image copy from the last
+    /// submit (valid upload source), and the frame sequence it belongs to.
+    raw_stage_valid: bool,
+    raw_stage_seq: u64,
+    /// The open/last frame's image is already in fb0 orientation and BGRX
+    /// channel order (hardware oracle vertex shader emits fb0 axes).
+    frame_final_bgrx: bool,
     /// ONE record SSBO (buffer, memory, capacity), grown on demand and
     /// persistently mapped, replacing a vkCreateBuffer + vkAllocateMemory +
     /// vkBindBufferMemory + vkMapMemory + vkUnmapMemory + vkDestroyBuffer +
@@ -854,11 +1003,27 @@ pub struct RasterRunner {
     /// Persistent mapping of `blocks_buf`'s memory (HOST_VISIBLE|
     /// HOST_COHERENT, so no flush is needed after the write).
     blocks_map: *mut c_void,
+    /// Tris record SSBO (28 i64 per tri = 224 bytes per tri), reused.
+    tris_buf: Option<(VkBuffer, VkDeviceMemory, u64)>,
+    tris_map: *mut c_void,
+    /// Texstore SSBO (uint32 words), reused.
+    tex_buf: Option<(VkBuffer, VkDeviceMemory, u64)>,
+    tex_map: *mut c_void,
+    tex_words: u32,
+    tris_pipe: Option<CompiledPipe>,
+    tris_pipe_wide: Option<CompiledPipe>,
+    hw_pipe: Option<CompiledPipe>,
+    hw_pipe_wide: Option<CompiledPipe>,
     /// Real per-frame telemetry: submissions and readbacks performed since
     /// the last `begin_frame`. One batched frame reads submits=1,
     /// readbacks=1 whatever the number of passes inside it.
     pub frame_submits: u64,
     pub frame_readbacks: u64,
+    /// Optional WSI swapchain present state (opt-in via SH2_FB_WSI=1).
+    wsi: Option<WsiSwapchain>,
+    /// When true, color_img contains fb0-oriented BGRX (uploaded via
+    /// upload_bgrx_to_color) and the WSI present must NOT 180-flip it.
+    wsi_src_fb0: bool,
 }
 
 /// Everything the driver COMPILES per pipeline (modules + layouts +
@@ -875,7 +1040,106 @@ struct CompiledPipe {
     set: VkDescriptorSet,
 }
 
+// ---- WSI swapchain (opt-in, SH2_FB_WSI=1) -----------------------------
+// NOTE(vkffi blocker): vkffi::open_queue_device() currently creates the VkInstance
+// without VK_KHR_surface / VK_KHR_xlib_surface and the VkDevice without
+// VK_KHR_swapchain, and it does not expose the VkPhysicalDevice handle.
+// This WSI path resolves extension procs dynamically and fails cleanly with a
+// diagnostic when required extensions/support are missing. Once vkffi adds
+// extension/open support (instance: VK_KHR_surface+VK_KHR_xlib_surface, device:
+// VK_KHR_swapchain, and exposes physical device / present-capable queue),
+// this path can be wired to succeed with minimal change.
+
+type VkSurfaceKHR = u64;
+type VkSwapchainKHR = u64;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkSurfaceCapabilitiesKHR {
+    min_image_count: u32,
+    max_image_count: u32,
+    current_extent: VkExtent2D,
+    min_image_extent: VkExtent2D,
+    max_image_extent: VkExtent2D,
+    max_image_array_layers: u32,
+    supported_transforms: u32,
+    current_transform: u32,
+    supported_composite_alpha: u32,
+    supported_usage_flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkSurfaceFormatKHR {
+    format: u32,
+    color_space: u32,
+}
+
+#[repr(C)]
+struct VkSwapchainCreateInfoKHR {
+    s_type: u32,
+    p_next: *const c_void,
+    flags: u32,
+    surface: VkSurfaceKHR,
+    min_image_count: u32,
+    image_format: u32,
+    image_color_space: u32,
+    image_extent: VkExtent2D,
+    image_array_layers: u32,
+    image_usage: u32,
+    image_sharing_mode: u32,
+    queue_family_index_count: u32,
+    p_queue_family_indices: *const u32,
+    pre_transform: u32,
+    composite_alpha: u32,
+    present_mode: u32,
+    clipped: u32,
+    old_swapchain: VkSwapchainKHR,
+}
+
+#[repr(C)]
+struct VkPresentInfoKHR {
+    s_type: u32,
+    p_next: *const c_void,
+    wait_semaphore_count: u32,
+    p_wait_semaphores: *const u64,
+    swapchain_count: u32,
+    p_swapchains: *const VkSwapchainKHR,
+    p_image_indices: *const u32,
+    p_results: *mut VkResult,
+}
+
+#[repr(C)]
+struct VkXlibSurfaceCreateInfoKHR {
+    s_type: u32,
+    p_next: *const c_void,
+    flags: u32,
+    dpy: *mut c_void,
+    window: u64,
+}
+
+struct WsiSwapchain {
+    surface: VkSurfaceKHR,
+    swapchain: VkSwapchainKHR,
+    _format: u32,
+    extent: VkExtent2D,
+    _images: Vec<VkImage>,
+    views: Vec<VkImageView>,
+    render_pass: VkRenderPass,
+    framebuffers: Vec<VkFramebuffer>,
+    present_pipe: Option<CompiledPipe>,
+    /// Present pipeline for fb0-oriented sources (no 180 flip). Used when
+    /// CPU-composited S_px is uploaded via upload_bgrx_to_color().
+    present_pipe_noflip: Option<CompiledPipe>,
+    // resolved extension fns
+    destroy_surface: unsafe extern "C" fn(vkffi::VkInstance, VkSurfaceKHR, *const c_void),
+    destroy_swapchain: unsafe extern "C" fn(VkDevice, VkSwapchainKHR, *const c_void),
+    acquire_next_image: unsafe extern "C" fn(VkDevice, VkSwapchainKHR, u64, u64, VkFence, *mut u32) -> VkResult,
+    queue_present: unsafe extern "C" fn(VkQueue, *const VkPresentInfoKHR) -> VkResult,
+}
+
 impl RasterRunner {
+
     // ---- frame batch (one recording, one submit, one readback) -------
 
     /// Open a batched frame: begin ONE command buffer that every later draw
@@ -886,12 +1150,18 @@ impl RasterRunner {
     /// overlay submit, readback submit), each with its own transient command
     /// buffer and fence — at 720p that per-frame sync dominated.
     pub fn begin_frame(&mut self) -> Result<(), String> {
+        self.close_world_rp();
+        self.hud_need_clear = true;
+        self.hud_composite_pending = false;
         if self.frame_open {
             self.cancel_frame();
         }
         if self.pending_fence != 0 {
             let _ = self.wait_pending_fence();
             self.free_frame_bufs();
+        }
+        while let Some(p) = self.retired_pipes.pop() {
+            self.destroy_pipe(p);
         }
         let f = self.gf;
         vk_ok("frame-reset", unsafe {
@@ -909,7 +1179,346 @@ impl RasterRunner {
         self.frame_submits = 0;
         self.frame_readbacks = 0;
         self.frame_live = false;
+        self.frame_final_bgrx = false;
+        self.frame_seq = self.frame_seq.wrapping_add(1);
         self.frame_open = true;
+        Ok(())
+    }
+
+    /// Ensure the cached readback staging buffer (w*h*4) exists and is at
+    /// least `nbytes`.
+    ///
+    /// The size check is NOT cosmetic. This is the GPU→CPU read-back target
+    /// (raw colour-image order), reused for every frame and also a transfer
+    /// SOURCE for the stale-source upload fallback. Reusing a cached buffer
+    /// from a smaller frame for a larger one would write past the end of the
+    /// allocation. A runner's geometry is fixed, so a mismatch means a stale
+    /// cache; refuse loudly instead of corrupting memory.
+    fn ensure_frame_stage(&mut self, nbytes: u64) -> Result<(VkBuffer, VkDeviceMemory), String> {
+        if let Some(p) = self.frame_stage {
+            if self.frame_stage_bytes >= nbytes {
+                return Ok(p);
+            }
+            return Err(format!(
+                "staging buffer is {} bytes but the frame needs {nbytes} (stale readback cache)",
+                self.frame_stage_bytes
+            ));
+        }
+        let p = self.make_readback_buffer(nbytes)?;
+        self.frame_stage = Some(p);
+        self.frame_stage_bytes = nbytes;
+        Ok(p)
+    }
+
+    /// Map the cached raw read-back buffer once and keep the mapping for the
+    /// rest of the runner's life (per-frame readback).
+    fn map_frame_stage(&mut self, nbytes: u64) -> Result<*mut u8, String> {
+        if !self.frame_stage_map.is_null() && self.frame_stage_bytes >= nbytes {
+            return Ok(self.frame_stage_map);
+        }
+        let (_, mem) = self.ensure_frame_stage(nbytes)?;
+        let f = self.gf;
+        let dev = self.dev();
+        let mut p: *mut c_void = ptr::null_mut();
+        vk_ok("map-readback", unsafe {
+            (f.map_memory)(dev, mem, 0, nbytes, 0, &mut p)
+        })?;
+        self.frame_stage_map = p as *mut u8;
+        Ok(self.frame_stage_map)
+    }
+
+    /// Ensure the cached fb0 present staging buffer (w*h*4) exists.
+    fn ensure_present_stage(&mut self, nbytes: u64) -> Result<(VkBuffer, VkDeviceMemory), String> {
+        if let Some(p) = self.present_stage {
+            if self.present_stage_bytes >= nbytes {
+                return Ok(p);
+            }
+            return Err(format!(
+                "present staging buffer is {} bytes but the frame needs {nbytes} (stale cache)",
+                self.present_stage_bytes
+            ));
+        }
+        let p = self.make_present_buffer(nbytes)?;
+        self.present_stage = Some(p);
+        self.present_stage_bytes = nbytes;
+        Ok(p)
+    }
+
+    /// Map the cached fb0 present staging buffer once and keep the mapping.
+    fn map_present_stage(&mut self, nbytes: u64) -> Result<*mut u8, String> {
+        if !self.present_stage_map.is_null() && self.present_stage_bytes >= nbytes {
+            return Ok(self.present_stage_map);
+        }
+        let (_, mem) = self.ensure_present_stage(nbytes)?;
+        let f = self.gf;
+        let dev = self.dev();
+        let mut p: *mut c_void = ptr::null_mut();
+        vk_ok("map-present", unsafe {
+            (f.map_memory)(dev, mem, 0, nbytes, 0, &mut p)
+        })?;
+        self.present_stage_map = p as *mut u8;
+        Ok(self.present_stage_map)
+    }
+
+    /// Persistent BGRX staging surface for a zero-copy C framebuffer alias.
+    pub fn staging_surface(&mut self) -> Result<(*mut u8, u32, u32), String> {
+        if self.zerocopy {
+            /* the presented surface IS the GPU's final image mapping */
+            return Ok((self.final_map, self.width, self.height));
+        }
+        let nbytes = (self.width as u64) * (self.height as u64) * 4;
+        // S_px is the CPU-visible fb0 surface, never the raw read-back
+        // target: a pending submit-only frame may leave `frame_stage` in GPU
+        // orientation until it is collected.
+        let p = self.map_present_stage(nbytes)?;
+        Ok((p, self.width, self.height))
+    }
+
+    /// Is a batched frame currently open (records can still be appended)?
+    pub fn frame_is_open(&self) -> bool { self.frame_open }
+
+    pub fn last_frame_raw_final(&self) -> bool {
+        self.frame_final_bgrx
+    }
+
+    /// Upload CPU-composited BGRX pixels into the offscreen color image so
+    /// the WSI present path can display them (correct HUD path).
+    ///
+    /// A normal source (`S_px` after a collect, or any caller buffer) is
+    /// fb0-oriented (row 0 = top), so the WSI present pass must NOT 180-flip
+    /// it. One exception is handled here: when the source is the CPU-visible
+    /// present surface but no collect wrote it this frame, it is stale (a
+    /// WSI direct present consumed the frame without a read-back). The last
+    /// raw GPU frame is uploaded instead and the present pass is told to
+    /// 180-flip it, so neither path can rotate the screen.
+    pub fn upload_bgrx_to_color(&mut self, src: &[u8]) -> Result<(), String> {
+        self.close_world_rp();
+        let nbytes = (self.width as u64) * (self.height as u64) * 4;
+        if src.len() != nbytes as usize {
+            return Err(format!("upload_bgrx_to_color: bad size {} expected {}", src.len(), nbytes));
+        }
+        let present_map = self.map_present_stage(nbytes)?;
+        // Orientation invariant: `present_stage` (S_px) is fb0-oriented. The
+        // runtime may hand it back here even when NO collect wrote it for this
+        // frame — the WSI direct present consumed the frame from the colour
+        // image and discarded the pending read-back, leaving S_px stale. In
+        // that case upload the last raw GPU frame instead and let the present
+        // pass apply the 180-degree flip; uploading the stale S_px as "fb0"
+        // would rotate the whole screen (the regular upside-down frame).
+        let src_is_present = src.as_ptr() == present_map;
+        let raw_path = src_is_present
+            && self.present_seq != self.frame_seq
+            && self.raw_stage_valid
+            && self.raw_stage_seq == self.frame_seq;
+        let buf = if raw_path {
+            let (rbuf, _rmem) = self.ensure_frame_stage(nbytes)?;
+            rbuf
+        } else {
+            let (pbuf, _pmem) = self.ensure_present_stage(nbytes)?;
+            unsafe {
+                // `src` is ALLOWED to be this very mapping: in the WSI path
+                // the runtime aliases S_px to staging_surface(), so the
+                // CPU-composited BGRX frame is already sitting in the
+                // destination. Copying it onto itself is redundant, and
+                // `copy_nonoverlapping` declares overlapping ranges undefined
+                // behaviour — a debug build aborts on that precondition (the
+                // 4K WSI SIGABRT). Use `copy` (memmove) only when the ranges
+                // actually differ.
+                if src.as_ptr() != present_map {
+                    std::ptr::copy(src.as_ptr(), present_map, nbytes as usize);
+                }
+            }
+            self.present_seq = self.frame_seq;
+            pbuf
+        };
+        let f = self.gf;
+        let cmd = self.cmd;
+        // begin command buffer if needed
+        let mut opened = false;
+        if !self.frame_open {
+            vk_ok("upload-bgrx-reset", unsafe { (f.reset_command_buffer)(cmd, 0) })?;
+            let bi = vkffi::VkCmdBeginInfo { s_type: 42, p_next: ptr::null(), flags: CMD_ONE_TIME, p_inheritance_info: ptr::null() };
+            vk_ok("upload-bgrx-begin", unsafe { (f.begin_command_buffer)(cmd, &bi) })?;
+            self.frame_open = true;
+            opened = true;
+        }
+        let range = VkImageSubRange { aspect_mask: ASPECT_COLOR, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
+        let to_dst = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER, p_next: ptr::null(),
+            src_access_mask: 0, dst_access_mask: ACCESS_TRANSFER_WRITE,
+            old_layout: LAYOUT_UNDEFINED, new_layout: LAYOUT_TRANSFER_DST,
+            src_queue_family_index: u32::MAX, dst_queue_family_index: u32::MAX,
+            image: self.color_img, subresource_range: range,
+        };
+        unsafe { (f.cmd_pipeline_barrier)(cmd, STAGE_TOP, STAGE_TRANSFER, 0, 0, ptr::null(), 0, ptr::null(), 1, &to_dst); }
+        let region = VkBufferImageCopy {
+            buffer_offset: 0, buffer_row_length: 0, buffer_image_height: 0,
+            image_subresource: VkImageSubLayers { aspect_mask: ASPECT_COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 },
+            image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
+            image_extent: VkExtent3D { width: self.width, height: self.height, depth: 1 },
+        };
+        unsafe { (f.cmd_copy_buffer_to_image)(cmd, buf, self.color_img, LAYOUT_TRANSFER_DST, 1, &region); }
+        let to_color = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER, p_next: ptr::null(),
+            src_access_mask: ACCESS_TRANSFER_WRITE, dst_access_mask: ACCESS_COLOR_WRITE | ACCESS_SHADER_READ,
+            old_layout: LAYOUT_TRANSFER_DST, new_layout: LAYOUT_COLOR_OPTIMAL,
+            src_queue_family_index: u32::MAX, dst_queue_family_index: u32::MAX,
+            image: self.color_img, subresource_range: range,
+        };
+        unsafe { (f.cmd_pipeline_barrier)(cmd, STAGE_TRANSFER, STAGE_COLOR_OUTPUT | STAGE_FRAG_SHADER, 0, 0, ptr::null(), 0, ptr::null(), 1, &to_color); }
+        if opened {
+            // leave open? present_wsi expects to record into cmd; but we can just submit this
+            vk_ok("upload-bgrx-end", unsafe { (f.end_command_buffer)(cmd) })?;
+            self.frame_open = false;
+            self.submit_cmd()?;
+            self.free_frame_bufs();
+        }
+        // `present_stage` is fb0-oriented. The fallback source is the last
+        // read-back in `frame_stage`, whose orientation is exactly what the
+        // flip-pass switch (frame_final_bgrx) recorded: false = raw GPU
+        // image (the present pass must 180-flip), true = already fb0 (it
+        // must not). Never double-mirror.
+        self.wsi_src_fb0 = if raw_path { self.frame_final_bgrx } else { true };
+        Ok(())
+    }
+
+    /// Upload RGBA/BGRA CPU overlay pixels into the HUD image, then transition
+    /// it to SHADER_READ_ONLY for composite_hud(). No 180-flip (fb0 orientation).
+    pub fn upload_rgba_to_hud(&mut self, src: &[u8]) -> Result<(), String> {
+        self.close_world_rp();
+        let nbytes = (self.width as u64) * (self.height as u64) * 4;
+        if src.len() != nbytes as usize {
+            return Err(format!("upload_rgba_to_hud: bad size {} expected {}", src.len(), nbytes));
+        }
+        let (buf, _mem) = self.ensure_frame_stage(nbytes)?;
+        unsafe {
+            let dst = self.map_frame_stage(nbytes)?;
+            // Same aliasing rule as upload_bgrx_to_color: the source may be
+            // the staging mapping itself (S_px), so never declare it
+            // non-overlapping.
+            if src.as_ptr() != dst {
+                std::ptr::copy(src.as_ptr(), dst, nbytes as usize);
+            }
+            // This buffer was the raw colour-image read-back target; it now
+            // holds HUD pixels, so it is no longer a valid world source for
+            // the stale-source upload fallback.
+            self.raw_stage_valid = false;
+        }
+        let f = self.gf;
+        let cmd = self.cmd;
+        let mut opened = false;
+        if !self.frame_open {
+            vk_ok("upload-hud-reset", unsafe { (f.reset_command_buffer)(cmd, 0) })?;
+            let bi = vkffi::VkCmdBeginInfo { s_type: 42, p_next: ptr::null(), flags: CMD_ONE_TIME, p_inheritance_info: ptr::null() };
+            vk_ok("upload-hud-begin", unsafe { (f.begin_command_buffer)(cmd, &bi) })?;
+            self.frame_open = true;
+            opened = true;
+        }
+        let range = VkImageSubRange { aspect_mask: ASPECT_COLOR, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
+        let to_dst = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER, p_next: ptr::null(),
+            src_access_mask: 0, dst_access_mask: ACCESS_TRANSFER_WRITE,
+            old_layout: self.hud_layout, new_layout: LAYOUT_TRANSFER_DST,
+            src_queue_family_index: u32::MAX, dst_queue_family_index: u32::MAX,
+            image: self.hud_img, subresource_range: range,
+        };
+        unsafe { (f.cmd_pipeline_barrier)(cmd, STAGE_TOP, STAGE_TRANSFER, 0, 0, ptr::null(), 0, ptr::null(), 1, &to_dst); }
+        let region = VkBufferImageCopy {
+            buffer_offset: 0, buffer_row_length: 0, buffer_image_height: 0,
+            image_subresource: VkImageSubLayers { aspect_mask: ASPECT_COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 },
+            image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
+            image_extent: VkExtent3D { width: self.width, height: self.height, depth: 1 },
+        };
+        unsafe { (f.cmd_copy_buffer_to_image)(cmd, buf, self.hud_img, LAYOUT_TRANSFER_DST, 1, &region); }
+        let to_read = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER, p_next: ptr::null(),
+            src_access_mask: ACCESS_TRANSFER_WRITE, dst_access_mask: ACCESS_SHADER_READ,
+            old_layout: LAYOUT_TRANSFER_DST, new_layout: LAYOUT_READ_ONLY,
+            src_queue_family_index: u32::MAX, dst_queue_family_index: u32::MAX,
+            image: self.hud_img, subresource_range: range,
+        };
+        unsafe { (f.cmd_pipeline_barrier)(cmd, STAGE_TRANSFER, STAGE_FRAG_SHADER, 0, 0, ptr::null(), 0, ptr::null(), 1, &to_read); }
+        self.hud_inited = true;
+        self.hud_layout = LAYOUT_READ_ONLY;
+        if opened {
+            vk_ok("upload-hud-end", unsafe { (f.end_command_buffer)(cmd) })?;
+            self.frame_open = false;
+            self.submit_cmd()?;
+            self.free_frame_bufs();
+        }
+        Ok(())
+    }
+
+    /// Record the final present pass: mirror the colour image into the
+    /// host-visible linear BGRA target. No copy to a staging buffer.
+    fn record_finalize_pass(&mut self) -> Result<(), String> {
+        self.close_world_rp();
+        if !self.zerocopy { return Ok(()); }
+        let f = self.gf;
+        let cmd = self.cmd;
+        if self.final_pipe.is_none() {
+            let pipe = self.compile_pipe_rp(FINALIZE_VERT, FINALIZE_FRAG, 2, false, self.final_rp)?;
+            let info = VkDescriptorImageInfo {
+                sampler: self.sampler,
+                image_view: self.color_view,
+                image_layout: LAYOUT_READ_ONLY,
+            };
+            let wr = vkffi::VkWriteSet {
+                s_type: 35, p_next: ptr::null(),
+                dst_set: pipe.set, dst_binding: 1, dst_array_element: 0,
+                descriptor_count: 1, descriptor_type: DESC_COMBINED_SAMPLER,
+                p_image_info: &info as *const VkDescriptorImageInfo as *const c_void,
+                p_buffer_info: ptr::null(), p_texel_view: ptr::null(),
+            };
+            unsafe { (f.update_descriptor_sets)(self.dev(), 1, &wr, 0, ptr::null()) };
+            self.final_pipe = Some(pipe);
+        }
+        let range = VkImageSubRange {
+            aspect_mask: ASPECT_COLOR, base_mip_level: 0, level_count: 1,
+            base_array_layer: 0, layer_count: 1,
+        };
+        let to_read = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER, p_next: ptr::null(),
+            src_access_mask: ACCESS_COLOR_WRITE, dst_access_mask: ACCESS_SHADER_READ,
+            old_layout: LAYOUT_COLOR_OPTIMAL, new_layout: LAYOUT_READ_ONLY,
+            src_queue_family_index: u32::MAX, dst_queue_family_index: u32::MAX,
+            image: self.color_img, subresource_range: range,
+        };
+        unsafe {
+            (f.cmd_pipeline_barrier)(cmd, STAGE_COLOR_OUTPUT, STAGE_FRAG_SHADER, 0, 0,
+                ptr::null(), 0, ptr::null(), 1, &to_read);
+        }
+        let rpbi = VkRenderPassBeginInfo {
+            s_type: STYPE_RENDER_PASS_BEGIN_INFO, p_next: ptr::null(),
+            render_pass: self.final_rp, framebuffer: self.final_fb,
+            render_area: VkRect2D {
+                offset: VkOffset2D { x: 0, y: 0 },
+                extent: VkExtent2D { width: self.width, height: self.height },
+            },
+            clear_value_count: 0, p_clear_values: ptr::null(),
+        };
+        unsafe { (f.cmd_begin_render_pass)(cmd, &rpbi, CONTENTS_INLINE) };
+        {
+            let pipe = self.final_pipe.as_ref().ok_or("finalize pipe missing")?;
+            let (handle, layout, set) = (pipe.pipeline, pipe.pipe_layout, pipe.set);
+            unsafe {
+                (f.cmd_bind_pipeline)(cmd, BIND_GRAPHICS, handle);
+                (f.cmd_bind_descriptor_sets)(cmd, BIND_GRAPHICS, layout, 0, 1, &set, 0, ptr::null());
+                (f.cmd_draw)(cmd, 3, 1, 0, 0);
+            }
+        }
+        unsafe { (f.cmd_end_render_pass)(cmd) };
+        let back = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER, p_next: ptr::null(),
+            src_access_mask: ACCESS_SHADER_READ, dst_access_mask: ACCESS_COLOR_WRITE,
+            old_layout: LAYOUT_READ_ONLY, new_layout: LAYOUT_COLOR_OPTIMAL,
+            src_queue_family_index: u32::MAX, dst_queue_family_index: u32::MAX,
+            image: self.color_img, subresource_range: range,
+        };
+        unsafe {
+            (f.cmd_pipeline_barrier)(cmd, STAGE_FRAG_SHADER, STAGE_COLOR_OUTPUT, 0, 0,
+                ptr::null(), 0, ptr::null(), 1, &back);
+        }
         Ok(())
     }
 
@@ -918,17 +1527,34 @@ impl RasterRunner {
     /// is waited here (blocking, backward-compatible); if false, the fence is
     /// left pending so the caller can overlap CPU work before collecting.
     fn end_frame_submit(&mut self, wait: bool) -> Result<(VkDeviceMemory, u64), String> {
+        // A direct-HUD world pass is still open: close it so it is part of
+        // this frame's submit (the HUD records are already inside it).
+        self.close_world_rp();
         let f = self.gf;
+        // The HUD layer is composited into the world ONCE, here, after every
+        // overlay payload of the frame has been recorded into it.
+        self.flush_hud_composite()?;
         let nbytes = (self.width as u64) * (self.height as u64) * 4;
-        let (buf, mem) = match self.frame_stage {
-            Some(p) => p,
-            None => {
-                let p = self.make_readback_buffer(nbytes)?;
-                self.frame_stage = Some(p);
-                p
+        let direct_readback = !(std::env::var("SH2_FB_FLIP_PASS").map(|v| v == "1").unwrap_or(false));
+        let (_buf, mem) = if self.zerocopy {
+            /* the present target is host-visible: one mirrored GPU pass and
+             * the mapping already holds the final BGRX surface */
+            self.record_finalize_pass()?;
+            (0, nbytes)
+        } else {
+            let (buf, mem) = self.ensure_frame_stage(nbytes)?;
+            /* Copy the colour image DIRECTLY: the GPU flip pass only mirrors
+             * the target, and the CPU BGRX conversion below has the mirrored
+             * path too (rgba_to_bgrx_mirrored). One full-image render pass
+             * less at 4K, byte-identical output. */
+            if direct_readback {
+                self.record_readback_copy_img(self.cmd, self.color_img, buf);
+            } else {
+                self.record_flip_pass()?;
+                self.record_readback_copy_img(self.cmd, self.flip_img, buf);
             }
+            (buf, mem)
         };
-        self.record_readback_copy(self.cmd, buf);
         vk_ok("frame-end", unsafe {
             (f.end_command_buffer)(self.cmd)
         })?;
@@ -938,6 +1564,11 @@ impl RasterRunner {
             self.free_frame_bufs();
         } else {
             self.submit_cmd_async()?;
+        }
+        self.frame_final_bgrx = !direct_readback;
+        if !self.zerocopy {
+            self.raw_stage_valid = true;
+            self.raw_stage_seq = self.frame_seq;
         }
         self.frame_readbacks += 1;
         Ok((mem, nbytes))
@@ -958,16 +1589,27 @@ impl RasterRunner {
         if !self.frame_open {
             return self.readback();
         }
-        let (mem, nbytes) = self.end_frame_submit(true)?;
-        let f = self.gf;
-        let dev = self.dev();
-        let mut p: *mut c_void = ptr::null_mut();
-        vk_ok("map-readback", unsafe {
-            (f.map_memory)(dev, mem, 0, nbytes, 0, &mut p)
-        })?;
-        let mut out = vec![0u8; nbytes as usize];
-        unsafe { std::ptr::copy_nonoverlapping(p as *const u8, out.as_mut_ptr(), nbytes as usize) };
-        unsafe { (f.unmap_memory)(dev, mem) };
+        let (_mem, nbytes) = self.end_frame_submit(true)?;
+        let p = self.map_frame_stage(nbytes)?;
+        let n = nbytes as usize;
+        let mut out = vec![0u8; n];
+        if self.frame_final_bgrx {
+            // The readback API historically returns the rotated target; keep
+            // that raw orientation for callers of this compatibility helper.
+            let w = self.width as usize;
+            let h = self.height as usize;
+            unsafe {
+                let src = std::slice::from_raw_parts(p as *const u32, w * h);
+                let dst = out.as_mut_ptr() as *mut u32;
+                for y in 0..h {
+                    for x in 0..w {
+                        *dst.add(y * w + x) = src[(h - 1 - y) * w + (w - 1 - x)];
+                    }
+                }
+            }
+        } else {
+            unsafe { std::ptr::copy_nonoverlapping(p as *const u8, out.as_mut_ptr(), n) }
+        }
         Ok(out)
     }
 
@@ -983,6 +1625,12 @@ impl RasterRunner {
         Ok(())
     }
 
+    /// Wait for a submitted frame without copying anything (zero-copy
+    /// present: the pixels are already in the mapped surface).
+    pub fn end_frame_wait(&mut self) -> Result<(), String> {
+        self.collect_pending_frame()
+    }
+
     /// Collect a previously submitted frame into `out` as BGRX in fb0's
     /// orientation. Waits for the pending fence, then maps/copies/converts.
     pub fn end_frame_collect_bgrx(&mut self, out: &mut [u8]) -> Result<(), String> {
@@ -993,44 +1641,68 @@ impl RasterRunner {
                 out.len()
             ));
         }
+        if self.zerocopy {
+            /* pixels are already in S_px (the mapped present image) */
+            self.collect_pending_frame()?;
+            return Ok(());
+        }
         let prof = std::env::var("FB_PROF").is_ok();
         let tp = std::time::Instant::now();
         self.collect_pending_frame()?;
         let t_wait = tp.elapsed();
-        // frame_stage is (buffer, memory): the staging buffer's size is the
-        // frame size, computed the same way end_frame_submit created it.
-        let (_, mem) = match self.frame_stage {
-            Some(p) => p,
-            None => return Err("end_frame_collect_bgrx: no staging buffer".to_string()),
-        };
         let nbytes = (self.width as u64) * (self.height as u64) * 4;
-        let f = self.gf;
-        let dev = self.dev();
-        let mut p: *mut c_void = ptr::null_mut();
-        vk_ok("map-readback", unsafe {
-            (f.map_memory)(dev, mem, 0, nbytes, 0, &mut p)
-        })?;
+        let p = self.map_frame_stage(nbytes)?;
         let t_map = tp.elapsed();
         let n = nbytes as usize;
-        // ONE pass, straight out of the mapped staging memory: RGBA8
-        // (top-down, as Vulkan gives it) → BGRX in fb0's orientation. `out`
-        // is the C side's S_px (the zero-copy landing), so copying the frame
-        // into frame_rgba first would be a second full-frame pass for nothing
-        // — 3.7 MB at 720p, ~1.5 ms/frame, on every presented frame.
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let noswap = bgrx_noswap();
         unsafe {
             let src = std::slice::from_raw_parts(p as *const u8, n);
-            Self::rgba_to_bgrx_mirrored(src, out, self.width as usize, self.height as usize);
-            (f.unmap_memory)(dev, mem);
+            if self.frame_final_bgrx {
+                if noswap && out.as_ptr() == p as *const u8 {
+                    // The staging buffer IS S_px and is already final BGRX.
+                } else if noswap {
+                    std::ptr::copy_nonoverlapping(src.as_ptr(), out.as_mut_ptr(), n);
+                } else if out.as_ptr() == p as *const u8 {
+                    for i in (0..n).step_by(4) {
+                        let r = out[i];
+                        out[i] = out[i + 2];
+                        out[i + 2] = r;
+                        out[i + 3] = 255;
+                    }
+                } else {
+                    Self::raw_to_bgrx(src, out, w, h);
+                }
+            } else if out.as_ptr() == p as *const u8 {
+                let tmp = src.to_vec();
+                Self::rgba_to_bgrx_mirrored(&tmp, out, w, h);
+            } else {
+                Self::rgba_to_bgrx_mirrored(src, out, w, h);
+            }
+        }
+        if out.as_ptr() == self.present_stage_map {
+            self.present_seq = self.frame_seq;
         }
         if prof {
             let t_cv = tp.elapsed();
-            eprintln!(
-                "prof wait={:.2}ms map={:.2}ms convert={:.2}ms total={:.2}ms (one pass)",
+            let line = format!(
+                "gpuprof wait={:.2}ms map={:.2}ms convert={:.2}ms total={:.2}ms\n",
                 t_wait.as_secs_f64() * 1e3,
                 (t_map - t_wait).as_secs_f64() * 1e3,
                 (t_cv - t_map).as_secs_f64() * 1e3,
                 t_cv.as_secs_f64() * 1e3
             );
+            if let Ok(path) = std::env::var("FB_PROF_FILE") {
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true).append(true).open(path)
+                {
+                    use std::io::Write;
+                    let _ = f.write_all(line.as_bytes());
+                }
+            } else {
+                eprint!("{}", line);
+            }
         }
         Ok(())
     }
@@ -1049,7 +1721,13 @@ impl RasterRunner {
         }
         if !self.frame_open && self.pending_fence == 0 {
             let rgba = self.readback()?;
-            Self::rgba_to_bgrx_mirrored(&rgba, out, self.width as usize, self.height as usize);
+            let w = self.width as usize;
+            let h = self.height as usize;
+            if self.frame_final_bgrx {
+                Self::raw_to_bgrx(&rgba, out, w, h);
+            } else {
+                Self::rgba_to_bgrx_mirrored(&rgba, out, w, h);
+            }
             return Ok(());
         }
         let prof = std::env::var("FB_PROF").is_ok();
@@ -1090,16 +1768,48 @@ impl RasterRunner {
         }
     }
 
+}
+/// Push layout for the hardware oracle-VS path (32 B):
+/// [camX,camY,camZ,yawDeg, shift,flags,vw,vh]. Yaw degrees are
+/// recovered with atan2(sin,cos) so the in-shader int-milli /
+/// radian chain reproduces the oracle JS value.
+fn build_hw_push(push: &PushConstants) -> [f32; 8] {
+    let cos_yaw = push.cam0[3];
+    let sin_yaw = push.cam1[0];
+    let yaw_deg = sin_yaw.atan2(cos_yaw) * (180.0 / core::f32::consts::PI);
+    [push.cam0[0], push.cam0[1], push.cam0[2], yaw_deg,
+     push.cam1[1], push.cfg[0] as f32, push.cam1[2], push.cam1[3]]
+}
+
+impl RasterRunner {
     pub fn rgba_to_bgrx_mirrored(rgba: &[u8], out: &mut [u8], w: usize, h: usize) {
         let need = w * h * 4;
         assert!(rgba.len() >= need && out.len() >= need);
         unsafe { copy_bgrx_mirrored(rgba.as_ptr(), out.as_mut_ptr(), w, h) }
     }
 
+    /// Copy an already fb0-oriented readback: no axis mirroring, only the
+    /// optional RGBA -> BGRX channel swap when the attachment is RGBA8.
+    pub fn raw_to_bgrx(src: &[u8], out: &mut [u8], w: usize, h: usize) {
+        let need = w * h * 4;
+        assert!(src.len() >= need && out.len() >= need);
+        if bgrx_noswap() {
+            unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), out.as_mut_ptr(), need) };
+        } else {
+            for (s, d) in src.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+                d[0] = s[2];
+                d[1] = s[1];
+                d[2] = s[0];
+                d[3] = 255;
+            }
+        }
+    }
+
     /// Abandon the open frame: nothing is submitted, its record buffers are
     /// freed and the counters go back to zero, so the caller can replay the
     /// frame on the CPU.
     pub fn cancel_frame(&mut self) {
+        self.close_world_rp();
         if self.pending_fence != 0 {
             let _ = self.wait_pending_fence();
         }
@@ -1114,12 +1824,390 @@ impl RasterRunner {
         self.frame_submits = 0;
         self.frame_readbacks = 0;
         self.frame_live = false;
+        self.hud_composite_pending = false;
     }
 
     /// Recorded operations for the last frame: submits + readbacks. A batched
     /// frame reports 2 (one submit, one readback) for any number of passes.
     pub fn frame_op_count(&self) -> u32 {
         (self.frame_submits + self.frame_readbacks) as u32
+    }
+
+    pub fn reuse_readback_staging(&mut self) {
+        // readback() reuses frame_stage when present; nothing to do.
+    }
+
+    pub fn upload_texstore(&mut self, words: u32, data: &[u32]) -> Result<(), String> {
+        let bytes = (words as usize) * 4;
+        if bytes == 0 { return Ok(()); }
+        if let Some((_buf, _mem, cap)) = self.tex_buf {
+            if cap < bytes as u64 {
+                if let Some((ob, om, _)) = self.tex_buf.take() {
+                    self.release_record_buffer(ob, om);
+                }
+                self.tex_map = ptr::null_mut();
+            }
+        }
+        if self.tex_buf.is_none() {
+            let cap = (bytes as u64).next_power_of_two().max(4096);
+            let (buf, mem) = self.make_ssbo(cap)?;
+            let f = self.gf; let dev = self.dev();
+            let mut p: *mut c_void = ptr::null_mut();
+            vk_ok("map-tex", unsafe { (f.map_memory)(dev, mem, 0, cap, 0, &mut p) })?;
+            self.tex_buf = Some((buf, mem, cap));
+            self.tex_map = p;
+        }
+        if !self.tex_map.is_null() && bytes > 0 {
+            unsafe { std::ptr::copy_nonoverlapping(data.as_ptr() as *const u8, self.tex_map as *mut u8, bytes) };
+        }
+        self.tex_words = words;
+        Ok(())
+    }
+
+    /// Build tris records (28*i64 each) from fb_blocks cube records.
+    /// This mirrors fbdev.c draw_cube: cull, sort far-to-near, near-plane clip,
+    /// guard-band clip, fan-triangulate, perspective-correct UV/iw.
+    /// Records are in payload order. Wide-box triangles have dam|0x10000 (no depth write).
+    pub fn build_tris_from_blocks(
+        records: &[f32], cam_x: f64, cam_y: f64, cam_z: f64,
+        cos_yaw: f64, sin_yaw: f64, shift: f64, vw: i32, vh: i32,
+    ) -> Vec<i64> {
+        const W_NEAR: f64 = 0.0001; // JS oracle clamps g_w >= 0.0001
+        let proj_x = FB_PROG_PROJ_XNUM as f64 / FB_PROG_PROJ_XDEN as f64;
+        let proj_y = FB_PROG_PROJ_YNUM as f64 / FB_PROG_PROJ_YDEN as f64;
+        let proj_z = FB_PROG_PROJ_Z_DIV as f64;
+        let wide_x = crate::devices::fb_wide_x_milli().unwrap_or(1100) as f64;
+        let mut out_norm: Vec<i64> = Vec::new();
+        let sw = vw as f64; let shh = vh as f64;
+        let _gx0 = -1.0f64; let _gy0 = -1.0f64; let _gx1 = sw + 1.0; let _gy1 = shh + 1.0;
+        let nrec = records.len()/12;
+        for ri in 0..nrec {
+            let o = ri*12;
+            let (ox,oy,oz) = (records[o] as f64, records[o+1] as f64, records[o+2] as f64);
+            let (sx,sy,sz) = (records[o+3] as f64, records[o+4] as f64, records[o+5] as f64);
+            let (tr,tg,tb) = (records[o+6] as f64, records[o+7] as f64, records[o+8] as f64);
+            let tex = records[o+9] as i32;
+            let damage = records[o+10] as i32;
+            let mask = records[o+11] as i32;
+            let wide_box = sx > wide_x;
+            let _thin_box = !wide_box && sy < FB_PROG_THIN_Y as f64;
+            let wide_uv = wide_box;
+            // JS oracle tint space: milli units (ublk = int(uBlockColor*1000)).
+            // Tris shader slot now carries milli tint; shader computes
+            // vc = shade_milli*tint_milli/1000 then fr = vc*127/1000.
+            // Use f32 multiply like the oracle uniform path: f32(0.7)*1000
+            // rounds to 700.0 in f32, while f64-of-f32-trunc gives 699.
+            let ur = (((tr as f32) * 1000.0f32) as i64).clamp(0,1000);
+            let ug = (((tg as f32) * 1000.0f32) as i64).clamp(0,1000);
+            let ub = (((tb as f32) * 1000.0f32) as i64).clamp(0,1000);
+            let zwrite_flag: i64 = if wide_box { 0x10000 } else { 0 };
+            // JS oracle order: plain index order, every face, no cull
+            // mask, no thin-box skip. Clip in CLIP SPACE exactly like
+            // the oracle's hardware: per-vertex w clamp (0.0001), clip
+            // coords (x*PROJ_X+shift*wc, y*PROJ_Y, wc^3/PROJ_Z, wc) so
+            // that z_ndc = wc^2/PROJ_Z, Sutherland vs the 6 WebGL clip planes,
+            // attributes lerped in clip space, then project. Depth in
+            // the fragment stage is the screen-linear interp of z_ndc
+            // (what hardware computes), LEQUAL — this is what lets the
+            // camera-cell grass side face (rows 644-653) win over the
+            // same cube's top face, whose clip-crossing verts carry
+            // z_ndc of their clamped w.
+            let _ = mask;
+            for bi in 0..12 {
+                let fi = bi;
+                // build 3 clip-space verts with attributes
+                let mut cx=[0.0f64;10]; let mut cy=[0.0f64;10]; let mut cz=[0.0f64;10]; let mut cw=[0.0f64;10];
+                let mut cs=[0.0f64;10]; let mut cu=[0.0f64;10]; let mut cv=[0.0f64;10];
+                for k in 0..3 {
+                    let vi = CUBE_I[fi*3+k];
+                    let s0s = CUBE_SHADE[vi];
+                    let (uu0,vv0) = if wide_uv {
+                        // JS wide UV (mimecroft-vertex.glsl:124-127):
+                        //   vu_u = (ap_x*usc_x)/1000 + uop_x
+                        //   vu_v = (ap_z*usc_z)/1000 + uop_z
+                        // with int milli trunc division. ap is +-500/0,
+                        // usc/uop are milli ints of the f32 payload.
+                        // The old f64 path (ap*sx/1e6+ox) differs by the
+                        // truncation residue, which shifts texels on
+                        // the wide floor/ceiling planes (right-edge
+                        // stone band). Reproduce the int path exactly:
+                        // milli(t) = int(f32(t)*1000) trunc.
+                        // NOTE payload scales are already milli
+                        // (SX=20000 for a 20-wide box: old wx formula
+                        // ap*sx/1e6+ox gives +-10), positions are world.
+                        // So usc_milli = sx as i64, uop_milli = ox*1000.
+                        let apx = CUBE_P[vi*3] as i64;
+                        let apz = CUBE_P[vi*3+2] as i64;
+                        let uscx = sx as i64;
+                        let uscz = sz as i64;
+                        let uopx = ((ox as f32) * 1000.0f32) as i64;
+                        let uopz = ((oz as f32) * 1000.0f32) as i64;
+                        (((apx*uscx)/1000 + uopx) as f64 / 1000.0,
+                         ((apz*uscz)/1000 + uopz) as f64 / 1000.0)
+                    } else {
+                        (CUBE_UV[vi*2], CUBE_UV[vi*2+1])
+                    };
+                    let wx = CUBE_P[vi*3]*sx/1000000.0+ox;
+                    let wy = CUBE_P[vi*3+1]*sy/1000000.0+oy;
+                    let wz = CUBE_P[vi*3+2]*sz/1000000.0+oz;
+                    let dx=wx-cam_x; let dy=wy-(cam_y+0.5); let dz=wz-cam_z;
+                    let vx = dx*cos_yaw + dz*sin_yaw;
+                    let vy = dy;
+                    let vw_ = dx*sin_yaw - dz*cos_yaw;
+                    let wc = if vw_ < W_NEAR { W_NEAR } else { vw_ };
+                    cx[k] = vx*proj_x + shift*wc;
+                    cy[k] = vy*proj_y;
+                    cz[k] = wc*wc/proj_z;
+                    cw[k] = wc;
+                    cs[k] = s0s; cu[k] = uu0; cv[k] = vv0;
+                }
+                // Sutherland vs 6 planes: cx+cw>=0, cw-cx>=0, cy+cw>=0,
+                // cw-cy>=0, cz+cw>=0, cw-cz>=0 (WebGL clip volume).
+                let mut np: usize = 3;
+                for plane in 0..6 {
+                    let dist = |e: usize, cx:&[f64;10], cy:&[f64;10], cz:&[f64;10], cw:&[f64;10]| -> f64 {
+                        match plane {
+                            0 => cx[e] + cw[e],
+                            1 => cw[e] - cx[e],
+                            2 => cy[e] + cw[e],
+                            3 => cw[e] - cy[e],
+                            4 => cz[e] + cw[e],
+                            _ => cw[e] - cz[e],
+                        }
+                    };
+                    let mut qx=[0.0f64;10]; let mut qy=[0.0f64;10]; let mut qz=[0.0f64;10]; let mut qw=[0.0f64;10];
+                    let mut qs=[0.0f64;10]; let mut qu=[0.0f64;10]; let mut qv=[0.0f64;10];
+                    let mut m: usize = 0;
+                    for e in 0..np {
+                        let e2 = (e+1)%np;
+                        let d0 = dist(e,&cx,&cy,&cz,&cw);
+                        let d1 = dist(e2,&cx,&cy,&cz,&cw);
+                        if d0 >= 0.0 && m < 10 {
+                            qx[m]=cx[e]; qy[m]=cy[e]; qz[m]=cz[e]; qw[m]=cw[e]; qs[m]=cs[e]; qu[m]=cu[e]; qv[m]=cv[e]; m+=1;
+                        }
+                        if (d0>=0.0) != (d1>=0.0) && m < 10 {
+                            let t = d0/(d0-d1);
+                            qx[m]=cx[e]+(cx[e2]-cx[e])*t; qy[m]=cy[e]+(cy[e2]-cy[e])*t;
+                            qz[m]=cz[e]+(cz[e2]-cz[e])*t; qw[m]=cw[e]+(cw[e2]-cw[e])*t;
+                            qs[m]=cs[e]+(cs[e2]-cs[e])*t; qu[m]=cu[e]+(cu[e2]-cu[e])*t; qv[m]=cv[e]+(cv[e2]-cv[e])*t;
+                            m+=1;
+                        }
+                    }
+                    np = m;
+                    cx=qx; cy=qy; cz=qz; cw=qw; cs=qs; cu=qu; cv=qv;
+                    if np < 3 { break; }
+                }
+                if np < 3 { continue; }
+                // project clipped verts to screen; iw = 1/w for the
+                // fragment stage's perspective-correct UV interp.
+                let mut px=[0.0f64;10]; let mut py=[0.0f64;10]; let mut psh=[0.0f64;10];
+                let mut pu=[0.0f64;10]; let mut pv=[0.0f64;10]; let mut piw=[0.0f64;10]; let mut pz=[0.0f64;10];
+                for e in 0..np {
+                    let iw = 1.0/cw[e];
+                    px[e] = (cx[e]*iw*0.5+0.5)*sw;
+                    py[e] = (0.5-cy[e]*iw*0.5)*shh;
+                    psh[e] = cs[e]; pu[e] = cu[e]; pv[e] = cv[e]; piw[e] = iw;
+                    pz[e] = cz[e]*iw; // z_ndc with cz lerped in clip space (hardware)
+                }
+                // fan triangulate -> tris records
+                for k in 2..np {
+                    let idxs = [0usize, k-1, k];
+                    let mut vx=[0i64;3]; let mut vyv=[0i64;3]; let mut vs=[0i64;3]; let mut vu=[0i64;3]; let mut vv_=[0i64;3]; let mut vw_=[0i64;3]; let mut vz=[0i64;3];
+                    let mut minx=f64::INFINITY; let mut miny=f64::INFINITY; let mut maxx=f64::NEG_INFINITY; let mut maxy=f64::NEG_INFINITY;
+                    for j in 0..3 {
+                        let ii=idxs[j];
+                        let x=px[ii]; let y=py[ii];
+                        if x<minx{minx=x;} if x>maxx{maxx=x;} if y<miny{miny=y;} if y>maxy{maxy=y;}
+                        vx[j]=(x*65536.0).round() as i64;
+                        vyv[j]=(y*65536.0).round() as i64;
+                        vs[j]=(psh[ii]).round() as i64; // shade already in 0..1000
+                        vu[j]=(pu[ii]*65536.0).round() as i64;
+                        vv_[j]=(pv[ii]*65536.0).round() as i64;
+                        vw_[j]=(piw[ii]*6553600000000.0).round() as i64; // iw * 1e8 at 65536 scale (high precision for depth ties)
+                        vz[j]=(pz[ii]*1099511627776.0).round() as i64; // z_ndc * 2^40 (clip-lerped cz/cw)
+                    }
+                    let area = (vx[1]-vx[0])*(vyv[2]-vyv[0]) - (vyv[1]-vyv[0])*(vx[2]-vx[0]);
+                    if area == 0 { continue; }
+                    // normalize winding to positive area (CPU does this)
+                    let (i1,i2,area2) = if area < 0 { (2usize,1usize,-area) } else { (1usize,2usize,area) };
+                    let _qminx = (minx * 65536.0).floor() as i64;
+                    let _qminy = (miny * 65536.0).floor() as i64;
+                    let _qmaxx = (maxx * 65536.0).ceil() as i64;
+                    let _qmaxy = (maxy * 65536.0).ceil() as i64;
+                    // v: x,y,s,u,v,w for v0,v1,v2, area, zndc0,zndc1,zndc2, quadmaxy(0), ur,ug,ub, tex, dam
+                    // (quad bounds computed in the vertex shader from verts;
+                    // slots 19-21 carry per-vertex z_ndc so the fragment
+                    // stage reproduces hardware screen-linear depth over
+                    // the clip-space polygon, cz lerped — the camera-cell
+                    // strip case (rows 644-653) hinges on crossing verts
+                    // keeping ~front-vert z_ndc, not wc/64.)
+                    out_norm.extend_from_slice(&[
+                        vx[0],vyv[0],vs[0],vu[0],vv_[0],vw_[0],
+                        vx[i1],vyv[i1],vs[i1],vu[i1],vv_[i1],vw_[i1],
+                        vx[i2],vyv[i2],vs[i2],vu[i2],vv_[i2],vw_[i2],
+                        area2, vz[0], vz[i1], vz[i2], 0,
+                        ur, ug, ub, tex as i64, (damage as i64) | zwrite_flag,
+                    ]);
+                }
+            }
+        }
+        out_norm
+    }
+
+    pub fn draw_tris_pass(&mut self, tris_bytes: &[u8], w: u32, h: u32, flags: u32, vw: u32, vh: u32, crack: i32, clear: bool, vert_spv: &[u8], frag_spv: &[u8], atlas_view: VkImageView) -> Result<(), String> {
+        self.close_world_rp();
+        if tris_bytes.is_empty() { return Err("tris: empty payload".to_string()); }
+        self.frame_final_bgrx = false;
+        let n_tris = (tris_bytes.len() / (28 * 8)) as u32;
+        let bytes_used = tris_bytes.len();
+        if n_tris == 0 { return Err("tris: no complete records".to_string()); }
+        let hash = Self::spv_hash(vert_spv).wrapping_mul(31).wrapping_add(Self::spv_hash(frag_spv));
+        let replace = match &self.tris_pipe { Some(p) => p.hash != hash, None => true };
+        if replace {
+            // kind 0: depth test+write (CPU S_zb). The shader writes gl_FragDepth.
+            let pipe = self.compile_pipe(vert_spv, frag_spv, 0, false)?;
+            if let Some(old) = self.tris_pipe.take() { self.destroy_pipe(old); }
+            self.tris_pipe = Some(pipe);
+        }
+        // depth-clamp feature is enabled at device open for this pipeline;
+        // writing gl_FragDepth forces late depth in Vulkan either way.
+        if let Some((_buf, _mem, cap)) = self.tris_buf {
+            if cap < bytes_used as u64 {
+                if let Some((ob, om, _)) = self.tris_buf.take() { self.release_record_buffer(ob, om); }
+                self.tris_map = ptr::null_mut();
+            }
+        }
+        if self.tris_buf.is_none() {
+            let cap = (bytes_used as u64).next_power_of_two().max(64*1024);
+            let (buf, mem) = self.make_ssbo(cap)?;
+            let f = self.gf; let dev = self.dev();
+            let mut p: *mut c_void = ptr::null_mut();
+            vk_ok("map-tris", unsafe { (f.map_memory)(dev, mem, 0, cap, 0, &mut p) })?;
+            self.tris_buf = Some((buf, mem, cap));
+            self.tris_map = p;
+        }
+        let (tris_ssbo, _tris_mem, tris_cap) = self.tris_buf.unwrap();
+        if !self.tris_map.is_null() {
+            unsafe { std::ptr::copy_nonoverlapping(tris_bytes.as_ptr(), self.tris_map as *mut u8, bytes_used) };
+        }
+        if self.tex_buf.is_none() {
+            let (buf, mem) = self.make_ssbo(16)?;
+            let f = self.gf; let dev = self.dev();
+            let mut p: *mut c_void = ptr::null_mut();
+            vk_ok("map-tex-empty", unsafe { (f.map_memory)(dev, mem, 0, 16, 0, &mut p) })?;
+            unsafe { std::ptr::write_bytes(p as *mut u8, 0, 16) };
+            self.tex_buf = Some((buf, mem, 16));
+            self.tex_map = p;
+            self.tex_words = 0;
+        }
+        let (tex_ssbo, _tex_mem, tex_cap) = self.tex_buf.unwrap();
+        let tex_bytes = (self.tex_words as usize) * 4;
+        let tex_range = if tex_bytes > 0 { tex_bytes as u64 } else { tex_cap.max(16) };
+        let (pipe_pipeline, pipe_layout, pipe_set) = {
+            let p = self.tris_pipe.as_ref().ok_or("tris pipe missing")?;
+            (p.pipeline, p.pipe_layout, p.set)
+        };
+        {
+            let f = self.gf; let dev = self.dev();
+            let buf_info0 = vkffi::VkDescriptorBufferInfo { buffer: tris_ssbo, offset: 0, range: tris_cap };
+            let img_info = VkDescriptorImageInfo { sampler: self.sampler, image_view: atlas_view, image_layout: LAYOUT_READ_ONLY };
+            let buf_info2 = vkffi::VkDescriptorBufferInfo { buffer: tex_ssbo, offset: 0, range: tex_range };
+            let writes = [
+                vkffi::VkWriteSet { s_type: 35, p_next: ptr::null(), dst_set: pipe_set, dst_binding: 0, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESC_STORAGE_BUFFER, p_image_info: ptr::null(), p_buffer_info: &buf_info0 as *const vkffi::VkDescriptorBufferInfo, p_texel_view: ptr::null() },
+                vkffi::VkWriteSet { s_type: 35, p_next: ptr::null(), dst_set: pipe_set, dst_binding: 1, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESC_COMBINED_SAMPLER, p_image_info: &img_info as *const VkDescriptorImageInfo as *const c_void, p_buffer_info: ptr::null(), p_texel_view: ptr::null() },
+                vkffi::VkWriteSet { s_type: 35, p_next: ptr::null(), dst_set: pipe_set, dst_binding: 2, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESC_STORAGE_BUFFER, p_image_info: ptr::null(), p_buffer_info: &buf_info2 as *const vkffi::VkDescriptorBufferInfo, p_texel_view: ptr::null() },
+            ];
+            unsafe { (f.update_descriptor_sets)(dev, writes.len() as u32, writes.as_ptr(), 0, ptr::null()) };
+        }
+
+        // Payload-order draw: per-record in stream order. Wide records
+        // (dam bit 0x10000) test but do not write depth. ORACLE: the JS
+        // draws the bg floor/ceiling planes FIRST with gl.depthMask(0)
+        // (MIMEcroft.sh:2204/2304) — verified. (Making wide tris write
+        // depth was tried: 104190 diffs, blocks lost to the backdrop.)
+        let mut has_wide = false;
+        for i in 0..n_tris {
+            let off = i as usize * 28 * 8 + 27 * 8;
+            let dam = i64::from_le_bytes(tris_bytes[off..off+8].try_into().unwrap());
+            if dam & 0x10000 != 0 { has_wide = true; break; }
+        }
+        if has_wide {
+            if self.tris_pipe_wide.is_none() {
+                let wp = self.compile_pipe(vert_spv, frag_spv, 3, false)?;
+                self.tris_pipe_wide = Some(wp);
+            }
+            let ws = self.tris_pipe_wide.as_ref().unwrap().set;
+            let f2 = self.gf; let dev2 = self.dev();
+            let b0 = vkffi::VkDescriptorBufferInfo { buffer: tris_ssbo, offset: 0, range: tris_cap };
+            let im9 = VkDescriptorImageInfo { sampler: self.sampler, image_view: atlas_view, image_layout: LAYOUT_READ_ONLY };
+            let b2 = vkffi::VkDescriptorBufferInfo { buffer: tex_ssbo, offset: 0, range: tex_range };
+            let ws_ = [
+                vkffi::VkWriteSet { s_type: 35, p_next: ptr::null(), dst_set: ws, dst_binding: 0, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESC_STORAGE_BUFFER, p_image_info: ptr::null(), p_buffer_info: &b0 as *const vkffi::VkDescriptorBufferInfo, p_texel_view: ptr::null() },
+                vkffi::VkWriteSet { s_type: 35, p_next: ptr::null(), dst_set: ws, dst_binding: 1, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESC_COMBINED_SAMPLER, p_image_info: &im9 as *const VkDescriptorImageInfo as *const c_void, p_buffer_info: ptr::null(), p_texel_view: ptr::null() },
+                vkffi::VkWriteSet { s_type: 35, p_next: ptr::null(), dst_set: ws, dst_binding: 2, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESC_STORAGE_BUFFER, p_image_info: ptr::null(), p_buffer_info: &b2 as *const vkffi::VkDescriptorBufferInfo, p_texel_view: ptr::null() },
+            ];
+            unsafe { (f2.update_descriptor_sets)(dev2, ws_.len() as u32, ws_.as_ptr(), 0, ptr::null()) };
+        }
+        let f = self.gf;
+        let do_clear = clear || !self.frame_live;
+        let (render_pass, framebuffer) = if do_clear {
+            (self.render_pass, self.framebuffer)
+        } else {
+            self.ensure_load_pass()?
+        };
+        if !self.frame_open {
+            vk_ok("reset-cmd", unsafe { (f.reset_command_buffer)(self.cmd, 0) })?;
+            let bi = vkffi::VkCmdBeginInfo { s_type: 42, p_next: ptr::null(), flags: CMD_ONE_TIME, p_inheritance_info: ptr::null() };
+            vk_ok("begin-cmd", unsafe { (f.begin_command_buffer)(self.cmd, &bi) })?;
+        }
+        let clears = [VkClearValue { color: [0.0,0.0,0.0,1.0] }, VkClearValue { color: [1.0,0.0,0.0,0.0] }];
+        let rpbi = VkRenderPassBeginInfo {
+            s_type: STYPE_RENDER_PASS_BEGIN_INFO, p_next: ptr::null(),
+            render_pass, framebuffer,
+            render_area: VkRect2D { offset: VkOffset2D{x:0,y:0}, extent: VkExtent2D{width:w,height:h} },
+            clear_value_count: if do_clear { 2 } else { 0 },
+            p_clear_values: if do_clear { clears.as_ptr() } else { ptr::null() },
+        };
+        unsafe { (f.cmd_begin_render_pass)(self.cmd, &rpbi, CONTENTS_INLINE) };
+        let pc_bytes: [i32; 12] = [w as i32, h as i32, flags as i32, vw as i32, vh as i32, crack, 0, 0, 0, 0, 0, 0];
+        unsafe { (f.cmd_bind_pipeline)(self.cmd, BIND_GRAPHICS, pipe_pipeline) };
+        unsafe { (f.cmd_bind_descriptor_sets)(self.cmd, BIND_GRAPHICS, pipe_layout, 0, 1, &pipe_set, 0, ptr::null()) };
+        unsafe { (f.cmd_push_constants)(self.cmd, pipe_layout, STAGE_VERTEX | STAGE_FRAGMENT, 0, 48, pc_bytes.as_ptr() as *const c_void) };
+        unsafe { (f.cmd_bind_pipeline)(self.cmd, BIND_GRAPHICS, pipe_pipeline) };
+        unsafe { (f.cmd_bind_descriptor_sets)(self.cmd, BIND_GRAPHICS, pipe_layout, 0, 1, &pipe_set, 0, ptr::null()) };
+        if has_wide {
+            let wp = self.tris_pipe_wide.as_ref().unwrap();
+            let mut cur_wide = false;
+            for i in 0..n_tris {
+                let off = i as usize * 28 * 8 + 27 * 8;
+                let dam = i64::from_le_bytes(tris_bytes[off..off+8].try_into().unwrap());
+                let is_wide = dam & 0x10000 != 0;
+                if is_wide != cur_wide {
+                    if is_wide {
+                        unsafe { (f.cmd_bind_pipeline)(self.cmd, BIND_GRAPHICS, wp.pipeline) };
+                        unsafe { (f.cmd_bind_descriptor_sets)(self.cmd, BIND_GRAPHICS, wp.pipe_layout, 0, 1, &wp.set, 0, ptr::null()) };
+                    } else {
+                        unsafe { (f.cmd_bind_pipeline)(self.cmd, BIND_GRAPHICS, pipe_pipeline) };
+                        unsafe { (f.cmd_bind_descriptor_sets)(self.cmd, BIND_GRAPHICS, pipe_layout, 0, 1, &pipe_set, 0, ptr::null()) };
+                    }
+                    cur_wide = is_wide;
+                }
+                let lay = if is_wide { wp.pipe_layout } else { pipe_layout };
+                let mut pcx = pc_bytes; pcx[9] = i as i32;
+                unsafe { (f.cmd_push_constants)(self.cmd, lay, STAGE_VERTEX | STAGE_FRAGMENT, 0, 48, pcx.as_ptr() as *const c_void) };
+                unsafe { (f.cmd_draw)(self.cmd, 6, 1, 0, 0) };
+            }
+            unsafe { (f.cmd_end_render_pass)(self.cmd) };
+        } else {
+            unsafe { (f.cmd_draw)(self.cmd, 6, n_tris, 0, 0) };
+            unsafe { (f.cmd_end_render_pass)(self.cmd) };
+        }
+        if !self.frame_open {
+            vk_ok("end-cmd", unsafe { (f.end_command_buffer)(self.cmd) })?;
+            self.submit_cmd()?;
+        }
+        self.frame_live = true;
+        Ok(())
     }
 
     /// Free a record buffer now, or hold it until the open frame's submit.
@@ -1146,10 +2234,16 @@ impl RasterRunner {
     /// Open a graphics device (lavapipe honors VK_ICD_FILENAMES via
     /// the loader) and build a `width`×`height` offscreen target.
     pub fn new(width: u32, height: u32) -> Result<Self, String> {
-        if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        let od = vkffi::open_queue_device(QUEUE_GRAPHICS_BIT, "graphics")?;
+        Self::new_with_device(width, height, od)
+    }
+
+    /// Open the raster runner on an already-opened Vulkan device (used by the
+    /// WSI path so the instance/device carry the surface+swapchain extensions).
+    pub(crate) fn new_with_device(width: u32, height: u32, od: OpenDevice) -> Result<Self, String> {
+        if width == 0 || height == 0 || width > 8192 || height > 8192 {
             return Err(format!("bad raster size {width}x{height}"));
         }
-        let od = vkffi::open_queue_device(QUEUE_GRAPHICS_BIT, "graphics")?;
         let gf: GfxFns = {
             macro_rules! d {
                 ($n:literal) => {
@@ -1200,6 +2294,8 @@ impl RasterRunner {
                 cmd_bind_descriptor_sets: d!("vkCmdBindDescriptorSets"),
                 cmd_push_constants: d!("vkCmdPushConstants"),
                 cmd_draw: d!("vkCmdDraw"),
+                cmd_clear_attachments: d!("vkCmdClearAttachments"),
+                get_image_subresource_layout: d!("vkGetImageSubresourceLayout"),
                 cmd_pipeline_barrier: d!("vkCmdPipelineBarrier"),
                 cmd_copy_image_to_buffer: d!("vkCmdCopyImageToBuffer"),
                 cmd_copy_buffer_to_image: d!("vkCmdCopyBufferToImage"),
@@ -1224,25 +2320,85 @@ impl RasterRunner {
             depth_mem: 0,
             depth_view: 0,
             sampler: 0,
+            sampler_linear: 0,
             render_pass: 0,
             framebuffer: 0,
             cmd_pool: 0,
             cmd: ptr::null_mut(),
-            blocks_pipe: None,
             overlay_pipe: None,
             stage_pipe: None,
             load_rp: None,
             load_fb: None,
+            flip_img: 0,
+            flip_mem: 0,
+            flip_view: 0,
+            flip_rp: 0,
+            flip_fb: 0,
+            flip_pipe: None,
+            hud_img: 0,
+            hud_mem: 0,
+            hud_view: 0,
+            hud_rp: 0,
+            hud_fb: 0,
+            hud_pipe: None,
+            hud_erase_pipe: None,
+            _hud_clear_pipe: None,
+            hud_comp_pipe: None,
+            hud_composite_pending: false,
+            hud_comp_vert: Vec::new(),
+            hud_comp_frag: Vec::new(),
+            hud_inited: false,
+            hud_need_clear: true,
+            hud_direct: std::env::var("SH2_FB_GPU_HUD")
+                .map(|v| !v.is_empty() && v != "0")
+                .unwrap_or(false)
+                && !std::env::var("SH2_FB_HUD_LAYER")
+                    .map(|v| !v.is_empty() && v != "0")
+                    .unwrap_or(false),
+            world_rp_open: false,
+            hud_direct_pipe: None,
+            hud_layout: LAYOUT_UNDEFINED,
+            zerocopy: false,
+            final_img: 0,
+            final_mem: 0,
+            final_view: 0,
+            final_rp: 0,
+            final_fb: 0,
+            final_pipe: None,
+            final_map: ptr::null_mut(),
+            final_row_pitch: 0,
+            retired_pipes: Vec::new(),
             frame_live: false,
             atlases: Vec::new(),
             frame_open: false,
             frame_bufs: Vec::new(),
             pending_fence: 0,
             frame_stage: None,
+            frame_stage_bytes: 0,
+            frame_stage_map: ptr::null_mut(),
+            present_stage: None,
+            present_stage_bytes: 0,
+            present_stage_map: ptr::null_mut(),
+            frame_seq: 0,
+            present_seq: 0,
+            raw_stage_valid: false,
+            raw_stage_seq: 0,
+            frame_final_bgrx: false,
             blocks_buf: None,
             blocks_map: ptr::null_mut(),
+            tris_buf: None,
+            tris_map: ptr::null_mut(),
+            tex_buf: None,
+            tex_map: ptr::null_mut(),
+            tex_words: 0,
+            tris_pipe: None,
+            hw_pipe: None,
+            hw_pipe_wide: None,
+            tris_pipe_wide: None,
             frame_submits: 0,
             frame_readbacks: 0,
+            wsi: None,
+            wsi_src_fb0: false,
         };
         r.build_target()?;
         Ok(r)
@@ -1418,6 +2574,23 @@ impl RasterRunner {
             (f.create_sampler)(dev, &sci, ptr::null(), &mut sampler)
         })?;
         self.sampler = sampler;
+        {
+            // canvas drawImage: bilinear filtering, clamp at the edges.
+            let sci = VkSamplerCreateInfo {
+                s_type: STYPE_SAMPLER_CREATE_INFO, p_next: ptr::null(), flags: 0,
+                mag_filter: FILTER_LINEAR, min_filter: FILTER_LINEAR,
+                mipmap_mode: MIPMAP_NEAREST,
+                address_u: ADDRESS_CLAMP, address_v: ADDRESS_CLAMP, address_w: ADDRESS_CLAMP,
+                mip_lod_bias: 0.0, anisotropy_enable: 0, max_anisotropy: 1.0,
+                compare_enable: 0, compare_op: 0, min_lod: 0.0, max_lod: 0.0,
+                border_color: 0, unnormalized_coordinates: 0,
+            };
+            let mut sl: VkSampler = 0;
+            vk_ok("create-sampler-linear", unsafe {
+                (f.create_sampler)(dev, &sci, ptr::null(), &mut sl)
+            })?;
+            self.sampler_linear = sl;
+        }
         // Render pass: color (clear→present-src layout handled by
         // explicit barriers at readback) + depth (clear→dontcare).
         // `SH2_FB_GPU_NOCLEAR`: skip the 8.3 MB colour memset at 1920x1080.
@@ -1448,7 +2621,12 @@ impl RasterRunner {
             format: FORMAT_D32,
             samples: 1,
             load_op: if nodepth { LOAD_DONT_CARE } else { LOAD_CLEAR },
-            store_op: STORE_DONT_CARE,
+            // Store depth: the hardware blocks path splits wide and normal
+            // records across two render passes, and the second pass LOADs the
+            // depth written/cleared by the first. DONT_CARE left it undefined
+            // (on a discrete GPU: zeroed = near, so every normal record failed
+            // the LEQUAL depth test and walls/ceiling vanished).
+            store_op: STORE_STORE,
             stencil_load_op: LOAD_DONT_CARE,
             stencil_store_op: STORE_DONT_CARE,
             initial_layout: LAYOUT_UNDEFINED,
@@ -1517,6 +2695,234 @@ impl RasterRunner {
             (f.create_framebuffer)(dev, &fbci, ptr::null(), &mut fb)
         })?;
         self.framebuffer = fb;
+        // Second colour target + 1-attachment render pass for the GPU
+        // 180-degree flip post-pass (exact texelFetch, no CPU mirror).
+        let (flip_img, flip_mem) = self.make_image(
+            self.color_format(),
+            USAGE_COLOR_ATTACH | USAGE_TRANSFER_SRC | USAGE_SAMPLED,
+            ASPECT_COLOR,
+        )?;
+        self.flip_img = flip_img;
+        self.flip_mem = flip_mem;
+        self.flip_view = self.make_view(flip_img, self.color_format(), VIEW_TYPE_2D, ASPECT_COLOR, 1)?;
+        let flip_att = VkAttachmentDesc {
+            flags: 0,
+            format: self.color_format(),
+            samples: 1,
+            load_op: LOAD_DONT_CARE,
+            store_op: STORE_STORE,
+            stencil_load_op: LOAD_DONT_CARE,
+            stencil_store_op: STORE_DONT_CARE,
+            initial_layout: LAYOUT_UNDEFINED,
+            final_layout: LAYOUT_COLOR_OPTIMAL,
+        };
+        let flip_ref = VkAttachmentRef {
+            attachment: 0,
+            layout: LAYOUT_COLOR_OPTIMAL,
+        };
+        let flip_sub = VkSubpassDesc {
+            flags: 0,
+            pipeline_bind_point: BIND_GRAPHICS,
+            input_attachment_count: 0,
+            p_input_attachments: ptr::null(),
+            color_attachment_count: 1,
+            p_color_attachments: &flip_ref,
+            p_resolve_attachments: ptr::null(),
+            p_depth_stencil_attachment: ptr::null(),
+            preserve_attachment_count: 0,
+            p_preserve_attachments: ptr::null(),
+        };
+        let flip_dep = VkSubpassDep {
+            src_subpass: SUBPASS_EXTERNAL as u32,
+            dst_subpass: 0,
+            src_stage_mask: STAGE_TOP,
+            dst_stage_mask: STAGE_COLOR_OUTPUT,
+            src_access_mask: 0,
+            dst_access_mask: ACCESS_COLOR_WRITE,
+            dependency_flags: 0,
+        };
+        let flip_rpci = VkRenderPassCreateInfo {
+            s_type: STYPE_RENDER_PASS_CREATE_INFO,
+            p_next: ptr::null(),
+            flags: 0,
+            attachment_count: 1,
+            p_attachments: &flip_att,
+            subpass_count: 1,
+            p_subpasses: &flip_sub,
+            dependency_count: 1,
+            p_dependencies: &flip_dep,
+        };
+        let mut flip_rp: VkRenderPass = 0;
+        vk_ok("create-flip-pass", unsafe {
+            (f.create_render_pass)(dev, &flip_rpci, ptr::null(), &mut flip_rp)
+        })?;
+        self.flip_rp = flip_rp;
+        let flip_views = [self.flip_view];
+        let flip_fbci = VkFramebufferCreateInfo {
+            s_type: STYPE_FRAMEBUFFER_CREATE_INFO,
+            p_next: ptr::null(),
+            flags: 0,
+            render_pass: flip_rp,
+            attachment_count: 1,
+            p_attachments: flip_views.as_ptr(),
+            width: self.width,
+            height: self.height,
+            layers: 1,
+        };
+        let mut flip_fb: VkFramebuffer = 0;
+        vk_ok("create-flip-fb", unsafe {
+            (f.create_framebuffer)(dev, &flip_fbci, ptr::null(), &mut flip_fb)
+        })?;
+        self.flip_fb = flip_fb;
+        const FLIP_VERT: &[u8] = include_bytes!("fb_spv/flip.vert.spv");
+        const FLIP_FRAG: &[u8] = include_bytes!("fb_spv/flip.frag.spv");
+        let fp = self.compile_pipe_rp_geom(FLIP_VERT, None, FLIP_FRAG, 2, false, flip_rp)?;
+        let flip_img_info = VkDescriptorImageInfo {
+            sampler: self.sampler,
+            image_view: self.color_view,
+            image_layout: LAYOUT_READ_ONLY,
+        };
+        let flip_write = vkffi::VkWriteSet {
+            s_type: 35,
+            p_next: ptr::null(),
+            dst_set: fp.set,
+            dst_binding: 1,
+            dst_array_element: 0,
+            descriptor_count: 1,
+            descriptor_type: DESC_COMBINED_SAMPLER,
+            p_image_info: &flip_img_info as *const VkDescriptorImageInfo as *const c_void,
+            p_buffer_info: ptr::null(),
+            p_texel_view: ptr::null(),
+        };
+        unsafe { (f.update_descriptor_sets)(dev, 1, &flip_write, 0, ptr::null()) };
+        self.flip_pipe = Some(fp);
+        // ── HUD layer target ────────────────────────────────────────────
+        // Overlay records render into their own colour image (so `C` and
+        // `E` mean "clear/erase the HUD", never the world), then one
+        // textured pass composites that image over the world on the GPU.
+        let (hud_img, hud_mem) = self.make_image(
+            self.color_format(),
+            USAGE_COLOR_ATTACH | USAGE_SAMPLED,
+            ASPECT_COLOR,
+        )?;
+        self.hud_img = hud_img;
+        self.hud_mem = hud_mem;
+        self.hud_view = self.make_view(hud_img, self.color_format(), VIEW_TYPE_2D, ASPECT_COLOR, 1)?;
+        let hud_att = VkAttachmentDesc {
+            flags: 0,
+            format: self.color_format(),
+            samples: 1,
+            load_op: LOAD_LOAD,
+            store_op: STORE_STORE,
+            stencil_load_op: LOAD_DONT_CARE,
+            stencil_store_op: STORE_DONT_CARE,
+            initial_layout: LAYOUT_COLOR_OPTIMAL,
+            final_layout: LAYOUT_COLOR_OPTIMAL,
+        };
+        let hud_ref = VkAttachmentRef { attachment: 0, layout: LAYOUT_COLOR_OPTIMAL };
+        let hud_sub = VkSubpassDesc {
+            flags: 0, pipeline_bind_point: BIND_GRAPHICS,
+            input_attachment_count: 0, p_input_attachments: ptr::null(),
+            color_attachment_count: 1, p_color_attachments: &hud_ref,
+            p_resolve_attachments: ptr::null(), p_depth_stencil_attachment: ptr::null(),
+            preserve_attachment_count: 0, p_preserve_attachments: ptr::null(),
+        };
+        let hud_dep = VkSubpassDep {
+            src_subpass: SUBPASS_EXTERNAL as u32, dst_subpass: 0,
+            src_stage_mask: STAGE_COLOR_OUTPUT | STAGE_FRAG_SHADER,
+            dst_stage_mask: STAGE_COLOR_OUTPUT,
+            src_access_mask: ACCESS_COLOR_WRITE | ACCESS_SHADER_READ,
+            dst_access_mask: ACCESS_COLOR_WRITE,
+            dependency_flags: 0,
+        };
+        let hud_rpci = VkRenderPassCreateInfo {
+            s_type: STYPE_RENDER_PASS_CREATE_INFO, p_next: ptr::null(), flags: 0,
+            attachment_count: 1, p_attachments: &hud_att,
+            subpass_count: 1, p_subpasses: &hud_sub,
+            dependency_count: 1, p_dependencies: &hud_dep,
+        };
+        let mut hud_rp: VkRenderPass = 0;
+        vk_ok("create-hud-pass", unsafe {
+            (f.create_render_pass)(dev, &hud_rpci, ptr::null(), &mut hud_rp)
+        })?;
+        self.hud_rp = hud_rp;
+        let hud_views = [self.hud_view];
+        let hud_fbci = VkFramebufferCreateInfo {
+            s_type: STYPE_FRAMEBUFFER_CREATE_INFO, p_next: ptr::null(), flags: 0,
+            render_pass: hud_rp, attachment_count: 1, p_attachments: hud_views.as_ptr(),
+            width: self.width, height: self.height, layers: 1,
+        };
+        let mut hud_fb: VkFramebuffer = 0;
+        vk_ok("create-hud-fb", unsafe {
+            (f.create_framebuffer)(dev, &hud_fbci, ptr::null(), &mut hud_fb)
+        })?;
+        self.hud_fb = hud_fb;
+        // ── zero-copy present target (opt-in) ──────────────────────────
+        // A LINEAR host-visible BGRA image: the GPU writes the mirrored
+        // final frame into it, S_px aliases the mapping, and fbwin presents
+        // it. No readback, no CPU conversion.
+        if std::env::var("SH2_FB_ZEROCOPY").map(|v| v != "0").unwrap_or(false) {
+            let (final_img, final_mem) = self.make_image_linear_host(
+                FORMAT_BGRA8, USAGE_COLOR_ATTACH | USAGE_SAMPLED)?;
+            self.final_img = final_img;
+            self.final_mem = final_mem;
+            self.final_view = self.make_view(final_img, FORMAT_BGRA8, VIEW_TYPE_2D, ASPECT_COLOR, 1)?;
+            let mut q: *mut c_void = ptr::null_mut();
+            vk_ok("map-present", unsafe {
+                (f.map_memory)(dev, final_mem, 0, u64::MAX, 0, &mut q)
+            })?;
+            let sub = VkImageSubresource { aspect_mask: ASPECT_COLOR, mip_level: 0, array_layer: 0 };
+            let mut lay = VkSubresourceLayout { offset: 0, size: 0, row_pitch: 0, array_pitch: 0, depth_pitch: 0 };
+            unsafe { (f.get_image_subresource_layout)(dev, final_img, &sub, &mut lay) };
+            if lay.row_pitch != (self.width as u64) * 4 {
+                return Err(format!("zero-copy: row pitch {} != width*4 {}", lay.row_pitch, self.width as u64 * 4));
+            }
+            self.final_map = unsafe { (q as *mut u8).add(lay.offset as usize) };
+            self.final_row_pitch = lay.row_pitch;
+            let f_att = VkAttachmentDesc {
+                flags: 0, format: FORMAT_BGRA8, samples: 1,
+                load_op: LOAD_DONT_CARE, store_op: STORE_STORE,
+                stencil_load_op: LOAD_DONT_CARE, stencil_store_op: STORE_DONT_CARE,
+                initial_layout: LAYOUT_UNDEFINED, final_layout: LAYOUT_COLOR_OPTIMAL,
+            };
+            let f_ref = VkAttachmentRef { attachment: 0, layout: LAYOUT_COLOR_OPTIMAL };
+            let f_sub = VkSubpassDesc {
+                flags: 0, pipeline_bind_point: BIND_GRAPHICS,
+                input_attachment_count: 0, p_input_attachments: ptr::null(),
+                color_attachment_count: 1, p_color_attachments: &f_ref,
+                p_resolve_attachments: ptr::null(), p_depth_stencil_attachment: ptr::null(),
+                preserve_attachment_count: 0, p_preserve_attachments: ptr::null(),
+            };
+            let f_dep = VkSubpassDep {
+                src_subpass: SUBPASS_EXTERNAL as u32, dst_subpass: 0,
+                src_stage_mask: STAGE_TOP, dst_stage_mask: STAGE_COLOR_OUTPUT,
+                src_access_mask: 0, dst_access_mask: ACCESS_COLOR_WRITE,
+                dependency_flags: 0,
+            };
+            let rpci = VkRenderPassCreateInfo {
+                s_type: STYPE_RENDER_PASS_CREATE_INFO, p_next: ptr::null(), flags: 0,
+                attachment_count: 1, p_attachments: &f_att,
+                subpass_count: 1, p_subpasses: &f_sub,
+                dependency_count: 1, p_dependencies: &f_dep,
+            };
+            let mut rp: VkRenderPass = 0;
+            vk_ok("create-final-pass", unsafe {
+                (f.create_render_pass)(dev, &rpci, ptr::null(), &mut rp)
+            })?;
+            self.final_rp = rp;
+            let views = [self.final_view];
+            let fbci = VkFramebufferCreateInfo {
+                s_type: STYPE_FRAMEBUFFER_CREATE_INFO, p_next: ptr::null(), flags: 0,
+                render_pass: rp, attachment_count: 1, p_attachments: views.as_ptr(),
+                width: self.width, height: self.height, layers: 1,
+            };
+            let mut fb: VkFramebuffer = 0;
+            vk_ok("create-final-fb", unsafe {
+                (f.create_framebuffer)(dev, &fbci, ptr::null(), &mut fb)
+            })?;
+            self.final_fb = fb;
+            self.zerocopy = true;
+        }
         // Command pool + buffer (graphics family).
         let cpci = vkffi::VkCmdPoolCreateInfo {
             s_type: 39,
@@ -1558,7 +2964,7 @@ impl RasterRunner {
             p_next: ptr::null(),
             flags: 0,
             image_type: IMAGE_TYPE_2D,
-            format,
+            format: format,
             extent: VkExtent3D {
                 width: self.width,
                 height: self.height,
@@ -1589,6 +2995,57 @@ impl RasterRunner {
             return Err(format!("vulkan allocate-image-memory failed: rc={r}"));
         }
         vk_ok("bind-image-memory", unsafe {
+            (f.bind_image_memory)(dev, img, mem, 0)
+        })?;
+        Ok((img, mem))
+    }
+
+    /// Host-visible coherent memory for an image (the zero-copy present
+    /// target). Distinct from `mem_type_image`, which prefers device-local.
+    fn mem_type_image_host(&self, bits: u32) -> Result<u32, String> {
+        for i in 0..self.od.mem_props.type_count {
+            let t = &self.od.mem_props.types[i as usize];
+            if bits & (1 << i) != 0
+                && t.property_flags & (MEM_HOST_VISIBLE_BIT | MEM_HOST_COHERENT_BIT)
+                    == (MEM_HOST_VISIBLE_BIT | MEM_HOST_COHERENT_BIT)
+            {
+                return Ok(i);
+            }
+        }
+        Err("no host-visible coherent memory type for the present image".to_string())
+    }
+
+    /// LINEAR-tiled, host-visible colour image. Its bytes are the surface a
+    /// window can present, so S_px can alias it and no readback is needed.
+    fn make_image_linear_host(&self, format: u32, usage: u32)
+        -> Result<(VkImage, VkDeviceMemory), String>
+    {
+        let f = &self.gf;
+        let dev = self.dev();
+        let ici = VkImageCreateInfo {
+            s_type: STYPE_IMAGE_CREATE_INFO, p_next: ptr::null(), flags: 0,
+            image_type: IMAGE_TYPE_2D, format,
+            extent: VkExtent3D { width: self.width, height: self.height, depth: 1 },
+            mip_levels: 1, array_layers: 1, samples: 1,
+            tiling: TILING_LINEAR, usage,
+            sharing_mode: SHARING_EXCLUSIVE, queue_family_index_count: 0,
+            p_queue_family_indices: ptr::null(), initial_layout: LAYOUT_UNDEFINED,
+        };
+        let mut img: VkImage = 0;
+        vk_ok("create-present-image", unsafe {
+            (f.create_image)(dev, &ici, ptr::null(), &mut img)
+        })?;
+        let mut req = vkffi::VkMemoryReq::zero();
+        unsafe { (f.get_image_memory_requirements)(dev, img, &mut req) };
+        let ai = vkffi::VkMemoryAllocInfo::for_type(
+            5, req.size, self.mem_type_image_host(req.type_bits)?);
+        let mut mem: VkDeviceMemory = 0;
+        let r = unsafe { (f.allocate_memory)(dev, &ai, ptr::null(), &mut mem) };
+        if r != vkffi::VK_SUCCESS {
+            unsafe { (f.destroy_image)(dev, img, ptr::null()) };
+            return Err(format!("vulkan allocate-present-image failed: rc={r}"));
+        }
+        vk_ok("bind-present-image", unsafe {
             (f.bind_image_memory)(dev, img, mem, 0)
         })?;
         Ok((img, mem))
@@ -1682,6 +3139,41 @@ impl RasterRunner {
         Ok(())
     }
 
+    /// Host-visible BGRX buffer for the CPU-visible `S_px` surface. Unlike
+    /// the read-back target it is also a transfer SOURCE (upload_bgrx_to_color
+    /// copies it back into the colour image for the WSI upload present).
+    fn make_present_buffer(&self, bytes: u64) -> Result<(VkBuffer, VkDeviceMemory), String> {
+        let f = &self.gf;
+        let dev = self.dev();
+        let bci = vkffi::VkBufferCreateInfo {
+            s_type: 12,
+            p_next: ptr::null(),
+            flags: 0,
+            size: bytes,
+            usage: BUFFER_USAGE_TRANSFER_SRC | BUFFER_USAGE_TRANSFER_DST,
+            sharing_mode: SHARING_EXCLUSIVE,
+            queue_family_index_count: 0,
+            p_queue_family_indices: ptr::null(),
+        };
+        let mut buf: VkBuffer = 0;
+        vk_ok("create-present", unsafe {
+            (f.create_buffer)(dev, &bci, ptr::null(), &mut buf)
+        })?;
+        let mut req = vkffi::VkMemoryReq::zero();
+        unsafe { (f.get_buffer_memory_requirements)(dev, buf, &mut req) };
+        let ai = vkffi::VkMemoryAllocInfo::for_type(5, req.size, self.mem_type_cached(req.type_bits)?);
+        let mut mem: VkDeviceMemory = 0;
+        let r = unsafe { (f.allocate_memory)(dev, &ai, ptr::null(), &mut mem) };
+        if r != vkffi::VK_SUCCESS {
+            unsafe { (f.destroy_buffer)(dev, buf, ptr::null()) };
+            return Err(format!("vulkan allocate-present failed: rc={r}"));
+        }
+        vk_ok("bind-present", unsafe {
+            (f.bind_buffer_memory)(dev, buf, mem, 0)
+        })?;
+        Ok((buf, mem))
+    }
+
     fn make_readback_buffer(&self, bytes: u64) -> Result<(VkBuffer, VkDeviceMemory), String> {
         let f = &self.gf;
         let dev = self.dev();
@@ -1690,7 +3182,7 @@ impl RasterRunner {
             p_next: ptr::null(),
             flags: 0,
             size: bytes,
-            usage: BUFFER_USAGE_TRANSFER_DST,
+            usage: BUFFER_USAGE_TRANSFER_SRC | BUFFER_USAGE_TRANSFER_DST,
             sharing_mode: SHARING_EXCLUSIVE,
             queue_family_index_count: 0,
             p_queue_family_indices: ptr::null(),
@@ -2046,14 +3538,42 @@ impl RasterRunner {
         frag_spv: &[u8],
         kind: u32,
         with_attrs: bool,
+    ) -> Result<CompiledPipe, String> { self.compile_pipe_rp(vert_spv, frag_spv, kind, with_attrs, self.render_pass) }
+    #[allow(dead_code)]
+    fn compile_pipe_wide_load(&mut self, vert_spv: &[u8], frag_spv: &[u8]) -> Result<CompiledPipe, String> {
+        // Wide pipe for the CLEAR pass (same pass as normals) so it can be
+        // drawn first in the same render pass. Drawing wide second (either
+        // same pass or a LOAD second pass) produced no pixels on this
+        // driver; wide-first then normal works.
+        self.compile_pipe_rp(vert_spv, frag_spv, 3, false, self.render_pass)
+    }
+    fn compile_pipe_rp(
+        &self,
+        vert_spv: &[u8],
+        frag_spv: &[u8],
+        kind: u32,
+        with_attrs: bool,
+        rp: VkRenderPass,
+    ) -> Result<CompiledPipe, String> { self.compile_pipe_rp_geom(vert_spv, None, frag_spv, kind, with_attrs, rp) }
+    fn compile_pipe_rp_geom(
+        &self,
+        vert_spv: &[u8],
+        geom_spv: Option<&[u8]>,
+        frag_spv: &[u8],
+        kind: u32,
+        with_attrs: bool,
+        rp: VkRenderPass,
     ) -> Result<CompiledPipe, String> {
         let f = &self.gf;
         let dev = self.dev();
         let hash = Self::spv_hash(vert_spv)
             .wrapping_mul(31)
+            .wrapping_add(match geom_spv { Some(g) => Self::spv_hash(g), None => 0 })
+            .wrapping_mul(31)
             .wrapping_add(Self::spv_hash(frag_spv));
         let vert = self.make_module(vert_spv)?;
         let frag = self.make_module(frag_spv)?;
+        let geom_mod = match geom_spv { Some(g) => Some(self.make_module(g)?), None => None };
         // Set layout: 0 = SSBO (vertex), 1 = combined sampler (fragment).
         // The OVERLAY vertex stage reads OvRecs from
         // set 0 binding 2 (fb_frag contract — binding 0 is the blocks
@@ -2065,12 +3585,13 @@ impl RasterRunner {
         // 2 through a MISSING descriptor — segfault inside lavapipe's
         // draw (found: overlay-only dispatch crashed, blocks was
         // fine because ITS vertex reads binding 0 which existed).
+        let ssbo_stages = if geom_mod.is_some() { STAGE_VERTEX | STAGE_GEOMETRY | STAGE_FRAGMENT } else { STAGE_VERTEX | STAGE_FRAGMENT };
         let bindings = [
             vkffi::VkSetLayoutBinding {
                 binding: 0,
                 descriptor_type: DESC_STORAGE_BUFFER,
                 descriptor_count: 1,
-                stage_flags: STAGE_VERTEX,
+                stage_flags: ssbo_stages,
                 p_immutable_samplers: ptr::null(),
             },
             vkffi::VkSetLayoutBinding {
@@ -2084,7 +3605,7 @@ impl RasterRunner {
                 binding: 2,
                 descriptor_type: DESC_STORAGE_BUFFER,
                 descriptor_count: 1,
-                stage_flags: STAGE_VERTEX,
+                stage_flags: ssbo_stages,
                 p_immutable_samplers: ptr::null(),
             },
         ];
@@ -2100,8 +3621,12 @@ impl RasterRunner {
             (f.create_descriptor_set_layout)(dev, &slci, ptr::null(), &mut set_layout)
         })?;
         let push = VkPushRange {
-            stage_flags: STAGE_VERTEX | STAGE_FRAGMENT,
+            stage_flags: ssbo_stages,
             offset: 0,
+            // 48 bytes: the blocks/tris fragment stages read `cfg` at byte 32
+            // (CRT/corrupt flags). Shrinking this to 32 left cfg outside the
+            // declared push-constant range, so those flags read garbage and
+            // the world rendered with random CRT/corrupt darkening.
             size: 48,
         };
         let plci = vkffi::VkPipelineLayoutCreateInfo {
@@ -2118,26 +3643,19 @@ impl RasterRunner {
             (f.create_pipeline_layout)(dev, &plci, ptr::null(), &mut pipe_layout)
         })?;
         let main = CString::new("main").unwrap();
-        let stages = [
-            VkStageInfo {
-                s_type: STYPE_SHADER_STAGE_CREATE_INFO,
-                p_next: ptr::null(),
-                flags: 0,
-                stage: STAGE_VERTEX,
-                module: vert,
-                p_name: main.as_ptr(),
-                p_specialization_info: ptr::null(),
-            },
-            VkStageInfo {
-                s_type: STYPE_SHADER_STAGE_CREATE_INFO,
-                p_next: ptr::null(),
-                flags: 0,
-                stage: STAGE_FRAGMENT,
-                module: frag,
-                p_name: main.as_ptr(),
-                p_specialization_info: ptr::null(),
-            },
-        ];
+        let mkstage = |stage: u32, module: u64| VkStageInfo { s_type: STYPE_SHADER_STAGE_CREATE_INFO, p_next: ptr::null(), flags: 0, stage, module, p_name: main.as_ptr(), p_specialization_info: ptr::null() };
+        let mut stages_buf: [VkStageInfo; 3] = [mkstage(0, 0), mkstage(0, 0), mkstage(0, 0)];
+        stages_buf[0] = mkstage(STAGE_VERTEX, vert);
+        let stage_count: u32;
+        if let Some(gm) = geom_mod {
+            stages_buf[1] = mkstage(STAGE_GEOMETRY, gm);
+            stages_buf[2] = mkstage(STAGE_FRAGMENT, frag);
+            stage_count = 3;
+        } else {
+            stages_buf[1] = mkstage(STAGE_FRAGMENT, frag);
+            stage_count = 2;
+        }
+        let stages = &stages_buf[..];
         // Generated-stage pipelines read an interleaved vertex stream;
         // the blocks/overlay stages synthesise their vertices in-shader
         // from an SSBO, so they keep vertex input disabled.
@@ -2275,13 +3793,20 @@ impl RasterRunner {
             write_mask: 0,
             reference: 0,
         };
+        // kind 0: depth test+write, opaque (blocks/tris normal)
+        // kind 1: no depth, blend (overlay)
+        // kind 2: no depth, opaque (generated stages)
+        // kind 3: depth test, NO depth write, opaque (wide/no-write tris)
+        let depth_test = (kind == 0 || kind == 3) && !nodepth;
+        let depth_write = kind == 0 && !nodepth;
         let ds = VkDepthStencilCreateInfo {
             s_type: STYPE_DEPTH_STENCIL_CREATE_INFO,
             p_next: ptr::null(),
             flags: 0,
-            depth_test_enable: if kind == 0 && !nodepth { 1 } else { 0 },
-            depth_write_enable: if kind == 0 && !nodepth { 1 } else { 0 },
-            depth_compare_op: COMPARE_LESS,
+            depth_test_enable: if depth_test { 1 } else { 0 },
+            depth_write_enable: if depth_write { 1 } else { 0 },
+            // JS oracle uses LEQUAL (webgldev.js: depthFunc(LEQUAL)).
+            depth_compare_op: 3, /* VK_COMPARE_OP_LESS_OR_EQUAL */
             depth_bounds_test_enable: 0,
             stencil_test_enable: 0,
             front: no_stencil,
@@ -2295,19 +3820,12 @@ impl RasterRunner {
         // the overlay pipeline blends (kind 1). The bridge's `putb` has no
         // alpha channel, so a stage fragment's alpha byte is 0 and
         // alpha-blending would make a correct frame invisible.
-        let blend_att = if kind != 1 {
-            VkBlendAttachment {
-                blend_enable: 0,
-                src_color_blend_factor: BLEND_ONE,
-                dst_color_blend_factor: BLEND_ZERO,
-                color_blend_op: BLEND_ADD,
-                src_alpha_blend_factor: BLEND_ONE,
-                dst_alpha_blend_factor: BLEND_ZERO,
-                alpha_blend_op: BLEND_ADD,
-                color_write_mask: COLOR_R_BIT | COLOR_G_BIT | COLOR_B_BIT | COLOR_A_BIT,
-            }
-        } else {
-            VkBlendAttachment {
+        // kind 1: src-alpha (normal HUD)
+        // kind 4: destination-out (canvas clearRect / E record)
+        // kind 5: zero/zero (C record: clear the HUD layer)
+        // kind 6: premultiplied over (HUD layer -> world composite)
+        let blend_att = match kind {
+            1 => VkBlendAttachment {
                 blend_enable: 1,
                 src_color_blend_factor: BLEND_SRC_ALPHA,
                 dst_color_blend_factor: BLEND_ONE_MINUS_SRC_ALPHA,
@@ -2316,7 +3834,49 @@ impl RasterRunner {
                 dst_alpha_blend_factor: BLEND_ONE_MINUS_SRC_ALPHA,
                 alpha_blend_op: BLEND_ADD,
                 color_write_mask: COLOR_R_BIT | COLOR_G_BIT | COLOR_B_BIT | COLOR_A_BIT,
-            }
+            },
+            4 => VkBlendAttachment {
+                blend_enable: 1,
+                src_color_blend_factor: BLEND_ZERO,
+                dst_color_blend_factor: BLEND_ONE_MINUS_SRC_ALPHA,
+                color_blend_op: BLEND_ADD,
+                src_alpha_blend_factor: BLEND_ZERO,
+                dst_alpha_blend_factor: BLEND_ONE_MINUS_SRC_ALPHA,
+                alpha_blend_op: BLEND_ADD,
+                color_write_mask: COLOR_R_BIT | COLOR_G_BIT | COLOR_B_BIT | COLOR_A_BIT,
+            },
+            5 => VkBlendAttachment {
+                blend_enable: 1,
+                src_color_blend_factor: BLEND_ZERO,
+                dst_color_blend_factor: BLEND_ZERO,
+                color_blend_op: BLEND_ADD,
+                src_alpha_blend_factor: BLEND_ZERO,
+                dst_alpha_blend_factor: BLEND_ZERO,
+                alpha_blend_op: BLEND_ADD,
+                color_write_mask: COLOR_R_BIT | COLOR_G_BIT | COLOR_B_BIT | COLOR_A_BIT,
+            },
+            // kind 6: premultiplied "over" (HUD layer composite). The layer
+            // already holds c*a, so src colour is added as-is.
+            6 => VkBlendAttachment {
+                blend_enable: 1,
+                src_color_blend_factor: BLEND_ONE,
+                dst_color_blend_factor: BLEND_ONE_MINUS_SRC_ALPHA,
+                color_blend_op: BLEND_ADD,
+                src_alpha_blend_factor: BLEND_ONE,
+                dst_alpha_blend_factor: BLEND_ONE_MINUS_SRC_ALPHA,
+                alpha_blend_op: BLEND_ADD,
+                color_write_mask: COLOR_R_BIT | COLOR_G_BIT | COLOR_B_BIT | COLOR_A_BIT,
+            },
+            _ => VkBlendAttachment {
+                blend_enable: 0,
+                src_color_blend_factor: BLEND_ONE,
+                dst_color_blend_factor: BLEND_ZERO,
+                color_blend_op: BLEND_ADD,
+                src_alpha_blend_factor: BLEND_ONE,
+                dst_alpha_blend_factor: BLEND_ZERO,
+                alpha_blend_op: BLEND_ADD,
+                color_write_mask: COLOR_R_BIT | COLOR_G_BIT | COLOR_B_BIT | COLOR_A_BIT,
+            },
         };
         let cb = VkColorBlendCreateInfo {
             s_type: STYPE_COLOR_BLEND_CREATE_INFO,
@@ -2332,7 +3892,7 @@ impl RasterRunner {
             s_type: STYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             p_next: ptr::null(),
             flags: 0,
-            stage_count: 2,
+            stage_count,
             p_stages: stages.as_ptr(),
             p_vertex_input_state: &vi,
             p_input_assembly_state: &ia,
@@ -2344,7 +3904,7 @@ impl RasterRunner {
             p_color_blend_state: &cb,
             p_dynamic_state: ptr::null(),
             layout: pipe_layout,
-            render_pass: self.render_pass,
+            render_pass: rp,
             subpass: 0,
             base_handle: 0,
             base_index: -1,
@@ -2416,6 +3976,17 @@ impl RasterRunner {
         ssbo_bytes: u64,
         atlas_view: VkImageView,
     ) -> Result<(), String> {
+        self.bind_pipe_descriptors_sampler(set, ssbo_binding, ssbo, ssbo_bytes, atlas_view, self.sampler)
+    }
+    fn bind_pipe_descriptors_sampler(
+        &self,
+        set: VkDescriptorSet,
+        ssbo_binding: u32,
+        ssbo: VkBuffer,
+        ssbo_bytes: u64,
+        atlas_view: VkImageView,
+        sampler: VkSampler,
+    ) -> Result<(), String> {
         let f = &self.gf;
         let buf_info = vkffi::VkDescriptorBufferInfo {
             buffer: ssbo,
@@ -2423,7 +3994,7 @@ impl RasterRunner {
             range: ssbo_bytes,
         };
         let img_info = VkDescriptorImageInfo {
-            sampler: self.sampler,
+            sampler,
             image_view: atlas_view,
             image_layout: LAYOUT_READ_ONLY,
         };
@@ -2450,7 +4021,7 @@ impl RasterRunner {
                 dst_array_element: 0,
                 descriptor_count: 1,
                 descriptor_type: DESC_COMBINED_SAMPLER,
-                p_image_info: &img_info as *const VkDescriptorImageInfo as *const c_void,
+                p_image_info: &img_info as *const VkDescriptorImageInfo as *const c_void as *const c_void,
                 p_buffer_info: ptr::null(),
                 p_texel_view: ptr::null(),
             },
@@ -2473,62 +4044,54 @@ impl RasterRunner {
     /// Clears color+depth first (the frame start).
     pub fn draw_blocks(
         &mut self,
-        vert_spv: &[u8],
-        frag_spv: &[u8],
+        _vert_spv: &[u8],
+        _frag_spv: &[u8],
         records: &[f32],
         push: &PushConstants,
         atlas_view: VkImageView,
     ) -> Result<(), String> {
-        if !records.len().is_multiple_of(CUBE_REC_WORDS) {
-            return Err(format!(
-                "blocks records {} not a multiple of {CUBE_REC_WORDS}",
-                records.len()
-            ));
+        // Hardware triangle path by default: the geometry stage clips in f64
+        // and the fixed-function rasterizer fills at GPU speed, so a 4K frame
+        // stays inside the 59 fps budget. `SH2_FB_HW=0` keeps the software
+        // tris-in-fragment path for exact-pixel experiments.
+        if std::env::var("SH2_FB_HW").map(|v| v != "0").unwrap_or(true) {
+            const ORACLE_VERT: &[u8] = include_bytes!("fb_spv/oracleblocks.vert.spv");
+            const ORACLE_GEOM: &[u8] = include_bytes!("fb_spv/oracleclip.geom.spv");
+            const ORACLE_FRAG: &[u8] = include_bytes!("fb_spv/oracleblocks.frag.spv");
+            return self.draw_blocks_hw(
+                ORACLE_VERT,
+                ORACLE_GEOM,
+                ORACLE_FRAG,
+                records,
+                push,
+                atlas_view,
+            );
         }
-        let n = (records.len() / CUBE_REC_WORDS) as u32;
-        if n == 0 {
-            return Err("blocks: no records".to_string());
-        }
-        let hash = Self::spv_hash(vert_spv)
-            .wrapping_mul(31)
-            .wrapping_add(Self::spv_hash(frag_spv));
-        let replace = match &self.blocks_pipe {
-            Some(p) => p.hash != hash,
-            None => true,
-        };
-        if replace {
-            let pipe = self.compile_pipe(vert_spv, frag_spv, 0, false)?;
-            if let Some(old) = self.blocks_pipe.take() {
-                self.destroy_pipe(old);
-            }
-            self.blocks_pipe = Some(pipe);
-        }
-        let bytes = records.len() * 4;
-        // REUSED RECORD BUFFER, not a new one: see `blocks_buf`. The old
-        // path did vkCreateBuffer + vkAllocateMemory + bind + map + unmap
-        // + destroy per frame (~5ms of the 720p device path).
-        let (ssbo, cap) = self.ensure_blocks_buf(bytes as u64)?;
-        if self.blocks_map.is_null() {
-            return Err("blocks: record buffer is not mapped".to_string());
-        }
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                records.as_ptr() as *const u8,
-                self.blocks_map as *mut u8,
-                bytes,
-            )
-        }
-        // Hoist the pipeline handles: `record_blocks_pass` takes &mut self
-        // (it bumps the per-frame submit counter on the per-draw path).
-        let (pipe_pipeline, pipe_layout, pipe_set) = {
-            let p = self.blocks_pipe.as_ref().ok_or("blocks pipe missing")?;
-            (p.pipeline, p.pipe_layout, p.set)
-        };
-        // The descriptor's range is the buffer's CAPACITY, not the frame's
-        // payload size, so a payload that changes size does not need the set
-        // rewritten -- only a grown buffer does.
-        self.bind_pipe_descriptors(pipe_set, 0, ssbo, cap, atlas_view)?;
-        self.record_blocks_pass(pipe_pipeline, pipe_layout, pipe_set, push, n)?;
+        // Software tris route (opt-out): build_tris_from_blocks clips in CLIP SPACE (f64)
+        // exactly like the JS oracle's hardware clip — per-vertex w
+        // clamp, z = w^2/64 — and the tris fragment stage writes the
+        // screen-linear z_ndc as gl_FragDepth with LEQUAL. Host-side
+        // clipping avoids this driver's float32 clip garbage on the
+        // huge NDC coords of clamped behind-camera verts, which
+        // mangled the legacy hardware path's left edge and ceiling.
+        // Records and camera are in CPU world space (FFI does not
+        // reflect them for this route).
+        let tris_i64 = Self::build_tris_from_blocks(
+            records,
+            push.cam0[0] as f64, push.cam0[1] as f64, push.cam0[2] as f64,
+            push.cam0[3] as f64, push.cam1[0] as f64, push.cam1[1] as f64,
+            push.cam1[2] as i32, push.cam1[3] as i32,
+        );
+        if tris_i64.is_empty() { return Ok(()); }
+        let tris_bytes: &[u8] = unsafe { std::slice::from_raw_parts(tris_i64.as_ptr() as *const u8, tris_i64.len() * 8) };
+        let w = self.width; let h = self.height;
+        let flags = push.cfg[0] as u32;
+        let vw = push.cam1[2] as u32; let vh = push.cam1[3] as u32;
+        let crack: i32 = 9;
+        let clear = !self.frame_live;
+        const TRIS_VERT: &[u8] = include_bytes!("fb_spv/tris.vert.spv");
+        const TRIS_FRAG: &[u8] = include_bytes!("fb_spv/tris.frag.spv");
+        self.draw_tris_pass(tris_bytes, w, h, flags, vw, vh, crack, clear, TRIS_VERT, TRIS_FRAG, atlas_view)?;
         self.frame_live = true;
         Ok(())
     }
@@ -2624,6 +4187,7 @@ impl RasterRunner {
                 verts.len()
             ));
         }
+        self.frame_final_bgrx = false;
         let n = verts.len() / 8;
         if n > 65536 {
             return Err(format!("stage vertex count {n} too large"));
@@ -2679,6 +4243,7 @@ impl RasterRunner {
                 records.len()
             ));
         }
+        self.frame_final_bgrx = false;
         let n = (records.len() / OV_REC_WORDS) as u32;
         if n == 0 {
             return Err("overlay: no records".to_string());
@@ -2721,6 +4286,350 @@ impl RasterRunner {
         self.record_overlay_pass(pipe_handle, pipe_layout, pipe_set, push, n)?;
         self.frame_live = true;
         self.release_record_buffer(ssbo, mem);
+        Ok(())
+    }
+
+    /// Clear the HUD attachment inside its render pass.
+    fn clear_hud_attachment(&self) {
+        let f = self.gf;
+        let att = VkClearAttachment {
+            aspect_mask: 1, /* VK_IMAGE_ASPECT_COLOR_BIT */
+            color_attachment: 0,
+            clear_value: VkClearValue { color: [0.0; 4] },
+        };
+        let rect = VkClearRect {
+            rect: VkRect2D {
+                offset: VkOffset2D { x: 0, y: 0 },
+                extent: VkExtent2D { width: self.width, height: self.height },
+            },
+            base_array_layer: 0,
+            layer_count: 1,
+        };
+        unsafe { (f.cmd_clear_attachments)(self.cmd, 1, &att, 1, &rect) };
+    }
+
+    /// Is the direct-HUD path active (`SH2_FB_GPU_HUD`)? When true the
+    /// runtime's overlay record list is rasterized straight into the world
+    /// colour image; the separate HUD layer + composite path is unused.
+    pub fn hud_direct_enabled(&self) -> bool { self.hud_direct }
+
+    /// Close the world render pass left open for direct HUD records. Every
+    /// entry point that records into, resets, or submits `cmd` must call this
+    /// first (a command buffer may not be reset or re-begun with a render
+    /// pass still open).
+    fn close_world_rp(&mut self) {
+        if self.world_rp_open {
+            let f = self.gf;
+            unsafe { (f.cmd_end_render_pass)(self.cmd) };
+            self.world_rp_open = false;
+        }
+    }
+
+    /// Draw this frame's overlay records DIRECTLY into the world colour
+    /// image (direct-HUD mode). Records join the world render pass left open
+    /// by the blocks/stages draw, so the frame pays no extra render pass and
+    /// no full-screen composite. If no world pass is open (HUD submitted
+    /// before the world draw, or after one was closed), one LOAD pass is
+    /// opened and closed around the records.
+    ///
+    /// Record semantics:
+    ///   - normal records blend src-alpha over the world (kind 1), the same
+    ///     result the CPU overlay produces in one pass and the HUD layer +
+    ///     premultiplied composite produced in two;
+    ///   - kind 3 (dst-out erase) and kind 4 (clear the HUD layer) are NOT
+    ///     rasterized: the world — including every HUD pixel — is redrawn
+    ///     each frame, so there is no stale HUD pixel to erase. The runtime
+    ///     still uses its erase list to drop erased dynamic records and (in
+    ///     direct mode) resubmits the complete static list, which is what
+    ///     keeps the HUD faithful to the CPU layer's static-under-dynamic
+    ///     model.
+    pub fn draw_hud_direct(
+        &mut self,
+        vert_spv: &[u8],
+        frag_spv: &[u8],
+        records: &[f32],
+        vw: u32,
+        vh: u32,
+        atlas_view: VkImageView,
+    ) -> Result<(), String> {
+        if records.is_empty() { return Ok(()); }
+        if !records.len().is_multiple_of(OV_REC_WORDS) {
+            return Err(format!("hud direct records {} not a multiple of {OV_REC_WORDS}", records.len()));
+        }
+        let n = records.len() / OV_REC_WORDS;
+        // Drop erase/clear markers (see the doc comment) and pack the records
+        // that do draw into a contiguous stream so gl_InstanceIndex lines up.
+        let mut drawable: Vec<f32> = Vec::with_capacity(records.len());
+        for i in 0..n {
+            let base = i * OV_REC_WORDS;
+            let kind = records[base + 9] as i32;
+            if kind == 3 || kind == 4 { continue; }
+            drawable.extend_from_slice(&records[base..base + OV_REC_WORDS]);
+        }
+        let dn = (drawable.len() / OV_REC_WORDS) as u32;
+        if dn == 0 { return Ok(()); }
+        let hash = Self::spv_hash(vert_spv).wrapping_mul(31).wrapping_add(Self::spv_hash(frag_spv));
+        let replace = match &self.hud_direct_pipe { Some(p) => p.hash != hash, None => true };
+        if replace {
+            // Compiled against the world render pass (colour+depth): the HUD
+            // records join that pass, so the pipeline must be built for it.
+            // kind 1 = no depth test, src-alpha blend.
+            let p = self.compile_pipe_rp(vert_spv, frag_spv, 1, false, self.render_pass)?;
+            if let Some(old) = self.hud_direct_pipe.take() { self.retired_pipes.push(old); }
+            self.hud_direct_pipe = Some(p);
+        }
+        let bytes = drawable.len() * 4;
+        let (ssbo, mem) = self.make_ssbo(bytes as u64)?;
+        self.write_bytes(mem, unsafe {
+            std::slice::from_raw_parts(drawable.as_ptr() as *const u8, bytes)
+        })?;
+        let f = self.gf;
+        let cmd = self.cmd;
+        let opened_here = !self.world_rp_open;
+        if opened_here {
+            // Rare: no world pass to join. LOAD the colour image so the HUD
+            // still composites over whatever the frame already holds.
+            let (load_rp, load_fb) = self.ensure_load_pass()?;
+            let rpbi = VkRenderPassBeginInfo {
+                s_type: STYPE_RENDER_PASS_BEGIN_INFO, p_next: ptr::null(),
+                render_pass: load_rp, framebuffer: load_fb,
+                render_area: VkRect2D {
+                    offset: VkOffset2D { x: 0, y: 0 },
+                    extent: VkExtent2D { width: self.width, height: self.height },
+                },
+                clear_value_count: 0, p_clear_values: ptr::null(),
+            };
+            unsafe { (f.cmd_begin_render_pass)(cmd, &rpbi, CONTENTS_INLINE) };
+            self.world_rp_open = true;
+        }
+        let push = PushConstants {
+            cam0: [0.0; 4],
+            cam1: [0.0, 0.0, vw as f32, vh as f32],
+            cfg: [0; 4],
+        };
+        let (pipe, layout, set) = {
+            let p = self.hud_direct_pipe.as_ref().ok_or("hud direct pipe missing")?;
+            (p.pipeline, p.pipe_layout, p.set)
+        };
+        self.bind_pipe_descriptors_sampler(set, 2, ssbo, bytes as u64, atlas_view, self.sampler_linear)?;
+        unsafe {
+            (f.cmd_bind_pipeline)(cmd, BIND_GRAPHICS, pipe);
+            (f.cmd_bind_descriptor_sets)(cmd, BIND_GRAPHICS, layout, 0, 1, &set, 0, ptr::null());
+            (f.cmd_push_constants)(cmd, layout, STAGE_VERTEX | STAGE_FRAG_SHADER, 0, 48,
+                &push as *const PushConstants as *const c_void);
+            (f.cmd_draw)(cmd, 6, dn, 0, 0);
+        }
+        if opened_here {
+            unsafe { (f.cmd_end_render_pass)(cmd) };
+            self.world_rp_open = false;
+        }
+        self.release_record_buffer(ssbo, mem);
+        Ok(())
+    }
+
+    /// Render the generic overlay records into the HUD layer on the GPU.
+    /// `records` = OvRecs (12 f32 each); kind 3 = erase (dst-out blend),
+    /// kind 4 = clear (zero blend), everything else = normal src-alpha.
+    pub fn draw_hud_overlay(&mut self, vert_spv: &[u8], frag_spv: &[u8],
+                            records: &[f32], vw: u32, vh: u32,
+                            atlas_view: VkImageView) -> Result<(), String> {
+        self.close_world_rp();
+        if records.is_empty() { return Ok(()); }
+        if !records.len().is_multiple_of(OV_REC_WORDS) {
+            return Err(format!("hud overlay records {} not a multiple of {OV_REC_WORDS}", records.len()));
+        }
+        let n = (records.len() / OV_REC_WORDS) as u32;
+        let hash = Self::spv_hash(vert_spv).wrapping_mul(31).wrapping_add(Self::spv_hash(frag_spv));
+        let replace = match &self.hud_pipe { Some(p) => p.hash != hash, None => true };
+        if replace {
+            let p = self.compile_pipe_rp(vert_spv, frag_spv, 1, false, self.hud_rp)?;
+            if let Some(old) = self.hud_pipe.take() { self.retired_pipes.push(old); }
+            self.hud_pipe = Some(p);
+            let p = self.compile_pipe_rp(vert_spv, frag_spv, 4, false, self.hud_rp)?;
+            if let Some(old) = self.hud_erase_pipe.take() { self.retired_pipes.push(old); }
+            self.hud_erase_pipe = Some(p);
+        }
+        let bytes = records.len() * 4;
+        let (ssbo, mem) = self.make_ssbo(bytes as u64)?;
+        self.write_bytes(mem, unsafe {
+            std::slice::from_raw_parts(records.as_ptr() as *const u8, bytes)
+        })?;
+        let f = self.gf;
+        let cmd = self.cmd;
+        // Transition the HUD image to COLOR_OPTIMAL for the render pass,
+        // from whatever layout the previous pass left it in (UNDEFINED on
+        // the first use, READ_ONLY after every composite_hud /
+        // upload_rgba_to_hud). The hud render pass declares COLOR_OPTIMAL as
+        // its initial layout, so this barrier is required on EVERY call, not
+        // just the first: a composite moved the image to READ_ONLY, and
+        // beginning the pass in the wrong layout is undefined behaviour.
+        {
+            let old_layout = self.hud_layout;
+            let range = VkImageSubRange {
+                aspect_mask: ASPECT_COLOR, base_mip_level: 0, level_count: 1,
+                base_array_layer: 0, layer_count: 1,
+            };
+            let bar = VkImageBarrier {
+                s_type: STYPE_IMAGE_BARRIER, p_next: ptr::null(),
+                src_access_mask: if old_layout == LAYOUT_UNDEFINED { 0 } else { ACCESS_SHADER_READ | ACCESS_COLOR_WRITE },
+                dst_access_mask: ACCESS_COLOR_WRITE,
+                old_layout,
+                new_layout: LAYOUT_COLOR_OPTIMAL,
+                src_queue_family_index: u32::MAX, dst_queue_family_index: u32::MAX,
+                image: self.hud_img, subresource_range: range,
+            };
+            unsafe {
+                (f.cmd_pipeline_barrier)(cmd,
+                    if old_layout == LAYOUT_UNDEFINED { STAGE_TOP } else { STAGE_FRAG_SHADER | STAGE_COLOR_OUTPUT },
+                    STAGE_COLOR_OUTPUT, 0, 0, ptr::null(), 0, ptr::null(), 1, &bar);
+            }
+            self.hud_inited = true;
+            self.hud_layout = LAYOUT_COLOR_OPTIMAL;
+        }
+        let rpbi = VkRenderPassBeginInfo {
+            s_type: STYPE_RENDER_PASS_BEGIN_INFO, p_next: ptr::null(),
+            render_pass: self.hud_rp, framebuffer: self.hud_fb,
+            render_area: VkRect2D {
+                offset: VkOffset2D { x: 0, y: 0 },
+                extent: VkExtent2D { width: self.width, height: self.height },
+            },
+            clear_value_count: 0, p_clear_values: ptr::null(),
+        };
+        unsafe { (f.cmd_begin_render_pass)(cmd, &rpbi, CONTENTS_INLINE) };
+        if self.hud_need_clear { self.clear_hud_attachment(); self.hud_need_clear = false; }
+        let push = PushConstants {
+            cam0: [0.0; 4],
+            cam1: [0.0, 0.0, vw as f32, vh as f32],
+            cfg: [0; 4],
+        };
+        let mut i: u32 = 0;
+        while i < n {
+            let kind = records[(i as usize) * OV_REC_WORDS + 9] as i32;
+            if kind == 4 { self.clear_hud_attachment(); i += 1; continue; }
+            let (pipe, layout, set) = {
+                let p = if kind == 3 { self.hud_erase_pipe.as_ref() } else { self.hud_pipe.as_ref() };
+                let p = p.ok_or("hud overlay pipe missing")?;
+                (p.pipeline, p.pipe_layout, p.set)
+            };
+            self.bind_pipe_descriptors_sampler(set, 2, ssbo, bytes as u64, atlas_view, self.sampler_linear)?;
+            unsafe {
+                (f.cmd_bind_pipeline)(cmd, BIND_GRAPHICS, pipe);
+                (f.cmd_bind_descriptor_sets)(cmd, BIND_GRAPHICS, layout, 0, 1, &set, 0, ptr::null());
+                (f.cmd_push_constants)(cmd, layout, STAGE_VERTEX | STAGE_FRAG_SHADER, 0, 48,
+                    &push as *const PushConstants as *const c_void);
+                (f.cmd_draw)(cmd, 6, 1, 0, i);
+            }
+            i += 1;
+        }
+        unsafe { (f.cmd_end_render_pass)(cmd) };
+        self.release_record_buffer(ssbo, mem);
+        Ok(())
+    }
+
+    /// Request the HUD layer be composited over the world colour image.
+    ///
+    /// DEFERRED: overlay records can arrive in several payloads per frame
+    /// (the game emits hundreds), and blending the cumulative HUD layer onto
+    /// the world after each payload re-blends every earlier element — the
+    /// observed "HUD colours go dark/blocky". This records the request (and
+    /// the shader pair) and the actual single fullscreen pass runs at frame
+    /// end (`flush_hud_composite`), so each frame composites exactly once
+    /// and erase (kind 3) still sees the whole layer.
+    pub fn composite_hud(&mut self, vert_spv: &[u8], frag_spv: &[u8]) -> Result<(), String> {
+        if !self.hud_composite_pending {
+            self.hud_comp_vert.clear();
+            self.hud_comp_vert.extend_from_slice(vert_spv);
+            self.hud_comp_frag.clear();
+            self.hud_comp_frag.extend_from_slice(frag_spv);
+        }
+        self.hud_composite_pending = true;
+        Ok(())
+    }
+
+    /// Run the deferred HUD composite now (one textured fullscreen pass,
+    /// premultiplied alpha). Safe to call when nothing is pending.
+    fn flush_hud_composite(&mut self) -> Result<(), String> {
+        self.close_world_rp();
+        if !self.hud_composite_pending {
+            return Ok(());
+        }
+        self.hud_composite_pending = false;
+        if !self.hud_inited {
+            // Nothing was ever drawn into the HUD layer; compositing it
+            // would sample an uninitialised image. A transparent layer is a
+            // no-op.
+            self.hud_comp_vert.clear();
+            self.hud_comp_frag.clear();
+            return Ok(());
+        }
+        let vert_spv = std::mem::take(&mut self.hud_comp_vert);
+        let frag_spv = std::mem::take(&mut self.hud_comp_frag);
+        let (vert_spv, frag_spv) = (vert_spv.as_slice(), frag_spv.as_slice());
+        let (load_rp, load_fb) = self.ensure_load_pass()?;
+        let hash = Self::spv_hash(vert_spv).wrapping_mul(31).wrapping_add(Self::spv_hash(frag_spv));
+        let replace = match &self.hud_comp_pipe { Some(p) => p.hash != hash, None => true };
+        if replace {
+            // kind 6 = premultiplied-alpha composite. The HUD layer stores
+            // PREMULTIPLIED colour (every record blended with
+            // SRC_ALPHA/ONE_MINUS_SRC_ALPHA into a transparent clear leaves
+            // rgb = c*a, a = a), so compositing it over the world must use
+            // (ONE, ONE_MINUS_SRC_ALPHA). Using ordinary src-alpha here
+            // multiplied alpha twice and made every HUD colour too dark.
+            let p = self.compile_pipe_rp(vert_spv, frag_spv, 6, false, load_rp)?;
+            let info = VkDescriptorImageInfo {
+                sampler: self.sampler,
+                image_view: self.hud_view,
+                image_layout: LAYOUT_READ_ONLY,
+            };
+            let wr = vkffi::VkWriteSet {
+                s_type: 35, p_next: ptr::null(),
+                dst_set: p.set, dst_binding: 1, dst_array_element: 0,
+                descriptor_count: 1, descriptor_type: DESC_COMBINED_SAMPLER,
+                p_image_info: &info as *const VkDescriptorImageInfo as *const c_void,
+                p_buffer_info: ptr::null(), p_texel_view: ptr::null(),
+            };
+            unsafe { (self.gf.update_descriptor_sets)(self.dev(), 1, &wr, 0, ptr::null()) };
+            if let Some(old) = self.hud_comp_pipe.take() { self.retired_pipes.push(old); }
+            self.hud_comp_pipe = Some(p);
+        }
+        let f = self.gf;
+        let cmd = self.cmd;
+        {
+            let range = VkImageSubRange {
+                aspect_mask: ASPECT_COLOR, base_mip_level: 0, level_count: 1,
+                base_array_layer: 0, layer_count: 1,
+            };
+            let bar = VkImageBarrier {
+                s_type: STYPE_IMAGE_BARRIER, p_next: ptr::null(),
+                src_access_mask: ACCESS_COLOR_WRITE, dst_access_mask: ACCESS_SHADER_READ,
+                old_layout: self.hud_layout, new_layout: LAYOUT_READ_ONLY,
+                src_queue_family_index: u32::MAX, dst_queue_family_index: u32::MAX,
+                image: self.hud_img, subresource_range: range,
+            };
+            unsafe {
+                (f.cmd_pipeline_barrier)(cmd, STAGE_COLOR_OUTPUT, STAGE_FRAG_SHADER, 0, 0,
+                    ptr::null(), 0, ptr::null(), 1, &bar);
+            }
+            self.hud_layout = LAYOUT_READ_ONLY;
+        }
+        let rpbi = VkRenderPassBeginInfo {
+            s_type: STYPE_RENDER_PASS_BEGIN_INFO, p_next: ptr::null(),
+            render_pass: load_rp, framebuffer: load_fb,
+            render_area: VkRect2D {
+                offset: VkOffset2D { x: 0, y: 0 },
+                extent: VkExtent2D { width: self.width, height: self.height },
+            },
+            clear_value_count: 0, p_clear_values: ptr::null(),
+        };
+        unsafe { (f.cmd_begin_render_pass)(cmd, &rpbi, CONTENTS_INLINE) };
+        let p = self.hud_comp_pipe.as_ref().ok_or("hud composite pipe missing")?;
+        let (pipe, layout, set) = (p.pipeline, p.pipe_layout, p.set);
+        unsafe {
+            (f.cmd_bind_pipeline)(cmd, BIND_GRAPHICS, pipe);
+            (f.cmd_bind_descriptor_sets)(cmd, BIND_GRAPHICS, layout, 0, 1, &set, 0, ptr::null());
+            (f.cmd_draw)(cmd, 3, 1, 0, 0);
+        }
+        unsafe { (f.cmd_end_render_pass)(cmd) };
         Ok(())
     }
 
@@ -2808,8 +4717,185 @@ impl RasterRunner {
         Ok((nrp, nfb))
     }
 
+
+    /// Hardware-triangle blocks draw: the FULL oracle vertex program
+    /// verbatim (in `oracleblocks.vert.glsl`, overlay branch included)
+    /// draws the un-clipped cubes; hardware clip/perspective setup
+    /// reproduce the oracle's ANGLE/Mesa behaviour. Records are MILLI
+    /// scales (parser) -> world units for U.uScale (the oracle JS sets
+    /// world units and the VS re-derives milli). Wide records draw
+    /// first with kind 3 (depth test, no write — the oracle backdrop);
+    /// both groups share ONE SSBO ([wide..., normal...]) addressed by
+    /// firstInstance, so a batched frame's deferred submit still reads
+    /// the right records for both passes. Push layout [cam.xyz,yawDeg,
+    /// shift,flags,vw,vh] (32 B) recovers yaw degrees via atan2 so the
+    /// in-shader milli/radian chain reproduces the oracle. The VS
+    /// negates clip x after the oracle chain: Vulkan's Y-down frame
+    /// already un-flips the oracle's Y, and the mirrored readback flips
+    /// both axes, so negating X lands the frame unmirrored (measured).
+    pub fn draw_blocks_hw(
+        &mut self,
+        vert_spv: &[u8],
+        geom_spv: &[u8],
+        frag_spv: &[u8],
+        records: &[f32],
+        push: &PushConstants,
+        atlas_view: VkImageView,
+    ) -> Result<(), String> {
+        if !records.len().is_multiple_of(CUBE_REC_WORDS) {
+            return Err(format!("hw blocks records {} not a multiple of {CUBE_REC_WORDS}", records.len()));
+        }
+        let n_total = records.len() / CUBE_REC_WORDS;
+        if n_total == 0 { return Err("hw blocks: no records".to_string()); }
+        let hash = Self::spv_hash(vert_spv).wrapping_mul(31).wrapping_add(Self::spv_hash(geom_spv)).wrapping_mul(31).wrapping_add(Self::spv_hash(frag_spv));
+        if match &self.hw_pipe { Some(p) => p.hash != hash, None => true } {
+            let pipe = self.compile_pipe_rp_geom(vert_spv, Some(geom_spv), frag_spv, 0, false, self.render_pass)?;
+            if let Some(old) = self.hw_pipe.take() { self.destroy_pipe(old); }
+            self.hw_pipe = Some(pipe);
+            if let Some(old) = self.hw_pipe_wide.take() { self.destroy_pipe(old); }
+        }
+        if self.hw_pipe_wide.is_none() {
+            let wp = self.compile_pipe_rp_geom(vert_spv, Some(geom_spv), frag_spv, 3, false, self.render_pass)?;
+            self.hw_pipe_wide = Some(wp);
+        }
+        let wide_x = crate::devices::fb_wide_x_milli().unwrap_or(1100) as f32;
+        let mut wide: Vec<f32> = Vec::new();
+        let mut norm: Vec<f32> = Vec::new();
+        for rec in records.chunks_exact(CUBE_REC_WORDS) {
+            if rec[3] > wide_x { wide.extend_from_slice(rec); } else { norm.extend_from_slice(rec); }
+        }
+        let wide_n = (wide.len() / CUBE_REC_WORDS) as u32;
+        let norm_n = (norm.len() / CUBE_REC_WORDS) as u32;
+        let mut all: Vec<f32> = Vec::with_capacity(wide.len() + norm.len());
+        all.extend_from_slice(&wide);
+        all.extend_from_slice(&norm);
+        for rec in all.chunks_exact_mut(CUBE_REC_WORDS) {
+            rec[3] = (rec[3] as f64 / 1000.0) as f32;
+            rec[4] = (rec[4] as f64 / 1000.0) as f32;
+            rec[5] = (rec[5] as f64 / 1000.0) as f32;
+        }
+        if std::env::var("SH2_HW_DEBUG").is_ok() {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/hwdraw.log") {
+                let _ = writeln!(f, "HW n={} wide={} norm={} cam0={:?} cam1={:?} cfg={:?} rec0={:?}", n_total, wide_n, norm_n, push.cam0, push.cam1, push.cfg, &all[..12.min(all.len())]);
+            }
+        }
+        let bytes = all.len() * 4;
+        let (ssbo, cap) = self.ensure_blocks_buf(bytes as u64)?;
+        if self.blocks_map.is_null() { return Err("hw: record buffer is not mapped".to_string()); }
+        unsafe { std::ptr::copy_nonoverlapping(all.as_ptr() as *const u8, self.blocks_map as *mut u8, bytes); }
+        let pc = build_hw_push(push);
+        let clear = !self.frame_live;
+        let mut groups: Vec<(VkPipeline, VkPipelineLayout, VkDescriptorSet, u32, u32)> = Vec::new();
+        if wide_n > 0 {
+            let (pipe, layout, set) = { let p = self.hw_pipe_wide.as_ref().ok_or("hw wide pipe missing")?; (p.pipeline, p.pipe_layout, p.set) };
+            self.bind_pipe_descriptors(set, 0, ssbo, cap, atlas_view)?;
+            groups.push((pipe, layout, set, wide_n, 0));
+        }
+        if norm_n > 0 {
+            let (pipe, layout, set) = { let p = self.hw_pipe.as_ref().ok_or("hw pipe missing")?; (p.pipeline, p.pipe_layout, p.set) };
+            self.bind_pipe_descriptors(set, 0, ssbo, cap, atlas_view)?;
+            groups.push((pipe, layout, set, norm_n, wide_n));
+        }
+        self.record_hw_groups(&groups, &pc, clear)?;
+        self.frame_live = true;
+        Ok(())
+    }
+
+    /// Record the hardware blocks pipelines in ONE render pass. Wide and
+    /// normal records use two pipelines (depth-write off/on), but switching
+    /// pipelines inside one pass keeps the depth attachment live instead of
+    /// loading undefined depth in a second pass.
+    fn record_hw_groups(
+        &mut self,
+        groups: &[(VkPipeline, VkPipelineLayout, VkDescriptorSet, u32, u32)],
+        pc: &[f32; 8],
+        clear: bool,
+    ) -> Result<(), String> {
+        if groups.is_empty() { return Ok(()); }
+        self.close_world_rp();
+        let f = self.gf;
+        let (render_pass, framebuffer) = if clear { (self.render_pass, self.framebuffer) } else { self.ensure_load_pass()? };
+        if !self.frame_open {
+            vk_ok("reset-cmd", unsafe { (f.reset_command_buffer)(self.cmd, 0) })?;
+            let bi = vkffi::VkCmdBeginInfo { s_type: 42, p_next: ptr::null(), flags: CMD_ONE_TIME, p_inheritance_info: ptr::null() };
+            vk_ok("begin-cmd", unsafe { (f.begin_command_buffer)(self.cmd, &bi) })?;
+        }
+        let clears = [VkClearValue { color: [0.0, 0.0, 0.0, 1.0] }, VkClearValue { color: [1.0, 0.0, 0.0, 0.0] }];
+        let rpbi = VkRenderPassBeginInfo {
+            s_type: STYPE_RENDER_PASS_BEGIN_INFO, p_next: ptr::null(),
+            render_pass, framebuffer,
+            render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width, height: self.height } },
+            clear_value_count: if clear { 2 } else { 0 },
+            p_clear_values: if clear { clears.as_ptr() } else { ptr::null() },
+        };
+        unsafe { (f.cmd_begin_render_pass)(self.cmd, &rpbi, CONTENTS_INLINE) };
+        let push_bytes: &[u8] = unsafe { std::slice::from_raw_parts(pc.as_ptr() as *const u8, 32) };
+        for &(pipe, layout, set, n_instances, first_instance) in groups {
+            unsafe { (f.cmd_bind_pipeline)(self.cmd, BIND_GRAPHICS, pipe) };
+            unsafe { (f.cmd_bind_descriptor_sets)(self.cmd, BIND_GRAPHICS, layout, 0, 1, &set, 0, ptr::null()) };
+            unsafe { (f.cmd_push_constants)(self.cmd, layout, STAGE_VERTEX | STAGE_GEOMETRY | STAGE_FRAGMENT, 0, 32, push_bytes.as_ptr() as *const c_void) };
+            unsafe { (f.cmd_draw)(self.cmd, 36, n_instances, 0, first_instance) };
+        }
+        if self.hud_direct && self.frame_open {
+            // Direct-HUD: keep the world pass open so this frame's HUD
+            // records are appended to it (one pass for world+HUD). Only in a
+            // batched frame — the per-draw path closes its command buffer
+            // here and must end the pass first.
+            self.world_rp_open = true;
+        } else {
+            unsafe { (f.cmd_end_render_pass)(self.cmd) };
+        }
+        if !self.frame_open {
+            vk_ok("end-cmd", unsafe { (f.end_command_buffer)(self.cmd) })?;
+            self.submit_cmd()?;
+        }
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    fn record_hw_pass(
+        &mut self,
+        pipe: VkPipeline,
+        pipe_layout: VkPipelineLayout,
+        pipe_set: VkDescriptorSet,
+        pc: &[f32; 8],
+        n_instances: u32,
+        first_instance: u32,
+        clear: bool,
+    ) -> Result<(), String> {
+        self.close_world_rp();
+        let f = self.gf;
+        let (render_pass, framebuffer) = if clear { (self.render_pass, self.framebuffer) } else { self.ensure_load_pass()? };
+        if !self.frame_open {
+            vk_ok("reset-cmd", unsafe { (f.reset_command_buffer)(self.cmd, 0) })?;
+            let bi = vkffi::VkCmdBeginInfo { s_type: 42, p_next: ptr::null(), flags: CMD_ONE_TIME, p_inheritance_info: ptr::null() };
+            vk_ok("begin-cmd", unsafe { (f.begin_command_buffer)(self.cmd, &bi) })?;
+        }
+        let clears = [VkClearValue { color: [0.0, 0.0, 0.0, 1.0] }, VkClearValue { color: [1.0, 0.0, 0.0, 0.0] }];
+        let rpbi = VkRenderPassBeginInfo {
+            s_type: STYPE_RENDER_PASS_BEGIN_INFO, p_next: ptr::null(), render_pass, framebuffer,
+            render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width, height: self.height } },
+            clear_value_count: if clear { 2 } else { 0 },
+            p_clear_values: if clear { clears.as_ptr() } else { ptr::null() },
+        };
+        // LOAD-pass begin: no clears, attachments keep prior contents.
+        unsafe { (f.cmd_begin_render_pass)(self.cmd, &rpbi, CONTENTS_INLINE) };
+        unsafe { (f.cmd_bind_pipeline)(self.cmd, BIND_GRAPHICS, pipe) };
+        unsafe { (f.cmd_bind_descriptor_sets)(self.cmd, BIND_GRAPHICS, pipe_layout, 0, 1, &pipe_set, 0, ptr::null()); }
+        let push_bytes: &[u8] = unsafe { std::slice::from_raw_parts(pc.as_ptr() as *const u8, 32) };
+        unsafe { (f.cmd_push_constants)(self.cmd, pipe_layout, STAGE_VERTEX | STAGE_GEOMETRY | STAGE_FRAGMENT, 0, 32, push_bytes.as_ptr() as *const c_void); }
+        unsafe { (f.cmd_draw)(self.cmd, 36, n_instances, 0, first_instance) };
+        unsafe { (f.cmd_end_render_pass)(self.cmd) };
+        if !self.frame_open {
+            vk_ok("end-cmd", unsafe { (f.end_command_buffer)(self.cmd) })?;
+            self.submit_cmd()?;
+        }
+        Ok(())
+    }
+
     /// Record + submit the generated-stage pass: the same colour/depth
-    /// target as `record_blocks_pass` plus the vertex buffer bind.
+    /// target as the old blocks pass plus the vertex buffer bind.
     ///
     /// `clear` picks the frame start (the CLEAR pass) or a draw INTO the
     /// frame that is already there (the LOAD pass the overlay also uses).
@@ -2823,6 +4909,7 @@ impl RasterRunner {
         n_verts: u32,
         clear: bool,
     ) -> Result<(), String> {
+        self.close_world_rp();
         // GfxFns is Copy: a copy keeps `self` free for the LOAD-pass cache.
         let f = self.gf;
         let (render_pass, framebuffer) = if clear {
@@ -2904,87 +4991,6 @@ impl RasterRunner {
         Ok(())
     }
 
-    fn record_blocks_pass(
-        &mut self,
-        pipe: VkPipeline,
-        pipe_layout: VkPipelineLayout,
-        pipe_set: VkDescriptorSet,
-        push: &PushConstants,
-        n_instances: u32,
-    ) -> Result<(), String> {
-        let f = &self.gf;
-        // A batched frame already has `cmd` recording: append this pass to
-        // it instead of owning a separate recording + submit.
-        if !self.frame_open {
-            vk_ok("reset-cmd", unsafe {
-                (f.reset_command_buffer)(self.cmd, 0)
-            })?;
-            let bi = vkffi::VkCmdBeginInfo {
-                s_type: 42,
-                p_next: ptr::null(),
-                flags: CMD_ONE_TIME,
-                p_inheritance_info: ptr::null(),
-            };
-            vk_ok("begin-cmd", unsafe {
-                (f.begin_command_buffer)(self.cmd, &bi)
-            })?;
-        }
-        let clears = [
-            VkClearValue {
-                color: [0.0, 0.0, 0.0, 1.0],
-            },
-            VkClearValue {
-                color: [1.0, 0.0, 0.0, 0.0],
-            }, // depth=1.0 (first float)
-        ];
-        let rpbi = VkRenderPassBeginInfo {
-            s_type: STYPE_RENDER_PASS_BEGIN_INFO,
-            p_next: ptr::null(),
-            render_pass: self.render_pass,
-            framebuffer: self.framebuffer,
-            render_area: VkRect2D {
-                offset: VkOffset2D { x: 0, y: 0 },
-                extent: VkExtent2D {
-                    width: self.width,
-                    height: self.height,
-                },
-            },
-            clear_value_count: 2,
-            p_clear_values: clears.as_ptr(),
-        };
-        unsafe { (f.cmd_begin_render_pass)(self.cmd, &rpbi, CONTENTS_INLINE) };
-        unsafe { (f.cmd_bind_pipeline)(self.cmd, BIND_GRAPHICS, pipe) };
-        unsafe {
-            (f.cmd_bind_descriptor_sets)(
-                self.cmd,
-                BIND_GRAPHICS,
-                pipe_layout,
-                0,
-                1,
-                &pipe_set,
-                0,
-                ptr::null(),
-            );
-        }
-        unsafe {
-            (f.cmd_push_constants)(
-                self.cmd,
-                pipe_layout,
-                STAGE_VERTEX | STAGE_FRAGMENT,
-                0,
-                48,
-                push as *const PushConstants as *const c_void,
-            );
-        }
-        unsafe { (f.cmd_draw)(self.cmd, 36, n_instances, 0, 0) };
-        unsafe { (f.cmd_end_render_pass)(self.cmd) };
-        if !self.frame_open {
-            vk_ok("end-cmd", unsafe { (f.end_command_buffer)(self.cmd) })?;
-            self.submit_cmd()?;
-        }
-        Ok(())
-    }
-
     /// Create the LOAD render pass + framebuffer (no self — all
     /// inputs are hoisted copies, so the caller can store the
     /// result without aliasing).
@@ -3031,6 +5037,7 @@ impl RasterRunner {
         push: &PushConstants,
         n_instances: u32,
     ) -> Result<(), String> {
+        self.close_world_rp();
         // A LOAD render pass sharing the same attachments: color
         // keeps the blocks pixels, depth keeps testing off (the
         // overlay pipeline has depth test disabled anyway).
@@ -3202,7 +5209,78 @@ impl RasterRunner {
     /// copy, back to COLOR_OPTIMAL (so a later pass can LOAD the pixels).
     /// The per-draw readback and the batched frame share this, so a batched
     /// frame's pixels come from exactly the same recording.
-    fn record_readback_copy(&self, cmd: VkCommandBuffer, buf: VkBuffer) {
+    fn record_flip_pass(&mut self) -> Result<(), String> {
+        self.close_world_rp();
+        let (pipe, layout, set) = {
+            let p = self.flip_pipe.as_ref().ok_or("flip pipe missing")?;
+            (p.pipeline, p.pipe_layout, p.set)
+        };
+        let f = &self.gf;
+        let cmd = self.cmd;
+        let range = VkImageSubRange {
+            aspect_mask: ASPECT_COLOR,
+            base_mip_level: 0,
+            level_count: 1,
+            base_array_layer: 0,
+            layer_count: 1,
+        };
+        let to_read = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER,
+            p_next: ptr::null(),
+            src_access_mask: ACCESS_COLOR_WRITE,
+            dst_access_mask: ACCESS_SHADER_READ,
+            old_layout: LAYOUT_COLOR_OPTIMAL,
+            new_layout: LAYOUT_READ_ONLY,
+            src_queue_family_index: u32::MAX,
+            dst_queue_family_index: u32::MAX,
+            image: self.color_img,
+            subresource_range: range,
+        };
+        unsafe {
+            (f.cmd_pipeline_barrier)(
+                cmd, STAGE_COLOR_OUTPUT, STAGE_FRAG_SHADER, 0, 0,
+                ptr::null(), 0, ptr::null(), 1, &to_read,
+            );
+        }
+        let rpbi = VkRenderPassBeginInfo {
+            s_type: STYPE_RENDER_PASS_BEGIN_INFO,
+            p_next: ptr::null(),
+            render_pass: self.flip_rp,
+            framebuffer: self.flip_fb,
+            render_area: VkRect2D {
+                offset: VkOffset2D { x: 0, y: 0 },
+                extent: VkExtent2D { width: self.width, height: self.height },
+            },
+            clear_value_count: 0,
+            p_clear_values: ptr::null(),
+        };
+        unsafe { (f.cmd_begin_render_pass)(cmd, &rpbi, CONTENTS_INLINE) };
+        unsafe { (f.cmd_bind_pipeline)(cmd, BIND_GRAPHICS, pipe) };
+        unsafe { (f.cmd_bind_descriptor_sets)(cmd, BIND_GRAPHICS, layout, 0, 1, &set, 0, ptr::null()) };
+        unsafe { (f.cmd_draw)(cmd, 3, 1, 0, 0) };
+        unsafe { (f.cmd_end_render_pass)(cmd) };
+        let to_color = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER,
+            p_next: ptr::null(),
+            src_access_mask: ACCESS_SHADER_READ,
+            dst_access_mask: ACCESS_COLOR_WRITE,
+            old_layout: LAYOUT_READ_ONLY,
+            new_layout: LAYOUT_COLOR_OPTIMAL,
+            src_queue_family_index: u32::MAX,
+            dst_queue_family_index: u32::MAX,
+            image: self.color_img,
+            subresource_range: range,
+        };
+        unsafe {
+            (f.cmd_pipeline_barrier)(
+                cmd, STAGE_FRAG_SHADER, STAGE_COLOR_OUTPUT, 0, 0,
+                ptr::null(), 0, ptr::null(), 1, &to_color,
+            );
+        }
+        Ok(())
+    }
+
+    fn record_readback_copy_img(&self, cmd: VkCommandBuffer, img: VkImage, buf: VkBuffer) {
         let f = &self.gf;
         let range = VkImageSubRange {
             aspect_mask: ASPECT_COLOR,
@@ -3220,7 +5298,7 @@ impl RasterRunner {
             new_layout: LAYOUT_TRANSFER_SRC,
             src_queue_family_index: u32::MAX,
             dst_queue_family_index: u32::MAX,
-            image: self.color_img,
+            image: img,
             subresource_range: range,
         };
         unsafe {
@@ -3255,7 +5333,7 @@ impl RasterRunner {
             },
         };
         unsafe {
-            (f.cmd_copy_image_to_buffer)(cmd, self.color_img, LAYOUT_TRANSFER_SRC, buf, 1, &copy);
+            (f.cmd_copy_image_to_buffer)(cmd, img, LAYOUT_TRANSFER_SRC, buf, 1, &copy);
         }
         let back = VkImageBarrier {
             s_type: STYPE_IMAGE_BARRIER,
@@ -3266,7 +5344,7 @@ impl RasterRunner {
             new_layout: LAYOUT_COLOR_OPTIMAL,
             src_queue_family_index: u32::MAX,
             dst_queue_family_index: u32::MAX,
-            image: self.color_img,
+            image: img,
             subresource_range: range,
         };
         unsafe {
@@ -3289,16 +5367,13 @@ impl RasterRunner {
     /// top row first — Vulkan images are top-down here since the
     /// viewport is not flipped and no present transform applies).
     pub fn readback(&mut self) -> Result<Vec<u8>, String> {
+        self.close_world_rp();
         let f = self.gf;
-        let dev = self.dev();
         let nbytes = (self.width as u64) * (self.height as u64) * 4;
         // Reuse the batched frame's cached readback staging buffer when one
         // is open; otherwise allocate a transient one (mirror of
         // end_frame_submit).
-        let (buf, mem) = match self.frame_stage {
-            Some(p) => p,
-            None => self.make_readback_buffer(nbytes)?,
-        };
+        let (buf, _mem) = self.ensure_frame_stage(nbytes)?;
         let (pool, cmd) = self.transient_cmd()?;
         // COLOR_OPTIMAL → TRANSFER_SRC.
         let range = VkImageSubRange {
@@ -3383,16 +5458,13 @@ impl RasterRunner {
             );
         }
         self.submit_transient(pool, cmd)?;
-        // Map + copy out.
-        let mut p: *mut c_void = ptr::null_mut();
-        vk_ok("map-readback", unsafe {
-            (f.map_memory)(dev, mem, 0, nbytes, 0, &mut p)
-        })?;
+        self.frame_final_bgrx = false;
+        self.raw_stage_valid = true;
+        self.raw_stage_seq = self.frame_seq;
+        // Copy out of the persistent mapping (kept for the next frame).
+        let p = self.map_frame_stage(nbytes)?;
         let mut out = vec![0u8; nbytes as usize];
         unsafe { std::ptr::copy_nonoverlapping(p as *const u8, out.as_mut_ptr(), nbytes as usize) };
-        unsafe { (f.unmap_memory)(dev, mem) };
-        unsafe { (f.destroy_buffer)(dev, buf, ptr::null()) };
-        unsafe { (f.free_memory)(dev, mem, ptr::null()) };
         Ok(out)
     }
 
@@ -3439,36 +5511,131 @@ impl RasterRunner {
 /// orientation. Raw 4-byte loads/stores with no per-pixel slice indexing:
 /// the bounds-checked per-byte form cost ~45 ns/pixel at 720p in a debug
 /// build, which is more than a whole 59 fps frame budget.
-unsafe fn copy_bgrx_mirrored(src: *const u8, dst: *mut u8, w: usize, h: usize) {
-    let stride = w * 4;
+fn bgrx_noswap() -> bool {
     // B8G8R8A8 by default (see color_format): `SH2_FB_GPU_BGRX=0` asks for
     // the RGBA8 path, which has to swap channels per pixel.
-    let noswap = !std::env::var("SH2_FB_GPU_BGRX").map(|v| v == "0").unwrap_or(false);
+    static NOSWAP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NOSWAP.get_or_init(|| {
+        !std::env::var("SH2_FB_GPU_BGRX").map(|v| v == "0").unwrap_or(false)
+    })
+}
+
+unsafe fn copy_bgrx_mirrored(src: *const u8, dst: *mut u8, w: usize, h: usize) {
+    let stride = w * 4;
+    let noswap = bgrx_noswap();
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        copy_bgrx_mirrored_avx2(src, dst, w, h, noswap);
+        return;
+    }
     for y in 0..h {
         // Read the source row ASCENDING: `src` may be a mapped write-combined
         // Vulkan buffer, where a backwards walk per row measured ~10x slower
         // than a sequential one. Only the RAM-side writes go backwards (the
         // horizontal mirror), which costs nothing.
         let srow = src.add((h - 1 - y) * stride);
-        let mut d = dst.add(y * stride + stride);
+        let drow = dst.add(y * stride);
+        let mut d = drow.add(stride);
         // Both buffers are 4-byte aligned (malloc'd Vec / page-aligned Vulkan
         // mapping) and every offset here is a multiple of 4, so a plain u32
         // deref is valid. `read_unaligned` is NOT used: a debug build does not
         // inline it, so it becomes a function call + 4-byte memcpy PER PIXEL.
         debug_assert_eq!((srow as usize) % 4, 0);
-        for x in 0..w {
+        if noswap {
+            // SSE2 reverse-row copy: 4 pixels per load/shuffle/store. The
+            // source is read forwards (a WC mapping punishes backwards walks),
+            // the RAM destination is written in reversed 16-byte chunks. This
+            // is a big win on the 4K frame, and because intrinsics lower to the
+            // same instructions even in a debug build, `play.sh --fps` keeps
+            // its 4K headroom without needing a release driver.
+            #[cfg(target_arch = "x86_64")]
+            {
+                use std::arch::x86_64::*;
+                let chunks = w / 4;
+                for c in 0..chunks {
+                    let x = c * 4;
+                    let v = _mm_loadu_si128(srow.add(x * 4) as *const __m128i);
+                    let r = _mm_shuffle_epi32::<0x1B>(v);
+                    let base = w - 4 - x;
+                    _mm_storeu_si128(drow.add(base * 4) as *mut __m128i, r);
+                }
+                for x in (chunks * 4)..w {
+                    let v = *(srow as *const u32).add(x);
+                    *(drow as *mut u32).add(w - 1 - x) = v;
+                }
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                for x in 0..w {
+                    let v = *(srow as *const u32).add(x);
+                    *(drow as *mut u32).add(w - 1 - x) = v;
+                }
+            }
+        } else {
+            for x in 0..w {
+                let v = *(srow as *const u32).add(x);
+                // RGBA bytes [R,G,B,A] -> BGRX bytes [B,G,R,255]. With a
+                // B8G8R8A8 colour attachment the memory order is already
+                // B,G,R,X, so only the row mirror is left.
+                let bgra =
+                    ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF) | 0xFF00_0000;
+                d = d.sub(4);
+                *(d as *mut u32) = bgra;
+            }
+        }
+    }
+}
+
+/// AVX2 reverse-row copy: 8 pixels (32 bytes) per load/shuffle/store. The
+/// horizontal mirror is a 128-bit lane swap plus a per-lane dword reverse;
+/// the optional RGBA->BGRX channel swap is one byte shuffle + alpha OR.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn copy_bgrx_mirrored_avx2(src: *const u8, dst: *mut u8, w: usize, h: usize, noswap: bool) {
+    use std::arch::x86_64::*;
+    let stride = w * 4;
+    let mask = _mm256_setr_epi8(
+        2, 1, 0, -128, 6, 5, 4, -128, 10, 9, 8, -128, 14, 13, 12, -128,
+        2, 1, 0, -128, 6, 5, 4, -128, 10, 9, 8, -128, 14, 13, 12, -128,
+    );
+    let alpha = _mm256_set1_epi32(0xFF00_0000u32 as i32);
+    let chunks = w / 8;
+    // Streaming stores avoid the read-for-ownership traffic of the 33 MB
+    // destination at 4K. They need 32-byte alignment, which holds when the
+    // destination starts aligned and each row is a multiple of 32 bytes.
+    let stream = (dst as usize) % 32 == 0 && stride % 32 == 0 && w % 8 == 0;
+    for sy in 0..h {
+        let y = h - 1 - sy;
+        let srow = src.add(sy * stride);
+        let drow = dst.add(y * stride);
+        for c in 0..chunks {
+            let x = c * 8;
+            let mut v = _mm256_loadu_si256(srow.add(x * 4) as *const __m256i);
+            if !noswap {
+                v = _mm256_or_si256(_mm256_shuffle_epi8(v, mask), alpha);
+            }
+            let swapped = _mm256_permute2x128_si256::<0x01>(v, v);
+            let rev = _mm256_shuffle_epi32::<0x1B>(swapped);
+            let base = w - 8 - x;
+            let d = drow.add(base * 4) as *mut __m256i;
+            if stream {
+                _mm256_stream_si256(d, rev);
+            } else {
+                _mm256_storeu_si256(d, rev);
+            }
+        }
+        for x in (chunks * 8)..w {
             let v = *(srow as *const u32).add(x);
-            // RGBA bytes [R,G,B,A] -> BGRX bytes [B,G,R,255]. With a
-            // B8G8R8A8 colour attachment the memory order is already
-            // B,G,R,X, so only the row mirror is left.
-            let bgra = if noswap {
+            let out = if noswap {
                 v
             } else {
                 ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF) | 0xFF00_0000
             };
-            d = d.sub(4);
-            *(d as *mut u32) = bgra;
+            *(drow as *mut u32).add(w - 1 - x) = out;
         }
+    }
+    if stream {
+        _mm_sfence();
     }
 }
 
@@ -3487,20 +5654,51 @@ impl Drop for RasterRunner {
         if dev.is_null() {
             return;
         }
-        if let Some(p) = self.blocks_pipe.take() {
-            self.destroy_pipe(p);
-        }
         if let Some(p) = self.overlay_pipe.take() {
             self.destroy_pipe(p);
         }
         if let Some(p) = self.stage_pipe.take() {
             self.destroy_pipe(p);
         }
+        if let Some(p) = self.flip_pipe.take() {
+            self.destroy_pipe(p);
+        }
+        if let Some(p) = self.hud_pipe.take() {
+            self.destroy_pipe(p);
+        }
+        if let Some(p) = self.hud_erase_pipe.take() {
+            self.destroy_pipe(p);
+        }
+        if let Some(p) = self._hud_clear_pipe.take() {
+            self.destroy_pipe(p);
+        }
+        if let Some(p) = self.hud_comp_pipe.take() {
+            self.destroy_pipe(p);
+        }
+        while let Some(p) = self.retired_pipes.pop() {
+            self.destroy_pipe(p);
+        }
         if self.pending_fence != 0 {
             let _ = self.wait_pending_fence();
         }
         self.free_frame_bufs();
+        if !self.frame_stage_map.is_null() {
+            if let Some((_, mem)) = self.frame_stage {
+                unsafe { (f.unmap_memory)(dev, mem) };
+            }
+            self.frame_stage_map = ptr::null_mut();
+        }
         if let Some((buf, mem)) = self.frame_stage.take() {
+            unsafe { (f.destroy_buffer)(dev, buf, ptr::null()) };
+            unsafe { (f.free_memory)(dev, mem, ptr::null()) };
+        }
+        if !self.present_stage_map.is_null() {
+            if let Some((_, mem)) = self.present_stage {
+                unsafe { (f.unmap_memory)(dev, mem) };
+            }
+            self.present_stage_map = ptr::null_mut();
+        }
+        if let Some((buf, mem)) = self.present_stage.take() {
             unsafe { (f.destroy_buffer)(dev, buf, ptr::null()) };
             unsafe { (f.free_memory)(dev, mem, ptr::null()) };
         }
@@ -3515,6 +5713,18 @@ impl Drop for RasterRunner {
         if self.framebuffer != 0 {
             unsafe { (f.destroy_framebuffer)(dev, self.framebuffer, ptr::null()) };
         }
+        if self.flip_fb != 0 {
+            unsafe { (f.destroy_framebuffer)(dev, self.flip_fb, ptr::null()) };
+        }
+        if self.flip_rp != 0 {
+            unsafe { (f.destroy_render_pass)(dev, self.flip_rp, ptr::null()) };
+        }
+        if self.hud_fb != 0 {
+            unsafe { (f.destroy_framebuffer)(dev, self.hud_fb, ptr::null()) };
+        }
+        if self.hud_rp != 0 {
+            unsafe { (f.destroy_render_pass)(dev, self.hud_rp, ptr::null()) };
+        }
         if let Some(fb) = self.load_fb.take() {
             if fb != 0 {
                 unsafe { (f.destroy_framebuffer)(dev, fb, ptr::null()) };
@@ -3528,6 +5738,9 @@ impl Drop for RasterRunner {
         if self.render_pass != 0 {
             unsafe { (f.destroy_render_pass)(dev, self.render_pass, ptr::null()) };
         }
+        if self.sampler_linear != 0 {
+            unsafe { (f.destroy_sampler)(dev, self.sampler_linear, ptr::null()) };
+        }
         if self.sampler != 0 {
             unsafe { (f.destroy_sampler)(dev, self.sampler, ptr::null()) };
         }
@@ -3537,17 +5750,35 @@ impl Drop for RasterRunner {
         if self.depth_view != 0 {
             unsafe { (f.destroy_image_view)(dev, self.depth_view, ptr::null()) };
         }
+        if self.flip_view != 0 {
+            unsafe { (f.destroy_image_view)(dev, self.flip_view, ptr::null()) };
+        }
+        if self.hud_view != 0 {
+            unsafe { (f.destroy_image_view)(dev, self.hud_view, ptr::null()) };
+        }
         if self.color_img != 0 {
             unsafe { (f.destroy_image)(dev, self.color_img, ptr::null()) };
         }
         if self.depth_img != 0 {
             unsafe { (f.destroy_image)(dev, self.depth_img, ptr::null()) };
         }
+        if self.flip_img != 0 {
+            unsafe { (f.destroy_image)(dev, self.flip_img, ptr::null()) };
+        }
+        if self.hud_img != 0 {
+            unsafe { (f.destroy_image)(dev, self.hud_img, ptr::null()) };
+        }
         if self.color_mem != 0 {
             unsafe { (f.free_memory)(dev, self.color_mem, ptr::null()) };
         }
         if self.depth_mem != 0 {
             unsafe { (f.free_memory)(dev, self.depth_mem, ptr::null()) };
+        }
+        if self.flip_mem != 0 {
+            unsafe { (f.free_memory)(dev, self.flip_mem, ptr::null()) };
+        }
+        if self.hud_mem != 0 {
+            unsafe { (f.free_memory)(dev, self.hud_mem, ptr::null()) };
         }
         for (img, mem, view) in self.atlases.drain(..) {
             if view != 0 {
@@ -3560,6 +5791,7 @@ impl Drop for RasterRunner {
                 unsafe { (f.free_memory)(dev, mem, ptr::null()) };
             }
         }
+        self.destroy_wsi();
         // Destroy the device + instance like the compute runner does
         // (`ComputeRunner::drop`): the loader (`od.vk`) dlcloses on its
         // own `Drop` after this, so device-then-instance-then-dlclose is
@@ -3573,6 +5805,652 @@ impl Drop for RasterRunner {
             vkffi::ifn(&self.od.vk, self.od.inst, "vkDestroyInstance");
         unsafe { destroy(self.od.inst, ptr::null()) };
     }
+}
+
+impl RasterRunner {
+    pub fn wsi_active(&self) -> bool {
+        self.wsi.is_some()
+    }
+
+    /// Try to initialize an X11 WSI swapchain on the existing Vulkan device.
+    ///
+    /// LIMITATION (vkffi.rs not modified per task): the instance must have been
+    /// created with VK_KHR_surface + VK_KHR_xlib_surface and the device with
+    /// VK_KHR_swapchain. vkffi::open_queue_device() currently does not enable
+    /// these extensions and does not expose the physical device handle. This
+    /// function therefore:
+    /// - resolves extension procs dynamically (null => clear diagnostic)
+    /// - creates an Xlib surface
+    /// - finds a physical device whose queue family supports present
+    /// - creates a swapchain if the swapchain extension/device support exists
+    /// On any failure it returns Err and leaves the offscreen path intact.
+    pub fn init_wsi_xlib(&mut self, display: *mut c_void, window: u64) -> Result<(), String> {
+        if self.wsi.is_some() {
+            return Ok(());
+        }
+        if display.is_null() || window == 0 {
+            return Err("init_wsi_xlib: null display or window".to_string());
+        }
+        unsafe { self.init_wsi_xlib_inner(display, window) }
+    }
+
+    unsafe fn init_wsi_xlib_inner(&mut self, display: *mut c_void, window: u64) -> Result<(), String> {
+        // Resolve instance-level surface procs. If missing, vkffi likely did
+        // not enable the required instance extensions.
+        let create_xlib_surface: unsafe extern "C" fn(
+            vkffi::VkInstance,
+            *const VkXlibSurfaceCreateInfoKHR,
+            *const c_void,
+            *mut VkSurfaceKHR,
+        ) -> VkResult = self.resolve_iproc("vkCreateXlibSurfaceKHR")?;
+        let destroy_surface: unsafe extern "C" fn(vkffi::VkInstance, VkSurfaceKHR, *const c_void) =
+            self.resolve_iproc("vkDestroySurfaceKHR")?;
+        let get_surface_support: unsafe extern "C" fn(VkPhysicalDevice, u32, VkSurfaceKHR, *mut u32) -> VkResult =
+            self.resolve_iproc("vkGetPhysicalDeviceSurfaceSupportKHR")?;
+        let get_surface_caps: unsafe extern "C" fn(VkPhysicalDevice, VkSurfaceKHR, *mut VkSurfaceCapabilitiesKHR) -> VkResult =
+            self.resolve_iproc("vkGetPhysicalDeviceSurfaceCapabilitiesKHR")?;
+        let get_surface_formats: unsafe extern "C" fn(VkPhysicalDevice, VkSurfaceKHR, *mut u32, *mut VkSurfaceFormatKHR) -> VkResult =
+            self.resolve_iproc("vkGetPhysicalDeviceSurfaceFormatsKHR")?;
+        let get_surface_present_modes: unsafe extern "C" fn(VkPhysicalDevice, VkSurfaceKHR, *mut u32, *mut u32) -> VkResult =
+            self.resolve_iproc("vkGetPhysicalDeviceSurfacePresentModesKHR")?;
+
+        // Device-level swapchain procs. Missing => device not created with VK_KHR_swapchain.
+        let create_swapchain: unsafe extern "C" fn(VkDevice, *const VkSwapchainCreateInfoKHR, *const c_void, *mut VkSwapchainKHR) -> VkResult =
+            self.resolve_dproc("vkCreateSwapchainKHR")?;
+        let destroy_swapchain: unsafe extern "C" fn(VkDevice, VkSwapchainKHR, *const c_void) =
+            self.resolve_dproc("vkDestroySwapchainKHR")?;
+        let get_swapchain_images: unsafe extern "C" fn(VkDevice, VkSwapchainKHR, *mut u32, *mut VkImage) -> VkResult =
+            self.resolve_dproc("vkGetSwapchainImagesKHR")?;
+        let acquire_next_image: unsafe extern "C" fn(VkDevice, VkSwapchainKHR, u64, u64, VkFence, *mut u32) -> VkResult =
+            self.resolve_dproc("vkAcquireNextImageKHR")?;
+        let queue_present: unsafe extern "C" fn(VkQueue, *const VkPresentInfoKHR) -> VkResult =
+            self.resolve_dproc("vkQueuePresentKHR")?;
+
+        let sci = VkXlibSurfaceCreateInfoKHR {
+            s_type: 1000004000, // VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR
+            p_next: ptr::null(),
+            flags: 0,
+            dpy: display,
+            window,
+        };
+        let mut surface: VkSurfaceKHR = 0;
+        let rc = create_xlib_surface(self.od.inst, &sci, ptr::null(), &mut surface);
+        if rc != vkffi::VK_SUCCESS {
+            return Err(format!(
+                "vkCreateXlibSurfaceKHR failed rc={rc} (vkffi instance likely missing VK_KHR_surface/VK_KHR_xlib_surface extensions)"
+            ));
+        }
+
+        // Find a physical device with present support on our graphics queue family.
+        let phys = match self.find_present_physical_device(get_surface_support, surface) {
+            Ok(p) => p,
+            Err(e) => {
+                destroy_surface(self.od.inst, surface, ptr::null());
+                return Err(e);
+            }
+        };
+
+        let mut caps: VkSurfaceCapabilitiesKHR = std::mem::zeroed();
+        vk_ok("surface-caps", get_surface_caps(phys, surface, &mut caps))
+            .map_err(|e| { destroy_surface(self.od.inst, surface, ptr::null()); e })?;
+
+        // Pick format: prefer BGRA8 UNORM, then BGRA8 SRGB, then any BGRA8/RGBA8.
+        let mut fmt_count: u32 = 0;
+        vk_ok("surface-formats-count", get_surface_formats(phys, surface, &mut fmt_count, ptr::null_mut()))
+            .map_err(|e| { destroy_surface(self.od.inst, surface, ptr::null()); e })?;
+        if fmt_count == 0 {
+            destroy_surface(self.od.inst, surface, ptr::null());
+            return Err("surface has no formats".to_string());
+        }
+        let mut formats = vec![VkSurfaceFormatKHR { format: 0, color_space: 0 }; fmt_count as usize];
+        vk_ok("surface-formats", get_surface_formats(phys, surface, &mut fmt_count, formats.as_mut_ptr()))
+            .map_err(|e| { destroy_surface(self.od.inst, surface, ptr::null()); e })?;
+        let chosen_fmt = pick_wsi_format(&formats);
+
+        // Pick present mode: MAILBOX if available else FIFO.
+        let mut pm_count: u32 = 0;
+        vk_ok("present-modes-count", get_surface_present_modes(phys, surface, &mut pm_count, ptr::null_mut()))
+            .map_err(|e| { destroy_surface(self.od.inst, surface, ptr::null()); e })?;
+        let mut modes = vec![0u32; pm_count as usize];
+        if pm_count > 0 {
+            vk_ok("present-modes", get_surface_present_modes(phys, surface, &mut pm_count, modes.as_mut_ptr()))
+                .map_err(|e| { destroy_surface(self.od.inst, surface, ptr::null()); e })?;
+        }
+        // Prefer MAILBOX (no tearing, uncapped), then IMMEDIATE (uncapped,
+        // may tear), then FIFO (vsynced). The nested compositor often only
+        // advertises FIFO, but when a mode that is not vsync-blocking is
+        // available the present thread must not be throttled by it.
+        let has = |m: u32| modes.iter().any(|&x| x == m);
+        let present_mode = if let Ok(v) = std::env::var("SH2_FB_WSI_PRESENT_MODE") {
+            let m = v.parse::<u32>().unwrap_or(1);
+            if has(m) { m } else { 1 }
+        } else if has(1) { 1 } else if has(0) { 0 } else { 2 }; // 0=IMMEDIATE 1=MAILBOX 2=FIFO
+
+        let extent = if caps.current_extent.width != u32::MAX {
+            caps.current_extent
+        } else {
+            VkExtent2D {
+                width: self.width.clamp(caps.min_image_extent.width, caps.max_image_extent.width),
+                height: self.height.clamp(caps.min_image_extent.height, caps.max_image_extent.height),
+            }
+        };
+        if extent.width == 0 || extent.height == 0 {
+            destroy_surface(self.od.inst, surface, ptr::null());
+            return Err("swapchain extent is zero".to_string());
+        }
+        // The surface may report a fixed extent different from the
+        // runner's render size (HiDPI/scaled nested compositor). The
+        // swapchain must use the surface extent, but the runner renders
+        // at its own size and the present pass blits/scales the color
+        // image into the swapchain framebuffer — so a mismatch is safe.
+        if extent.width != self.width || extent.height != self.height {
+            eprintln!(
+                "fb_gpu: WSI swapchain extent {}x{} != runner {}x{} (scaling present)",
+                extent.width, extent.height, self.width, self.height
+            );
+        }
+
+        let mut image_count = caps.min_image_count + 1;
+        if caps.max_image_count > 0 && image_count > caps.max_image_count {
+            image_count = caps.max_image_count;
+        }
+        let usage = if (caps.supported_usage_flags & USAGE_COLOR_ATTACH) != 0 {
+            USAGE_COLOR_ATTACH
+        } else {
+            destroy_surface(self.od.inst, surface, ptr::null());
+            return Err("surface does not support color attachment usage".to_string());
+        };
+        let composite_alpha = if (caps.supported_composite_alpha & 1) != 0 { 1 } // OPAQUE
+            else if (caps.supported_composite_alpha & 2) != 0 { 2 }
+            else if (caps.supported_composite_alpha & 4) != 0 { 4 }
+            else { 8 };
+
+        let sci = VkSwapchainCreateInfoKHR {
+            s_type: 1000001000, // VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR
+            p_next: ptr::null(),
+            flags: 0,
+            surface,
+            min_image_count: image_count,
+            image_format: chosen_fmt.format,
+            image_color_space: chosen_fmt.color_space,
+            image_extent: extent,
+            image_array_layers: 1,
+            image_usage: usage,
+            image_sharing_mode: SHARING_EXCLUSIVE,
+            queue_family_index_count: 0,
+            p_queue_family_indices: ptr::null(),
+            pre_transform: if (caps.supported_transforms & caps.current_transform) != 0 { caps.current_transform } else { 1 },
+            composite_alpha,
+            present_mode,
+            clipped: 1,
+            old_swapchain: 0,
+        };
+        let mut swapchain: VkSwapchainKHR = 0;
+        let rc = create_swapchain(self.od.dev, &sci, ptr::null(), &mut swapchain);
+        if rc != vkffi::VK_SUCCESS {
+            destroy_surface(self.od.inst, surface, ptr::null());
+            return Err(format!(
+                "vkCreateSwapchainKHR failed rc={rc} (vkffi device likely missing VK_KHR_swapchain extension)"
+            ));
+        }
+
+        let mut nimg: u32 = 0;
+        let rc = get_swapchain_images(self.od.dev, swapchain, &mut nimg, ptr::null_mut());
+        if rc != vkffi::VK_SUCCESS || nimg == 0 {
+            destroy_swapchain(self.od.dev, swapchain, ptr::null());
+            destroy_surface(self.od.inst, surface, ptr::null());
+            return Err(format!("vkGetSwapchainImagesKHR failed rc={rc} count={nimg}"));
+        }
+        let mut images = vec![0u64; nimg as usize];
+        let rc = get_swapchain_images(self.od.dev, swapchain, &mut nimg, images.as_mut_ptr());
+        if rc != vkffi::VK_SUCCESS {
+            destroy_swapchain(self.od.dev, swapchain, ptr::null());
+            destroy_surface(self.od.inst, surface, ptr::null());
+            return Err(format!("vkGetSwapchainImagesKHR(2) failed rc={rc}"));
+        }
+
+        // Build views/renderpass/framebuffers for swapchain images.
+        let mut views: Vec<VkImageView> = Vec::new();
+        for &img in &images {
+            match self.make_view(img, chosen_fmt.format, VIEW_TYPE_2D, ASPECT_COLOR, 1) {
+                Ok(v) => views.push(v),
+                Err(e) => {
+                    for v in views { (self.gf.destroy_image_view)(self.dev(), v, ptr::null()); }
+                    destroy_swapchain(self.od.dev, swapchain, ptr::null());
+                    destroy_surface(self.od.inst, surface, ptr::null());
+                    return Err(format!("swapchain view: {e}"));
+                }
+            }
+        }
+
+        let render_pass = match self.make_present_render_pass(chosen_fmt.format) {
+            Ok(rp) => rp,
+            Err(e) => {
+                for v in &views { (self.gf.destroy_image_view)(self.dev(), *v, ptr::null()); }
+                destroy_swapchain(self.od.dev, swapchain, ptr::null());
+                destroy_surface(self.od.inst, surface, ptr::null());
+                return Err(e);
+            }
+        };
+
+        let mut framebuffers: Vec<VkFramebuffer> = Vec::new();
+        for &view in &views {
+            let atts = [view];
+            let fbci = VkFramebufferCreateInfo {
+                s_type: STYPE_FRAMEBUFFER_CREATE_INFO,
+                p_next: ptr::null(),
+                flags: 0,
+                render_pass,
+                attachment_count: 1,
+                p_attachments: atts.as_ptr(),
+                width: extent.width,
+                height: extent.height,
+                layers: 1,
+            };
+            let mut fb: VkFramebuffer = 0;
+            let rc = (self.gf.create_framebuffer)(self.dev(), &fbci, ptr::null(), &mut fb);
+            if rc != vkffi::VK_SUCCESS {
+                for fb2 in framebuffers { (self.gf.destroy_framebuffer)(self.dev(), fb2, ptr::null()); }
+                (self.gf.destroy_render_pass)(self.dev(), render_pass, ptr::null());
+                for v in &views { (self.gf.destroy_image_view)(self.dev(), *v, ptr::null()); }
+                destroy_swapchain(self.od.dev, swapchain, ptr::null());
+                destroy_surface(self.od.inst, surface, ptr::null());
+                return Err(format!("swapchain framebuffer: rc={rc}"));
+            }
+            framebuffers.push(fb);
+        }
+
+        self.wsi = Some(WsiSwapchain {
+            surface,
+            swapchain,
+            _format: chosen_fmt.format,
+            extent,
+            _images: images,
+            views,
+            render_pass,
+            framebuffers,
+            present_pipe: None,
+            present_pipe_noflip: None,
+            destroy_surface,
+            destroy_swapchain,
+            acquire_next_image,
+            queue_present,
+        });
+        eprintln!(
+            "fb_draw: WSI swapchain active {}x{} fmt={} present_mode={} images={}",
+            extent.width, extent.height, chosen_fmt.format, present_mode, nimg
+        );
+        Ok(())
+    }
+
+    fn resolve_iproc<T: Copy>(&self, name: &str) -> Result<T, String> {
+        let p = self.od.vk.iproc(self.od.inst, name);
+        if p.is_null() {
+            return Err(format!(
+                "missing instance proc {name} (vkffi instance may lack WSI extensions; not modified per task)"
+            ));
+        }
+        Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&p) })
+    }
+
+    fn resolve_dproc<T: Copy>(&self, name: &str) -> Result<T, String> {
+        // Do NOT use vkffi::Vk::dproc here: it asserts on null, but missing
+        // WSI extension procs must be a clean fallback diagnostic.
+        let gdpa_p = self.od.vk.iproc(self.od.inst, "vkGetDeviceProcAddr");
+        if gdpa_p.is_null() {
+            return Err("vkGetDeviceProcAddr missing".to_string());
+        }
+        let gdpa: unsafe extern "C" fn(VkDevice, *const std::ffi::c_char) -> *mut c_void =
+            unsafe { std::mem::transmute(gdpa_p) };
+        let cname = std::ffi::CString::new(name).unwrap();
+        let mut p = unsafe { gdpa(self.od.dev, cname.as_ptr()) };
+        if p.is_null() {
+            p = self.od.vk.proc(name);
+        }
+        if p.is_null() {
+            return Err(format!(
+                "missing device proc {name} (vkffi device may lack VK_KHR_swapchain; not modified per task)"
+            ));
+        }
+        Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&p) })
+    }
+
+    unsafe fn find_present_physical_device(
+        &self,
+        get_surface_support: unsafe extern "C" fn(vkffi::VkPhysicalDevice, u32, VkSurfaceKHR, *mut u32) -> VkResult,
+        surface: VkSurfaceKHR,
+    ) -> Result<vkffi::VkPhysicalDevice, String> {
+        let p_enum = self.od.vk.iproc(self.od.inst, "vkEnumeratePhysicalDevices");
+        if p_enum.is_null() {
+            return Err("vkEnumeratePhysicalDevices missing".to_string());
+        }
+        let enumerate: unsafe extern "C" fn(vkffi::VkInstance, *mut u32, *mut vkffi::VkPhysicalDevice) -> VkResult =
+            std::mem::transmute(p_enum);
+        let mut n: u32 = 0;
+        vk_ok("enum-phys-wsi", enumerate(self.od.inst, &mut n, ptr::null_mut()))?;
+        if n == 0 {
+            return Err("no physical devices for WSI".to_string());
+        }
+        let mut devs = vec![ptr::null_mut(); n as usize];
+        vk_ok("enum-phys-wsi2", enumerate(self.od.inst, &mut n, devs.as_mut_ptr()))?;
+        for d in devs {
+            let mut supported: u32 = 0;
+            let rc = get_surface_support(d, self.od.family, surface, &mut supported);
+            if rc == vkffi::VK_SUCCESS && supported != 0 {
+                return Ok(d);
+            }
+        }
+        Err(format!(
+            "no physical device supports present on queue family {} (vkffi does not expose selected physical device; cannot guarantee match)",
+            self.od.family
+        ))
+    }
+
+    fn make_present_render_pass(&self, format: u32) -> Result<VkRenderPass, String> {
+        let f = &self.gf;
+        let dev = self.dev();
+        let att = VkAttachmentDesc {
+            flags: 0,
+            format,
+            samples: 1,
+            load_op: LOAD_DONT_CARE,
+            store_op: STORE_STORE,
+            stencil_load_op: LOAD_DONT_CARE,
+            stencil_store_op: STORE_DONT_CARE,
+            initial_layout: LAYOUT_UNDEFINED,
+            final_layout: 1000001002, // VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+        };
+        let color_ref = VkAttachmentRef {
+            attachment: 0,
+            layout: LAYOUT_COLOR_OPTIMAL,
+        };
+        let subpass = VkSubpassDesc {
+            flags: 0,
+            pipeline_bind_point: BIND_GRAPHICS,
+            input_attachment_count: 0,
+            p_input_attachments: ptr::null(),
+            color_attachment_count: 1,
+            p_color_attachments: &color_ref,
+            p_resolve_attachments: ptr::null(),
+            p_depth_stencil_attachment: ptr::null(),
+            preserve_attachment_count: 0,
+            p_preserve_attachments: ptr::null(),
+        };
+        let dep = VkSubpassDep {
+            src_subpass: SUBPASS_EXTERNAL as u32,
+            dst_subpass: 0,
+            src_stage_mask: STAGE_COLOR_OUTPUT,
+            dst_stage_mask: STAGE_COLOR_OUTPUT,
+            src_access_mask: 0,
+            dst_access_mask: ACCESS_COLOR_WRITE,
+            dependency_flags: 0,
+        };
+        let rpci = VkRenderPassCreateInfo {
+            s_type: STYPE_RENDER_PASS_CREATE_INFO,
+            p_next: ptr::null(),
+            flags: 0,
+            attachment_count: 1,
+            p_attachments: &att,
+            subpass_count: 1,
+            p_subpasses: &subpass,
+            dependency_count: 1,
+            p_dependencies: &dep,
+        };
+        let mut rp: VkRenderPass = 0;
+        vk_ok("create-present-render-pass", unsafe {
+            (f.create_render_pass)(dev, &rpci, ptr::null(), &mut rp)
+        })?;
+        Ok(rp)
+    }
+
+    /// Present the rendered frame via WSI swapchain.
+    /// If a frame is open, it is finalized into the acquired swapchain image and
+    /// submitted, then presented. Falls back to error if WSI is not active.
+    pub fn present_wsi(&mut self) -> Result<(), String> {
+        self.close_world_rp();
+        // Consume the orientation hint before any early return so a failed
+        // present does not leak fb0-orientation mode into the next frame.
+        let noflip = self.wsi_src_fb0;
+        self.wsi_src_fb0 = false;
+        if self.wsi.is_none() {
+            return Err("WSI not active (set SH2_FB_WSI=1 and call bash_o4_fb_gpu_set_wsi_window)".to_string());
+        }
+        // End any pending fence from previous frame.
+        if self.pending_fence != 0 {
+            self.wait_pending_fence()?;
+            self.free_frame_bufs();
+        }
+        while let Some(p) = self.retired_pipes.pop() {
+            self.destroy_pipe(p);
+        }
+
+        let (swapchain, acquire_next_image, queue_present, rp, extent, fb_count) = {
+            let w = self.wsi.as_ref().unwrap();
+            (w.swapchain, w.acquire_next_image, w.queue_present, w.render_pass, w.extent, w.framebuffers.len())
+        };
+        if fb_count == 0 {
+            return Err("WSI swapchain has no framebuffers".to_string());
+        }
+
+        // Acquire with a fence (simpler than semaphores; avoids adding
+        // semaphore FFI). We wait immediately, which is conservative but safe.
+        let fence_ci = vkffi::VkFenceCreateInfo { s_type: 8, p_next: ptr::null(), flags: 0 };
+        let mut acq_fence: VkFence = 0;
+        vk_ok("wsi-acquire-fence", unsafe { (self.gf.create_fence)(self.dev(), &fence_ci, ptr::null(), &mut acq_fence) })?;
+        let mut image_index: u32 = 0;
+        let rc = unsafe { acquire_next_image(self.dev(), swapchain, u64::MAX, 0, acq_fence, &mut image_index) };
+        if rc != vkffi::VK_SUCCESS && rc != 1000001003 /* SUBOPTIMAL_KHR */ {
+            unsafe { (self.gf.destroy_fence)(self.dev(), acq_fence, ptr::null()) };
+            return Err(format!("vkAcquireNextImageKHR failed rc={rc}"));
+        }
+        let _ = unsafe { (self.gf.wait_for_fences)(self.dev(), 1, &acq_fence, 1, u64::MAX) };
+        unsafe { (self.gf.destroy_fence)(self.dev(), acq_fence, ptr::null()) };
+        let idx = image_index as usize;
+        if idx >= fb_count {
+            return Err(format!("swapchain image index {idx} out of range {fb_count}"));
+        }
+
+        // Prepare present pipeline (samples color_img into swapchain framebuffer).
+        // CPU-uploaded S_px is already in fb0 orientation; GPU-rendered color_img
+        // is in GPU orientation and needs the 180-degree finalize flip.
+        let need_pipe = if noflip {
+            self.wsi.as_ref().unwrap().present_pipe_noflip.is_none()
+        } else {
+            self.wsi.as_ref().unwrap().present_pipe.is_none()
+        };
+        if need_pipe {
+            let frag: &[u8] = if noflip { FINALIZE_NOFLIP_FRAG } else { FINALIZE_FRAG };
+            let pipe = self.compile_pipe_rp_geom(FINALIZE_VERT, None, frag, 2, false, rp)?;
+            let info = VkDescriptorImageInfo {
+                sampler: self.sampler,
+                image_view: self.color_view,
+                image_layout: LAYOUT_READ_ONLY,
+            };
+            let wr = vkffi::VkWriteSet {
+                s_type: 35,
+                p_next: ptr::null(),
+                dst_set: pipe.set,
+                dst_binding: 1,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: DESC_COMBINED_SAMPLER,
+                p_image_info: &info as *const VkDescriptorImageInfo as *const c_void,
+                p_buffer_info: ptr::null(),
+                p_texel_view: ptr::null(),
+            };
+            unsafe { (self.gf.update_descriptor_sets)(self.dev(), 1, &wr, 0, ptr::null()) };
+            let w = self.wsi.as_mut().unwrap();
+            if noflip { w.present_pipe_noflip = Some(pipe); } else { w.present_pipe = Some(pipe); }
+        }
+
+        let f = self.gf;
+        let cmd = self.cmd;
+        // If no frame is open, begin one so we can record the present pass.
+        if !self.frame_open {
+            vk_ok("wsi-reset-cmd", unsafe { (f.reset_command_buffer)(cmd, 0) })?;
+            let bi = vkffi::VkCmdBeginInfo {
+                s_type: 42,
+                p_next: ptr::null(),
+                flags: CMD_ONE_TIME,
+                p_inheritance_info: ptr::null(),
+            };
+            vk_ok("wsi-begin-cmd", unsafe { (f.begin_command_buffer)(cmd, &bi) })?;
+            self.frame_open = true;
+        }
+
+        // Any HUD records recorded this frame must reach the colour image
+        // before it is sampled by the present pass. (Normally the runtime
+        // has already closed the frame via end_frame_submit; this covers a
+        // direct present with the frame still open.)
+        self.flush_hud_composite()?;
+
+        // Transition color_img for shader read.
+        let range = VkImageSubRange {
+            aspect_mask: ASPECT_COLOR,
+            base_mip_level: 0,
+            level_count: 1,
+            base_array_layer: 0,
+            layer_count: 1,
+        };
+        let to_read = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER,
+            p_next: ptr::null(),
+            src_access_mask: ACCESS_COLOR_WRITE,
+            dst_access_mask: ACCESS_SHADER_READ,
+            old_layout: LAYOUT_COLOR_OPTIMAL,
+            new_layout: LAYOUT_READ_ONLY,
+            src_queue_family_index: u32::MAX,
+            dst_queue_family_index: u32::MAX,
+            image: self.color_img,
+            subresource_range: range,
+        };
+        unsafe {
+            (f.cmd_pipeline_barrier)(cmd, STAGE_COLOR_OUTPUT, STAGE_FRAG_SHADER, 0, 0,
+                ptr::null(), 0, ptr::null(), 1, &to_read);
+        }
+
+        let fb = self.wsi.as_ref().unwrap().framebuffers[idx];
+        let pipe = {
+            let w = self.wsi.as_ref().unwrap();
+            if noflip { w.present_pipe_noflip.as_ref().unwrap() } else { w.present_pipe.as_ref().unwrap() }
+        };
+        let rpbi = VkRenderPassBeginInfo {
+            s_type: STYPE_RENDER_PASS_BEGIN_INFO,
+            p_next: ptr::null(),
+            render_pass: rp,
+            framebuffer: fb,
+            render_area: VkRect2D {
+                offset: VkOffset2D { x: 0, y: 0 },
+                extent,
+            },
+            clear_value_count: 0,
+            p_clear_values: ptr::null(),
+        };
+        unsafe { (f.cmd_begin_render_pass)(cmd, &rpbi, CONTENTS_INLINE) };
+        unsafe {
+            (f.cmd_bind_pipeline)(cmd, BIND_GRAPHICS, pipe.pipeline);
+            (f.cmd_bind_descriptor_sets)(cmd, BIND_GRAPHICS, pipe.pipe_layout, 0, 1, &pipe.set, 0, ptr::null());
+            (f.cmd_draw)(cmd, 3, 1, 0, 0);
+            (f.cmd_end_render_pass)(cmd);
+        }
+
+        let back = VkImageBarrier {
+            s_type: STYPE_IMAGE_BARRIER,
+            p_next: ptr::null(),
+            src_access_mask: ACCESS_SHADER_READ,
+            dst_access_mask: ACCESS_COLOR_WRITE,
+            old_layout: LAYOUT_READ_ONLY,
+            new_layout: LAYOUT_COLOR_OPTIMAL,
+            src_queue_family_index: u32::MAX,
+            dst_queue_family_index: u32::MAX,
+            image: self.color_img,
+            subresource_range: range,
+        };
+        unsafe {
+            (f.cmd_pipeline_barrier)(cmd, STAGE_FRAG_SHADER, STAGE_COLOR_OUTPUT, 0, 0,
+                ptr::null(), 0, ptr::null(), 1, &back);
+        }
+
+        vk_ok("wsi-end-cmd", unsafe { (f.end_command_buffer)(cmd) })?;
+        self.frame_open = false;
+        // Submit synchronously for safety (fence waited). Present after.
+        self.submit_cmd()?;
+        self.free_frame_bufs();
+        self.frame_submits += 1;
+
+        let sc = self.wsi.as_ref().unwrap().swapchain;
+        let present_info = VkPresentInfoKHR {
+            s_type: 1000001001, // VK_STRUCTURE_TYPE_PRESENT_INFO_KHR
+            p_next: ptr::null(),
+            wait_semaphore_count: 0,
+            p_wait_semaphores: ptr::null(),
+            swapchain_count: 1,
+            p_swapchains: &sc,
+            p_image_indices: &image_index,
+            p_results: ptr::null_mut(),
+        };
+        let rc = unsafe { queue_present(self.od.queue, &present_info) };
+        if rc != vkffi::VK_SUCCESS && rc != 1000001003 /* SUBOPTIMAL_KHR */ {
+            return Err(format!("vkQueuePresentKHR failed rc={rc}"));
+        }
+        Ok(())
+    }
+
+    fn destroy_wsi(&mut self) {
+        let Some(mut wsi) = self.wsi.take() else { return; };
+        let dev = self.dev();
+        let f = self.gf;
+        // Ensure GPU is idle before destroying swapchain resources.
+        if self.pending_fence != 0 {
+            let _ = self.wait_pending_fence();
+        }
+        if let Some(pipe) = wsi.present_pipe.take() {
+            self.destroy_pipe(pipe);
+        }
+        if let Some(pipe) = wsi.present_pipe_noflip.take() {
+            self.destroy_pipe(pipe);
+        }
+        for fb in wsi.framebuffers.drain(..) {
+            if fb != 0 {
+                unsafe { (f.destroy_framebuffer)(dev, fb, ptr::null()) };
+            }
+        }
+        if wsi.render_pass != 0 {
+            unsafe { (f.destroy_render_pass)(dev, wsi.render_pass, ptr::null()) };
+        }
+        for v in wsi.views.drain(..) {
+            if v != 0 {
+                unsafe { (f.destroy_image_view)(dev, v, ptr::null()) };
+            }
+        }
+        // swapchain images are owned by the swapchain
+        if wsi.swapchain != 0 {
+            unsafe { (wsi.destroy_swapchain)(dev, wsi.swapchain, ptr::null()) };
+        }
+        if wsi.surface != 0 {
+            unsafe { (wsi.destroy_surface)(self.od.inst, wsi.surface, ptr::null()) };
+        }
+    }
+}
+
+fn pick_wsi_format(formats: &[VkSurfaceFormatKHR]) -> VkSurfaceFormatKHR {
+    // Prefer BGRA8 UNORM/SRGB as requested.
+    let prefs: [(u32, u32); 4] = [
+        (44, 0), // B8G8R8A8_UNORM, SRGB_NONLINEAR
+        (50, 0), // B8G8R8A8_SRGB
+        (37, 0), // R8G8B8A8_UNORM
+        (43, 0), // R8G8B8A8_SRGB
+    ];
+    for (fmt, cs) in prefs {
+        if let Some(f) = formats.iter().copied().find(|f| f.format == fmt && f.color_space == cs) {
+            return f;
+        }
+    }
+    // Any BGRA8
+    if let Some(f) = formats.iter().copied().find(|f| f.format == 44 || f.format == 50) {
+        return f;
+    }
+    formats[0]
 }
 
 // ---- layout tests -----------------------------------------------------
@@ -3610,6 +6488,149 @@ mod tests {
         assert_eq!(std::mem::size_of::<VkBufferImageCopy>(), 56);
         assert_eq!(std::mem::size_of::<VkDescriptorImageInfo>(), 24);
         assert_eq!(std::mem::size_of::<PushConstants>(), 48);
+    }
+
+    /// Probe: draw overlay records into the HUD layer and composite them
+    /// over a cleared world. Reproduces the GPU-HUD path without the game.
+    #[test]
+    fn hud_layer_probe() {
+        let Some(_) = std::env::var_os("SH2_FB_HUD_PROBE") else {
+            eprintln!("SKIP hud_layer_probe (set SH2_FB_HUD_PROBE=1)");
+            return;
+        };
+        if !vkffi::has_compute_device() {
+            eprintln!("SKIP hud_layer_probe: no Vulkan device");
+            return;
+        }
+        let mut r = RasterRunner::new(64, 64).expect("runner");
+        let atlas: Vec<u8> = vec![128u8; 4 * 4 * 4];
+        let (_i, _m, view) = r.upload_atlas(&atlas, 4, 2).expect("atlas");
+        let push = PushConstants { cam0: [0.0; 4], cam1: [0.0, 0.0, 64.0, 64.0], cfg: [0; 4] };
+        // clear world to blue through the blocks-less clear path
+        r.begin_frame().unwrap();
+        r.draw_blocks(
+            include_bytes!("fb_spv/blocks.vert.spv"),
+            include_bytes!("fb_spv/blocks.frag.spv"),
+            &[],
+            &push,
+            view,
+        )
+        .ok();
+        // gold rect centre (0,0), half the screen, alpha .5
+        let recs = vec![0.0f32, 0.0, 0.5, 0.5, 1.0, 0.85, 0.1, 0.5, 0.0, 0.0, 0.0, 0.0];
+        r.draw_hud_overlay(
+            include_bytes!("fb_spv/overlay.vert.spv"),
+            include_bytes!("fb_spv/overlay.frag.spv"),
+            &recs,
+            64,
+            64,
+            view,
+        )
+        .unwrap();
+        r.composite_hud(
+            include_bytes!("fb_spv/composite.vert.spv"),
+            include_bytes!("fb_spv/composite.frag.spv"),
+        )
+        .unwrap();
+        // Second payload in the same frame (the game emits several): a small
+        // opaque green rect. This MUST see the first pass's HUD contents plus
+        // transition the HUD image back from READ_ONLY to COLOR_OPTIMAL.
+        let recs2 = vec![-0.5f32, 0.0, 0.25, 0.25, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+        r.draw_hud_overlay(
+            include_bytes!("fb_spv/overlay.vert.spv"),
+            include_bytes!("fb_spv/overlay.frag.spv"),
+            &recs2,
+            64,
+            64,
+            view,
+        )
+        .unwrap();
+        r.composite_hud(
+            include_bytes!("fb_spv/composite.vert.spv"),
+            include_bytes!("fb_spv/composite.frag.spv"),
+        )
+        .unwrap();
+        // Erase (kind 3) the second rect before the (deferred) composite: it
+        // must punch a hole in the HUD layer, showing the world underneath.
+        let mut erase = recs2.clone();
+        erase[9] = 3.0; // kind = erase
+        r.draw_hud_overlay(
+            include_bytes!("fb_spv/overlay.vert.spv"),
+            include_bytes!("fb_spv/overlay.frag.spv"),
+            &erase,
+            64,
+            64,
+            view,
+        )
+        .unwrap();
+        r.composite_hud(
+            include_bytes!("fb_spv/composite.vert.spv"),
+            include_bytes!("fb_spv/composite.frag.spv"),
+        )
+        .unwrap();
+        let px = r.end_frame_readback().unwrap();
+        let o = ((32 * 64) + 32) * 4;
+        let centre = [px[o], px[o + 1], px[o + 2], px[o + 3]];
+        eprintln!("hud probe centre pixel = {centre:?}");
+        let o2 = ((4 * 64) + 4) * 4;
+        eprintln!("hud probe corner pixel = {:?}", &px[o2..o2 + 4]);
+        // second rect at (-0.5, 0) in a 64px view -> x≈16, y≈32
+        let o3 = ((32 * 64) + 16) * 4;
+        let second = [px[o3], px[o3 + 1], px[o3 + 2], px[o3 + 3]];
+        eprintln!("hud probe second-rect pixel = {second:?}");
+        // Premultiplied composite: gold (1,.85,.1) at alpha .5 over the black
+        // world is (0.5,0.425,0.05) => BGRA memory [13,108,128,128]. The old
+        // src-alpha composite double-multiplied alpha and gave ~[7,55,64].
+        let close = |a: &[u8; 4], b: [i32; 4]| {
+            (0..4).all(|i| (a[i] as i32 - b[i]).abs() <= 2)
+        };
+        assert!(close(&centre, [13, 108, 128, 128]), "centre {centre:?} != premultiplied gold");
+        // The green rect was erased before compositing: the world (black)
+        // shows through, not green.
+        assert!(close(&second, [0, 0, 0, 0]), "second rect {second:?} was not erased");
+
+        // Frame 2: a kind-4 C record clears the whole HUD layer.
+        r.begin_frame().unwrap();
+        // Paint the world black explicitly (draw_blocks refuses an empty
+        // record list and does not clear), so a cleared HUD must leave black.
+        let black_world = vec![0.0f32, 0.0, 2.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+        r.draw_overlay(
+            include_bytes!("fb_spv/overlay.vert.spv"),
+            include_bytes!("fb_spv/overlay.frag.spv"),
+            &black_world,
+            &push,
+            view,
+        )
+        .unwrap();
+        r.draw_hud_overlay(
+            include_bytes!("fb_spv/overlay.vert.spv"),
+            include_bytes!("fb_spv/overlay.frag.spv"),
+            &recs,
+            64,
+            64,
+            view,
+        )
+        .unwrap();
+        // kind 4 = clear the HUD layer (fullscreen quad)
+        let clear = vec![0.0f32, 0.0, 2.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0];
+        r.draw_hud_overlay(
+            include_bytes!("fb_spv/overlay.vert.spv"),
+            include_bytes!("fb_spv/overlay.frag.spv"),
+            &clear,
+            64,
+            64,
+            view,
+        )
+        .unwrap();
+        r.composite_hud(
+            include_bytes!("fb_spv/composite.vert.spv"),
+            include_bytes!("fb_spv/composite.frag.spv"),
+        )
+        .unwrap();
+        let px2 = r.end_frame_readback().unwrap();
+        let cleared = [px2[o], px2[o + 1], px2[o + 2], px2[o + 3]];
+        eprintln!("hud probe cleared centre pixel = {cleared:?}");
+        assert!(close(&cleared, [0, 0, 0, 255]), "kind-4 clear left HUD pixels: {cleared:?}");
     }
 
     #[test]
