@@ -1175,11 +1175,13 @@ MODELS=(
   # 9 unit-test pins. Mutant (uninit write admitted) red 10v/2e.
   "lane_private.rs:62:40"
   # Footprint-verdict (Tier-1): RuntimeFootprint walk soundness
-  # (analysis.rs 686 lines). False implies all-pure (the consumer's
-  # licence for plain host code); true claims nothing. 8 pins, all
-  # UNMIRRORED by design (no footprint unit test exists). Mutant
-  # (redirect as pure) red 19v/2e.
-  "analysis.rs:21:40"
+  # (shir_passes/analysis.rs, full walker, no fuel). The model separates
+  # the walker from an independent runtime-free fragment and covers every
+  # live stmt/expr/arith arm, the 15-name pure-call table, the Output fd
+  # target and the fail-closed arms; footprint_complete proves
+  # walk == !fragment and footprint_sound the false => fragment licence.
+  # 8 pins, all MAPPED and executed. Mutant row drop_negation 0v/2e.
+  "analysis.rs:54:40"
   # Loop-hoist (Tier-1): leading maximal pure-invariant run ->
   # prologue (loop_opt.rs 1294 lines). Whole-loop induction,
   # pointwise agreement (n >= 1); twin of the proved
