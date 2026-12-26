@@ -154,19 +154,42 @@ MODELS=(
   "try_lower_wc_spec.rs:7:40"
   # TRY_LOWER_GREP — the real `try_lower_grep` decision (`grep ARGS`):
   # quiet literal substring test only (`-q` plus one literal pattern),
-  # offered `StringContains`; the source's `filter_map` drops non-literal
-  # arguments (pinned quirk). 7 verified.
+  # offered `StringContains`; every argument must be a literal string, so
+  # any non-literal argument refuses. 8 verified.
   # gen_try_lower_grep_spec.py re-derives the decision shapes and order
   # from the source (GUARDS loop).
   "try_lower_grep_spec.rs:8:40"
   # TRY_LOWER_CUT — the real `try_lower_cut` decision (`cut ARGS`):
-  # literal `-d`/`-f` attached or separate, `-s`, last `-o` output
-  # delimiter, and the `-c`/`-b`/`--` refusal; the `parse_field_spec`
+  # every argument literal, `-d`/`-f` attached or separate, `-s`, last `-o`
+  # output delimiter, and the `-c`/`-b`/`--` refusal; the `parse_field_spec`
   # verdict is a boolean input (proved in text_ops_field_spec.rs).
-  # 9 verified.
+  # 13 verified.
   # gen_try_lower_cut_spec.py re-derives the decision shapes and order
   # from the source (GUARDS loop).
   "try_lower_cut_spec.rs:13:40"
+  # TRY_LOWER_PARAM_LEN — the real `try_lower_param_len` decision for
+  # `param("length", var)` / `param("len", var)`: at least two arguments,
+  # the op word exactly `length` or `len`, a literal variable argument, and
+  # an offered `StrLen`; arguments past the second are ignored (pinned
+  # quirk). 6 verified.
+  # gen_try_lower_param_len_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_param_len_spec.rs:6:40"
+  # TRY_LOWER_GETVAR_LEN — the real `try_lower_getvar_len` decision for
+  # `getVar("##name")`: exactly one literal argument, a name starting with
+  # `#` and longer than one character, and an offered `StrLen`; only the
+  # first `#` is stripped (`##x` -> `#x`, pinned quirk). 6 verified.
+  # gen_try_lower_getvar_len_spec.py re-derives the decision shapes and
+  # order from the source (GUARDS loop).
+  "try_lower_getvar_len_spec.rs:6:40"
+  # TRY_LOWER_PRINTF_REPEAT — the real `try_lower_printf_repeat` decision
+  # for `printf FORMAT ARGS...`: a literal format ending in `%.0s` with a
+  # `%`-free unit, per-argument contributions (1 for a literal word or
+  # `e - s + 1` for a well-formed brace range), a positive total, and an
+  # offered `RepeatStr`; the empty-unit quirk is pinned. 7 verified.
+  # gen_try_lower_printf_repeat_spec.py re-derives the decision shapes and
+  # order from the source (GUARDS loop).
+  "try_lower_printf_repeat_spec.rs:7:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
@@ -996,13 +1019,27 @@ MODELS=(
   # mutant_prefix_check_removed_diverges. Nine pins, each the pass's own
   # unit test. 30 verified.
   "arith_cmdsub.rs:30:40"
-  # TRY_LOWER_SED — the flag decision of `sed 's/p/repl/flags'` on the real
-  # source: accepts only g and i, refuses p, w, N and any digit (a leading
-  # one selects the Nth match). The spec re-pastes the decision as a pure
-  # predicate and shows each refusal keeps the original command. 10 proofs.
-  # gen_try_lower_sed_spec.py re-derives the accepted set from the source
-  # and is run by the GUARDS loop above, so the spec cannot drift.
+  # TRY_LOWER_SED — the real `try_lower_sed` decision for `sed ARGS`: the
+  # source's literal filter (non-literal arguments are dropped, pinned
+  # quirk), the ordered scan for the first qualifying `s/PAT/REP[/FLAGS]`
+  # word, `split('/')` with at least two parts, flags from `parts[2]` else
+  # empty (extra parts ignored, pinned quirk), and only `g`/`i` flags
+  # accepted (empty tail accepted; p, w, N and any digit refused). 13
+  # verified.
+  # gen_try_lower_sed_spec.py re-derives the decision shapes and order from
+  # the source and is run by the GUARDS loop above, so the spec cannot drift.
   "try_lower_sed_spec.rs:13:40"
+  # TRY_LOWER_TR — the real `try_lower_tr` decision (`tr ARGS`): literal and
+  # single-literal-interpolate arguments, `-d`/`-s` flags, the first two
+  # collected words fill from/to (empty words skipped), whole-set classes,
+  # owned escapes, ranges a-z/z-a and literal dashes, and the newline
+  # fixed-point rule; refuses empty from, delete+squeeze, squeeze with a
+  # dash, unknown/mixed classes, unknown or trailing escapes, an escaped set
+  # with a dash, non-ASCII endpoints, and a newline map that is not a fixed
+  # point. 2 general laws + 34 concrete pins. 47 verified.
+  # gen_try_lower_tr_spec.py re-derives the decision shapes and order from
+  # the source and is run by the GUARDS loop above, so the spec cannot drift.
+  "try_lower_tr_spec.rs:47:40"
   # EXPAND_TR_SET — the `tr` set decision of the real source: accepts a
   # whole-set class it carries ([:lower:]/[:upper:]/[:digit:]) or a dash-free
   # ASCII string whose escapes decode; refuses a mixed class, an unknown
