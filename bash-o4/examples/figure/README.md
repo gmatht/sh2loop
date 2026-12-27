@@ -64,9 +64,9 @@ Ground is y = 0; the hip centre (root) sits at y = 900 (the legs attach
 **Counts**
 
 * 18 boxes × 12 triangles = **216**
-* 27 explicit triangles (12 chest prism tris, 11 hair, 4 shoulder plates) = **27**
+* 21 explicit triangles (6 chest prism tris, 11 hair, 4 shoulder plates) = **21**
 * 2 foot wedges × 8 triangles = **16**
-* **259 triangles authored**; roughly 100–130 survive back-face culling
+* **253 triangles authored**; roughly 100–130 survive back-face culling
   in one view (e.g. walk phase 0 draws 124; the neutral pose draws 106).
 
 **Palette** (0–255, then converted to `fb_tris` tint by `c*1000/255`):

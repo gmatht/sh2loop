@@ -12,7 +12,7 @@
 #   ./figure.sh --joints "hipL=-45,kneeL=55,spinePitch=-80" --pose 30
 #
 # The figure is built from oriented boxes (12 triangles each) plus sharp
-# triangular prisms / single triangles (hair locks, two closed chest prisms, shoulder
+# triangular prisms / single triangles (hair locks, one chest prism, shoulder
 # spikes, foot wedges). Every triangle is handed to the runtime's clipped
 # triangle rasterizer `fb_tris` (the same primitive MIMEcroft's rb_tri emits
 # in `MIMECROFT_DRAW=tris` mode), then the surface is dumped with
@@ -512,26 +512,17 @@ build_figure() {
   # chest / tank top (turquoise)
   set_col 62 138 146
   seg_box 2 0 100 0 170 100 95
-  # chest: a CLOSED TRIANGULAR PRISM per side (option B) - two triangular
-  # caps joined by two visible rectangles (top and front slopes); the third
-  # rectangle lies against the chest and is omitted. 6 tris per side.
+  # chest: ONE triangular prism spanning the chest (the cross-section is the
+  # user's sketch: a vertical back edge at the body, apex pointing forward).
+  # 2 triangular caps (left/right ends) + top and bottom rectangles; the back
+  # rectangle lies against the chest and is omitted. 6 tris total.
   set_col 70 150 158
-  # left: inner cap (I1,I3,I2), outer cap (O1,O2,O3)
-  ST=(0 160 96 0 136 148 0 112 96); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-105 145 100 -92 104 100 -52 122 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  # left top rectangle (I1,O3,I3)+(I1,O1,O3)
-  ST=(0 160 96 -52 122 145 0 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(0 160 96 -105 145 100 -52 122 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  # left front rectangle (I2,I3,O3)+(I2,O3,O2)
-  ST=(0 112 96 0 136 148 -52 122 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(0 112 96 -52 122 145 -92 104 100); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  # right: mirrored, reversed winding keeps normals outward
-  ST=(0 160 96 0 112 96 0 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(105 145 100 52 122 145 92 104 100); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(0 160 96 0 136 148 52 122 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(0 160 96 52 122 145 105 145 100); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(0 112 96 52 122 145 0 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(0 112 96 92 104 100 52 122 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-105 160 96 -105 112 96 -105 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(105 160 96 105 136 148 105 112 96); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-105 160 96 105 136 148 105 160 96); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-105 160 96 -105 136 148 105 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-105 112 96 105 136 148 -105 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-105 112 96 105 112 96 105 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
   # neck (skin)
   set_col 196 150 118
   seg_box 3 0 20 0 45 25 45
