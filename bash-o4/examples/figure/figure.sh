@@ -9,7 +9,7 @@
 #   ./figure.sh --anim walk --phase 0.375    one animated pose
 #   ./figure.sh --records --anim walk --phase 0.125
 #                                            print the fb_tris record list
-#   ./figure.sh --joints "hipL=40,kneeL=60,spinePitch=70" --pose 30
+#   ./figure.sh --joints "hipL=-45,kneeL=55,spinePitch=-80" --pose 30
 #
 # The figure is built from oriented boxes (12 triangles each) plus sharp
 # triangular prisms / single triangles (hair locks, breast plates, shoulder
