@@ -512,17 +512,17 @@ build_figure() {
   # chest / tank top (turquoise)
   set_col 62 138 146
   seg_box 2 0 100 0 170 100 95
-  # chest: ONE triangular prism spanning the chest (the cross-section is the
-  # user's sketch: a vertical back edge at the body, apex pointing forward).
-  # 2 triangular caps (left/right ends) + top and bottom rectangles; the back
-  # rectangle lies against the chest and is omitted. 6 tris total.
+  # chest: ONE triangular prism spanning the FULL chest width and its top
+  # half: x = +-170 (the chest box's hx, so the rectangles land on its side
+  # edges), back plane z=95 (the chest front face), y from 200 (top) to 100
+  # (mid), apex forward at z=145. 2 triangular caps + top/bottom rectangles.
   set_col 70 150 158
-  ST=(-105 160 96 -105 112 96 -105 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(105 160 96 105 136 148 105 112 96); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-105 160 96 105 136 148 105 160 96); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-105 160 96 -105 136 148 105 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-105 112 96 105 136 148 -105 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-105 112 96 105 112 96 105 136 148); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-170 200 95 -170 100 95 -170 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(170 200 95 170 150 145 170 100 95); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-170 200 95 170 150 145 170 200 95); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-170 200 95 -170 150 145 170 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-170 100 95 170 150 145 -170 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-170 100 95 170 100 95 170 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
   # neck (skin)
   set_col 196 150 118
   seg_box 3 0 20 0 45 25 45
