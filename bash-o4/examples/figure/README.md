@@ -335,3 +335,20 @@ single-cell render (`--pose`/`--phase`).
   `TC=1000; TC=$((TC-1000))` so it is not narrowed to `uint8_t`. Do not
   "simplify" those back into `arr[$((i+1))]` reads; that silently makes
   a read return 0.
+
+## Gun, muzzle flash, shirt colour
+
+- The right hand holds a pistol (grip + slide + muzzle collar, segment 10).
+- `--flash` renders the muzzle flash decaying over the sheet: frame 0 full
+  (60 mm radius), then 60 %, 20 %, gone. It is a world-space billboard at the
+  muzzle: a yellow diamond plus a smaller white core, the same read as
+  MIMEcroft's 2-D flash.
+- Shirt/chest colour is configurable:
+  `--shirt R,G,B`, `--team teal|red|blue|green|sand|purple`, or `SHIRT=R,G,B`.
+  The chest prism uses a derived highlight (+8,+12,+12) so the default teal is
+  unchanged. Shoulder plates use the same shirt colour.
+
+  ```sh
+  ./figure.sh --pose 30 --team red
+  ./figure.sh --anim walk --frames 5 --flash --shirt 200,120,40
+  ```

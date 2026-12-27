@@ -50,6 +50,12 @@ OUT=""
 JOINTS=""
 SHOW_RECORDS=0
 SHOW_STATS=1
+FLASH=0
+FLASH_SCALE=100
+# shirt / chest colour (defaults are the original teal)
+SHIRT_R=62; SHIRT_G=138; SHIRT_B=146
+SHIRT2_R=70; SHIRT2_G=150; SHIRT2_B=158   # lighter prism highlight
+SHIRT=${SHIRT:-}                         # env override: "R,G,B"
 
 # The C path (bash-O4) mis-compiles `$#` and arrays built from positional
 # params, but `shift` rewrites argv in place, so walk the list and stop at
@@ -68,14 +74,47 @@ while [ "$cl_i" -lt 64 ]; do
     --out)      OUT=$2; shift; shift ;;
     --joints)   JOINTS=$2; shift; shift ;;
     --records)  SHOW_RECORDS=1; SHOW_STATS=0; shift ;;
+    --flash)    FLASH=1; shift ;;
+    --shirt)    SHIRT=$2; shift; shift ;;
+    --team)
+      case $2 in
+        teal|default) SHIRT=62,138,146 ;;
+        red)          SHIRT=168,48,48 ;;
+        blue)         SHIRT=48,92,168 ;;
+        green)        SHIRT=52,132,64 ;;
+        sand)         SHIRT=176,150,96 ;;
+        purple)       SHIRT=120,64,150 ;;
+        *)            echo "figure.sh: unknown team '$2' (teal|red|blue|green|sand|purple)" >&2; exit 2 ;;
+      esac
+      shift; shift ;;
+    --flash-scale) fss=$2; FLASH_SCALE=$(( fss + 0 )); shift; shift ;;
     --quiet)    SHOW_STATS=0; shift ;;
     -h|--help)
       echo "usage: figure.sh [--pose DEG | --anim walk|crawl|turn|walkturn [--frames N|--phase P]]"
-      echo "                 [--yaw DEG] [--joints k=v,...] [--records] [--out FILE]"
+      echo "                 [--yaw DEG] [--joints k=v,...] [--records] [--flash] [--shirt R,G,B|--team NAME] [--out FILE]"
       exit 0 ;;
     *) shift ;;
   esac
 done
+
+# Shirt colour: "R,G,B" from --shirt/--team or the SHIRT env. The prism
+# highlight is derived (+8,+12,+12) so the default reproduces the old teal.
+# All values are coerced to ints with $(( )) — assigning a raw string to an
+# int-typed var mis-compiles (and the clamps must be int literals).
+if [ "$SHIRT" != "" ]; then
+  sr=${SHIRT%%,*}; rest=${SHIRT#*,}; sg=${rest%%,*}; sb=${rest#*,}
+  case $sr in ''|*[!0-9]*) echo "figure.sh: --shirt wants R,G,B" >&2; exit 2 ;; esac
+  case $sg in ''|*[!0-9]*) echo "figure.sh: --shirt wants R,G,B" >&2; exit 2 ;; esac
+  case $sb in ''|*[!0-9]*) echo "figure.sh: --shirt wants R,G,B" >&2; exit 2 ;; esac
+  n_r=$(( sr + 0 )); n_g=$(( sg + 0 )); n_b=$(( sb + 0 ))
+  if [ "$n_r" -gt 255 ]; then n_r=$(( 255 )); fi
+  if [ "$n_g" -gt 255 ]; then n_g=$(( 255 )); fi
+  if [ "$n_b" -gt 255 ]; then n_b=$(( 255 )); fi
+  SHIRT_R=$n_r; SHIRT_G=$n_g; SHIRT_B=$n_b
+  SHIRT2_R=$(( n_r + 8 ));  if [ "$SHIRT2_R" -gt 255 ]; then SHIRT2_R=$(( 255 )); fi
+  SHIRT2_G=$(( n_g + 12 )); if [ "$SHIRT2_G" -gt 255 ]; then SHIRT2_G=$(( 255 )); fi
+  SHIRT2_B=$(( n_b + 12 )); if [ "$SHIRT2_B" -gt 255 ]; then SHIRT2_B=$(( 255 )); fi
+fi
 
 # ── fixed-point trig (degrees -> MSC-scaled sin/cos) ────────────────────
 # Taylor on the folded residue 0..90, the same shape as MIMEcroft's rb_sincos
@@ -510,19 +549,19 @@ build_figure() {
   set_col 108 94 74
   seg_box 1 0 70 0 115 80 80
   # chest / tank top (turquoise)
-  set_col 62 138 146
+  set_col "$SHIRT_R" "$SHIRT_G" "$SHIRT_B"
   seg_box 2 0 100 0 170 100 95
   # chest: ONE triangular prism spanning the FULL chest width and its top
-  # half: x = +-170 (the chest box's hx, so the rectangles land on its side
-  # edges), back plane z=95 (the chest front face), y from 200 (top) to 100
+  # half: x = +-172 (the chest box's hx, so the rectangles land just past its
+  # side edges (a 2 mm overhang avoids z-fighting with the chest sides), back plane z=95 (the chest front face), y from 200 (top) to 100
   # (mid), apex forward at z=145. 2 triangular caps + top/bottom rectangles.
-  set_col 70 150 158
-  ST=(-170 200 95 -170 100 95 -170 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(170 200 95 170 150 145 170 100 95); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-170 200 95 170 150 145 170 200 95); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-170 200 95 -170 150 145 170 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-170 100 95 170 150 145 -170 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-170 100 95 170 100 95 170 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  set_col "$SHIRT2_R" "$SHIRT2_G" "$SHIRT2_B"
+  ST=(-172 200 95 -172 100 95 -172 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(172 200 95 172 150 145 172 100 95); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-172 200 95 172 150 145 172 200 95); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-172 200 95 -172 150 145 172 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-172 100 95 172 150 145 -172 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-172 100 95 172 100 95 172 150 145); SINX=0; SINY=110; SINZ=40; seg_tri 2
   # neck (skin)
   set_col 196 150 118
   seg_box 3 0 20 0 45 25 45
@@ -558,8 +597,15 @@ build_figure() {
   seg_box 9 0 -110 0 37 110 37
   set_col 176 134 104
   seg_box 10 0 -40 0 32 42 35
-  # shoulder plates (turquoise, angular silhouette)
-  set_col 62 138 146
+  # pistol held in the right hand (segment 10): grip inside the fist, slide
+  # forward along local +z, muzzle collar at z~100 (gunmetal, then highlight)
+  set_col 54 56 60
+  seg_box 10 0 -58 6 14 26 18
+  seg_box 10 0 -45 52 12 13 44
+  set_col 92 94 98
+  seg_box 10 0 -45 96 8 9 6
+  # shoulder plates (shirt colour, angular silhouette)
+  set_col "$SHIRT_R" "$SHIRT_G" "$SHIRT_B"
   ST=(120 195 0 190 215 0 205 150 -20); SINX=0; SINY=160; SINZ=0; seg_tri 2
   ST=(120 195 0 205 150 -20 150 120 20); SINX=0; SINY=160; SINZ=0; seg_tri 2
   ST=(-120 195 0 -190 215 0 -205 150 -20); SINX=0; SINY=160; SINZ=0; seg_tri 2
@@ -577,6 +623,28 @@ build_figure() {
   # short boot cuff
   seg_box 12 0 -320 0 52 40 57
   seg_box 15 0 -320 0 52 40 57
+}
+
+# ── muzzle flash ─────────────────────────────────────────────────────
+# World-space billboard at the pistol muzzle: the same look as MIMEcroft's
+# 2-D flash (yellow diamond + small white core), emitted as two triangles
+# each. Scale is a percentage of the full flash (100 = 60 mm radius).
+draw_muzzle_flash() {
+  mf_s=$1
+  [ "$mf_s" -le 0 ] && return
+  frame_point 10 0 -45 104
+  mf_x=$WX; mf_y=$WY; mf_z=$WZ
+  mf_r=$(( 60 * mf_s / 100 ))
+  [ "$mf_r" -lt 1 ] && return
+  # inside point behind the flash so emit_tri_world winds it toward the eye
+  EINX=$mf_x; EINY=$mf_y; EINZ=$(( mf_z - 300 ))
+  set_col 255 210 60
+  emit_tri_world $((mf_x-mf_r)) $mf_y $((mf_z+2))  $mf_x $((mf_y+mf_r)) $((mf_z+2))  $((mf_x+mf_r)) $mf_y $((mf_z+2))
+  emit_tri_world $((mf_x+mf_r)) $mf_y $((mf_z+2))  $mf_x $((mf_y-mf_r)) $((mf_z+2))  $((mf_x-mf_r)) $mf_y $((mf_z+2))
+  mf_c=$(( mf_r * 40 / 100 ))
+  set_col 255 255 240
+  emit_tri_world $((mf_x-mf_c)) $mf_y $((mf_z+3))  $mf_x $((mf_y+mf_c)) $((mf_z+3))  $((mf_x+mf_c)) $mf_y $((mf_z+3))
+  emit_tri_world $((mf_x+mf_c)) $mf_y $((mf_z+3))  $mf_x $((mf_y-mf_c)) $((mf_z+3))  $((mf_x-mf_c)) $mf_y $((mf_z+3))
 }
 
 # ── animation keyframes ───────────────────────────────────────────────
@@ -918,6 +986,7 @@ main_render() {
   if [ "$MODE" = "pose" ]; then
     XOFF=0
     build_figure
+    if [ "$FLASH" -eq 1 ]; then draw_muzzle_flash "$FLASH_SCALE"; fi
   elif [ "$MODE" = "phase" ]; then
     XOFF=0
     # PHASE is a fraction 0..1 (accept "0.375" or "0")
@@ -933,6 +1002,7 @@ main_render() {
       turn) anim_turn ;; walkturn) anim_walkturn ;;
     esac
     build_figure
+    if [ "$FLASH" -eq 1 ]; then draw_muzzle_flash "$FLASH_SCALE"; fi
   else
     c=0
     while [ "$c" -lt "$FRAMES" ]; do
@@ -946,6 +1016,11 @@ main_render() {
         pm=$(( c * 1000 / FRAMES ))
       fi
       render_cell $pm $(( c * CELLW ))
+      if [ "$FLASH" -eq 1 ]; then
+        mf_s=$(( FLASH_SCALE - c * 40 ))
+        if [ "$mf_s" -lt 0 ]; then mf_s=$(( 0 )); fi
+        draw_muzzle_flash "$mf_s"
+      fi
       c=$(( c + 1 ))
     done
   fi

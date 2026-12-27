@@ -58,6 +58,7 @@ run crawl    --anim crawl    --frames 5
 run turn     --anim turn     --frames 5
 run walkturn --anim walkturn --frames 5
 run poses    --pose 30       # neutral pose at the default 3/4 view
+run flash    --anim walk --frames 5 --flash   # muzzle flash decays over the sheet
 
 # Determinism: same params, same bytes. Re-run the walk sheet and compare.
 "$BIN" --anim walk --frames 5 --out "$OUT/.walk-again.ppm" >/dev/null 2>&1 || exit 1
