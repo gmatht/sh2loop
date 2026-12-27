@@ -12,7 +12,7 @@
 #   ./figure.sh --joints "hipL=-45,kneeL=55,spinePitch=-80" --pose 30
 #
 # The figure is built from oriented boxes (12 triangles each) plus sharp
-# triangular prisms / single triangles (hair locks, breast plates, shoulder
+# triangular prisms / single triangles (hair locks, two big chest facets, shoulder
 # spikes, foot wedges). Every triangle is handed to the runtime's clipped
 # triangle rasterizer `fb_tris` (the same primitive MIMEcroft's rb_tri emits
 # in `MIMECROFT_DRAW=tris` mode), then the surface is dumped with
@@ -512,16 +512,12 @@ build_figure() {
   # chest / tank top (turquoise)
   set_col 62 138 146
   seg_box 2 0 100 0 170 100 95
-  # chest plates: two sharp pyramids on the front of the chest
+  # chest: TWO BIG TRIANGLES, one per side — the original Croft model was
+  # literally a couple of triangular polygons, not a sculpted breastplate.
+  # A single sharp facet each keeps the silhouette read at low poly counts.
   set_col 70 150 158
-  ST=(10 150 92 95 120 96 55 70 92); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(95 120 96 10 150 92 55 70 92); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(55 70 92 95 120 96 60 100 140); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(55 70 92 60 100 140 10 150 92); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-10 150 92 -95 120 96 -55 70 92); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-95 120 96 -10 150 92 -55 70 92); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-55 70 92 -95 120 96 -60 100 140); SINX=0; SINY=110; SINZ=40; seg_tri 2
-  ST=(-55 70 92 -60 100 140 -10 150 92); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(5 160 95 -100 120 95 -45 82 146); SINX=0; SINY=110; SINZ=40; seg_tri 2
+  ST=(-5 160 95 100 120 95 45 82 146); SINX=0; SINY=110; SINZ=40; seg_tri 2
   # neck (skin)
   set_col 196 150 118
   seg_box 3 0 20 0 45 25 45
