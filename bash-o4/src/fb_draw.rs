@@ -1119,6 +1119,8 @@ struct VkXlibSurfaceCreateInfoKHR {
 }
 
 struct WsiSwapchain {
+    display: *mut c_void,
+    window: u64,
     surface: VkSurfaceKHR,
     swapchain: VkSwapchainKHR,
     _format: u32,
@@ -6061,6 +6063,8 @@ impl RasterRunner {
         }
 
         self.wsi = Some(WsiSwapchain {
+            display,
+            window,
             surface,
             swapchain,
             _format: chosen_fmt.format,
@@ -6256,6 +6260,20 @@ impl RasterRunner {
         vk_ok("wsi-acquire-fence", unsafe { (self.gf.create_fence)(self.dev(), &fence_ci, ptr::null(), &mut acq_fence) })?;
         let mut image_index: u32 = 0;
         let rc = unsafe { acquire_next_image(self.dev(), swapchain, u64::MAX, 0, acq_fence, &mut image_index) };
+        if rc == -1000001004 /* VK_ERROR_OUT_OF_DATE_KHR */ {
+            unsafe { (self.gf.destroy_fence)(self.dev(), acq_fence, ptr::null()) };
+            let (disp, win) = if let Some(w) = self.wsi.as_ref() {
+                (w.display, w.window)
+            } else {
+                (std::ptr::null_mut(), 0u64)
+            };
+            self.destroy_wsi();
+            if !disp.is_null() && win != 0 {
+                let _ = unsafe { self.init_wsi_xlib_inner(disp, win) };
+            }
+            // Skip this frame; next frame presents with the new swapchain.
+            return Ok(());
+        }
         if rc != vkffi::VK_SUCCESS && rc != 1000001003 /* SUBOPTIMAL_KHR */ {
             unsafe { (self.gf.destroy_fence)(self.dev(), acq_fence, ptr::null()) };
             return Err(format!("vkAcquireNextImageKHR failed rc={rc}"));
