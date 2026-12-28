@@ -297,6 +297,11 @@ game_key() {
           _rtrel=${f#*/sh2perl/runtime/}
           echo "rt=$_rtrel:$(_hash "$f")"
         done
+    # GPU host library (libbash_o4.so) — its device selection code
+    # changes without changing the transpiler binary.
+    for _lb in "$HERE/target/debug/libbash_o4.so" "$HERE/target/release/libbash_o4.so"; do
+      [ -f "$_lb" ] && echo "libbash_o4=$(_hash "$_lb")"
+    done
     for _pv in "${SH2_PROFILE_IN:-}" "${SH2_PROFILE:-}" "${SH2_PROFILE_WIDE:-}"; do
       [ "$_pv" != "" ] && [ -f "$_pv" ] && echo "profile-sha=$(_hash "$_pv")"
     done
