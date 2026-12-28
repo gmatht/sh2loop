@@ -411,7 +411,7 @@ build_game() {
   fi
   if [ "${PLAY_CCFAST:-1}" = "1" ] && [ "${BASH_O4_CC:-}" = "" ] && command -v cc >/dev/null 2>&1; then
     _run_with_progress "transpiling the game" \
-      env BASH_O4_CC=cc BASH_O4_CFLAGS="${BASH_O4_CFLAGS:--O2 -fno-strict-aliasing}" SH2_PROGRESS=1 \
+      env BASH_O4_CC=cc BASH_O4_CFLAGS="${BASH_O4_CFLAGS:--O2 -fno-strict-aliasing -march=native}" SH2_PROGRESS=1 \
       "$DRIVER" "$@" || {
       echo "play.sh: game build failed" 1>&2
       return 1

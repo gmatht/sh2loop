@@ -351,7 +351,7 @@ fn cc_codegen_flags(cflags: Option<&str>) -> Vec<String> {
         .map(|s| s.to_string())
         .collect();
     if user.is_empty() {
-        return vec!["-O3".to_string()];
+        return vec!["-O3".to_string(), "-march=native".to_string()];
     }
     let mut flags = Vec::with_capacity(user.len() + 1);
     if !user.iter().any(|f| is_opt_level_flag(f)) {
@@ -747,9 +747,9 @@ mod tests {
     /// the default rather than sit next to it.
     #[test]
     fn cflags_select_the_optimisation_level() {
-        // Unset and blank are the old behaviour: a single -O3.
-        assert_eq!(cc_codegen_flags(None), vec!["-O3".to_string()]);
-        assert_eq!(cc_codegen_flags(Some("   ")), vec!["-O3".to_string()]);
+        // Unset and blank are the old behaviour: -O3 + march=native.
+        assert_eq!(cc_codegen_flags(None), vec!["-O3".to_string(), "-march=native".to_string()]);
+        assert_eq!(cc_codegen_flags(Some("   ")), vec!["-O3".to_string(), "-march=native".to_string()]);
         // Flags without a level keep the default level and add the rest.
         assert_eq!(
             cc_codegen_flags(Some("-fno-strict-aliasing -pthread")),
