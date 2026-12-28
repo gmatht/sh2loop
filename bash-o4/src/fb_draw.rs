@@ -6133,12 +6133,31 @@ impl RasterRunner {
         }
         let mut devs = vec![ptr::null_mut(); n as usize];
         vk_ok("enum-phys-wsi2", enumerate(self.od.inst, &mut n, devs.as_mut_ptr()))?;
+        // Prefer integrated GPUs (Intel) over discrete (NVIDIA/AMD) on Optimus
+        // laptops: the integrated GPU is wired to the display, while discrete
+        // GPUs are render-only and cannot present (VK_ERROR_OUT_OF_DEVICE_MEMORY).
+        let get_props: unsafe extern "C" fn(vkffi::VkPhysicalDevice, *mut c_void) =
+            std::mem::transmute(self.od.vk.iproc(self.od.inst, "vkGetPhysicalDeviceProperties"));
+        let mut best: Option<vkffi::VkPhysicalDevice> = None;
+        let mut best_score = -1i32;
         for d in devs {
             let mut supported: u32 = 0;
             let rc = get_surface_support(d, self.od.family, surface, &mut supported);
-            if rc == vkffi::VK_SUCCESS && supported != 0 {
-                return Ok(d);
+            if rc != vkffi::VK_SUCCESS || supported == 0 {
+                continue;
             }
+            let mut props = [0u8; 1024];
+            get_props(d, props.as_mut_ptr() as *mut c_void);
+            let device_type = u32::from_ne_bytes([props[16], props[17], props[18], props[19]]);
+            // 1 = INTEGRATED_GPU (preferred on Optimus), 2 = DISCRETE_GPU
+            let score = if device_type == 1 { 100 } else { 50 };
+            if score > best_score {
+                best_score = score;
+                best = Some(d);
+            }
+        }
+        if let Some(d) = best {
+            return Ok(d);
         }
         Err(format!(
             "no physical device supports present on queue family {} (vkffi does not expose selected physical device; cannot guarantee match)",
@@ -6215,11 +6234,9 @@ impl RasterRunner {
         if self.wsi.is_none() {
             return Err("WSI not active (set SH2_FB_WSI=1 and call bash_o4_fb_gpu_set_wsi_window)".to_string());
         }
-        // End any pending fence from previous frame.
-        if self.pending_fence != 0 {
-            self.wait_pending_fence()?;
-            self.free_frame_bufs();
-        }
+        // Pipelined: do NOT wait for the previous frame's fence here; overlap
+        // render with prior present. Fence is collected in submit_cmd_async
+        // when reusing the slot (two frames later).
         while let Some(p) = self.retired_pipes.pop() {
             self.destroy_pipe(p);
         }
@@ -6373,9 +6390,10 @@ impl RasterRunner {
 
         vk_ok("wsi-end-cmd", unsafe { (f.end_command_buffer)(cmd) })?;
         self.frame_open = false;
-        // Submit synchronously for safety (fence waited). Present after.
-        self.submit_cmd()?;
-        self.free_frame_bufs();
+        // Pipelined submit: leave the fence pending so the next frame's
+        // present_wsi can overlap its render with this one's present. The
+        // fence is waited at the start of the next present (or teardown).
+        self.submit_cmd_async()?;
         self.frame_submits += 1;
 
         let sc = self.wsi.as_ref().unwrap().swapchain;

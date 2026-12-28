@@ -7069,6 +7069,27 @@ draw_settings_menu() {
 draw_settings_card() {
   # canvas card — the leading C must be on its OWN line (a real
   # newline) or the device never clears the layer and old rects stay
+  # Keep the derived display/difficulty strings in sync here too: this
+  # function is the one actually drawn every frame, and on the live
+  # (mid-game) menu path draw_settings_menu's terminal copy is the only
+  # other setter — a stale/empty value here blanks the card's rows.
+  case $disp_size in
+    0) sm_disp_s="320p"; sm_displen=4 ;;
+    1) sm_disp_s="480p"; sm_displen=4 ;;
+    2) sm_disp_s="600p"; sm_displen=4 ;;
+    3) sm_disp_s="720p"; sm_displen=4 ;;
+    4) sm_disp_s="1080p"; sm_displen=5 ;;
+    5) sm_disp_s="1440p"; sm_displen=5 ;;
+    6) sm_disp_s="FULL"; sm_displen=4 ;;
+    *) sm_disp_s="AUTO"; sm_displen=4 ;;
+  esac
+  case $difficulty in
+    0) sm_diff_s="My uptime's too low to pkill"; sm_difflen=28 ;;
+    1) sm_diff_s="hey -c '!2 rough'"; sm_difflen=17 ;;
+    2) sm_diff_s="while true;do HZ me;done"; sm_difflen=24 ;;
+    3) sm_diff_s="sk_hard"; sm_difflen=7 ;;
+    *) sm_diff_s="rm -rf /"; sm_difflen=8 ;;
+  esac
   sm_shift_s=$fv
   # the store types are sticky — coerce the numbers to strings via
   # echo (the pixel font draws chars, so the text arg must be a string)
@@ -7930,7 +7951,7 @@ main() {
     precache_done=1
     precache_sounds &
   fi
-  echo "  compiling the fragment shader…"
+  echo "  compiling the fragment shader… (startup ~3s after this)"
   sleep 0.02
   # apply the DISPLAY row (the canvas size) BEFORE the shader emit —
   # emit_fragment_shader reads disp_w for its pixel-space effects
@@ -8116,7 +8137,15 @@ main() {
       case $_k in
         *ArrowLeft*|*ArrowRight*) turn_held_frame=$frame ;;
         "") ;;
-        *) [ -z "$pending_key" ] && pending_key=$_k ;;
+        # An `&&` list assignment is NOT an Assign in the IR — it is an
+        # `assign(...)` call inside the And, which the string-length
+        # analysis does not see, so `pending_key=""` was the only visible
+        # write and the var got `char[1]`. `pending_key=$_k` was then
+        # `strcpy(pending_key, "ArrowUp")` -> FORTIFY abort (exit 134),
+        # reproduced headless at 320x240 with music OFF. The explicit `if`
+        # form lowers to a real Assign whose RHS is the unbounded _k, so
+        # the var stays a heap `char *`. Keep this shape.
+        *) if [ -z "$pending_key" ]; then pending_key=$_k; fi ;;
       esac
     fi
     # one action at a time: input is queued until the current glide ends
@@ -8225,9 +8254,6 @@ main() {
           start_turn "$anim_turn_tt"
         else
           anim_kind=0
-        fi
-        if [ "${SH2_TURN_DEBUG:-}" != "" ]; then
-          echo "turn: frame=$frame yaw=$yaw anim_kind=$anim_kind" >&2
         fi
         # the glide just completed — refresh the FPS readouts from THIS
         # animation: W = frames / glide duration, A = frames / (glide
