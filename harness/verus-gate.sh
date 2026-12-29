@@ -1615,6 +1615,12 @@ MODELS=(
   "used_before_decl_real.rs:20:40"
   "f32_narrow_real.rs:25:40"
   "function_purity_real.rs:9:40"
+  "scoped_hoist_real.rs:18:40"
+  "split_inplace_real.rs:23:40"
+  "strip_real.rs:6:40"
+  "type_query_real.rs:8:40"
+  "text_filter_lift_real.rs:12:40"
+  "string_accumulator_real.rs:17:40"
 )
 
 BRIDGE_MODELS=(
