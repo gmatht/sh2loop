@@ -149,7 +149,15 @@ case $GEOM in
        # the 1024-row ceiling is the bash rasterizer's row store, which
        # the MIMECROFT_DRAW=pixels backend builds; the blocks backend
        # (play.sh's default) draws into the C/Vulkan surface (no row cap).
-       if [ "$FPS_N" != "" ]; then
+       # A caller's SH2_FB_GPU_LIB may point at a library that no longer exists
+# (a stale export, or a rebuilt/different tree). Ignore it rather than
+# letting every frame refuse with "GPU host library not loadable" and drop
+# to the CPU path.
+if [ -n "${SH2_FB_GPU_LIB:-}" ] && [ ! -f "$SH2_FB_GPU_LIB" ]; then
+  echo "play.sh: SH2_FB_GPU_LIB=$SH2_FB_GPU_LIB is not a file; ignoring it" 1>&2
+  SH2_FB_GPU_LIB=""
+fi
+if [ "$FPS_N" != "" ]; then
          MAXH=8192
        else
          case ${MIMECROFT_DRAW:-blocks} in
