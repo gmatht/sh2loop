@@ -1372,13 +1372,13 @@ case "$MODEL" in
     echo "guard f32_exact round-trip: PRESENT"
     # The exactness-preserving form table (combine's non-literal arm):
     # +0/-0, *±1/±0, /±1. A dropped or added form is drift.
-    sgrep -q '"+" => is_zero(l) || is_zero(r)' || fail "+0/-0 form not found in source"
+    sgrep -qE '("\+" =>|op == "\+" \{) is_zero\((lhs|l)\) \|\| is_zero\((rhs|r)\)' || fail "+0/-0 form not found in source"
     echo "guard form +0/-0: PRESENT"
-    sgrep -q '"*" => is_one_or_zero(l) || is_one_or_zero(r)' || fail "*±1/*±0 form not found in source"
+    sgrep -qE '("\*" =>|op == "\*" \{) is_one_or_zero\((lhs|l)\) \|\| is_one_or_zero\((rhs|r)\)' || fail "*±1/*±0 form not found in source"
     echo "guard form *±1/*±0: PRESENT"
-    sgrep -q '"/" => is_one(r)' || fail "/±1 form not found in source"
+    sgrep -qE '("/" =>|op == "/" \{) is_one\((rhs|r)\)' || fail "/±1 form not found in source"
     echo "guard form /±1: PRESENT"
-    sgrep -q '"-" => is_zero(r)' || fail "-0 form not found in source"
+    sgrep -qE '("-" =>|op == "-" \{) is_zero\((rhs|r)\)' || fail "-0 form not found in source"
     echo "guard form -0: PRESENT"
     # operand_exact: Float needs `exact`, Int needs the cval round-trip,
     # Unknown never.
@@ -1756,7 +1756,7 @@ case "$MODEL" in
     sgrep -q "fn is_continue" \
       || fail "is_continue verdict not found in source"
     echo "guard continue verdict: PRESENT"
-    sgrep -q 'func == "continue"' \
+    sgrep -qE 'func(\.as_str\(\))? == "continue"' \
       || fail "legacy-continue splice arm not found in source"
     echo "guard legacy-continue splice arm: PRESENT"
     # The Block(init ++ [While]) lowering shape.
