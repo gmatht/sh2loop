@@ -1152,7 +1152,7 @@ case "$MODEL" in
     ;;
   not_folds)
     # The duplication-consistency gate (both Nots must mirror not_wrap's shape).
-    sgrep -q "ol.as_ref() != or.as_ref()" \
+    sgrep -Fq "if !same_expr(&**ol, &**or)" \
       || fail "not-identity consistency gate not found in source"
     echo "guard not-identity consistency gate: PRESENT"
     # The six-op flip table (Eq<->Ne, Lt<->Ge, Gt<->Le).
@@ -1300,7 +1300,7 @@ case "$MODEL" in
     sgrep -q "fn flatten_chain" \
       || fail "elseif-flatten flatten_chain not found in source"
     echo "guard elseif-flatten flatten_chain: PRESENT"
-    sgrep -q "inner_elsifs.is_empty()" \
+    sgrep -Fq "elsifs.is_empty()" \
       || fail "elseif-flatten empty-elsifs trigger not found in source"
     echo "guard elseif-flatten empty-elsifs trigger: PRESENT"
     sgrep -q "elsifs.push((c2, t2))" \
@@ -1312,7 +1312,7 @@ case "$MODEL" in
     sgrep -q "fn seq_range_bounds" \
       || fail "seq-range seq_range_bounds not found in source"
     echo "guard seq-range seq_range_bounds: PRESENT"
-    sgrep -q 'name != "seq"' \
+    sgrep -Fq 'name.as_str() != "seq"' \
       || fail "seq-range seq-name check not found in source"
     echo "guard seq-range seq-name check: PRESENT"
     sgrep -q "MAX_SAFE_INT" \

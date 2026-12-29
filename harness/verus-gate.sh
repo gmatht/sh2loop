@@ -1596,6 +1596,13 @@ MODELS=(
   "shir_native_pipelines.rs:211:40"
   "status_reads_traversal.rs:70:40"
   "text_capture_fold.rs:43:40"
+  # Real-code proofs added 2026-12-29 (shipped source included via #[path]).
+  "const_str_cmp_fold_real.rs:13:40"
+  "not_identity_real.rs:14:40"
+  "arith_identity_real.rs:11:40"
+  "seq_range_for_real.rs:13:40"
+  "escape_classes_real.rs:14:40"
+  "else_if_flatten_real.rs:15:40"
 )
 
 BRIDGE_MODELS=(
