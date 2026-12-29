@@ -483,9 +483,7 @@ if [ "$FPS_N" != "" ]; then
   FPS_GPU_LIB=""
   _rel="$HERE/target/release/libbash_o4.so"
   _dbg="$HERE/target/debug/libbash_o4.so"
-  if [ -f "$_rel" ] && [ -f "$_dbg" ]; then
-    if [ "$_dbg" -nt "$_rel" ]; then FPS_GPU_LIB="$_dbg"; else FPS_GPU_LIB="$_rel"; fi
-  elif [ -f "$_rel" ]; then FPS_GPU_LIB="$_rel"
+  if [ -f "$_rel" ]; then FPS_GPU_LIB="$_rel"
   elif [ -f "$_dbg" ]; then FPS_GPU_LIB="$_dbg"
   fi
   FPS_KEYS=$(mktemp /tmp/mimecroft-fps-keys.XXXXXX)
@@ -614,15 +612,12 @@ ensure_game_binary || exit 1
 # build --release --lib`). A release library is therefore preferred when
 # one has been built; the debug one still works and is the zero-setup
 # default.
-# Keep an explicit SH2_FB_GPU_LIB (caller override); otherwise prefer the
-# newer of release/debug (a freshly rebuilt debug lib must not lose to a
-# stale release missing symbols — that silently breaks WSI present).
+# Keep an explicit SH2_FB_GPU_LIB (caller override); otherwise prefer
+# the release lib when one exists (the debug one only if not).
 if [ "${SH2_FB_GPU_LIB:-}" = "" ]; then
   _rel="$HERE/target/release/libbash_o4.so"
   _dbg="$HERE/target/debug/libbash_o4.so"
-  if [ -f "$_rel" ] && [ -f "$_dbg" ]; then
-    if [ "$_dbg" -nt "$_rel" ]; then SH2_FB_GPU_LIB="$_dbg"; else SH2_FB_GPU_LIB="$_rel"; fi
-  elif [ -f "$_rel" ]; then SH2_FB_GPU_LIB="$_rel"
+  if [ -f "$_rel" ]; then SH2_FB_GPU_LIB="$_rel"
   elif [ -f "$_dbg" ]; then SH2_FB_GPU_LIB="$_dbg"
   fi
 fi
@@ -738,9 +733,19 @@ if [ "$NATIVE" -eq 0 ] && [ "$NO_VIEW" -eq 0 ]; then
   # forwards as `fbview: key [x]`, so the log tells focus apart from a
   # stuck game).
   if command -v xdotool >/dev/null 2>&1; then
-    WIN_ID=$(xdotool search --name "MIMEcroft (fb0 viewer)" 2>/dev/null | head -n 1)
-    if [ "${WIN_ID:-}" != "" ]; then
-      xdotool windowactivate "$WIN_ID" 2>/dev/null || true
+    WIN_ID=""
+    for w in $(xdotool search --name "." 2>/dev/null); do
+      n=$(xdotool getwindowname "$w" 2>/dev/null)
+      if [ "$n" = "MIMEcroft (fb0 viewer)" ]; then
+        WIN_ID="$w"
+        break
+      fi
+    done
+    if [ -n "$WIN_ID" ]; then
+      # windowactivate only sends a synthetic _NET_ACTIVE_WINDOW
+      # message, which jwm3 does not service; windowfocus is a direct
+      # XSetInputFocus and works regardless of the WM.
+      xdotool windowfocus "$WIN_ID" 2>/dev/null || true
     fi
   fi
 fi
@@ -767,25 +772,24 @@ fi
 GAME_PID=$!
 
 # Native mode: the window belongs to the GAME (title "MIMEcroft (fb0)"), and
-# it exists only once setup_webgl has run — a few seconds in. Wait for it and
-# raise it, or the first keypress goes nowhere. The pattern is not the
-# viewer's: xdotool --name is a regex, so "MIMEcroft .fb0" is the version
-# that cannot silently depend on the parentheses round-tripping.
+# it exists only once setup_webgl has run — a few seconds in. Wait for it
+# and focus it, or the first keypress goes nowhere.
 if [ "$NATIVE" -eq 1 ] && command -v xdotool >/dev/null 2>&1; then
   i=0
   while [ "$i" -lt 200 ]; do
-    WIN_ID=$(xdotool search --name "MIMEcroft .fb0" 2>/dev/null | head -n 1)
-    if [ "${WIN_ID:-}" != "" ]; then
-      # The window is a NORMAL MANAGED window (no override_redirect), so
-      # the path that works depends on the WM: EWMH's _NET_ACTIVE_WINDOW
-      # (windowactivate) on KWin/mutter, plain XSetInputFocus
-      # (windowfocus) on a WM without it. Try the polite one, check who
-      # actually holds the keyboard, and fall back — a window that is not
-      # focused swallows every keypress silently.
-      xdotool windowactivate "$WIN_ID" 2>/dev/null || true
-      if [ "$(xdotool getwindowfocus 2>/dev/null)" != "$WIN_ID" ]; then
-        xdotool windowfocus "$WIN_ID" 2>/dev/null || true
+    WIN_ID=""
+    for w in $(xdotool search --name "." 2>/dev/null); do
+      n=$(xdotool getwindowname "$w" 2>/dev/null)
+      if [ "$n" = "MIMEcroft (fb0)" ]; then
+        WIN_ID="$w"
+        break
       fi
+    done
+    if [ -n "$WIN_ID" ]; then
+      # windowactivate only sends a synthetic _NET_ACTIVE_WINDOW
+      # message, which jwm3 does not service. windowfocus is a direct
+      # XSetInputFocus and works regardless of the WM.
+      xdotool windowfocus "$WIN_ID" 2>/dev/null || true
       break
     fi
     if ! kill -0 "$GAME_PID" 2>/dev/null; then break; fi
