@@ -36,13 +36,14 @@ OUT="${OUT_TMP:-/dev/stdout}"
 
 fail() { echo "verus-sync-coverage($MODEL): FATAL: $*" >&2; exit 1; }
 
-[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|method_lowerings|lane_private|analysis|loop_opt|restructure|optimize|shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|shir_native_status_folds|shir_native_redirect|shir_native_quoting|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|shir_native_command_v|shir_native_command_noop_cond|shir_native_f1|echo_fold_output|i32_bounds_sync|c_process_subst|arith_cmdsub|run_spec|const_status_cond|array_len_fold|type_query|fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|frontend_int_lift|dead_store_elim|redundant_store_elim|direct_calls|text_filter_lift|frontend_capture_fold|fs_cmd_lift"
+[ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|method_lowerings|lane_private|analysis|loop_opt|restructure|optimize|shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|shir_native_status_folds|shir_native_redirect|shir_native_quoting|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|shir_native_command_v|shir_native_command_noop_cond|shir_native_f1|echo_fold_output|i32_bounds_sync|c_process_subst|arith_cmdsub|run_spec|const_status_cond|array_len_fold|type_query|fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|frontend_int_lift|dead_store_elim|redundant_store_elim|direct_calls|text_filter_lift|frontend_capture_fold|fs_cmd_lift|inline_pure_fns|glob_match_real"
 # A model may span several source files (the P6 sweep groups folds by
 # family). model_srcs lists them; SRC is the first (legacy single-file
 # uses keep working).
 model_srcs() {
   case "$1" in
     copy_propagation|function_purity|test_lowering|const_status_cond|array_len_fold|type_query|\
+    inline_pure_fns|\
     fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|\
     frontend_int_lift|dead_store_elim|redundant_store_elim|text_filter_lift|\
     frontend_capture_fold|fs_cmd_lift) echo "$1" ;;
@@ -78,6 +79,7 @@ model_srcs() {
     scc) echo "scc" ;;
     used_before_decl) echo "used_before_decl" ;;
     maskable) echo "maskable" ;;
+    glob_match_real) echo "glob_match" ;;
     process_subst) echo "process_subst" ;;
     lifetime) echo "lifetime" ;;
     numstr) echo "numstr" ;;
@@ -117,7 +119,7 @@ SRCS="$(model_srcs "$MODEL")"
 model_dir() {
   case "$1" in
     scc|used_before_decl|maskable|lifetime|numstr|numeric_observed|strip|lane_private|analysis|loop_opt|restructure|optimize|status_reads|echo_fold_output|\
-    frontend_int_lift|frontend_capture_fold|run_spec) echo "shir_passes" ;;
+    frontend_int_lift|frontend_capture_fold|run_spec|glob_match_real) echo "shir_passes" ;;
     shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|\
     shir_native_status_folds|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|\
     shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|\
@@ -177,12 +179,8 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     elim_trio:pin_mia_pair_agrees) echo elim_trio:the_merged_pair_agrees_with_the_direct_first_value ;;
     elim_trio:pin_uae_keeps_clean) echo elim_trio:a_list_without_a_terminator_is_kept ;;
     elim_trio:pin_uae_truncates) echo elim_trio:the_tail_after_an_exit_is_dropped ;;
-    ternary_desugar:pin_arithstr_becomes_arith) echo ternary_desugar:a_non_test_string_condition_becomes_an_arith_call ;;
     ternary_desugar:pin_branch_preserved) echo ternary_desugar:the_two_branches_are_preserved ;;
-    ternary_desugar:pin_calls_pass_through) echo ternary_desugar:an_existing_test_or_arith_call_passes_through ;;
-    ternary_desugar:pin_other_refuses) echo ternary_desugar:an_unknown_condition_is_refused ;;
     ternary_desugar:pin_testarith_normalizes) echo ternary_desugar:testarith_normalizes_to_the_arith_call ;;
-    ternary_desugar:pin_teststr_becomes_test) echo ternary_desugar:a_test_string_condition_becomes_a_test_call ;;
     escape_classes:pin_dynamic_key_store_array) echo escape_classes:a_dynamic_key_array_stays_in_the_store ;;
     escape_classes:pin_native_array) echo escape_classes:a_literal_keyed_array_is_a_native_array ;;
     escape_classes:pin_plain_scalar_local) echo escape_classes:a_plain_scalar_in_one_scope_is_local ;;
@@ -260,6 +258,11 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     function_purity:pin_pure_call_pure) echo function_purity:a_call_to_a_pure_function_is_pure ;;
     function_purity:pin_unknown_callee_impure) echo function_purity:a_call_to_an_unknown_function_is_impure ;;
     function_purity:pin_*) echo UNMIRRORED ;;
+    # inline_pure_fns: the source's unit tests were removed, so all three
+    # fidelity pins stay UNMIRRORED until matching source tests return.
+    inline_pure_fns:pin_constant_body) echo UNMIRRORED ;;
+    inline_pure_fns:pin_leaf_is_pure) echo UNMIRRORED ;;
+    inline_pure_fns:pin_substitution_is_positional) echo UNMIRRORED ;;
     test_lowering:pin_nonempty_var) echo test_lowering:nonempty_tests_lower_to_string_ne ;;
     test_lowering:pin_nonempty_empty) echo test_lowering:nonempty_tests_lower_to_string_ne ;;
     test_lowering:pin_zero_negation) echo test_lowering:nonempty_tests_lower_to_string_ne ;;
@@ -340,13 +343,13 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     elseif_flatten:pin_chain_flattens_fully) echo else_if_flatten:a_bare_nested_if_chain_flattens_fully ;;
     elseif_flatten:pin_extra_statements_keep_nesting) echo else_if_flatten:an_else_with_extra_statements_keeps_its_nesting ;;
     elseif_flatten:pin_selection_preserved) echo else_if_flatten:else_if_becomes_an_elsif ;;
-    process_subst:pin_seq_preserves_output) echo process_subst:process_in_materializes_to_temp_file ;;
-    process_subst:pin_seq_no_residue) echo process_subst:process_in_materializes_to_temp_file ;;
-    process_subst:pin_seq_preserves_other) echo UNMIRRORED ;;
-    process_subst:pin_call_preserves_output) echo process_subst:capture_context_is_materialized ;;
-    process_subst:pin_call_preserves_output_on_failure) echo UNMIRRORED ;;
-    process_subst:pin_call_no_residue_on_success) echo UNMIRRORED ;;
-    process_subst:pin_call_residue_on_failure) echo UNMIRRORED ;;
+    process_subst:pin_process_in_materializes_to_temp_file) echo process_subst:pin_process_in_materializes_to_temp_file ;;
+    process_subst:pin_process_in_preserves_consumer_input) echo process_subst:pin_process_in_preserves_consumer_input ;;
+    process_subst:pin_process_out_materializes_to_temp_file) echo process_subst:pin_process_out_materializes_to_temp_file ;;
+    process_subst:pin_process_out_preserves_producer_output) echo process_subst:pin_process_out_preserves_producer_output ;;
+    process_subst:pin_process_refuses_invalid_mode) echo process_subst:pin_process_refuses_invalid_mode ;;
+    process_subst:pin_process_status_preserved) echo process_subst:pin_process_status_preserved ;;
+    process_subst:pin_process_temp_cleaned_up) echo process_subst:pin_process_temp_cleaned_up ;;
     seq_range:pin_two_arg_lifts) echo seq_range_for:two_arg_seq_lifts_to_range ;;
     seq_range:pin_one_arg_starts_at_one) echo seq_range_for:one_arg_seq_starts_at_one ;;
     seq_range:pin_descending_is_empty) echo seq_range_for:descending_seq_is_an_empty_range ;;
@@ -837,9 +840,10 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     *) fail "pin $2 has no pin_map entry for $MODEL (add one — even UNMIRRORED needs a conscious entry)" ;;
   esac
 }
-model_pins=$(command grep -o "proof fn \(pin_[A-Za-z0-9_]*\)" "$PRF" | awk '{print $3}' | LC_ALL=C sort) \
-  || fail "cannot list model pins"
-[ -n "$model_pins" ] || fail "no pins in model"
+model_pins=$(command grep -o "proof fn \(pin_[A-Za-z0-9_]*\)" "$PRF" | awk '{print $3}' | LC_ALL=C sort || true)
+# glob_match_real is a zero-pin real-code proof: its fidelity is carried by
+# the source contracts and guard checks below, not by `proof fn pin_*` rows.
+[ -n "$model_pins" ] || [ "$MODEL" = "glob_match_real" ] || fail "no pins in model"
 src_tests() {
   local f
   for f in $SRCS; do
@@ -888,6 +892,7 @@ echo "  proof sha: $(sha256sum "$PRF" | cut -c1-12)"
 echo
 echo "[pins]"
 ALL_TESTS="$(src_tests)"
+if [ -n "$model_pins" ]; then
 while IFS= read -r pin; do
   entry="$(pin_map "$MODEL" "$pin")"
   if [ -z "$entry" ]; then
@@ -912,6 +917,7 @@ while IFS= read -r pin; do
     fi
   fi
 done <<< "$model_pins"
+fi
 echo
 echo "[guards]"
 case "$MODEL" in
@@ -996,6 +1002,16 @@ case "$MODEL" in
     command grep -q "proof fn census_def_implies_defs_sound(" "$PRF" \
       || fail "census_def_implies_defs_sound law not found in proof"
     echo "guard law census_def_implies_defs_sound: PRESENT"
+    ;;
+  inline_pure_fns)
+    for fn_name in expr_pure leaf_value subst rewrite_expr; do
+      sgrep -q "fn ${fn_name}" \
+        || fail "inline-pure-fns ${fn_name} not found in source"
+      echo "guard ${fn_name}: PRESENT"
+    done
+    command grep -q "proof fn inline_preserves(" "$PRF" \
+      || fail "inline-pure-fns inline_preserves law not found in the model"
+    echo "guard law inline_preserves: PRESENT"
     ;;
   function_purity)
     # Lattice order: Impure < Emulable < Pure (deriving PartialOrd/Ord or explicit).
@@ -1214,7 +1230,7 @@ case "$MODEL" in
     command grep -q "IrStmt::Exit" "$root/sh2perl/src/shir.rs" \
       || fail "shared terminator verdict no longer names IrStmt::Exit"
     echo "guard unreachable-after-exit Exit trigger: PRESENT"
-    sgrep -q "terminates(&st, in_fn)" \
+    sgrep -Fq "terminates(&stmts[i], in_fn)" \
       || fail "unreachable-after-exit does not thread in_fn into the verdict"
     command grep -q "IrStmt::Return(_) => in_fn" "$root/sh2perl/src/shir.rs" \
       || fail "shared terminator verdict no longer scopes Return to in_fn"
@@ -1233,7 +1249,7 @@ case "$MODEL" in
   slice_identity)
     # The exact gate conjunction: param call, 3..=4 args, slice op,
     # plain-ident name, 0/"" offset, ""/absent length.
-    sgrep -q 'func != "param"' \
+    sgrep -qE 'func(\.as_str\(\))? != "param"' \
       || fail "slice-identity param-call gate not found in source"
     echo "guard slice-identity param-call gate: PRESENT"
     sgrep -qF '(3..=4).contains(&args.len())' \
@@ -1242,7 +1258,7 @@ case "$MODEL" in
     sgrep -q "fn is_plain_ident" \
       || fail "slice-identity is_plain_ident gate not found in source"
     echo "guard slice-identity is_plain_ident gate: PRESENT"
-    sgrep -qF 'off.is_empty() || off == "0"' \
+    sgrep -qE 'off\.is_empty\(\) \|\| off(\.as_str\(\))? == "0"' \
       || fail "slice-identity offset gate not found in source"
     echo "guard slice-identity offset gate: PRESENT"
     sgrep -qF 'IrExpr::Str(l, _) if l.is_empty()' \
@@ -2685,12 +2701,34 @@ EOF
       || fail "$MODEL: manifest claims $want pins but the proof declares $have pin fns"
     echo "guard pin-count tie ($want pins in proof): PRESENT"
     ;;
+  glob_match_real)
+    # The real-code glob-match proof: the four shipped functions, their
+    # external_body boundaries, and the contracts that tie them to the proof.
+    for fn_name in contains_char contains_str fnmatch_equivalent can_lower \
+                   program_debug program_changes_shopt changes_shopt_in; do
+      sgrep -q "fn ${fn_name}(" \
+        || fail "glob-match ${fn_name} not found in source"
+      echo "guard ${fn_name}: PRESENT"
+    done
+    sgrep -Fq "ensures r == crate::spec_fnmatch_equivalent(pat@)," \
+      || fail "glob-match fnmatch_equivalent contract not found in source"
+    echo "guard fnmatch_equivalent contract: PRESENT"
+    sgrep -Fq "ensures r == (!program_changes_shopt && crate::spec_fnmatch_equivalent(pat@))," \
+      || fail "glob-match can_lower contract not found in source"
+    echo "guard can_lower contract: PRESENT"
+    sgrep -Fq "ensures r == crate::spec_changes_shopt_in(debug@)," \
+      || fail "glob-match changes_shopt_in contract not found in source"
+    echo "guard changes_shopt_in contract: PRESENT"
+    sgrep -Fq "ensures r == crate::spec_changes_shopt_in(crate::spec_program_debug(*prog))," \
+      || fail "glob-match program_changes_shopt contract not found in source"
+    echo "guard program_changes_shopt contract: PRESENT"
+    ;;
   *) fail "unknown model: $MODEL" ;;
 esac
 echo
 echo "[counts]"
 echo "proof-fns: $(command grep -c "proof fn " "$PRF")"
-echo "pins: $(printf '%s\n' "$model_pins" | wc -l)"
+echo "pins: $([ -n "$model_pins" ] && printf '%s\n' "$model_pins" | wc -l || echo 0)"
 echo "# NOTE: proof-fns is a file-shape fact (change detector), NOT the"
 echo "# Verus obligation count — the gate asserts N verified separately."
 echo
@@ -2700,6 +2738,9 @@ echo "# module-suite run per model; per-test verdicts grepped from output)."
 echo "# A mapped test that fails or vanishes from the run is drift — FATAL."
 echo "# The checker RUNS each mapped test (one module-suite cargo test per"
 echo "# source file) and records the per-test PASS/FAIL verdict below."
+if [ -z "$model_pins" ]; then
+  echo "# no fidelity pins in this proof (zero-pin real-code model); no mapped tests to execute"
+else
 {
 # One module-suite run per SOURCE file. Two failure classes:
 #   COMPILE-BLOCKED: the lib target does not build (often a concurrent
@@ -2807,4 +2848,5 @@ while IFS= read -r pin; do
 done <<< "$model_pins"
 [ "$exec_fail" -eq 0 ] || fail "one or more mapped tests did not pass (see exec lines above)"
 } >> "$OUT"
+fi
 } > "$OUT"
