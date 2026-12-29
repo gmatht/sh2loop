@@ -1603,6 +1603,12 @@ MODELS=(
   "seq_range_for_real.rs:13:40"
   "escape_classes_real.rs:14:40"
   "else_if_flatten_real.rs:15:40"
+  "scc_real.rs:7:40"
+  "split_fold_real.rs:27:40"
+  "split_set_real.rs:42:40"
+  "str_splice_fold_real.rs:19:40"
+  "status_reads_real.rs:11:40"
+  "case_lowering_real.rs:19:40"
 )
 
 BRIDGE_MODELS=(
