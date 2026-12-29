@@ -1241,9 +1241,16 @@ fn record_device_summary(vk: &Vk, inst: VkInstance, dev: VkPhysicalDevice) {
 /// are for correctness runs, and the parity gate refuses their frames.
 fn device_rank(kind: u32) -> u8 {
     match kind {
-        2 => 4, // DISCRETE_GPU
-        3 => 3, // VIRTUAL_GPU
-        1 => 2, // INTEGRATED_GPU
+        // INTEGRATED_GPU FIRST. On this Optimus laptop the panel is wired
+        // to the Intel GPU; the discrete NVIDIA is render-only and every
+        // submit against it fails VK_ERROR_OUT_OF_DEVICE_MEMORY (rc=-4).
+        // The earlier fix only ranked integrated first in the WSI surface
+        // pick (fb_draw.rs find_present_physical_device), which is a
+        // DIFFERENT selection; this is the picker the runner's device
+        // comes from, so the RTX kept winning here.
+        1 => 4, // INTEGRATED_GPU
+        2 => 3, // DISCRETE_GPU
+        3 => 2, // VIRTUAL_GPU
         0 => 1, // OTHER
         _ => 0, // CPU_GPU (llvmpipe/lavapipe) and anything unknown
     }
