@@ -114,10 +114,13 @@ Current verified state from the M6 turn. The M6 files are committed locally (sh2
 
 - [x] `cargo test --lib shir_passes::run_spec`: **22 passed; 0 failed**.
 - [x] `cargo test --lib shir_passes::fs_predicate`: **3 passed; 0 failed**.
-- [x] `cargo test --lib python_backend::w7_tests`: **43 passed; 1 failed**
-      (44 tests; the 1 failure is the pre-existing, plan-excluded heredoc test
-      below). Logs: `/tmp/runspec_final3.log`, `/tmp/fspred_final3.log`,
-      `/tmp/w7_final3.log`.
+- [x] `cargo test --lib python_backend::w7_tests`: at the M6 baseline
+      checkpoint **43 passed; 1 failed** (44 tests; the failure was the
+      pre-existing heredoc test below). In the follow-up that test was updated
+      to its honest native print shape and the suite is now **44 passed;
+      0 failed** (45 tests were briefly tried with a later-reverted seam
+      experiment; the kept tree has 44). Logs: `/tmp/runspec_final3.log`,
+      `/tmp/fspred_final3.log`, `/tmp/w7_final3.log`, `/tmp/w7_followup.log`.
 
 ## Corpus delta from the plan pin (556 examples → 560) and the three formerly-red programs
 
@@ -202,13 +205,18 @@ Other current counters: `lines` 25,785, `bytes` 845,525, `rcStores` 610,
 `helperLines` 13,233, `bashText` 10 body / 11 helper / 22 preamble = 43,
 `helper.bashSeams` 16, `unusedHelpers` 3.
 
-`harness/py-idiom-census.sh --check` exits **4** (expected; pins not
-regenerated, no commit), naming 34 moved counters vs the committed pin block:
-all are the +1 witness program (`programs` 552→553, `lines` +112, `bytes` +2,904,
-`helperDefs` 842→848, `helperSites` 981→983, helper/preamble `bashReentry` +1
-each, `bashSeams` 37→38, `idiomDebt` 1,084→1,090, etc.), on top of the
-already-uncommitted `dollar-positional-arithmetic` fix. Log:
-`/tmp/census_check_final3.log`.
+`harness/py-idiom-census.sh --check` now exits **0**: the pins were
+regenerated deliberately (2026-12-29) from a fresh census with
+`harness/py-census-bless.sh --write`; `py-census-bless.sh --check` also exits
+0 ("pins reproduce from this census (151 counters)"), and the full `--check`
+prints "pins match (151 counters)". Log: `/tmp/m6_repin_check.log`.
+
+The new M6 verification re-pin note records the 34 counters that moved from
+the previous M6c block: the +1 witness program (`programs` 552→553, `lines`
++112, `bytes` +2,904, `helperDefs` 842→848, `helperSites` 981→983,
+helper/preamble `bashReentry` +1 each, `bashSeams` 37→38, `idiomDebt`
+1,084→1,090, etc.), on top of the now-committed `dollar-positional-arithmetic`
+fix. The pre-re-pin exit-4 log was `/tmp/census_check_final3.log`.
 
 ## `dollar-positional-arithmetic` fix (pre-existing fail-py failure)
 
@@ -249,13 +257,14 @@ syntax-errors=0, findings=0, new=0, more=0, improved=0, gone=0**, shape checks
 `harness/py-determinism.sh`: programs **553**, **A≠B (repeat run) 0**,
 **A≠C (single-threaded) 0**, exit 0. Log: `/tmp/det_final3.log`.
 
-## Heredoc-test exclusion (plan-excluded, evidence)
+## Formerly excluded heredoc test (fixed in follow-up)
 
-Fresh result: **43 passed / 1 failed**; the only failure is:
+At the M6 baseline checkpoint the result was **43 passed / 1 failed**; the only
+failure was:
 
 `python_backend::w7_tests::an_interpolating_heredoc_is_a_value_not_shell_text`
 at `src/python_backend/w7_tests.rs:656`:
-`assert!(py.contains("__sh_here([\"cat\"], "))` fails because the render is
+`assert!(py.contains("__sh_here([\"cat\"], "))` failed because the render is
 `print("hello more world text\n", end="")`.
 
 Concrete evidence that this predates M6a (commit `8c58b28f`, 2026-12-28):
@@ -276,8 +285,27 @@ Concrete evidence that this predates M6a (commit `8c58b28f`, 2026-12-28):
    text before rendering and the shared `cat_heredoc` transform lifts the
    literal heredoc to a native `Output` print. Same root cause as the stale
    `parse-heredoc-eof-unexpected` shape pin corrected above.
-4. This test is on the plan's explicit out-of-scope list; it was not changed,
-   skipped, blessed, or redefined.
+4. At the checkpoint this test was on the plan's explicit out-of-scope list;
+   it was not changed, skipped, or blessed there. In the follow-up it was
+   updated honestly to pin the native `Output` print shape, while keeping the
+   `render_and_compare` bash-vs-python3 stdout/exit check and the
+   no-`__HEREDOC__` / no-`__sh_bash(` assertions. It was not skipped or
+   deleted. Fresh `cargo test --lib python_backend::w7_tests` now gives
+   **44 passed / 0 failed**.
+
+## Post-commit follow-ups (2026-12-29)
+
+- [x] Census pins regenerated deliberately with `py-census-bless.sh --write`
+      from a fresh census; `py-idiom-census.sh --check` exits **0**
+      (`pins match (151 counters)`), log `/tmp/m6_repin_check.log`.
+- [x] The stale heredoc test updated as described above;
+      `python_backend::w7_tests` **44 passed / 0 failed**.
+- [x] `docs/PY-IDIOM-MISSION.md` updated with the verified M6 baseline.
+- [x] Tried and **rejected**: a native pipeline cut for
+      `echo … 2>/dev/null | head -1` passed fail-py 553/0/7 and w7 45/0, but
+      `harness/py-cut-weigh.sh` returned **FAIL B** (1 seam retired, +31 lines,
+      31.00 lines/seam against budget 5; helper lines +32). The experiment was
+      reverted; the committed baseline numbers stand.
 
 ## Summary table
 
@@ -289,11 +317,12 @@ Concrete evidence that this predates M6a (commit `8c58b28f`, 2026-12-28):
 | M6b predicate witnesses | PASS | all six flags native, 0 `__sh_bash(` |
 | M6c capture-side witnesses | PASS | stderr file / merge / `2>>` append / file-stdin native |
 | Output-arm witness | PASS | `output_statement_positional_arithmetic_is_guarded`; bash==python3 |
-| w7_tests | 43 pass / 1 fail | only failure is pre-existing `an_interpolating_heredoc...`, evidence above |
+| w7_tests | 44 pass / 0 fail | checkpoint was 43/1; the stale heredoc assertion was fixed honestly in follow-up, evidence above |
 | py-static --strict | PASS | 0 findings, 0 syntax, shape pins 150/0/0 |
 | full fail-py (fresh, resumed=0) | PASS | 553 pass / 0 fail / 7 skip (of 560) |
 | determinism | PASS | 553 programs, A≠B 0, A≠C 0 |
 | census `bashReentry` | 12 | matches pin; `bashReentryIn` 0; explanation above |
-| census `--check` | exit 4 | 34 counters moved vs committed pin by dollar fix + new witness example; intentional, pins not regenerated |
-| out-of-scope failures untouched | PASS | `an_interpolating_heredoc...` still fails unchanged |
-| commit/push/PR/merge | COMMITTED locally only | sh2perl commit + workspace bump; no push, PR, or merge |
+| census `--check` | PASS | exit 0, 151 counters match; 34 moved counters deliberately re-pinned in the M6 verification re-pin note |
+| formerly excluded heredoc test | FIXED in follow-up | stale shape assertion updated to native print; bash==python3 check retained; not skipped |
+| attempted seam cut | REJECTED | `py-cut-weigh.sh` FAIL B (+31 lines for 1 seam, budget 5); reverted |
+| commit/push/PR/merge | COMMITTED locally only | M6 baseline commits plus follow-up local commits; no push, PR, or merge |
