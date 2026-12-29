@@ -1609,6 +1609,12 @@ MODELS=(
   "str_splice_fold_real.rs:19:40"
   "status_reads_real.rs:11:40"
   "case_lowering_real.rs:19:40"
+  "lifetime_real.rs:9:40"
+  "numstr_real.rs:13:40"
+  "numeric_observed_real.rs:24:40"
+  "used_before_decl_real.rs:20:40"
+  "f32_narrow_real.rs:25:40"
+  "function_purity_real.rs:9:40"
 )
 
 BRIDGE_MODELS=(
