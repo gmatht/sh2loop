@@ -42,13 +42,19 @@ find_game_window() {
   return 1
 }
 
-# Start the game via play.sh (indefinite — no --fps-live).
-DISPLAY="$DISPLAY_VAL" setsid "$HERE/play.sh" --size "$SIZE" > "$LOG" 2>&1 < /dev/null &
+# Start the game via play.sh (indefinite — no --fps-live). The game's
+# documented scripted-input path is the key queue (MIMECROFT_KEYS): the
+# file is read before the window, and the FILE WINS, so starting the game
+# needs no X focus at all.
+KEYS=/tmp/opencode/test_max_keys.$$
+: > "$KEYS"
+DISPLAY="$DISPLAY_VAL" MIMECROFT_KEYS="$KEYS" setsid "$HERE/play.sh" --size "$SIZE" > "$LOG" 2>&1 < /dev/null &
 GAME_PID=$!
 
-# Wait for the game window (it appears late, after transpile + load).
+# Wait for the game window (it appears late, after transpile + load; allow
+# time for play.sh to rebuild the game if the runtime sources changed).
 WID=""
-for i in $(seq 1 90); do
+for i in $(seq 1 300); do
   WID=$(find_game_window) && break
   sleep 1
 done
@@ -59,8 +65,26 @@ if [ -z "${WID:-}" ]; then
 fi
 echo "test_max.sh: window $WID found"
 
-# Wait for a few frames to render (textures load in the first ~40 s).
+# Let the menu preview settle.
 sleep "$WAIT"
+
+# Start the game through the key queue. Re-append until the log says the
+# menu has been left: the menu consumes the key only on its next poll, and
+# the game truncates the queue once at startup, so the append must happen
+# after the window exists.
+printf 'space\n' >> "$KEYS"
+for i in $(seq 1 120); do
+  command grep -q "loading block textures" "$LOG" && break
+  printf 'space\n' >> "$KEYS"
+  sleep 1
+done
+# The texture load runs BEFORE the first game frame and contains no
+# rb_present, so the window still shows the last menu card until it is
+# done. Wait for "ready." before capturing.
+for i in $(seq 1 180); do
+  command grep -q "ready\." "$LOG" && break
+  sleep 1
+done
 
 # Maximize: resize to 3840x2160 and move to origin (no activate).
 echo "test_max.sh: maximizing window $WID to 3840x2160"
@@ -90,13 +114,26 @@ if [ -z "${SW:-}" ]; then
   exit 1
 fi
 
-# Capture the whole screen, then crop to the window rectangle.
+# Raise the game window (XRaiseWindow — no focus change) so it is not
+# obscured by other windows, then capture the screen and crop to the
+# window rectangle.
+#
+# The capture uses spectacle: ffmpeg's x11grab reads the X root window,
+# which is black on this composited session, while spectacle captures the
+# real screen. The game window is maximized to the primary screen at 0,0,
+# where the spectacle image is 1:1 with the X coordinates.
+DISPLAY="$DISPLAY_VAL" xdotool windowraise "$WID" 2>/dev/null
+sleep 1
 echo "test_max.sh: capturing screen ${SW}x${SH} and cropping to the window region"
 TMP=$(mktemp /tmp/opencode/test_max_screen.XXXXXX.png)
-DISPLAY="$DISPLAY_VAL" ffmpeg -y -f x11grab -video_size "${SW}x${SH}" \
-  -i "${DISPLAY_VAL}+0,0" -frames:v 1 "$TMP" > /tmp/opencode/test_max_ffmpeg.log 2>&1
+if command -v spectacle >/dev/null 2>&1; then
+  spectacle -b -o "$TMP" >/dev/null 2>&1
+else
+  DISPLAY="$DISPLAY_VAL" ffmpeg -y -f x11grab -video_size "${SW}x${SH}" \
+    -i "${DISPLAY_VAL}+0,0" -frames:v 1 "$TMP" > /tmp/opencode/test_max_ffmpeg.log 2>&1
+fi
 if [ ! -s "$TMP" ]; then
-  echo "test_max.sh: capture failed"; cat /tmp/opencode/test_max_ffmpeg.log; kill $GAME_PID; exit 1
+  echo "test_max.sh: capture failed"; kill $GAME_PID; exit 1
 fi
 
 # Crop to the window region and analyze (black% + top-right 99x99).
@@ -133,6 +170,6 @@ RC=$?
 # Stop the game.
 kill $GAME_PID 2>/dev/null
 pkill -f "mimecroft-fb-play" 2>/dev/null
-rm -f "$TMP"
+rm -f "$TMP" "$KEYS"
 echo "test_max.sh: done (exit $RC)"
 exit $RC
