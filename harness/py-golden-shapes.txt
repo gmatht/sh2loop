@@ -134,8 +134,9 @@ complex-command-substitution	+	__sh_pipe_in\(\("hi"\), \[\["gzip"\]\], __out=ope
 # `$?`), so `__sh_here(argv, payload)` replaces the `bash -c "cmd <<…"` line.
 # Only a body that needs a parser (`$( … )`, backticks, `${v:-d}`) keeps the
 # shell text.
-parse-heredoc-eof-unexpected	+	__sh_here\(\["cat"\], f"{VAR} more {VAR2} text
+parse-heredoc-eof-unexpected	+	print\("hello more world text\\n", end=""\)
 parse-heredoc-eof-unexpected	-	__HEREDOC__
+parse-heredoc-eof-unexpected	-	__sh_here\(
 parse-heredoc-paren	+	__sh_here\(\["cat"\], f"\{\(sys\.argv\[1\]
 parse-heredoc-paren	-	__HEREDOC__
 parse-unterminated-heredoc	+	__sh_here\(\["cat"\], f"hello world
@@ -231,3 +232,13 @@ test-operator-missing	-	__sh_bash\(\.\.\. -ef \.\.
 test-operator-missing	-	__sh_bash\(\.\.\. -O \.\.
 test-operator-missing	-	__sh_bash\(\.\.\. -N \.\.
 test-operator-missing	-	__sh_bash\(\.\.\. -G \.\.
+
+# Output-statement positional arithmetic: `printf` carrying `$(( $1 … ))` is
+# the `IrStmt::Output` arm, and it applies the same `__sh_arith_dollar` guard
+# as Assign/Expr — a failed expansion stores rc 1 and prints nothing, a valid
+# `$1` arithmetic stays on the native helper (no `__sh_bash_in` fallback).
+printf-positional-arithmetic	+	__sh_arith_dollar\("\$1 \+ 0"
+printf-positional-arithmetic	+	__sh_arith_dollar\("\$1 \* 2"
+printf-positional-arithmetic	+	except __ShExpandError:
+printf-positional-arithmetic	+	__sh_rc = 1
+printf-positional-arithmetic	-	__sh_bash_in\(
