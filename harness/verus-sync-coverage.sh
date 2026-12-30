@@ -875,6 +875,10 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     shir_native_echo:pin_*) echo native_pin_tests:$2 ;;
     shir_native_files_invariant:pin_*) echo native_pin_tests:$2 ;;
     shir_native_perl_emit:pin_*) echo native_pin_tests:$2 ;;
+    # The redirect pin names collide with the echo model's tests; the echo_*
+    # spellings are the redirect write-fold tests.
+    shir_native_redirect:pin_e_decodes_escapes) echo native_pin_tests:echo_e_decodes_escapes ;;
+    shir_native_redirect:pin_n_clears_the_newline) echo native_pin_tests:echo_n_clears_the_newline ;;
     shir_native_redirect:pin_*) echo native_pin_tests:$2 ;;
     shir_native_pipelines:pin_file_sort_orders_like_the_shell) echo UNMIRRORED ;;
     shir_native_pipelines:pin_file_sort_reads_the_leading_number) echo UNMIRRORED ;;
@@ -906,7 +910,7 @@ src_tests() {
     command grep -oE "(^|[[:space:]])fn [A-Za-z0-9_]+" "$root/sh2perl/src/$SRCDIR/$f.rs" | awk '{print $NF}' | sed 's/^fn //'
   done
   case "$MODEL" in
-    uae_terminators|copy_propagation|loop_int_lift)
+    uae_terminators|copy_propagation|loop_int_lift|process_subst)
       command grep -oE "(^|[[:space:]])fn [A-Za-z0-9_]+" \
         "$root/sh2perl/src/transforms/${MODEL}_pin_tests.rs" | awk '{print $NF}' | sed 's/^fn //' ;;
     # The status_folds / f1 / pipelines pins live in ONE generated module
@@ -979,7 +983,7 @@ echo "[guards]"
 case "$MODEL" in
   copy_propagation)
     # The def-before-read gate: a read at i folds iff its def index di < i.
-    command grep -q "filter(|(_, &di)| di < i)" "$SRC" \
+    command grep -Eq 'filter\(\|\(_, &di\)\| di < i\)|by_def\[cursor\]\.1 < i' "$SRC" \
       || fail "def-before-read gate (di < i) not found in source"
     echo "guard def-before-read di<i: PRESENT"
     # Opaque statements (Subshell/Background) are never folded into: the
