@@ -1058,7 +1058,7 @@ fn render_kind(
     let target = match kind {
         "estree" => debashl::shir::shir_to_estree_json(&prog).map_err(|e| format!("estree: {e}"))?,
         "perl" => debashl::perl_generator_fixed::generate(&prog),
-        "c" => debashl::c_backend::shir_to_c_named(&prog, source),
+        "c" => debashl::c_backend::shir_to_c_named(&prog, source)?,
         "go" => debashl::go_backend::shir_to_go(&prog),
         "python" => debashl::python_backend::shir_to_python(&prog),
         "sh" => debashl::sh_backend::shir_to_sh(&prog)?,
@@ -1911,20 +1911,6 @@ pub fn cli_at(
                     Err(e) => {
                         let _ = writeln!(stderr, "otranspiler: {e}");
                         return 1;
-                    }
-                }
-            } else {
-                estree_json
-            };
-            return match estree_json_to_js(root, &src_json) {
-                Ok(js) => write_out(stdout, stderr, &output, js.as_bytes()),
-                Err(e) => {
-                    let _ = writeln!(stderr, "otranspiler: {e}");
-                    1
-                }
-            };
-        }
-        return write_out(stdout, stderr, &output, estree_json.as_bytes());
                     }
                 }
             } else {
