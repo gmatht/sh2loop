@@ -965,12 +965,7 @@ while IFS= read -r pin; do
     # makes grep exit early, the writer takes SIGPIPE, and the pipeline
     # reports 141 — so a SUCCESSFUL lookup reads as drift whenever the
     # test list is larger than the pipe buffer (c_backend's is).
-    # A generated module is named by its FILE, not by a test inside it
-    # (native_pin_tests): the pin row's own name is the test. So accept the
-    # suite as `native_pin_tests:<pin>` when the pin name exists there.
-    if [ "${entry%%:*}" = "native_pin_tests" ] && command grep -qx "$pin" <<< "$ALL_TESTS"; then
-      echo "pin $pin -> test $mapped: MAPPED"
-    elif command grep -qx "$mapped" <<< "$ALL_TESTS"; then
+    if command grep -qx "$mapped" <<< "$ALL_TESTS"; then
       echo "pin $pin -> test $mapped: MAPPED"
     else
       fail "pin $pin maps to $mapped, which no longer exists in source"
@@ -982,9 +977,9 @@ echo
 echo "[guards]"
 case "$MODEL" in
   copy_propagation)
-    # The def-before-read gate: a read at i folds iff its def index di < i.
-    command grep -Eq 'filter\(\|\(_, &di\)\| di < i\)|by_def\[cursor\]\.1 < i' "$SRC" \
-      || fail "def-before-read gate (di < i) not found in source"
+    # The def-before-read gate: a read at i folds iff its def index is < i.
+    command grep -qF 'while cursor < by_def.len() && by_def[cursor].1 < i' "$SRC" \
+      || fail "def-before-read gate (by_def[cursor].1 < i) not found in source"
     echo "guard def-before-read di<i: PRESENT"
     # Opaque statements (Subshell/Background) are never folded into: the
     # fold_stmt arm returning false (code, not the doc comment).
