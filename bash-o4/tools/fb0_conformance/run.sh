@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# The pin scripts copy bash-O4 into a temp dir, so its exe-relative
+# sh2perl discovery no longer resolves; name the tree explicitly.
+export BASH_O4_SH2PERL="${BASH_O4_SH2PERL:-$(cd "$(dirname "$0")/../../.." && pwd)/sh2perl}"
 # fb0 device-contract conformance corpus.
 #
 # The fb0 channel (frames in, geometry and pixels out) is the whole surface a

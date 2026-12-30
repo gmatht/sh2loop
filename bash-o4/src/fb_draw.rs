@@ -1052,6 +1052,7 @@ struct CompiledPipe {
 
 type VkSurfaceKHR = u64;
 type VkSwapchainKHR = u64;
+type VkSemaphore = u64;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1133,6 +1134,24 @@ struct WsiSwapchain {
     /// Present pipeline for fb0-oriented sources (no 180 flip). Used when
     /// CPU-composited S_px is uploaded via upload_bgrx_to_color().
     present_pipe_noflip: Option<CompiledPipe>,
+    // ---- present-side double buffering + semaphore handoff --------------
+    // The present pass gets its OWN two command buffers, rotated every
+    // present, instead of reusing the frame machinery's `self.cmd`. The
+    // buffer a new present records into is therefore never the one the
+    // previous present submit is executing, so no CPU fence wait is needed
+    // before resetting it: only that slot's own fence (two presents old,
+    // normally already signalled) is collected.
+    present_cmds: [VkCommandBuffer; 2],
+    /// Fence of the submit made on `present_cmds[i]`, 0 when none is pending.
+    present_fences: [VkFence; 2],
+    /// Acquire semaphores: signalled by vkAcquireNextImageKHR, waited by the
+    /// frame/present submit (COLOR_ATTACHMENT_OUTPUT stage).
+    acq_sems: [VkSemaphore; 2],
+    /// Render-done semaphores: signalled by the submit, waited by
+    /// vkQueuePresentKHR.
+    render_sems: [VkSemaphore; 2],
+    /// Slot used by the last present (flipped at the start of the next one).
+    slot: usize,
     // resolved extension fns
     destroy_surface: unsafe extern "C" fn(vkffi::VkInstance, VkSurfaceKHR, *const c_void),
     destroy_swapchain: unsafe extern "C" fn(VkDevice, VkSwapchainKHR, *const c_void),
@@ -1338,6 +1357,13 @@ impl RasterRunner {
         // begin command buffer if needed
         let mut opened = false;
         if !self.frame_open {
+            // A just-submitted frame may still be executing `self.cmd`: the
+            // upload path runs right after end_frame_submit_only() left its
+            // fence pending. Resetting and re-recording the buffer under an
+            // in-flight submit is a use-while-in-flight (the present path
+            // avoided it with its own double-buffered command buffers, the
+            // upload recording does not, so it collects the fence here).
+            if self.pending_fence != 0 { self.wait_pending_fence()?; }
             vk_ok("upload-bgrx-reset", unsafe { (f.reset_command_buffer)(cmd, 0) })?;
             let bi = vkffi::VkCmdBeginInfo { s_type: 42, p_next: ptr::null(), flags: CMD_ONE_TIME, p_inheritance_info: ptr::null() };
             vk_ok("upload-bgrx-begin", unsafe { (f.begin_command_buffer)(cmd, &bi) })?;
@@ -5146,6 +5172,18 @@ impl RasterRunner {
     /// work can overlap with GPU execution. `wait_pending_fence` must be
     /// called before reading back or reusing frame resources.
     fn submit_cmd_async(&mut self) -> Result<(), String> {
+        self.submit_cmd_async_sems(0, 0)
+    }
+
+    /// `submit_cmd_async` with an optional semaphore handoff: the submit
+    /// waits `wait_sem` (0 = none) at COLOR_ATTACHMENT_OUTPUT and signals
+    /// `signal_sem` (0 = none). The WSI present path uses it to chain
+    /// swapchain-acquire → render → present without any CPU fence wait.
+    fn submit_cmd_async_sems(
+        &mut self,
+        wait_sem: VkSemaphore,
+        signal_sem: VkSemaphore,
+    ) -> Result<(), String> {
         if self.pending_fence != 0 {
             self.wait_pending_fence()?;
         }
@@ -5161,16 +5199,25 @@ impl RasterRunner {
         vk_ok("fence", unsafe {
             (f.create_fence)(dev, &fci, ptr::null(), &mut fence)
         })?;
+        let wait_mask: u32 = STAGE_COLOR_OUTPUT;
         let si = vkffi::VkSubmitInfo {
             s_type: 4,
             p_next: ptr::null(),
-            wait_count: 0,
-            p_wait_sems: ptr::null(),
-            p_wait_masks: ptr::null(),
+            wait_count: if wait_sem != 0 { 1 } else { 0 },
+            p_wait_sems: if wait_sem != 0 {
+                &wait_sem as *const VkSemaphore as *const c_void
+            } else {
+                ptr::null()
+            },
+            p_wait_masks: if wait_sem != 0 { &wait_mask } else { ptr::null() },
             cmd_count: 1,
             p_cmds: &self.cmd,
-            signal_count: 0,
-            p_signal_sems: ptr::null(),
+            signal_count: if signal_sem != 0 { 1 } else { 0 },
+            p_signal_sems: if signal_sem != 0 {
+                &signal_sem as *const VkSemaphore as *const c_void
+            } else {
+                ptr::null()
+            },
         };
         let sr = vk_ok("submit", unsafe {
             (f.queue_submit)(self.od.queue, 1, &si, fence)
@@ -5922,11 +5969,49 @@ impl RasterRunner {
         // may tear), then FIFO (vsynced). The nested compositor often only
         // advertises FIFO, but when a mode that is not vsync-blocking is
         // available the present thread must not be throttled by it.
+        //
+        // SH2_FB_WSI_PRESENT_MODE is honoured EXACTLY (0=IMMEDIATE,
+        // 1=MAILBOX, 2=FIFO) whenever the surface advertises that mode; a
+        // request for an unavailable mode falls back to the MAILBOX-first
+        // default and says so. Before this, an unsupported request silently
+        // became MAILBOX, so `SH2_FB_WSI_PRESENT_MODE=2` on an IMMEDIATE-only
+        // surface and a request for 0 both reported the same mode and the
+        // FIFO-vs-MAILBOX comparison measured nothing.
         let has = |m: u32| modes.iter().any(|&x| x == m);
-        let present_mode = if let Ok(v) = std::env::var("SH2_FB_WSI_PRESENT_MODE") {
-            let m = v.parse::<u32>().unwrap_or(1);
-            if has(m) { m } else { 1 }
-        } else if has(1) { 1 } else if has(0) { 0 } else { 2 }; // 0=IMMEDIATE 1=MAILBOX 2=FIFO
+        let default_mode = if has(1) { 1 } else if has(0) { 0 } else { 2 };
+        let requested = std::env::var("SH2_FB_WSI_PRESENT_MODE")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|m| *m <= 2);
+        let present_mode = match requested {
+            Some(m) if has(m) => m,
+            Some(m) => {
+                eprintln!(
+                    "fb_draw: WSI present mode {m} requested but not supported (available {:?}); using {default_mode}",
+                    modes
+                );
+                default_mode
+            }
+            None => default_mode,
+        };
+        {   // The one and only present-mode log line.
+            let name = match present_mode {
+                0 => "IMMEDIATE",
+                1 => "MAILBOX",
+                2 => "FIFO",
+                _ => "UNKNOWN",
+            };
+            match requested {
+                Some(_) => eprintln!(
+                    "fb_draw: WSI present mode = {present_mode} ({name}) [SH2_FB_WSI_PRESENT_MODE; available {:?}]",
+                    modes
+                ),
+                None => eprintln!(
+                    "fb_draw: WSI present mode = {present_mode} ({name}) [MAILBOX-first default; available {:?}]",
+                    modes
+                ),
+            }
+        }
 
         // THE SWAPCHAIN IS THE RUNNER'S RENDER SIZE, not the surface's
         // current extent. The finalize present pipeline has a STATIC
@@ -5951,7 +6036,12 @@ impl RasterRunner {
             );
         }
 
-        let mut image_count = caps.min_image_count + 1;
+        // Three images beyond the minimum (clamped to the surface's maximum):
+        // a small pool makes vkAcquireNextImageKHR stall waiting for the
+        // compositor to release the previous image, and the present path now
+        // keeps up to two frames in flight (see the double-buffered present
+        // command buffers), so the pool must be deeper than that.
+        let mut image_count = caps.min_image_count.saturating_add(3);
         if caps.max_image_count > 0 && image_count > caps.max_image_count {
             image_count = caps.max_image_count;
         }
@@ -6061,6 +6151,24 @@ impl RasterRunner {
             framebuffers.push(fb);
         }
 
+        // Present-side double buffering: two command buffers plus one
+        // acquire/render-done semaphore pair and one fence per slot. Built
+        // before the swapchain goes live; any failure unwinds everything
+        // created so far (the swapchain is destroyed here, so the caller's
+        // fallback path sees the same clean state as a failed acquire).
+        let sync = match self.alloc_wsi_present_sync() {
+            Ok(s) => s,
+            Err(e) => {
+                for fb2 in framebuffers { (self.gf.destroy_framebuffer)(self.dev(), fb2, ptr::null()); }
+                (self.gf.destroy_render_pass)(self.dev(), render_pass, ptr::null());
+                for v in &views { (self.gf.destroy_image_view)(self.dev(), *v, ptr::null()); }
+                destroy_swapchain(self.od.dev, swapchain, ptr::null());
+                destroy_surface(self.od.inst, surface, ptr::null());
+                return Err(e);
+            }
+        };
+        let (present_cmds, acq_sems, render_sems) = sync;
+
         self.wsi = Some(WsiSwapchain {
             display,
             window,
@@ -6074,16 +6182,69 @@ impl RasterRunner {
             framebuffers,
             present_pipe: None,
             present_pipe_noflip: None,
+            present_cmds,
+            present_fences: [0; 2],
+            acq_sems,
+            render_sems,
+            slot: 0,
             destroy_surface,
             destroy_swapchain,
             acquire_next_image,
             queue_present,
         });
+        // One log line for the whole life of this swapchain: the extent (the
+        // runner render size, never the window size), the present mode that
+        // was actually chosen, and the image count actually granted.
         eprintln!(
             "fb_draw: WSI swapchain active {}x{} fmt={} present_mode={} images={}",
             extent.width, extent.height, chosen_fmt.format, present_mode, nimg
         );
         Ok(())
+    }
+
+    /// Allocate the present path's double-buffered command buffers and
+    /// per-slot semaphores. `present_cmds[i]`/`acq_sems[i]`/`render_sems[i]`
+    /// belong to slot i; a submit on slot i waits `acq_sems[i]` and signals
+    /// `render_sems[i]`, which vkQueuePresentKHR then waits.
+    unsafe fn alloc_wsi_present_sync(
+        &self,
+    ) -> Result<([VkCommandBuffer; 2], [VkSemaphore; 2], [VkSemaphore; 2]), String> {
+        let vk = &self.od.vk;
+        let (inst, dev) = (self.od.inst, self.od.dev);
+        let mut cmds: [VkCommandBuffer; 2] = [ptr::null_mut(); 2];
+        let mut acq: [VkSemaphore; 2] = [0; 2];
+        let mut ren: [VkSemaphore; 2] = [0; 2];
+        let mut err: Option<String> = None;
+        for i in 0..2 {
+            match vkffi::create_semaphore(vk, inst, dev) {
+                Ok(s) => acq[i] = s,
+                Err(e) => { err = Some(e); break; }
+            }
+            match vkffi::create_semaphore(vk, inst, dev) {
+                Ok(s) => ren[i] = s,
+                Err(e) => { err = Some(e); break; }
+            }
+            // Command buffers come from the runner's pool (freed with it).
+            let cai = vkffi::VkCmdAllocInfo {
+                s_type: 40,
+                p_next: ptr::null(),
+                pool: self.cmd_pool,
+                level: 0,
+                count: 1,
+            };
+            let mut cmd: VkCommandBuffer = ptr::null_mut();
+            if let Err(e) = vk_ok("alloc-present-cmd", (self.gf.allocate_command_buffers)(dev, &cai, &mut cmd)) {
+                err = Some(e);
+                break;
+            }
+            cmds[i] = cmd;
+        }
+        if let Some(e) = err {
+            for s in acq { vkffi::destroy_semaphore(vk, inst, dev, s); }
+            for s in ren { vkffi::destroy_semaphore(vk, inst, dev, s); }
+            return Err(e);
+        }
+        Ok((cmds, acq, ren))
     }
 
     fn resolve_iproc<T: Copy>(&self, name: &str) -> Result<T, String> {
@@ -6237,30 +6398,49 @@ impl RasterRunner {
         if self.wsi.is_none() {
             return Err("WSI not active (set SH2_FB_WSI=1 and call bash_o4_fb_gpu_set_wsi_window)".to_string());
         }
-        // Pipelined: do NOT wait for the previous frame's fence here; overlap
-        // render with prior present. Fence is collected in submit_cmd_async
-        // when reusing the slot (two frames later).
+        // Pipelined: no CPU wait for the previous frame's fence here. The
+        // swapchain acquire hands the image over with a SEMAPHORE, the
+        // submit that renders into it waits that semaphore, signals a
+        // render-done semaphore, and vkQueuePresentKHR waits that — so the
+        // CPU never blocks for the GPU on the present path.
         while let Some(p) = self.retired_pipes.pop() {
             self.destroy_pipe(p);
         }
 
-        let (swapchain, acquire_next_image, queue_present, rp, extent, fb_count) = {
+        // Slot rotation: the present pass alternates between two command
+        // buffers, so the buffer being reset for THIS present is not the one
+        // the previous present submit is still executing.
+        let slot;
+        let (swapchain, acquire_next_image, queue_present, rp, extent, fb_count,
+             acq_sem, render_sem, present_cmd, prev_fence) = {
             let w = self.wsi.as_ref().unwrap();
-            (w.swapchain, w.acquire_next_image, w.queue_present, w.render_pass, w.extent, w.framebuffers.len())
+            slot = w.slot ^ 1;
+            (
+                w.swapchain, w.acquire_next_image, w.queue_present, w.render_pass,
+                w.extent, w.framebuffers.len(),
+                w.acq_sems[slot], w.render_sems[slot], w.present_cmds[slot],
+                w.present_fences[slot],
+            )
         };
         if fb_count == 0 {
             return Err("WSI swapchain has no framebuffers".to_string());
         }
 
-        // Acquire with a fence (simpler than semaphores; avoids adding
-        // semaphore FFI). We wait immediately, which is conservative but safe.
-        let fence_ci = vkffi::VkFenceCreateInfo { s_type: 8, p_next: ptr::null(), flags: 0 };
-        let mut acq_fence: VkFence = 0;
-        vk_ok("wsi-acquire-fence", unsafe { (self.gf.create_fence)(self.dev(), &fence_ci, ptr::null(), &mut acq_fence) })?;
+        // Reuse guard for this slot ONLY: its own submit is two presents old
+        // and is normally finished already, so this is a collection, not a
+        // stall. It also guarantees `acq_sem`/`render_sem` are unsignalled and
+        // `present_cmd` is free before vkAcquireNextImageKHR signals the
+        // semaphore and the buffer is reset.
+        if prev_fence != 0 {
+            let _ = unsafe { (self.gf.wait_for_fences)(self.dev(), 1, &prev_fence, 1, u64::MAX) };
+            unsafe { (self.gf.destroy_fence)(self.dev(), prev_fence, ptr::null()) };
+            self.wsi.as_mut().unwrap().present_fences[slot] = 0;
+        }
+
+        // Acquire: semaphore, no fence, no CPU wait.
         let mut image_index: u32 = 0;
-        let rc = unsafe { acquire_next_image(self.dev(), swapchain, u64::MAX, 0, acq_fence, &mut image_index) };
+        let rc = unsafe { acquire_next_image(self.dev(), swapchain, u64::MAX, acq_sem, 0, &mut image_index) };
         if rc == -1000001004 /* VK_ERROR_OUT_OF_DATE_KHR */ {
-            unsafe { (self.gf.destroy_fence)(self.dev(), acq_fence, ptr::null()) };
             let (disp, win) = if let Some(w) = self.wsi.as_ref() {
                 (w.display, w.window)
             } else {
@@ -6274,13 +6454,16 @@ impl RasterRunner {
             return Ok(());
         }
         if rc != vkffi::VK_SUCCESS && rc != 1000001003 /* SUBOPTIMAL_KHR */ {
-            unsafe { (self.gf.destroy_fence)(self.dev(), acq_fence, ptr::null()) };
             return Err(format!("vkAcquireNextImageKHR failed rc={rc}"));
         }
-        let _ = unsafe { (self.gf.wait_for_fences)(self.dev(), 1, &acq_fence, 1, u64::MAX) };
-        unsafe { (self.gf.destroy_fence)(self.dev(), acq_fence, ptr::null()) };
         let idx = image_index as usize;
         if idx >= fb_count {
+            // Unreachable unless the driver misbehaves. Retire the swapchain
+            // instead of continuing: the acquire already SIGNALLED this
+            // slot's semaphore and nothing will wait it, and a swapchain
+            // whose image indices do not fit its framebuffers cannot be
+            // presented anyway.
+            self.destroy_wsi();
             return Err(format!("swapchain image index {idx} out of range {fb_count}"));
         }
 
@@ -6318,28 +6501,36 @@ impl RasterRunner {
         }
 
         let f = self.gf;
-        let cmd = self.cmd;
-        // The previous submission may still be executing THIS command
-        // buffer: resetting/recording it now is a use-while-in-flight.
-        if self.pending_fence != 0 { self.wait_pending_fence()?; }
-        // If no frame is open, begin one so we can record the present pass.
-        if !self.frame_open {
-            vk_ok("wsi-reset-cmd", unsafe { (f.reset_command_buffer)(cmd, 0) })?;
+        // Which command buffer carries the present pass?
+        //  - a frame is still open: its records (world, HUD, upload) already
+        //    live in `self.cmd`, so the present pass must join them and be
+        //    submitted together; `self.cmd` is not in flight (a frame is
+        //    never opened on a buffer whose submit is still executing);
+        //  - no frame open: record into this slot's own present command
+        //    buffer, so no `self.cmd` in-flight fence wait is needed at all.
+        let own_cmd = !self.frame_open;
+        let cmd = if own_cmd {
+            vk_ok("wsi-reset-cmd", unsafe { (f.reset_command_buffer)(present_cmd, 0) })?;
             let bi = vkffi::VkCmdBeginInfo {
                 s_type: 42,
                 p_next: ptr::null(),
                 flags: CMD_ONE_TIME,
                 p_inheritance_info: ptr::null(),
             };
-            vk_ok("wsi-begin-cmd", unsafe { (f.begin_command_buffer)(cmd, &bi) })?;
-            self.frame_open = true;
-        }
+            vk_ok("wsi-begin-cmd", unsafe { (f.begin_command_buffer)(present_cmd, &bi) })?;
+            present_cmd
+        } else {
+            self.cmd
+        };
 
         // Any HUD records recorded this frame must reach the colour image
         // before it is sampled by the present pass. (Normally the runtime
         // has already closed the frame via end_frame_submit; this covers a
-        // direct present with the frame still open.)
-        self.flush_hud_composite()?;
+        // direct present with the frame still open.) Only meaningful while a
+        // frame is open: its records are in `cmd`.
+        if !own_cmd {
+            self.flush_hud_composite()?;
+        }
 
         // Transition color_img for shader read.
         let range = VkImageSubRange {
@@ -6409,22 +6600,55 @@ impl RasterRunner {
         }
 
         vk_ok("wsi-end-cmd", unsafe { (f.end_command_buffer)(cmd) })?;
-        self.frame_open = false;
-        // Pipelined submit: leave the fence pending so the next frame's
-        // present_wsi can overlap its render with this one's present. The
-        // fence is waited at the start of the next present (or teardown).
-        self.submit_cmd_async()?;
-        self.frame_submits += 1;
-        // vkQueuePresentKHR has no wait semaphore/fence here, so the
-        // submission must be complete before the image is handed over.
-        self.wait_pending_fence()?;
+        // The submit is the frame's (or the present-only) "frame submit": it
+        // WAITS the acquire semaphore at COLOR_ATTACHMENT_OUTPUT (the first
+        // point the swapchain image is written) and SIGNALS the render-done
+        // semaphore that vkQueuePresentKHR waits. No CPU wait anywhere: the
+        // fence is only collected when this slot's command buffer is reused.
+        let wait_mask: u32 = STAGE_COLOR_OUTPUT;
+        if own_cmd {
+            let fci = vkffi::VkFenceCreateInfo { s_type: 8, p_next: ptr::null(), flags: 0 };
+            let mut fence: VkFence = 0;
+            vk_ok("wsi-present-fence", unsafe {
+                (f.create_fence)(self.dev(), &fci, ptr::null(), &mut fence)
+            })?;
+            let si = vkffi::VkSubmitInfo {
+                s_type: 4,
+                p_next: ptr::null(),
+                wait_count: 1,
+                p_wait_sems: &acq_sem as *const VkSemaphore as *const c_void,
+                p_wait_masks: &wait_mask,
+                cmd_count: 1,
+                p_cmds: &cmd,
+                signal_count: 1,
+                p_signal_sems: &render_sem as *const VkSemaphore as *const c_void,
+            };
+            let sr = vk_ok("wsi-submit", unsafe {
+                (f.queue_submit)(self.od.queue, 1, &si, fence)
+            });
+            if let Err(e) = sr {
+                unsafe { (f.destroy_fence)(self.dev(), fence, ptr::null()) };
+                return Err(e);
+            }
+            self.wsi.as_mut().unwrap().present_fences[slot] = fence;
+            self.frame_submits += 1;
+        } else {
+            self.frame_open = false;
+            // `submit_cmd_async_sems` counts the submit itself.
+            self.submit_cmd_async_sems(acq_sem, render_sem)?;
+        }
+        self.wsi.as_mut().unwrap().slot = slot;
+        // Do NOT wait for the fence here: vkQueuePresentKHR is queued after
+        // this submit on the same queue and waits `render_sem`, so the
+        // presentation engine sees the rendered image. Waiting serialised
+        // the CPU behind the render (measured swap ~88 ms/frame at 4K).
 
         let sc = self.wsi.as_ref().unwrap().swapchain;
         let present_info = VkPresentInfoKHR {
             s_type: 1000001001, // VK_STRUCTURE_TYPE_PRESENT_INFO_KHR
             p_next: ptr::null(),
-            wait_semaphore_count: 0,
-            p_wait_semaphores: ptr::null(),
+            wait_semaphore_count: 1,
+            p_wait_semaphores: &render_sem as *const VkSemaphore,
             swapchain_count: 1,
             p_swapchains: &sc,
             p_image_indices: &image_index,
@@ -6444,6 +6668,24 @@ impl RasterRunner {
         // Ensure GPU is idle before destroying swapchain resources.
         if self.pending_fence != 0 {
             let _ = self.wait_pending_fence();
+        }
+        // Present-side sync: a slot fence may still be pending; the
+        // semaphores must not be destroyed while a submit could signal or
+        // wait them.
+        for i in 0..2 {
+            let fence = wsi.present_fences[i];
+            if fence != 0 {
+                let _ = unsafe { (f.wait_for_fences)(dev, 1, &fence, 1, u64::MAX) };
+                unsafe { (f.destroy_fence)(dev, fence, ptr::null()) };
+                wsi.present_fences[i] = 0;
+            }
+            vkffi::destroy_semaphore(&self.od.vk, self.od.inst, dev, wsi.acq_sems[i]);
+            vkffi::destroy_semaphore(&self.od.vk, self.od.inst, dev, wsi.render_sems[i]);
+            wsi.acq_sems[i] = 0;
+            wsi.render_sems[i] = 0;
+            // The present command buffers are pool-owned: they are freed with
+            // `cmd_pool` in Drop, which runs after this.
+            wsi.present_cmds[i] = ptr::null_mut();
         }
         if let Some(pipe) = wsi.present_pipe.take() {
             self.destroy_pipe(pipe);
@@ -6529,6 +6771,56 @@ mod tests {
         assert_eq!(std::mem::size_of::<VkBufferImageCopy>(), 56);
         assert_eq!(std::mem::size_of::<VkDescriptorImageInfo>(), 24);
         assert_eq!(std::mem::size_of::<PushConstants>(), 48);
+    }
+
+    /// The WSI present path's sync contract, exercised without a surface:
+    /// a queue submit that SIGNALS a binary semaphore, then a second submit
+    /// that WAITS it (and signals another). That is the
+    /// acquire → render → present handoff with the swapchain removed, so it
+    /// validates vkCreateSemaphore/vkDestroySemaphore and the
+    /// VkSubmitInfo wait/signal fields end to end on whatever device is
+    /// present (lavapipe included).
+    #[test]
+    fn submit_semaphore_handoff() {
+        let mut r = match RasterRunner::new(16, 16) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("SKIP submit_semaphore_handoff: {e}");
+                return;
+            }
+        };
+        let (inst, dev) = (r.od.inst, r.od.dev);
+        let sem_a = vkffi::create_semaphore(&r.od.vk, inst, dev).expect("create semaphore A");
+        let sem_b = vkffi::create_semaphore(&r.od.vk, inst, dev).expect("create semaphore B");
+        assert_ne!(sem_a, 0, "null semaphore A");
+        assert_ne!(sem_b, 0, "null semaphore B");
+        let f = r.gf;
+        let begin = |r: &mut RasterRunner, f: &GfxFns| {
+            let bi = vkffi::VkCmdBeginInfo {
+                s_type: 42,
+                p_next: ptr::null(),
+                flags: CMD_ONE_TIME,
+                p_inheritance_info: ptr::null(),
+            };
+            vk_ok("test-begin", unsafe { (f.begin_command_buffer)(r.cmd, &bi) }).expect("begin cmd");
+        };
+
+        // Submit 1: an empty recording that signals A.
+        r.begin_frame().expect("begin_frame");
+        vk_ok("test-end", unsafe { (f.end_command_buffer)(r.cmd) }).expect("end cmd");
+        r.frame_open = false;
+        r.submit_cmd_async_sems(0, sem_a).expect("submit signal A");
+        r.wait_pending_fence().expect("fence after signal A");
+
+        // Submit 2: waits A (signalled above) and signals B.
+        vk_ok("test-reset", unsafe { (f.reset_command_buffer)(r.cmd, 0) }).expect("reset cmd");
+        begin(&mut r, &f);
+        vk_ok("test-end", unsafe { (f.end_command_buffer)(r.cmd) }).expect("end cmd");
+        r.submit_cmd_async_sems(sem_a, sem_b).expect("submit wait A signal B");
+        r.wait_pending_fence().expect("fence after the semaphore chain");
+
+        vkffi::destroy_semaphore(&r.od.vk, inst, dev, sem_a);
+        vkffi::destroy_semaphore(&r.od.vk, inst, dev, sem_b);
     }
 
     /// Probe: draw overlay records into the HUD layer and composite them

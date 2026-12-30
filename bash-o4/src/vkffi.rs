@@ -44,6 +44,11 @@ pub(crate) type VkDescriptorSet = u64;
 pub(crate) type VkCommandPool = u64;
 pub(crate) type VkCommandBuffer = *mut c_void;
 pub(crate) type VkFence = u64;
+/// Non-dispatchable handle (u64 on 64-bit Vulkan). Binary semaphores are how
+/// a swapchain acquire hands the image to a queue submit without a CPU-side
+/// fence wait (see `fb_draw::present_wsi`).
+#[allow(dead_code)]
+pub(crate) type VkSemaphore = u64;
 pub(crate) type VkResult = i32;
 pub(crate) const VK_SUCCESS: VkResult = 0;
 
@@ -104,6 +109,8 @@ const STYPE_DEVICE_CREATE_INFO: u32 = 3;
 const STYPE_SUBMIT_INFO: u32 = 4;
 const STYPE_MEMORY_ALLOCATE_INFO: u32 = 5;
 const STYPE_FENCE_CREATE_INFO: u32 = 8;
+#[allow(dead_code)]
+pub(crate) const STYPE_SEMAPHORE_CREATE_INFO: u32 = 9;
 const STYPE_BUFFER_CREATE_INFO: u32 = 12;
 #[allow(dead_code)]
 pub(crate) const STYPE_SHADER_MODULE_CREATE_INFO: u32 = 16;
@@ -434,6 +441,17 @@ pub(crate) struct VkSubmitInfo {
 #[repr(C)]
 #[allow(dead_code)]
 pub(crate) struct VkFenceCreateInfo {
+    pub(crate) s_type: u32,
+    pub(crate) p_next: *const c_void,
+    pub(crate) flags: u32,
+}
+
+/// `VkSemaphoreCreateInfo` (vulkan_core.h): 24 bytes, sType 9. Binary
+/// semaphore; `flags` is reserved and must be 0 (timeline needs a
+/// `VkSemaphoreTypeCreateInfo` in pNext).
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct VkSemaphoreCreateInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
     pub(crate) flags: u32,
@@ -939,6 +957,47 @@ pub(crate) fn get_swapchain_images_khr(
     })?;
     out.truncate(n as usize);
     Ok(out)
+}
+
+/// Create a binary semaphore (the WSI acquire/render-done handoff between
+/// `vkAcquireNextImageKHR`, the queue submit and `vkQueuePresentKHR`).
+#[allow(dead_code)]
+pub(crate) fn create_semaphore(
+    vk: &Vk,
+    inst: VkInstance,
+    dev: VkDevice,
+) -> Result<VkSemaphore, String> {
+    let f: unsafe extern "C" fn(
+        VkDevice,
+        *const VkSemaphoreCreateInfo,
+        *const c_void,
+        *mut VkSemaphore,
+    ) -> VkResult = vk.dproc(inst, dev, "vkCreateSemaphore");
+    let ci = VkSemaphoreCreateInfo {
+        s_type: STYPE_SEMAPHORE_CREATE_INFO,
+        p_next: ptr::null(),
+        flags: 0,
+    };
+    let mut sem: VkSemaphore = 0;
+    vk_ok("create-semaphore", unsafe {
+        f(dev, &ci, ptr::null(), &mut sem)
+    })?;
+    Ok(sem)
+}
+
+#[allow(dead_code)]
+pub(crate) fn destroy_semaphore(
+    vk: &Vk,
+    inst: VkInstance,
+    dev: VkDevice,
+    semaphore: VkSemaphore,
+) {
+    if semaphore == 0 {
+        return;
+    }
+    let f: unsafe extern "C" fn(VkDevice, VkSemaphore, *const c_void) -> () =
+        vk.dproc(inst, dev, "vkDestroySemaphore");
+    unsafe { f(dev, semaphore, ptr::null()) };
 }
 
 #[allow(dead_code)]
@@ -2116,6 +2175,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<VkCmdBeginInfo>(), 32);
         assert_eq!(std::mem::size_of::<VkSubmitInfo>(), 72);
         assert_eq!(std::mem::size_of::<VkFenceCreateInfo>(), 24);
+        assert_eq!(std::mem::size_of::<VkSemaphoreCreateInfo>(), 24);
     }
 
     #[test]
