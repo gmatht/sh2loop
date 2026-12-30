@@ -1,5 +1,10 @@
 #!/usr/bin/env sh2perl
 # rb-raster.sh — a software rasterizer for /dev/fb0, in plain bash.
+
+# The world-xz tiling threshold and its predicate (FB_WIDE_SX /
+# rbc_is_wide) are GENERATED from sh2perl/runtime/fbdev.h into
+# cube_tables.sh, which this file sources below — the rule has one
+# definition and this file must not carry a copy of it.
 #
 # WHAT IT IS
 #   The game's draw backend as shell functions. The scene code calls
@@ -102,6 +107,34 @@ RBF_CRT=0
 RBF_CORRUPT=0
 RBF_VW=320
 RBF_VH=240
+
+# Fragment / projection program parameters. ONE DEFINITION: rb_project,
+# rb_frag and the device runtime all read these (the device copies them
+# through bash-o4/tools/gen_cube_tables.py, which transpiles MIMEcroft_fb.sh
+# with otranspiler; never transcribe them into C, Rust or GLSL by hand).
+RB_TINT_MAX=127
+RB_TINT_DIV=1000
+RB_TEX_DIV=128
+RB_CRT_PERIOD=6
+RB_CRT_NUM=90
+RB_CRT_DEN=100
+RB_CRACK_SLOT=9
+RB_CRACK_DIV=4
+RB_MIX_MAX=127
+RB_MIX_DIV=128
+RB_CORRUPT_X=7
+RB_CORRUPT_Y=13
+RB_CORRUPT_MOD=97
+RB_VIG_EDGE=450
+RB_VIG_MAX=30
+RB_VIG_DIV=256
+RB_PROJ_XNUM=7
+RB_PROJ_XDEN=10
+RB_PROJ_YNUM=45
+RB_PROJ_YDEN=100
+RB_PROJ_SHIFT_DIV=1000000
+RB_PROJ_Z_DIV=64
+RB_THIN=100
 # camera state (VSC units + VSC cos/sin)
 RBC_X=0
 RBC_Y=0
@@ -229,8 +262,17 @@ rb_resize() {
   rbrs_h=$((rbrs_h + 0))
   if [ "$rbrs_w" -lt 8 ]; then rbrs_w=8; fi
   if [ "$rbrs_h" -lt 8 ]; then rbrs_h=8; fi
+  # 4 digits per side keep disp_w/disp_h (5-byte strings on the C path)
+  # intact. The 1024-row ceiling is the ROW STORE's (RFB_ROWS holds one
+  # hex string per row for the default `pixels` backend); `blocks` draws
+  # into the C surface, which has no row cap, so it may go to UHD height
+  # only with MIMECROFT_DRAW=blocks — that ceiling is what silently
+  # refused 1920x1080 (and half-sheared the 1440p preset) before.
   if [ "$rbrs_w" -gt 4096 ]; then rbrs_w=4096; fi
-  if [ "$rbrs_h" -gt 1024 ]; then rbrs_h=1024; fi
+  case ${MIMECROFT_DRAW:-pixels} in
+    pixels) if [ "$rbrs_h" -gt 1024 ]; then rbrs_h=1024; fi ;;
+    *)      if [ "$rbrs_h" -gt 2160 ]; then rbrs_h=2160; fi ;;
+  esac
   # arithmetic, not a plain copy: RFBW/RFBH are INT scalars and they sit
   # in the rasterizer's inner loop bounds — assigning the string arguments
   # straight in makes them char* (measured: `atoll(RFBH)` in every row
@@ -561,8 +603,8 @@ rb_project() {
   rbp_y=$2
   rbp_w=$3
   if [ "$rbp_w" -lt "$RB_WNEAR" ]; then rbp_w=$RB_WNEAR; fi
-  rbp_ndx=$((rbp_x * 7 / 10 + RBC_SHIFT * rbp_w / 1000000))
-  rbp_ndy=$((rbp_y * 45 / 100))
+  rbp_ndx=$((rbp_x * RB_PROJ_XNUM / RB_PROJ_XDEN + RBC_SHIFT * rbp_w / RB_PROJ_SHIFT_DIV))
+  rbp_ndy=$((rbp_y * RB_PROJ_YNUM / RB_PROJ_YDEN))
   rbp_sx=$(( (rbp_ndx * SSC / rbp_w + SSC) * RFBW / 2 ))
   rbp_sy=$(( (SSC - rbp_ndy * SSC / rbp_w) * RFBH / 2 ))
 }
@@ -622,7 +664,9 @@ rb_cube() {
   if [ "$rbc_tex" = "" ]; then rbc_tex=-1; fi
   if [ "$rbc_dam" = "" ]; then rbc_dam=0; fi
   rbc_wide=0
-  if [ "$rbc_sx" -gt 1100 ]; then rbc_wide=1; fi
+  # The world-xz tiling rule: rbc_sx is MILLI world units, and rbc_is_wide
+  # is the generated predicate (fbdev.h FB_WIDE_X) — no threshold here.
+  if rbc_is_wide "$rbc_sx"; then rbc_wide=1; fi
   rbc_thin=0
   if [ "$rbc_sy" -lt 100 ] && [ "$rbc_wide" -eq 0 ]; then rbc_thin=1; fi
   rbc_i=0
@@ -1178,43 +1222,43 @@ rb_frag() {
   rbx_uu=$rbp_fu
   rbx_vv=$rbp_fv
   rb_tex_sample $rbx_s $rbx_uu $rbx_vv
-  rbp_tr=$((rbp_fsh * rbc_ur / 1000))
-  rbp_tr=$((rbp_tr * 127 / 1000))
-  rbp_tg=$((rbp_fsh * rbc_ug / 1000))
-  rbp_tg=$((rbp_tg * 127 / 1000))
-  rbp_tb=$((rbp_fsh * rbc_ub / 1000))
-  rbp_tb=$((rbp_tb * 127 / 1000))
+  rbp_tr=$((rbp_fsh * rbc_ur / RB_TINT_DIV))
+  rbp_tr=$((rbp_tr * RB_TINT_MAX / RB_TINT_DIV))
+  rbp_tg=$((rbp_fsh * rbc_ug / RB_TINT_DIV))
+  rbp_tg=$((rbp_tg * RB_TINT_MAX / RB_TINT_DIV))
+  rbp_tb=$((rbp_fsh * rbc_ub / RB_TINT_DIV))
+  rbp_tb=$((rbp_tb * RB_TINT_MAX / RB_TINT_DIV))
   if [ "$rbp_tr" -lt 0 ]; then rbp_tr=0; fi
   if [ "$rbp_tg" -lt 0 ]; then rbp_tg=0; fi
   if [ "$rbp_tb" -lt 0 ]; then rbp_tb=0; fi
-  rbp_fr=$((rbp_tr * rbx_r / 128))
-  rbp_fg=$((rbp_tg * rbx_g / 128))
-  rbp_fb=$((rbp_tb * rbx_b / 128))
+  rbp_fr=$((rbp_tr * rbx_r / RB_TEX_DIV))
+  rbp_fg=$((rbp_tg * rbx_g / RB_TEX_DIV))
+  rbp_fb=$((rbp_tb * rbx_b / RB_TEX_DIV))
   if [ "$RBF_CRT" -eq 1 ]; then
-    rbp_scan=$((rbp_fy % 6))
+    rbp_scan=$((rbp_fy % RB_CRT_PERIOD))
     if [ "$rbp_scan" -eq 0 ]; then
-      rbp_fr=$((rbp_fr * 90 / 100))
-      rbp_fg=$((rbp_fg * 90 / 100))
-      rbp_fb=$((rbp_fb * 90 / 100))
+      rbp_fr=$((rbp_fr * RB_CRT_NUM / RB_CRT_DEN))
+      rbp_fg=$((rbp_fg * RB_CRT_NUM / RB_CRT_DEN))
+      rbp_fb=$((rbp_fb * RB_CRT_NUM / RB_CRT_DEN))
     fi
   fi
   if [ "$rbp_fdam" -gt 0 ]; then
-    rbp_csz=${RBTEX_SZ[9]}
+    rbp_csz=${RBTEX_SZ[$RB_CRACK_SLOT]}
     if [ "$rbp_csz" -gt 0 ]; then
-      rbx_s=9
+      rbx_s=$RB_CRACK_SLOT
       rbx_uu=$rbp_fu
       rbx_vv=$rbp_fv
       rb_tex_sample $rbx_s $rbx_uu $rbx_vv
-      rbp_mix=$((rbp_fdam * rbx_a / 4))
-      if [ "$rbp_mix" -gt 127 ]; then rbp_mix=127; fi
-      rbp_fr=$((rbp_fr - (rbp_fr - rbx_r) * rbp_mix / 128))
-      rbp_fg=$((rbp_fg - (rbp_fg - rbx_g) * rbp_mix / 128))
-      rbp_fb=$((rbp_fb - (rbp_fb - rbx_b) * rbp_mix / 128))
+      rbp_mix=$((rbp_fdam * rbx_a / RB_CRACK_DIV))
+      if [ "$rbp_mix" -gt $RB_MIX_MAX ]; then rbp_mix=$RB_MIX_MAX; fi
+      rbp_fr=$((rbp_fr - (rbp_fr - rbx_r) * rbp_mix / RB_MIX_DIV))
+      rbp_fg=$((rbp_fg - (rbp_fg - rbx_g) * rbp_mix / RB_MIX_DIV))
+      rbp_fb=$((rbp_fb - (rbp_fb - rbx_b) * rbp_mix / RB_MIX_DIV))
     fi
   fi
   if [ "$RBF_CORRUPT" -eq 1 ]; then
-    rbp_hash=$((rbp_fx * 7 + rbp_fy * 13))
-    rbp_cor=$((rbp_hash % 97))
+    rbp_hash=$((rbp_fx * RB_CORRUPT_X + rbp_fy * RB_CORRUPT_Y))
+    rbp_cor=$((rbp_hash % RB_CORRUPT_MOD))
     if [ "$rbp_cor" -eq 0 ]; then
       rbp_fr=255
       rbp_fg=$((rbp_fg / 2))
@@ -1229,12 +1273,12 @@ rb_frag() {
     if [ "$rbp_vx" -lt 0 ]; then rbp_vx=$((0 - rbp_vx)); fi
     if [ "$rbp_vy" -lt 0 ]; then rbp_vy=$((0 - rbp_vy)); fi
     rbp_edge=$((rbp_vx + rbp_vy))
-    if [ "$rbp_edge" -gt 450 ]; then
-      rbp_dim=$((rbp_edge - 450))
-      if [ "$rbp_dim" -gt 30 ]; then rbp_dim=30; fi
-      rbp_fr=$((rbp_fr - rbp_fr * rbp_dim / 256))
-      rbp_fg=$((rbp_fg - rbp_fg * rbp_dim / 256))
-      rbp_fb=$((rbp_fb - rbp_fb * rbp_dim / 256))
+    if [ "$rbp_edge" -gt $RB_VIG_EDGE ]; then
+      rbp_dim=$((rbp_edge - $RB_VIG_EDGE))
+      if [ "$rbp_dim" -gt $RB_VIG_MAX ]; then rbp_dim=$RB_VIG_MAX; fi
+      rbp_fr=$((rbp_fr - rbp_fr * rbp_dim / RB_VIG_DIV))
+      rbp_fg=$((rbp_fg - rbp_fg * rbp_dim / RB_VIG_DIV))
+      rbp_fb=$((rbp_fb - rbp_fb * rbp_dim / RB_VIG_DIV))
     fi
   fi
   if [ "$rbp_fr" -lt 0 ]; then rbp_fr=0; fi

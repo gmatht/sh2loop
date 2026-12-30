@@ -35,14 +35,19 @@ pub mod cudaffi;
 pub mod cu_candidacy;
 pub mod devices;
 pub mod fb_draw;
+pub mod fb_draw_proof;
+#[cfg(test)]
+mod fb_escape_pin;
 pub mod fbnode;
 pub mod fetch;
 pub mod fb_frag;
 pub mod fb_gpu_ffi;
+pub mod fb_program_gen;
 pub mod int_cycles;
 pub mod pipeline;
 pub mod py;
 pub mod shader;
+pub mod stage_ref;
 pub mod tcc;
 pub mod vkffi;
 

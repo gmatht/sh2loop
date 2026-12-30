@@ -11,13 +11,13 @@ WHAT
     - display: reads the raw file and PutImages it into an X11 window
       whenever its pixels change (nearest-neighbour x2 => 640x480 via
       PIL resize), plus on Expose / MapNotify.
-    - keyboard: every KeyPress in the window is translated to the game's
-      own key vocabulary (w/a/s/d/q/e/r/f, digits, h/l/i/k for the
-      arrows, " " for SPACE, blank line for ENTER/Return, "." for
-      Escape) and APPENDED to the queue file the game's key_next()
-      consumes head-first. The game picks it up on a later frame; an
-      external writer appending mid-run is the documented interactive
-      path.
+    - keyboard: every initial KeyPress in the window (auto-repeat
+      events ignored) is translated to the game's own key vocabulary
+      (w/a/s/d/q/e/r/f, digits, h/l/i/k for the arrows, " " for SPACE,
+      blank line for ENTER/Return, "." for Escape) and APPENDED to the
+      queue file the game's key_next() consumes head-first. The game
+      picks it up on a later frame; an external writer appending mid-run
+      is the documented interactive path.
 
 USAGE
     fbview.py [--fb PATH] [--keys PATH] [--scale N] [--size WxH]
@@ -192,7 +192,7 @@ def main(argv):
     win = root.create_window(
         50, 50, ww, wh, 0, screen.root_depth,
         X.InputOutput, X.CopyFromParent,
-        event_mask=(X.ExposureMask | X.KeyPressMask |
+        event_mask=(X.ExposureMask | X.KeyPressMask | X.KeyReleaseMask |
                     X.StructureNotifyMask),
     )
     win.set_wm_name("MIMEcroft (fb0 viewer)")
@@ -246,6 +246,11 @@ def main(argv):
 
     last_data = None
 
+    # Track which physical keys are currently down so X auto-repeat
+    # (KeyPress, repeat KeyPress, ..., KeyRelease) collapses to one
+    # forwarded keypress per press/release cycle.
+    _pressed_keys = {}
+
     frames = 0
     # end-to-end fps: frames this window actually painted, per wall second.
     # The game's own FPS readout counts renders; this counts presents, so it
@@ -288,10 +293,19 @@ def main(argv):
                           f"frames", flush=True)
                     return 0
             elif ev.type == X.KeyPress:
+                # Ignore X auto-repeat: hold a key and the server sends
+                # KeyPress, (repeat) KeyPress, ..., KeyRelease. Only the
+                # initial press is a real new keypress; repeats would fan
+                # the game with many rapid identical keys.
                 keysym = disp.keycode_to_keysym(ev.detail, 0)
                 game_key = keysym_to_game(keysym)
                 if game_key is None:
                     continue
+                kc = ev.detail  # keycode — stable for a given physical key
+                pressed = _pressed_keys.get(kc, False)
+                if pressed:
+                    continue  # auto-repeat: already down
+                _pressed_keys[kc] = True
                 try:
                     with open(keys_path, "a") as f:
                         f.write(game_key + "\n")
@@ -304,6 +318,8 @@ def main(argv):
                 if game_key in ("q", "."):
                     print("fbview: quit key forwarded; "
                           "closing after the game exits", flush=True)
+            elif ev.type == X.KeyRelease:
+                _pressed_keys[ev.detail] = False
         # 4 ms, not 16: the game presents in bursts (a frame is a
         # truncate plus a handful of writes), and a 16 ms poll made the
         # mtime gate coalesce neighbouring frames into one present. The

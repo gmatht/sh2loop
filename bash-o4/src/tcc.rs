@@ -195,6 +195,13 @@ pub struct LinkNeeds {
     /// `-lm`, and dlopens rather than linking libasound so a box with
     /// no sound at all still BUILDS.
     pub fbs: bool,
+    /// The GPU host split (`runtime/fb_gpu.c`). Pulled in by the render
+    /// naming <fb_gpu.h>, which the C backend does ONLY when it emits a
+    /// `_sh_gpu_*` split — so a program with no accepted GPU site links
+    /// exactly what it linked before. It needs `-ldl`: the generated
+    /// executable is a separate process and reaches the Rust host
+    /// (`bash_o4_fb_gpu_*`) by dlopen, not by a link-time symbol.
+    pub gpu: bool,
 }
 
 /// Why a link could not even be ATTEMPTED.
@@ -243,6 +250,14 @@ pub fn link_needs(c_src: &str) -> LinkNeeds {
         fb: c_src.contains("fbdev.h"),
         fbi: c_src.contains("fbinput.h"),
         fbs: c_src.contains("fbsound.h"),
+        // `fb_gpu.h` in the render means a `_sh_gpu_*` split site. `fbdev.h`
+        // ALSO needs the GPU half: fbdev.c's present/collect path calls
+        // `fb_gpu_frame_pending`/`fb_gpu_blocks_ready` unconditionally (the
+        // frame-write precedence decision lives there), and the device calls
+        // the split entry points. Linking fbdev.c alone therefore dies on
+        // undefined references, which is a LINK error, not a fallback: a
+        // program that draws at all needs both halves of the device.
+        gpu: c_src.contains("fb_gpu.h") || c_src.contains("fbdev.h"),
     }
 }
 
@@ -309,6 +324,40 @@ fn find_fbsound(cache_root: &Path) -> Result<PathBuf, String> {
     find_fbdev_src(cache_root, "fbsound.c")
 }
 
+/// True for a GCC/clang/tcc optimisation-level flag (`-O`, `-O2`, `-Os`,
+/// `-Oz`, `-Ofast`, …). Only the level matters: the caller uses this to
+/// decide whether the default `-O3` would be overridden anyway.
+fn is_opt_level_flag(a: &str) -> bool {
+    a == "-O" || (a.starts_with("-O") && a.len() > 2)
+}
+
+/// The codegen flags passed to cc, in order.
+///
+/// `$BASH_O4_CFLAGS`, when set, is whitespace-split and used as the flag
+/// list — the value is a flat list (`-O2 -fno-strict-aliasing`), not a
+/// shell program, so no quoting is needed for any flag this accepts.
+/// When it names its own `-O` level the default `-O3` is omitted rather
+/// than emitted-then-overridden: the command line shown under
+/// `BASH_O4_DEBUG_CC=1` then says exactly what the compiler used, and a
+/// future compiler that warns on a repeated level stays quiet.
+/// Unset (or blank) yields the historical single `-O3`, byte for byte.
+fn cc_codegen_flags(cflags: Option<&str>) -> Vec<String> {
+    let user: Vec<String> = cflags
+        .unwrap_or("")
+        .split_whitespace()
+        .map(|s| s.to_string())
+        .collect();
+    if user.is_empty() {
+        return vec!["-O3".to_string(), "-march=native".to_string()];
+    }
+    let mut flags = Vec::with_capacity(user.len() + 1);
+    if !user.iter().any(|f| is_opt_level_flag(f)) {
+        flags.push("-O3".to_string());
+    }
+    flags.extend(user);
+    flags
+}
+
 /// Compile `c_file` to `out_exe` with exactly `tc` (no fallback).
 /// Shared by AOT and JIT-temp compilation. `cache_root` is where the
 /// fb0 device is materialised (see `crate::devices`); nothing else
@@ -346,6 +395,13 @@ fn compile_exe(
         }
     }
     cmd.arg("-o").arg(out_exe).arg(c_file);
+    // Optimisation is NOT hard-coded: `$BASH_O4_CFLAGS` selects it (see
+    // cc_codegen_flags), defaulting to the historical -O3. play.sh sets
+    // `-O2 -fno-strict-aliasing` for the one-shot player build, where cc
+    // compile time dominates and -O3 buys little over -O2.
+    for f in cc_codegen_flags(std::env::var("BASH_O4_CFLAGS").ok().as_deref()) {
+        cmd.arg(f);
+    }
     // NOTE: `-lm`/`-lgmp` are appended at the END (see below), not here.
     // Link ORDER is significant for the cc/gcc/clang fallback: GNU ld
     // resolves a library's symbols against the objects already seen, so
@@ -392,6 +448,17 @@ fn compile_exe(
         cmd.arg("-ldl");
         cmd.arg(format!("-I{}", dir.display()));
     }
+    if needs.gpu {
+        // The GPU host split. `fb_gpu.c` is the emitted `_sh_gpu_*`
+        // call site; `fbdev.c` (needs.fb) is its fallback. -ldl for the
+        // dlopen of the Rust host library and of libvulkan in the
+        // scaffold probe; -I for <fb_gpu.h>, in the same runtime/ dir.
+        let g = find_fbdev_src(cache_root, "fb_gpu.c")?;
+        let dir = g.parent().unwrap_or(Path::new(".")).to_path_buf();
+        cmd.arg(&g);
+        cmd.arg("-ldl");
+        cmd.arg(format!("-I{}", dir.display()));
+    }
     if needs.fbi {
         // The keyboard device: poll/termios, and on Linux an ioctl on
         // the evdev node. Same tcc, no extra library; -I for
@@ -421,6 +488,16 @@ fn compile_exe(
     }
     if needs.gmp {
         cmd.arg("-lgmp");
+    }
+    if std::env::var_os("BASH_O4_DEBUG_CC").is_some_and(|v| !v.is_empty() && v != "0") {
+        // One line, on stderr: the exact argv cc receives, so "which -O
+        // actually ran" is a reading, not an inference from the source.
+        let mut line = cmd.get_program().to_string_lossy().into_owned();
+        for a in cmd.get_args() {
+            line.push(' ');
+            line.push_str(&a.to_string_lossy());
+        }
+        eprintln!("bash-O4[cc]: {line}");
     }
     let out = cmd
         .output()
@@ -660,6 +737,37 @@ mod tests {
             std::env::remove_var("BASH_O4_FBDEV_DIR");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `$BASH_O4_CFLAGS` selects the codegen flags; unset must be the
+    /// historical command line, and an explicit `-O` level must win over
+    /// the default rather than sit next to it.
+    #[test]
+    fn cflags_select_the_optimisation_level() {
+        // Unset and blank are the old behaviour: -O3 + march=native.
+        assert_eq!(cc_codegen_flags(None), vec!["-O3".to_string(), "-march=native".to_string()]);
+        assert_eq!(cc_codegen_flags(Some("   ")), vec!["-O3".to_string(), "-march=native".to_string()]);
+        // Flags without a level keep the default level and add the rest.
+        assert_eq!(
+            cc_codegen_flags(Some("-fno-strict-aliasing -pthread")),
+            vec![
+                "-O3".to_string(),
+                "-fno-strict-aliasing".to_string(),
+                "-pthread".to_string()
+            ]
+        );
+        // An explicit level replaces the default, so the argv cc sees
+        // names exactly one optimisation level.
+        assert_eq!(
+            cc_codegen_flags(Some("-O2 -fno-strict-aliasing")),
+            vec!["-O2".to_string(), "-fno-strict-aliasing".to_string()]
+        );
+        assert_eq!(
+            cc_codegen_flags(Some("-Os")),
+            vec!["-Os".to_string()]
+        );
+        // `-O` alone is -O1 in gcc/clang and must count as a level too.
+        assert_eq!(cc_codegen_flags(Some("-O")), vec!["-O".to_string()]);
     }
 
     /// A link that was never ATTEMPTED must not be dressed up as a

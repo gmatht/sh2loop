@@ -16,7 +16,171 @@ UNFIXED when this header said "none"; #7 and #11a were repaired on
 2026-11-20, each with a failing-first regression test. The header is now
 consistent with the entries.)
 
+One open item, and it is latent: it is a *review finding about the
+proof model*, not a defect reachable in any shipped program today
+(no shell lowering or transform constructs the shape that would
+expose it).
+
+The mission-critical product bug the proofs were asked to find — the
+0-trip hoist (entry 7, the `n >= 1` proviso class) — was found, and
+it is **fixed and proved**. Not open.
+
+**Checked 2026-11-23, the `test_lowering` statement-level proof: no defect
+found in the pass.** The mission's "proviso the code does not guarantee"
+class (entry 7's `n >= 1`) was the thing to look for, and the defect was in
+the PROOF, not the pass: `test_lowering_stmt.rs` had stated the guard as the
+strictly stronger "no `$?` read anywhere in the arms", so its theorem covered
+only a subset of the pass's real firings. The pass was left alone; the model
+now states the shipped `lastexit_scan_top_read` (arm-head rule) and the new
+arm is witnessed in-module (`read_after_writer_in_the_arm_still_lowers`, MAPPED
+and executed by the coverage sync). Measured before rewriting: 0 of 555
+example files sit in the old/new gap, and the corpus lowers unchanged.
+
+**Review finding (latent — cannot enter a program today):
+`ir_stmt_reads_status(DoWhile)` inspects only `cond`, never `body`.**
+A do-while runs its body BEFORE the test, so `do { echo "$?"; } while …`
+observes the enclosing condition's status — but the liveness scan reports
+"no read", so `test_lowering` would lower the ENCLOSING condition and change
+what the body prints. Failing case, IR level:
+
+```
+If { cond: Test(true),
+     then_b: [ DoWhile { body: [ Run(ReadQ) ], cond: … } ] }   // els_b empty
+```
+
+source arm prints `0` (the `test` call's status), lowered arm prints the
+entry status. **Why it is not a shipped-path bug:** no shell lowering and no
+transform in `src/` CONSTRUCTS `IrStmt::DoWhile` — every reference in
+`src/parser/` and `src/transforms/` (and the backends) is a match arm — so
+the shape is unreachable until a producer lands. Recorded rather than patched
+so this pass stays behaviour-neutral; the fix when one is wanted is
+`reads_stmt(DoWhile) => reads(cond) || reads(body)` plus the model arm, and
+the `until` path (test first) must NOT be mapped onto this node.
+
+Two residuals are recorded here rather than closed:
+
+- **Entry 12's definition-scoped dispatch** — a call placed BETWEEN two
+  definitions of the same name still dispatches to the last definition. It
+  is a precision loss on a shape the corpus does not contain, and the
+  transform already refuses the capture form; the fix and its scope are in
+  the entry below.
+- **The MIMEcroft GPU site** — `bash-O4 --check bash-o4/MIMEcroft_fb.sh`
+  reports `GPU_SITES=0` (evidence in `docs/GENERAL-GPU-LIFT.md` §5). The
+  general lift is delivered on the contract witnesses; MIMEcroft's own
+  draw path is the route still to take, not a done item.
+
 ## Confirmed product bugs (fixed)
+
+### 14. `return N` printed the status as text when the call is not captured
+**Found by:** unblocking `tests/c_fn_multi_call.rs`. Its link line was
+`-lm` only, so four cases died at LINK time (`undefined reference to
+__gmpz_init_set_str`) and never compared stdout. With `-lgmp` added, two
+of them compare — and fail:
+
+```text
+script: setg() { G=42; return 0; }
+        use() { echo "[$G]"; }
+        f() { setg; use; setg; use; }
+        f
+bash: "[42]\n[42]\n"
+C:    "0\n[42]\n0\n[42]\n"
+```
+
+**Defect:** the C renderer emits the function's `return 0` as a trailing
+value ECHO, so a discarded call writes the status to stdout:
+
+```c
+static inline void setg(void) {
+    G = 42;
+    char *_rv0 = ("0");
+    { _sh_rc = (int)atoll(_rv0); if (!_sh_noecho) printf("%s\n", (char*)(_rv0)); }
+    return;
+}
+```
+
+bash's `return 0` sets `$?` and prints NOTHING; the value-echo convention
+is only legitimate for a captured value. The IR did not distinguish the
+two: `transforms/echo_return.rs` turns a trailing `echo V` into
+`Return(Some(V))` (estree has the same shape via `shir.rs:40889`), while a
+status-only `return N` arrives as the same node, so the renderer could not
+tell them apart.
+
+**Fix (2026-11-22) — the producer names its own value tails.**
+`echo_return::transform` records every function whose body it rewrote
+(`VALUE_TAIL_FNS`: that `Return(Some(v))` IS the original `echo V`, so a
+`$(f)` capture must be able to read it on stdout) and the C renderer
+consumes the record once per program (`c_backend.rs` `value_tail_fns`,
+taken in `shir_to_c`). `IrStmt::Return(Some(v))` in a function now renders:
+
+- **recorded value tail** — unchanged: `char *_rvN = (v);` then
+  `_sh_rc = (int)atoll(_rvN); if (!_sh_noecho) printf("%s\n", ...);`
+  (a capture reads the value; a statement/condition caller stays silent);
+- **any other `return N`** (bash's status return) —
+  `_sh_rc = (int)(N);` and **no stdout**.
+
+The record is an `Option`: `None` means this program never ran the
+transform (a pre-transformed JSON ingress), where the historical reading is
+kept rather than guessed. Measured after the fix:
+
+```text
+setg() { G=42; return 0; }; use() { echo "[$G]"; }; f() { setg; use; setg; use; }
+bash: "[42]\n[42]\n"   C: "[42]\n[42]\n"        (was C: "0\n[42]\n0\n[42]\n")
+f() { echo 42; }; echo "[$(f)]"; f
+bash: "[42]\n42"       C: "[42]\n42"           (value tail still echoes)
+```
+
+**Status:** FIXED. `tests/c_fn_multi_call.rs` 17 passed / 0 failed (the two
+cases that encoded the defect stay, unrenamed), `tests/c_fn_redefinition.rs`
+4/4, `harness/c-gate-run.sh` 483 PASS / 555 with unchanged buckets
+(57 compile, 7 skip, 4 stdout, 3 stub, 1 rc).
+
+### 13. `fold_bin_op`: the `/` arm lost its `i64::MIN / -1` refusal
+**Found by:** the proof pipeline's own tie to the source —
+`harness/verus-sync-foldarith.sh --check` refused to regenerate the model
+("shipped `fold_bin_op` lost its div arm (zero divisor AND MIN / -1
+refusal): expected `/" if b != 0 && !(a == i64::MIN && b == -1)` … the
+proved refusal arms no longer match the running table"), and the pinned
+unit test `ir::tests::literal_binop_error_shapes_are_not_folded` panicked
+at `a / b` ("attempt to divide with overflow") rather than refusing.
+**Defect:** an uncommitted edit in the working tree had simplified the
+`/` arm to `if b != 0` while the `%` arm kept
+`!(a == i64::MIN && b == -1)`. `i64::MIN / -1` overflows, so a literal
+match would PANIC the transpiler where the proved behaviour is to keep
+the shape and let the runtime report bash's error — the exact
+`REFUSE > GUESS` contract the model states.
+**Fix:** FIXED (restored to the proved shape, 2026-11-22). Both guards
+are back and both checks are green: `verus-sync-foldarith.sh --check`
+`clean (442 lines)`, `verus-sync-pass05.sh --check` `clean (213 lines)`,
+and the unit test above passes. No model or test was weakened to reach
+this: the extractor's expected line is the proof's claim, and the test
+predates the drift.
+
+### 12. `direct_calls` entry 11a's OTHER owner: the C renderer emitted one
+function per definition
+**Found by:** the same modelling session as 11a.
+**Defect:** `emit_function` (`c_backend.rs:19828`) emitted one
+`static void NAME(void)` per `IrStmt::Function`, and `_sh_call_fn(NAME, …)`
+addresses the name, so a program that redefines a function did not compile
+(`gcc`: `redefinition of 'sq'`) although bash runs it. The transform half of
+11a is now fixed (a redefined capture is refused), which means such a capture
+keeps the subprocess `Capture` form in the C path — but a *plain* call to a
+redefined function still reached the renderer and still failed to build.
+**Fix:** FIXED (C renderer, 2026-11-22). bash's live definition is the most
+recent one, so `shir_to_c` now emits the LAST definition under the plain
+name and marks the superseded bodies `#if 0`-inert. The entry's own probe
+(`sq() { echo 3; }; sq() { echo 4; }; v=$(sq); echo "v=$v"`) now builds and
+prints `v=4`, byte-identical to bash, instead of the recorded
+`redefinition of 'sq'` build failure. INERT rather than skipped is the point:
+the superseded bodies still run their codegen (site/capture helpers, runtime
+flags), and the new branch only fires for `count > 1`, so the emitted C of
+any one-definition program is unchanged — which is also why no before/after
+frame compare is owed here. Regression test `tests/c_fn_redefinition.rs`
+(4 cases, differential against bash: capture, plain call, three definitions
+with a parameter, and a single-definition control).
+**Residual, stated:** a call BETWEEN two definitions still reaches the final
+body where bash reaches the earlier one; definition-scoped dispatch (unique
+symbols plus a per-statement binding) is the remaining work and would want
+its own before/after frame compare.
 
 ### 1. `redundant_store_elim`: `expr_pure` claims `Arith(_) => true`
 **Found by:** modelling `dead_store_elim` in Verus (`dead_store_elim.rs`,
@@ -103,6 +267,25 @@ the fix and pass after it; `hoists_invariant_from_body` now uses `while 1`
 `pin_zero_trip_diverges` stays as the refutation of the UNGUARDED rule
 (the reason a guard, rather than a stronger claim, is the fix). 30
 obligations, gate-registered.
+
+**Fix (incoming branch's account — the guarded-prologue form):** FIXED
+(transform `hoist_loop_invariants`). The prologue is now
+emitted under the loop's own entry test — `if <cond>; then <run>; fi`
+before the loop — so it runs exactly when the body runs. Duplicating a
+condition is only faithful when it cannot do anything but read, so a
+`While` hoists only under a side-effect-free cond (`guard_cond_pure`:
+`test`/`arith`/reads/literals; a call or command refuses the hoist), and
+a `For` hoists only over a statically non-empty `Range` (`start < end`),
+refusing any other iterable (it may be empty and has no re-evaluable
+test). Model updated: `run_hoisted` is the guarded emission and the
+whole-loop theorem carries no n >= 1 proviso; `hoist_sound_all` proves
+the two runs agree at EVERY trip count; `run_hoisted_unguarded` +
+`pin_zero_trip_diverges` keep the pre-fix emission as the negative
+control, and `pin_guarded_zero_trip_agrees` is its positive twin
+(25 verified). Failing-first unit tests added:
+`zero_trip_loop_never_runs_the_prologue`,
+`refuses_to_duplicate_an_effectful_loop_condition`,
+`refuses_empty_foreach_range`.
 
 ### 11. `string_accumulator`: `expr_read_walk`/`read_walk` miss `Arith` (and other) reads
 **Found by:** Tier-1 adjudication of the 11 parked transforms (2026-10-29) —
@@ -215,6 +398,63 @@ option in C. Regression test
 functions are untouched; it failed before the fix (two definitions).
 With the transform-side refusal above, a `$(sq)` capture of a redefined
 name also stays on the runtime path, so the two halves now agree.
+
+**Fix (incoming branch's original finding, kept for the record):** (a)
+FIXED (transform). `is_defined_pure_function` now counts
+every `Function` statement with the name and refuses when there is more
+than one, which is the model's `no_later_def` conjunct and an order-free
+superset of the header's "never redefined after this capture site".
+Failing-first test `refuses_a_redefined_function` (and
+`resolves_a_single_definition` for the unchanged single-definition
+lift). (b) OPEN — tracked as its own entry, 12, because it is a
+renderer defect that outlives the transform fix.
+
+## Proof coverage vs testing (not a defect list — the honesty note)
+
+**Proved.** `test_lowering` at statement level (`proofs/verus/test_lowering_stmt.rs`,
+58 verified, gated): for every rewrite site the pass has — `If`/`elsif`,
+`While`, `DoWhile`, `ForInit`, and statement-position `[[ … ]] && cmd` /
+`|| cmd` chains — exchanging the runtime `test` call for the typed boolean
+preserves BOTH the exit status and the print trace, from any entry status, at
+every fuel bound, under these stated `$?`/branch hypotheses: a `test` call is
+silent and writes 0/1; the lowered boolean is silent and writes nothing; an
+`if` reports the taken branch's last status (0 when none is taken); a
+`while`/`do-while`/`for` reports the last BODY status (0 when the body never
+runs); a statement chain reports its VALUE's status (1 for a short-circuited
+`&&`, 0 for a satisfied `||`) on both faces — and that seed is what all three
+emitters actually generate: perl `control_chain_to_perl` writes
+`$main_exit_code = $CHILD_ERROR = $__sh_ok ? 0 : 1`; C's statement-position
+And/Or arm emits `{ if ((l)) { _sh_rc = 0; … } else { _sh_rc = 1; } }` (Or
+swaps which arm runs the rhs); estree records
+`(sh2._g = t, sh2.lastExit = sh2._g ? 0 : 1, sh2._g)` in `native_test_statused`
+and the chain links only re-record that same value (`is_status_record_seq`).
+`harness/verus-sync-coverage.sh` pins each emitter's seed text, so a renderer
+change fails the gate rather than quietly falsifying the rule; and a `$?` read
+observes the incoming status. The transform's own guards supply the premises: the
+condition's status must be provably unread (modelled as the stronger "no `$?`
+read anywhere in the arms") and no operand in a statement chain may read `$?`.
+The unguarded rewrite is REFUTED in the same file (`pin_guard_is_load_bearing`).
+
+**Still only tested, not proved.** Guard 2 (self-recursion): the pass refuses
+when the enclosing function is the target primitive; that refusal is exercised
+by the unit suite and is conservative (refusing only shrinks the firing set),
+but no theorem states it. Guard 3 (`nocasematch`): the whole-program probe that
+keeps the string-shape arms on the runtime test path is unit-tested only.
+`For`/`ForIn` carry no test condition, so there is nothing to exchange; the
+`until` flag is an orthogonal negation applied identically to both faces. The
+map from test TEXT to boolean (the leaf table: glob affixes, `-n`/`-z`,
+numeric compares, string `==`) is the separate per-leaf model
+(`test_lowering.rs`, 25 verified), not this one. Pass 0.5 is proved over a GATE-REGENERATED TRANSCRIPTION, not over the running
+text: `fold_arith_ast` is emitted from `src/ir.rs` by
+`harness/verus-sync-foldarith.sh` and byte-checked every gate run, while
+`fold_bin_op`, `fold_un_op` and `pow_wrapping` remain hand models in
+`optimize_pass05.rs` (their `wrapping_*` i64 tables and `pow_wrapping`'s
+`while` loop are not transcribable to spec). A `verus!` module compiled by the
+normal build is unavailable here — measured: no Verus dependency in
+`Cargo.toml`, and plain `rustc` rejects `verus!`/`vstd`; see VERUS.md §(b).4.
+The verifier's own model of
+"dead status" is conservative: it assumes no `$?` read in the arms, while the
+shipped scan also admits a read after an arm's own status writer.
 
 ## Guard-load-bearing refutations (the code was already right; the proofs
 show exactly which guard carries the soundness)

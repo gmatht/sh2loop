@@ -1,25 +1,65 @@
 {
-  "compiler": "Glslang Version: 11:15.1.0",
+  "compiler": "Glslang Version: 11:16.6.0",
   "flags": [
     "-V"
   ],
-  "mode": "raw-glslang (no spirv-opt), deterministic embed",
+  "mode": "raw-glslang; tris: quad+manual barycentric snapped 1/256, double perspective UV, z_ndc screen-linear depth quantized; oracleblocks/oracleclip: full oracle VS verbatim (CUBE_UV generated from MIMEcroft_fb.sh) + f64 Sutherland GS clip (STAGE_GEOMETRY=0x8) + f64-solved depth plane over 1/256-snapped primitive, f32 frag logical-centre eval (GS loc8, tris/adq rule); frag: flat vc int chain, plane depth, exact-edge wrap nudge, hardware depth (no discard); lvp parity SH2_FB_PARITY=1",
   "shaders": {
     "blocks.frag.spv": {
-      "bytes": 8056,
-      "sha256": "a61f9ed8aa4ece4e62a84ce2db69746b20fd0570d7e084858375cf2f3f9d2f58"
+      "bytes": 8872,
+      "sha256": "f6e9f84d19f9833c060a5dfe72e112709c1eea1a94dba0c789bbb98656f89004"
+    },
+    "composite.frag.spv": {
+      "bytes": 852,
+      "sha256": "5d9ccb3d01941a30e9306a39c98ed2a07f4ffd99aebaee25b08affece4283422"
+    },
+    "finalize.frag.spv": {
+      "bytes": 1440,
+      "sha256": "fa864fa3fbc15ddb2925b4b17f8ba52a0425ebff9ab5a3bd25ace1b31fc559bb"
+    },
+    "composite.vert.spv": {
+      "bytes": 1136,
+      "sha256": "9302f1b4f15fb2f52d20a0ce5d4bb66fdd98f8c6e4dfc330c1da077ae6ede8e9"
     },
     "blocks.vert.spv": {
-      "bytes": 7288,
-      "sha256": "d740ffa979ffc46a315ea35e917b8c20c24d93a4039dfc89146c4c4b4086b16d"
+      "bytes": 7800,
+      "sha256": "4613e16770eb3cdcdf7bdeaa9a0c08865193e9409a34b9b3ea407a8e6f1c16ab"
+    },
+    "flip.frag.spv": {
+      "bytes": 1216,
+      "sha256": "aa5838f9cd964edd5d646ada583a712e73fb9a0228a19f1d008aec9c6ad06c46"
+    },
+    "flip.vert.spv": {
+      "bytes": 1136,
+      "sha256": "9302f1b4f15fb2f52d20a0ce5d4bb66fdd98f8c6e4dfc330c1da077ae6ede8e9"
+    },
+    "oracleblocks.frag.spv": {
+      "bytes": 9300,
+      "sha256": "d159fc01873c16ed3253dafe5a52e5d79fa884bd9b99b085b215ac138b331c33"
+    },
+    "oracleblocks.vert.spv": {
+      "bytes": 13840,
+      "sha256": "e3bd9519df06f70fa55735f783832da30a7622410cc0634ceeabfbf2a8295fbc"
+    },
+    "oracleclip.geom.spv": {
+      "bytes": 14612,
+      "sha256": "a1024b01dd48468e578aa428eb9f0375a70f278e49759f42f5996d6ee0d066cd"
     },
     "overlay.frag.spv": {
-      "bytes": 608,
-      "sha256": "f1dbb15bb6bcc31cc9e763112b0dd94ed3bf1dd07f0924f8458225ebf06cfbae"
+      "bytes": 1264,
+      "sha256": "b3c5475c112040a454499a53bfb3f303ecff204688bc11256dab36a50a461190"
     },
     "overlay.vert.spv": {
-      "bytes": 4656,
-      "sha256": "3f1e69c69c6f6463aa8995ab85b4770e2787531c03e441423bcdd66fd97f9183"
+      "bytes": 6540,
+      "sha256": "3390d8ac06d267a4d80923b31366f341cdc886170aa018740e417999b63c90f4"
+    },
+    "tris.frag.spv": {
+      "bytes": 29932,
+      "sha256": "7f46db160807c6293446e57ecae7f87b36ddf66a86b6ae81ca7eaf020bd2ea55"
+    },
+    "tris.vert.spv": {
+      "bytes": 10616,
+      "sha256": "2943da26a14c23e8ff1c3e63aeb1ab43ef8c46f426564f1165ff56bfdfb387c7"
     }
   }
 }

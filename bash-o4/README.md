@@ -104,9 +104,12 @@ still shows the separate `MAP` and `RED` loops (both offload).
 
 The CPU map candidacy accepts counted loops (`for i in {a..b}`,
 `for ((...))`, ranges) whose bodies are independent affine
-`arr[a*i+b] = arith(+,-,*)` stores over i64-proven values. Vetoes name
-the first failing rule (`scalar-carry`, `body-host-io`,
-`non-counted-cond`, …).
+`arr[a*i+b] = arith(+,-,*)` stores over i64-proven values. The canonical
+counter-while (`i=0; while [ "$i" -lt N ]`) becomes the same `ForInit`
+as `for ((i=0;i<N;i++))` and gets the same verdicts; a bound that is a
+runtime value vetoes `dynamic-bound`, since the spec carries static
+trips. Vetoes name the first failing rule (`scalar-carry`,
+`body-host-io`, `non-counted-cond`, `dynamic-bound`, …).
 
 `cutranspile` additionally runs the **CUDA** candidacies
 (`cu_candidacy::analyze` / `analyze_reduce` / `analyze_seq`), which
@@ -199,7 +202,34 @@ emitted GLSL compiles via `glslangValidator` (skipped if absent).
 v52): the `fb_frag` blocks/overlay pairs dispatch offscreen on Lavapipe
 against a Rust `frag_pixel` oracle (reported skip with no device, loud
 failure on misrender); `bash-O4 --fb-proof[=WxH]` runs the same proof
-scene through the real binary as a P6 PPM.
+scene through the real binary as a P6 PPM. `--fb-proof=fps:N[@WxH]`
+times that scene through the batched frame path (one submit + one
+readback per frame, default 1280x720); `SH2_FB_PROOF_CUBES=N` sizes the
+payload to a synthetic N-cube lattice, and `SH2_FPS_DEBUG=1` /
+`FB_PROF=1` print the record/raster/readback split. Measured baselines:
+[`bench/results-fb-proof-cubes-2026-12-03.md`](bench/results-fb-proof-cubes-2026-12-03.md).
+
+`fb_frame_b` decodes `printf '%b'` escapes itself, so that grammar is
+pinned against bash rather than against bytes the device produced:
+`cargo test --offline --lib` runs
+`fb_escape_pin::fb_frame_b_escape_grammar_matches_bash_printf` over
+`tools/fb0_conformance/cases/escapes/matrix.txt` (one row per construct),
+compiling `sh2perl/runtime/tools/fbdev-frame-diff.c` to hexdump the
+device's own `fb_frame_decode` and comparing it byte-for-byte with
+`bash -c 'printf "%b" …'`. With no usable bash on `PATH` the reference
+is the checked-in `cases/escapes/bash-hex.golden` (captured from bash) and
+a missing fixture fails rather than skipping; with bash present the fixture
+must still equal live bash, so it cannot rot. Refresh it after editing the
+matrix:
+
+```sh
+cd bash-o4
+awk 'length($0) && $0 !~ /^#/' tools/fb0_conformance/cases/escapes/matrix.txt |
+while IFS= read -r line || [ -n "$line" ]; do
+    printf '%b' "$line" | xxd -p -c 100000 | tr -d '\n'
+    printf '\n'
+done > tools/fb0_conformance/cases/escapes/bash-hex.golden
+```
 
 ## Status vs docs/BASH-O4.md §4.9
 

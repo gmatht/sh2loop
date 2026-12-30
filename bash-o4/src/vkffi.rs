@@ -11,6 +11,7 @@
 
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::ptr;
+use std::sync::Mutex;
 
 // ---- loader -----------------------------------------------------------
 
@@ -46,6 +47,54 @@ pub(crate) type VkFence = u64;
 pub(crate) type VkResult = i32;
 pub(crate) const VK_SUCCESS: VkResult = 0;
 
+// ---- WSI handles/constants (KHR surface + swapchain) ------------------
+// Non-dispatchable handles are u64 on 64-bit Vulkan.
+#[allow(dead_code)]
+#[allow(dead_code)]
+pub(crate) type VkSurfaceKHR = u64;
+#[allow(dead_code)]
+#[allow(dead_code)]
+pub(crate) type VkSwapchainKHR = u64;
+#[allow(dead_code)]
+pub(crate) type VkImage = u64;
+
+#[allow(dead_code)]
+#[allow(dead_code)]
+pub(crate) const STYPE_XLIB_SURFACE_CREATE_INFO_KHR: u32 = 1000004000;
+#[allow(dead_code)]
+#[allow(dead_code)]
+pub(crate) const STYPE_SWAPCHAIN_CREATE_INFO_KHR: u32 = 1000001000;
+#[allow(dead_code)]
+pub(crate) const STYPE_PRESENT_INFO_KHR: u32 = 1000001001;
+
+#[allow(dead_code)]
+#[allow(dead_code)]
+pub(crate) const KHR_SURFACE_EXT: &[u8] = b"VK_KHR_surface\0";
+#[allow(dead_code)]
+#[allow(dead_code)]
+pub(crate) const KHR_XLIB_SURFACE_EXT: &[u8] = b"VK_KHR_xlib_surface\0";
+#[allow(dead_code)]
+#[allow(dead_code)]
+pub(crate) const KHR_SWAPCHAIN_EXT: &[u8] = b"VK_KHR_swapchain\0";
+
+// Common values (vulkan_core.h)
+#[allow(dead_code)]
+pub(crate) const COLOR_SPACE_SRGB_NONLINEAR_KHR: u32 = 0;
+#[allow(dead_code)]
+pub(crate) const FORMAT_B8G8R8A8_UNORM: u32 = 44;
+#[allow(dead_code)]
+pub(crate) const PRESENT_MODE_FIFO_KHR: u32 = 2;
+#[allow(dead_code)]
+#[allow(dead_code)]
+pub(crate) const COMPOSITE_ALPHA_OPAQUE_BIT_KHR: u32 = 0x1;
+#[allow(dead_code)]
+#[allow(dead_code)]
+pub(crate) const SURFACE_TRANSFORM_IDENTITY_BIT_KHR: u32 = 0x1;
+#[allow(dead_code)]
+pub(crate) const IMAGE_USAGE_COLOR_ATTACHMENT_BIT: u32 = 0x10;
+#[allow(dead_code)]
+pub(crate) const IMAGE_USAGE_TRANSFER_SRC_BIT: u32 = 0x1;
+
 // ---- sType values (vulkan_core.h) -------------------------------------
 
 const STYPE_APPLICATION_INFO: u32 = 0;
@@ -56,6 +105,7 @@ const STYPE_SUBMIT_INFO: u32 = 4;
 const STYPE_MEMORY_ALLOCATE_INFO: u32 = 5;
 const STYPE_FENCE_CREATE_INFO: u32 = 8;
 const STYPE_BUFFER_CREATE_INFO: u32 = 12;
+#[allow(dead_code)]
 pub(crate) const STYPE_SHADER_MODULE_CREATE_INFO: u32 = 16;
 const STYPE_COMPUTE_PIPELINE_CREATE_INFO: u32 = 29;
 const STYPE_PIPELINE_LAYOUT_CREATE_INFO: u32 = 30;
@@ -68,6 +118,7 @@ const STYPE_COMMAND_BUFFER_ALLOCATE_INFO: u32 = 40;
 const STYPE_COMMAND_BUFFER_BEGIN_INFO: u32 = 42;
 
 const QUEUE_COMPUTE_BIT: u32 = 0x2;
+#[allow(dead_code)]
 pub(crate) const QUEUE_GRAPHICS_BIT: u32 = 0x1;
 const BUFFER_USAGE_STORAGE: u32 = 0x20;
 const MEM_HOST_VISIBLE: u32 = 0x1;
@@ -82,6 +133,7 @@ const API_VERSION_1_1: u32 = (1 << 22) | (1 << 12);
 // ---- structs (C layout, verified against vulkan_core.h) ---------------
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkApplicationInfo {
     s_type: u32,
     p_next: *const c_void,
@@ -93,6 +145,7 @@ pub(crate) struct VkApplicationInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkInstanceCreateInfo {
     s_type: u32,
     p_next: *const c_void,
@@ -106,6 +159,7 @@ pub(crate) struct VkInstanceCreateInfo {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 pub(crate) struct VkQueueFamilyProps {
     pub(crate) flags: u32,
     pub(crate) count: u32,
@@ -114,6 +168,7 @@ pub(crate) struct VkQueueFamilyProps {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkDeviceQueueCreateInfo {
     s_type: u32,
     p_next: *const c_void,
@@ -124,6 +179,7 @@ pub(crate) struct VkDeviceQueueCreateInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkDeviceCreateInfo {
     s_type: u32,
     p_next: *const c_void,
@@ -139,6 +195,7 @@ pub(crate) struct VkDeviceCreateInfo {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 pub(crate) struct VkMemoryType {
     pub(crate) property_flags: u32,
     pub(crate) heap_index: u32,
@@ -146,6 +203,7 @@ pub(crate) struct VkMemoryType {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 pub(crate) struct VkMemoryHeap {
     pub(crate) size: u64,
     pub(crate) flags: u32,
@@ -153,6 +211,7 @@ pub(crate) struct VkMemoryHeap {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkMemoryProps {
     pub(crate) type_count: u32,
     pub(crate) types: [VkMemoryType; 32],
@@ -161,6 +220,7 @@ pub(crate) struct VkMemoryProps {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkBufferCreateInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -173,6 +233,7 @@ pub(crate) struct VkBufferCreateInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkMemoryReq {
     pub(crate) size: u64,
     pub(crate) alignment: u64,
@@ -192,6 +253,7 @@ impl VkMemoryReq {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkMemoryAllocInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -213,6 +275,7 @@ impl VkMemoryAllocInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkSetLayoutBinding {
     pub(crate) binding: u32,
     pub(crate) descriptor_type: u32,
@@ -222,6 +285,7 @@ pub(crate) struct VkSetLayoutBinding {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkSetLayoutCreateInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -231,6 +295,7 @@ pub(crate) struct VkSetLayoutCreateInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkPipelineLayoutCreateInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -242,6 +307,7 @@ pub(crate) struct VkPipelineLayoutCreateInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkShaderModuleCreateInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -273,12 +339,14 @@ struct VkComputePipelineCreateInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkPoolSize {
     pub(crate) ty: u32,
     pub(crate) count: u32,
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkPoolCreateInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -289,6 +357,7 @@ pub(crate) struct VkPoolCreateInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkSetAllocInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -298,6 +367,7 @@ pub(crate) struct VkSetAllocInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkDescriptorBufferInfo {
     pub(crate) buffer: VkBuffer,
     pub(crate) offset: u64,
@@ -305,6 +375,7 @@ pub(crate) struct VkDescriptorBufferInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkWriteSet {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -319,6 +390,7 @@ pub(crate) struct VkWriteSet {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkCmdPoolCreateInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -327,6 +399,7 @@ pub(crate) struct VkCmdPoolCreateInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkCmdAllocInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -336,6 +409,7 @@ pub(crate) struct VkCmdAllocInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkCmdBeginInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -344,6 +418,7 @@ pub(crate) struct VkCmdBeginInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkSubmitInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
@@ -357,10 +432,91 @@ pub(crate) struct VkSubmitInfo {
 }
 
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct VkFenceCreateInfo {
     pub(crate) s_type: u32,
     pub(crate) p_next: *const c_void,
     pub(crate) flags: u32,
+}
+
+// ---- WSI structs (vulkan_core.h KHR) ----------------------------------
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+#[allow(dead_code)]
+pub(crate) struct VkExtent2D {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+#[allow(dead_code)]
+pub(crate) struct VkSurfaceCapabilitiesKHR {
+    pub(crate) min_image_count: u32,
+    pub(crate) max_image_count: u32,
+    pub(crate) current_extent: VkExtent2D,
+    pub(crate) min_image_extent: VkExtent2D,
+    pub(crate) max_image_extent: VkExtent2D,
+    pub(crate) max_image_array_layers: u32,
+    pub(crate) supported_transforms: u32,
+    pub(crate) current_transform: u32,
+    pub(crate) supported_composite_alpha: u32,
+    pub(crate) supported_usage_flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+#[allow(dead_code)]
+pub(crate) struct VkSurfaceFormatKHR {
+    pub(crate) format: u32,
+    pub(crate) color_space: u32,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct VkXlibSurfaceCreateInfoKHR {
+    pub(crate) s_type: u32,
+    pub(crate) p_next: *const c_void,
+    pub(crate) flags: u32,
+    pub(crate) dpy: *mut c_void,   // Display*
+    pub(crate) window: u64,         // X11 Window (XID, unsigned long on 64-bit)
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct VkSwapchainCreateInfoKHR {
+    pub(crate) s_type: u32,
+    pub(crate) p_next: *const c_void,
+    pub(crate) flags: u32,
+    pub(crate) surface: VkSurfaceKHR,
+    pub(crate) min_image_count: u32,
+    pub(crate) image_format: u32,
+    pub(crate) image_color_space: u32,
+    pub(crate) image_extent: VkExtent2D,
+    pub(crate) image_array_layers: u32,
+    pub(crate) image_usage: u32,
+    pub(crate) image_sharing_mode: u32,
+    pub(crate) queue_family_index_count: u32,
+    pub(crate) p_queue_family_indices: *const u32,
+    pub(crate) pre_transform: u32,
+    pub(crate) composite_alpha: u32,
+    pub(crate) present_mode: u32,
+    pub(crate) clipped: u32, // VkBool32
+    pub(crate) old_swapchain: VkSwapchainKHR,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct VkPresentInfoKHR {
+    pub(crate) s_type: u32,
+    pub(crate) p_next: *const c_void,
+    pub(crate) wait_semaphore_count: u32,
+    pub(crate) p_wait_semaphores: *const u64, // VkSemaphore*
+    pub(crate) swapchain_count: u32,
+    pub(crate) p_swapchains: *const VkSwapchainKHR,
+    pub(crate) p_image_indices: *const u32,
+    pub(crate) p_results: *mut VkResult,
 }
 
 // ---- function table ---------------------------------------------------
@@ -382,6 +538,7 @@ macro_rules! vkfn {
 
 /// Resolve an INSTANCE-level command through a real instance handle.
 /// Panics loudly when the loader lacks it (never a null call).
+#[allow(dead_code)]
 pub(crate) fn ifn<T>(vk: &Vk, inst: VkInstance, name: &str) -> T
 where
     T: Copy,
@@ -400,9 +557,39 @@ pub struct Vk {
 /// hands it back as an untyped pointer and the struct keeps it typed.
 type GetProc = unsafe extern "C" fn(VkInstance, *const c_char) -> *mut c_void;
 
+/// Parity mode only: the JS/GPU oracle gate is measured on llvmpipe
+/// (see `fb_hud_pin.sh`, `check_js_gpu_parity.sh`), so in parity mode
+/// the loader is pinned to that ICD before it initialises (the loader
+/// reads `VK_ICD_FILENAMES` once — a later `setenv` is a no-op, cf.
+/// `gpuleg.rs`). Trigger is `SH2_FB_PARITY=1` (set by the parity
+/// renders / gates, not by ordinary game runs, so a real discrete GPU
+/// is never shadowed by this). An explicit `VK_ICD_FILENAMES` /
+/// `VK_DRIVER_FILES` from the environment always wins. Sets the env
+/// var for this process only.
+const PARITY_ICD: &str = "/usr/share/vulkan/icd.d/lvp_icd.json";
+
+fn ensure_parity_icd() {
+    let parity = matches!(std::env::var("SH2_FB_PARITY").as_deref(), Ok("1"));
+    if !parity {
+        return;
+    }
+    if std::env::var_os("VK_ICD_FILENAMES").is_some()
+        || std::env::var_os("VK_DRIVER_FILES").is_some()
+    {
+        return; // explicit user driver choice wins
+    }
+    if std::path::Path::new(PARITY_ICD).is_file() {
+        // Safety: set before the loader is dlopened/initialised on this
+        // entry path (`Vk::load` is the single funnel through
+        // `has_graphics_device`/`open_queue_device`/`ComputeRunner`).
+        unsafe { std::env::set_var("VK_ICD_FILENAMES", PARITY_ICD); }
+    }
+}
+
 impl Vk {
     /// dlopen the loader. Err on any failure (callers degrade to CPU).
     pub fn load() -> Result<Self, String> {
+        ensure_parity_icd();
         let path = CString::new(lib_path()).map_err(|e| format!("vulkan lib path: {e}"))?;
         let handle = unsafe { dlopen(path.as_ptr(), RTLD_NOW) };
         if handle.is_null() {
@@ -455,6 +642,7 @@ impl Drop for Vk {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn vk_ok(what: &str, rc: VkResult) -> Result<(), String> {
     if rc == VK_SUCCESS {
         Ok(())
@@ -528,6 +716,7 @@ fn pick_compute_device(vk: &Vk) -> Result<(VkInstance, VkPhysicalDevice, u32), S
 /// carrying `want_bits` → logical device + queue + memory properties.
 /// On success the caller owns `inst` and `dev`; on failure the
 /// instance is destroyed before returning.
+#[allow(dead_code)]
 pub(crate) struct OpenDevice {
     pub(crate) vk: Vk, // NOTE: Vk has a Drop (dlclose) — OpenDevice must NEVER grow one (see destroy_instance)
     pub(crate) inst: VkInstance,
@@ -553,10 +742,375 @@ impl OpenDevice {
     }
 }
 
+/// Create a Vulkan instance with VK_KHR_surface + VK_KHR_xlib_surface enabled.
+/// The returned `Vk` owns the loader handle; the caller owns `inst`.
+#[allow(dead_code)]
+pub(crate) fn create_xlib_wsi_instance() -> Result<(Vk, VkInstance), String> {
+    let vk = Vk::load()?;
+    let exts: [*const c_char; 2] = [
+        KHR_SURFACE_EXT.as_ptr() as *const c_char,
+        KHR_XLIB_SURFACE_EXT.as_ptr() as *const c_char,
+    ];
+    let inst = create_instance_with_extensions(&vk, &exts)?;
+    Ok((vk, inst))
+}
+
+/// Create an Xlib `VkSurfaceKHR` for `window` on `dpy` (X11 Display*).
+/// Caller owns the returned surface and must destroy it with
+/// `destroy_surface` before destroying the instance.
+#[allow(dead_code)]
+pub(crate) fn create_xlib_surface(
+    vk: &Vk,
+    inst: VkInstance,
+    dpy: *mut c_void,
+    window: u64,
+) -> Result<VkSurfaceKHR, String> {
+    let ci = VkXlibSurfaceCreateInfoKHR {
+        s_type: STYPE_XLIB_SURFACE_CREATE_INFO_KHR,
+        p_next: ptr::null(),
+        flags: 0,
+        dpy,
+        window,
+    };
+    let mut surface: VkSurfaceKHR = 0;
+    let create: unsafe extern "C" fn(
+        VkInstance,
+        *const VkXlibSurfaceCreateInfoKHR,
+        *const c_void,
+        *mut VkSurfaceKHR,
+    ) -> VkResult = ifn(vk, inst, "vkCreateXlibSurfaceKHR");
+    vk_ok("create-xlib-surface", unsafe {
+        create(inst, &ci, ptr::null(), &mut surface)
+    })?;
+    Ok(surface)
+}
+
+#[allow(dead_code)]
+pub(crate) fn destroy_surface(vk: &Vk, inst: VkInstance, surface: VkSurfaceKHR) {
+    if surface == 0 {
+        return;
+    }
+    let destroy: unsafe extern "C" fn(VkInstance, VkSurfaceKHR, *const c_void) -> () =
+        ifn(vk, inst, "vkDestroySurfaceKHR");
+    unsafe { destroy(inst, surface, ptr::null()) };
+}
+
+#[allow(dead_code)]
+pub(crate) fn get_physical_device_surface_support_khr(
+    vk: &Vk,
+    inst: VkInstance,
+    phys: VkPhysicalDevice,
+    queue_family: u32,
+    surface: VkSurfaceKHR,
+) -> Result<bool, String> {
+    let f: unsafe extern "C" fn(VkPhysicalDevice, u32, VkSurfaceKHR, *mut u32) -> VkResult =
+        ifn(vk, inst, "vkGetPhysicalDeviceSurfaceSupportKHR");
+    let mut supported: u32 = 0;
+    vk_ok("get-physical-device-surface-support", unsafe {
+        f(phys, queue_family, surface, &mut supported)
+    })?;
+    Ok(supported != 0)
+}
+
+#[allow(dead_code)]
+pub(crate) fn get_physical_device_surface_capabilities_khr(
+    vk: &Vk,
+    inst: VkInstance,
+    phys: VkPhysicalDevice,
+    surface: VkSurfaceKHR,
+) -> Result<VkSurfaceCapabilitiesKHR, String> {
+    let f: unsafe extern "C" fn(
+        VkPhysicalDevice,
+        VkSurfaceKHR,
+        *mut VkSurfaceCapabilitiesKHR,
+    ) -> VkResult = ifn(vk, inst, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    let mut caps = VkSurfaceCapabilitiesKHR::default();
+    vk_ok("get-physical-device-surface-capabilities", unsafe {
+        f(phys, surface, &mut caps)
+    })?;
+    Ok(caps)
+}
+
+#[allow(dead_code)]
+pub(crate) fn get_physical_device_surface_formats_khr(
+    vk: &Vk,
+    inst: VkInstance,
+    phys: VkPhysicalDevice,
+    surface: VkSurfaceKHR,
+) -> Result<Vec<VkSurfaceFormatKHR>, String> {
+    let f: unsafe extern "C" fn(
+        VkPhysicalDevice,
+        VkSurfaceKHR,
+        *mut u32,
+        *mut VkSurfaceFormatKHR,
+    ) -> VkResult = ifn(vk, inst, "vkGetPhysicalDeviceSurfaceFormatsKHR");
+    let mut n: u32 = 0;
+    vk_ok("get-physical-device-surface-formats", unsafe {
+        f(phys, surface, &mut n, ptr::null_mut())
+    })?;
+    let mut out = vec![VkSurfaceFormatKHR::default(); n as usize];
+    vk_ok("get-physical-device-surface-formats", unsafe {
+        f(phys, surface, &mut n, out.as_mut_ptr())
+    })?;
+    out.truncate(n as usize);
+    Ok(out)
+}
+
+#[allow(dead_code)]
+pub(crate) fn get_physical_device_surface_present_modes_khr(
+    vk: &Vk,
+    inst: VkInstance,
+    phys: VkPhysicalDevice,
+    surface: VkSurfaceKHR,
+) -> Result<Vec<u32>, String> {
+    let f: unsafe extern "C" fn(
+        VkPhysicalDevice,
+        VkSurfaceKHR,
+        *mut u32,
+        *mut u32,
+    ) -> VkResult = ifn(vk, inst, "vkGetPhysicalDeviceSurfacePresentModesKHR");
+    let mut n: u32 = 0;
+    vk_ok("get-physical-device-surface-present-modes", unsafe {
+        f(phys, surface, &mut n, ptr::null_mut())
+    })?;
+    let mut out = vec![0u32; n as usize];
+    vk_ok("get-physical-device-surface-present-modes", unsafe {
+        f(phys, surface, &mut n, out.as_mut_ptr())
+    })?;
+    out.truncate(n as usize);
+    Ok(out)
+}
+
+#[allow(dead_code)]
+pub(crate) fn create_swapchain_khr(
+    vk: &Vk,
+    inst: VkInstance,
+    dev: VkDevice,
+    ci: &VkSwapchainCreateInfoKHR,
+) -> Result<VkSwapchainKHR, String> {
+    let f: unsafe extern "C" fn(
+        VkDevice,
+        *const VkSwapchainCreateInfoKHR,
+        *const c_void,
+        *mut VkSwapchainKHR,
+    ) -> VkResult = vk.dproc(inst, dev, "vkCreateSwapchainKHR");
+    let mut sc: VkSwapchainKHR = 0;
+    vk_ok("create-swapchain", unsafe {
+        f(dev, ci, ptr::null(), &mut sc)
+    })?;
+    Ok(sc)
+}
+
+#[allow(dead_code)]
+pub(crate) fn destroy_swapchain_khr(
+    vk: &Vk,
+    inst: VkInstance,
+    dev: VkDevice,
+    swapchain: VkSwapchainKHR,
+) {
+    if swapchain == 0 {
+        return;
+    }
+    let f: unsafe extern "C" fn(VkDevice, VkSwapchainKHR, *const c_void) -> () =
+        vk.dproc(inst, dev, "vkDestroySwapchainKHR");
+    unsafe { f(dev, swapchain, ptr::null()) };
+}
+
+#[allow(dead_code)]
+pub(crate) fn get_swapchain_images_khr(
+    vk: &Vk,
+    inst: VkInstance,
+    dev: VkDevice,
+    swapchain: VkSwapchainKHR,
+) -> Result<Vec<VkImage>, String> {
+    let f: unsafe extern "C" fn(
+        VkDevice,
+        VkSwapchainKHR,
+        *mut u32,
+        *mut VkImage,
+    ) -> VkResult = vk.dproc(inst, dev, "vkGetSwapchainImagesKHR");
+    let mut n: u32 = 0;
+    vk_ok("get-swapchain-images", unsafe {
+        f(dev, swapchain, &mut n, ptr::null_mut())
+    })?;
+    let mut out = vec![0u64; n as usize];
+    vk_ok("get-swapchain-images", unsafe {
+        f(dev, swapchain, &mut n, out.as_mut_ptr())
+    })?;
+    out.truncate(n as usize);
+    Ok(out)
+}
+
+#[allow(dead_code)]
+pub(crate) fn acquire_next_image_khr(
+    vk: &Vk,
+    inst: VkInstance,
+    dev: VkDevice,
+    swapchain: VkSwapchainKHR,
+    timeout_ns: u64,
+    semaphore: u64,
+    fence: u64,
+) -> Result<u32, VkResult> {
+    let f: unsafe extern "C" fn(
+        VkDevice,
+        VkSwapchainKHR,
+        u64,
+        u64,
+        u64,
+        *mut u32,
+    ) -> VkResult = vk.dproc(inst, dev, "vkAcquireNextImageKHR");
+    let mut idx: u32 = 0;
+    let rc = unsafe { f(dev, swapchain, timeout_ns, semaphore, fence, &mut idx) };
+    if rc == VK_SUCCESS {
+        Ok(idx)
+    } else {
+        Err(rc)
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn queue_present_khr(
+    vk: &Vk,
+    inst: VkInstance,
+    dev: VkDevice,
+    queue: VkQueue,
+    present: &VkPresentInfoKHR,
+) -> VkResult {
+    let f: unsafe extern "C" fn(VkQueue, *const VkPresentInfoKHR) -> VkResult =
+        vk.dproc(inst, dev, "vkQueuePresentKHR");
+    unsafe { f(queue, present) }
+}
+
+/// Open a graphics device that supports present to `surface`, enabling
+/// `VK_KHR_swapchain`. Takes ownership of `vk`+`inst` (destroys `inst` on
+/// error). The caller is responsible for destroying `surface` (it is not
+/// owned by the returned `OpenDevice`).
+#[allow(dead_code)]
+pub(crate) fn open_queue_device_for_xlib_wsi(
+    vk: Vk,
+    inst: VkInstance,
+    surface: VkSurfaceKHR,
+) -> Result<OpenDevice, String> {
+    let dev_exts: [*const c_char; 1] = [KHR_SWAPCHAIN_EXT.as_ptr() as *const c_char];
+    open_device_for_surface(vk, inst, surface, QUEUE_GRAPHICS_BIT, "graphics+present", &dev_exts)
+}
+
+/// Open a device whose queue family carries `want_bits` and (when `surface`
+/// is non-zero) supports present to `surface`. Enables `device_exts`.
+/// Takes ownership of `vk`+`inst` (destroys `inst` on error).
+#[allow(dead_code)]
+pub(crate) fn open_device_for_surface(
+    vk: Vk,
+    inst: VkInstance,
+    surface: VkSurfaceKHR,
+    want_bits: u32,
+    want_name: &str,
+    device_exts: &[*const c_char],
+) -> Result<OpenDevice, String> {
+    let surface_opt = if surface == 0 { None } else { Some(surface) };
+    let (phys, family) = match pick_queue_device_on_instance(&vk, inst, want_bits, want_name, surface_opt) {
+        Ok(v) => v,
+        Err(e) => {
+            destroy_instance_raw(&vk, inst);
+            return Err(e);
+        }
+    };
+    let prio = [1.0f32];
+    let qci = VkDeviceQueueCreateInfo {
+        s_type: STYPE_DEVICE_QUEUE_CREATE_INFO,
+        p_next: ptr::null(),
+        flags: 0,
+        family_index: family,
+        queue_count: 1,
+        p_priorities: prio.as_ptr(),
+    };
+    let mut feats: [u32; 55] = [0; 55];
+    let got = {
+        let gp: Option<unsafe extern "C" fn(VkPhysicalDevice, *mut [u32; 55]) -> ()> =
+            Some(ifn(&vk, inst, "vkGetPhysicalDeviceFeatures"));
+        match gp {
+            Some(f) => {
+                unsafe { f(phys, &mut feats) };
+                true
+            }
+            None => false,
+        }
+    };
+    let mut en: [u32; 55] = [0; 55];
+    if got {
+        if feats[4] != 0 {
+            en[4] = 1;
+        } // geometryShader
+        if feats[39] != 0 {
+            en[39] = 1;
+        } // shaderFloat64
+        if feats[40] != 0 {
+            en[40] = 1;
+        } // shaderInt64
+    }
+    let dci = VkDeviceCreateInfo {
+        s_type: STYPE_DEVICE_CREATE_INFO,
+        p_next: ptr::null(),
+        flags: 0,
+        queue_create_info_count: 1,
+        p_queue_create_infos: &qci,
+        enabled_layer_count: 0,
+        pp_enabled_layer_names: ptr::null(),
+        enabled_extension_count: device_exts.len() as u32,
+        pp_enabled_extension_names: if device_exts.is_empty() {
+            ptr::null()
+        } else {
+            device_exts.as_ptr()
+        },
+        p_enabled_features: en.as_ptr() as *const c_void,
+    };
+    let mut dev: VkDevice = ptr::null_mut();
+    let create_dev: unsafe extern "C" fn(
+        VkPhysicalDevice,
+        *const VkDeviceCreateInfo,
+        *const c_void,
+        *mut VkDevice,
+    ) -> VkResult = ifn(&vk, inst, "vkCreateDevice");
+    let r = unsafe { create_dev(phys, &dci, ptr::null(), &mut dev) };
+    if r != VK_SUCCESS {
+        destroy_instance_raw(&vk, inst);
+        return Err(format!("vulkan create-device failed: rc={r}"));
+    }
+    let mut queue: VkQueue = ptr::null_mut();
+    let get_queue: unsafe extern "C" fn(VkDevice, u32, u32, *mut VkQueue) -> () =
+        vk.dproc(inst, dev, "vkGetDeviceQueue");
+    unsafe { get_queue(dev, family, 0, &mut queue) };
+    let mut mem_props = VkMemoryProps {
+        type_count: 0,
+        types: [VkMemoryType {
+            property_flags: 0,
+            heap_index: 0,
+        }; 32],
+        heap_count: 0,
+        heaps: [VkMemoryHeap {
+            size: 0,
+            flags: 0,
+            _pad: 0,
+        }; 16],
+    };
+    let get_mem_props: unsafe extern "C" fn(VkPhysicalDevice, *mut VkMemoryProps) -> () =
+        ifn(&vk, inst, "vkGetPhysicalDeviceMemoryProperties");
+    unsafe { get_mem_props(phys, &mut mem_props) };
+    Ok(OpenDevice {
+        vk,
+        inst,
+        dev,
+        queue,
+        family,
+        mem_props,
+    })
+}
+
 /// Open the first device whose queue family carries `want_bits`
 /// (`QUEUE_GRAPHICS_BIT` covers compute on every real ICD; lavapipe
 /// exposes both on family 0). Queue creation asks for exactly the
 /// bits wanted, so the family is sufficient for the caller's use.
+#[allow(dead_code)]
 pub(crate) fn open_queue_device(
     want_bits: u32,
     want_name: &'static str,
@@ -572,6 +1126,21 @@ pub(crate) fn open_queue_device(
         queue_count: 1,
         p_priorities: prio.as_ptr(),
     };
+    // Enable features used by the HW block shaders (geometry + float64 for
+    // oracleblocks clip/frag; int64 for the tris path). Indices follow
+    // VkPhysicalDeviceFeatures field order.
+    let mut feats: [u32; 55] = [0; 55];
+    let got = {
+        let gp: Option<unsafe extern "C" fn(VkPhysicalDevice, *mut [u32; 55]) -> ()> =
+            Some(ifn(&vk, inst, "vkGetPhysicalDeviceFeatures"));
+        match gp { Some(f) => { unsafe { f(phys, &mut feats) }; true } None => false }
+    };
+    let mut en: [u32; 55] = [0; 55];
+    if got {
+        if feats[4] != 0 { en[4] = 1; }   // geometryShader
+        if feats[39] != 0 { en[39] = 1; } // shaderFloat64
+        if feats[40] != 0 { en[40] = 1; } // shaderInt64
+    }
     let dci = VkDeviceCreateInfo {
         s_type: STYPE_DEVICE_CREATE_INFO,
         p_next: ptr::null(),
@@ -582,7 +1151,7 @@ pub(crate) fn open_queue_device(
         pp_enabled_layer_names: ptr::null(),
         enabled_extension_count: 0,
         pp_enabled_extension_names: ptr::null(),
-        p_enabled_features: ptr::null(),
+        p_enabled_features: en.as_ptr() as *const c_void,
     };
     let mut dev: VkDevice = ptr::null_mut();
     let create_dev: unsafe extern "C" fn(
@@ -628,11 +1197,109 @@ pub(crate) fn open_queue_device(
     })
 }
 
-fn pick_queue_device(
+/// Who we actually opened. The C side refuses frames with a reason line, and
+/// "which device refused?" is the first question a refusal raises: the same
+/// message on a discrete GPU means "the shader draws wrong", on the software
+/// ICD it means "you are on the software ICD". Filled by [`pick_queue_device`]
+/// on every successful open and read back through
+/// `bash_o4_fb_gpu_device_name`.
+static DEVICE_SUMMARY: Mutex<Option<String>> = Mutex::new(None);
+
+/// The device the last successful open picked, or "" when nothing has
+/// opened yet. Cheap to call from FFI: a lock, a clone.
+#[allow(dead_code)]
+pub(crate) fn device_summary() -> String {
+    match DEVICE_SUMMARY.lock() {
+        Ok(g) => g.clone().unwrap_or_default(),
+        Err(_) => String::new(),
+    }
+}
+
+/// Name the device we are about to draw on: `vkGetPhysicalDeviceProperties`
+/// into an oversized buffer, then the ABI-stable prefix only — apiVersion at
+/// 0, driverVersion at 4, vendorID at 8, deviceID at 12, deviceType at 16,
+/// deviceName[256] at 20. The full struct is ~800 bytes and mirroring all of
+/// `VkPhysicalDeviceLimits` would be a second source of truth for no gain;
+/// the buffer is oversized because the call writes ALL of it.
+///
+/// Failure here must never break a run: the properties entry point is core
+/// Vulkan 1.0, but the symbol is probed, not assumed, and a missing one
+/// leaves the summary empty rather than asserting inside a diagnostic.
+fn record_device_summary(vk: &Vk, inst: VkInstance, dev: VkPhysicalDevice) {
+    if let Some((_, s)) = device_description(vk, inst, dev) {
+        if let Ok(mut g) = DEVICE_SUMMARY.lock() {
+            *g = Some(s);
+        }
+    }
+}
+
+/// Selection rank for a `VkPhysicalDeviceType`. A 3D game wants the discrete
+/// card when the box has one: enumeration order is the loader's business and
+/// put the Intel iGPU first on this machine, so "first device with a graphics
+/// queue" silently meant "never the RTX 2070" — even though the diagnostics
+/// claimed a discrete-Nvidia preference. Software rasterizers rank last: they
+/// are for correctness runs, and the parity gate refuses their frames.
+fn device_rank(kind: u32) -> u8 {
+    match kind {
+        // INTEGRATED_GPU FIRST. On this Optimus laptop the panel is wired
+        // to the Intel GPU; the discrete NVIDIA is render-only and every
+        // submit against it fails VK_ERROR_OUT_OF_DEVICE_MEMORY (rc=-4).
+        // The earlier fix only ranked integrated first in the WSI surface
+        // pick (fb_draw.rs find_present_physical_device), which is a
+        // DIFFERENT selection; this is the picker the runner's device
+        // comes from, so the RTX kept winning here.
+        1 => 4, // INTEGRATED_GPU
+        2 => 3, // DISCRETE_GPU
+        3 => 2, // VIRTUAL_GPU
+        0 => 1, // OTHER
+        _ => 0, // CPU_GPU (llvmpipe/lavapipe) and anything unknown
+    }
+}
+
+/// `(deviceType, one-line description)`; `None` when the properties symbol is
+/// missing (never on a real loader — core Vulkan 1.0).
+fn device_description(vk: &Vk, inst: VkInstance, dev: VkPhysicalDevice) -> Option<(u32, String)> {
+    let p = vk.iproc(inst, "vkGetPhysicalDeviceProperties");
+    if p.is_null() {
+        return None;
+    }
+    let get_props: unsafe extern "C" fn(VkPhysicalDevice, *mut c_void) =
+        unsafe { std::mem::transmute_copy::<*mut c_void, _>(&p) };
+    let mut raw = [0u8; 2048];
+    unsafe { get_props(dev, raw.as_mut_ptr() as *mut c_void) };
+    let at = |o: usize| u32::from_ne_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+    let end = raw[20..276].iter().position(|b| *b == 0).unwrap_or(256);
+    let name = String::from_utf8_lossy(&raw[20..20 + end]).to_string();
+    let (api, driver, vendor, device, kind) = (at(0), at(4), at(8), at(12), at(16));
+    let kind_name = match kind {
+        1 => "integrated",
+        2 => "discrete",
+        3 => "virtual",
+        4 => "CPU/software",
+        _ => "other",
+    };
+    Some((
+        kind,
+        format!(
+            "\"{}\" type={} vendor=0x{:04x} device=0x{:04x} api={}.{}.{} driver=0x{:08x}",
+            name,
+            kind_name,
+            vendor & 0xFFFF,
+            device,
+            api >> 22,
+            (api >> 12) & 0x3FF,
+            api & 0xFFF,
+            driver
+        ),
+    ))
+}
+
+/// Create a Vulkan instance with the given enabled extensions.
+#[allow(dead_code)]
+pub(crate) fn create_instance_with_extensions(
     vk: &Vk,
-    want_bits: u32,
-    want_name: &str,
-) -> Result<(VkInstance, VkPhysicalDevice, u32), String> {
+    ext_names: &[*const c_char],
+) -> Result<VkInstance, String> {
     let ai = VkApplicationInfo {
         s_type: STYPE_APPLICATION_INFO,
         p_next: ptr::null(),
@@ -649,14 +1316,34 @@ fn pick_queue_device(
         p_app_info: &ai,
         enabled_layer_count: 0,
         pp_enabled_layer_names: ptr::null(),
-        enabled_extension_count: 0,
-        pp_enabled_extension_names: ptr::null(),
+        enabled_extension_count: ext_names.len() as u32,
+        pp_enabled_extension_names: if ext_names.is_empty() {
+            ptr::null()
+        } else {
+            ext_names.as_ptr()
+        },
     };
     let mut inst: VkInstance = ptr::null_mut();
     vk_ok(
         "create-instance",
         vk.vkCreateInstance(&ci, ptr::null(), &mut inst),
     )?;
+    Ok(inst)
+}
+
+fn destroy_instance_raw(vk: &Vk, inst: VkInstance) {
+    let destroy: unsafe extern "C" fn(VkInstance, *const c_void) -> () =
+        ifn(vk, inst, "vkDestroyInstance");
+    unsafe { destroy(inst, ptr::null()) };
+}
+
+fn pick_queue_device_on_instance(
+    vk: &Vk,
+    inst: VkInstance,
+    want_bits: u32,
+    want_name: &str,
+    present_surface: Option<VkSurfaceKHR>,
+) -> Result<(VkPhysicalDevice, u32), String> {
     let enum_devs: unsafe extern "C" fn(VkInstance, *mut u32, *mut VkPhysicalDevice) -> VkResult =
         ifn(vk, inst, "vkEnumeratePhysicalDevices");
     let qfam_props: unsafe extern "C" fn(
@@ -664,45 +1351,80 @@ fn pick_queue_device(
         *mut u32,
         *mut VkQueueFamilyProps,
     ) -> () = ifn(vk, inst, "vkGetPhysicalDeviceQueueFamilyProperties");
-    let destroy: unsafe extern "C" fn(VkInstance, *const c_void) -> () =
-        ifn(vk, inst, "vkDestroyInstance");
-    let result = (|| {
-        let mut n: u32 = 0;
-        vk_ok("enum-devices", unsafe {
-            enum_devs(inst, &mut n, ptr::null_mut())
-        })?;
-        if n == 0 {
-            return Err("no physical devices".to_string());
-        }
-        let mut devs = vec![ptr::null_mut(); n as usize];
-        vk_ok("enum-devices", unsafe {
-            enum_devs(inst, &mut n, devs.as_mut_ptr())
-        })?;
-        for d in devs {
-            let mut m: u32 = 0;
-            unsafe { qfam_props(d, &mut m, ptr::null_mut()) };
-            let mut fams = vec![
-                VkQueueFamilyProps {
-                    flags: 0,
-                    count: 0,
-                    _timestamp_bits: 0,
-                    _granularity: [0; 3]
-                };
-                m as usize
-            ];
-            unsafe { qfam_props(d, &mut m, fams.as_mut_ptr()) };
-            for (i, f) in fams.iter().enumerate() {
-                if f.flags & want_bits == want_bits && f.count > 0 {
-                    return Ok((inst, d, i as u32));
+    let get_surface_support: Option<
+        unsafe extern "C" fn(VkPhysicalDevice, u32, VkSurfaceKHR, *mut u32) -> VkResult,
+    > = present_surface.map(|_| ifn(vk, inst, "vkGetPhysicalDeviceSurfaceSupportKHR"));
+
+    let mut n: u32 = 0;
+    vk_ok("enum-devices", unsafe {
+        enum_devs(inst, &mut n, ptr::null_mut())
+    })?;
+    if n == 0 {
+        return Err("no physical devices".to_string());
+    }
+    let mut devs = vec![ptr::null_mut(); n as usize];
+    vk_ok("enum-devices", unsafe {
+        enum_devs(inst, &mut n, devs.as_mut_ptr())
+    })?;
+    // Rank every candidate and take the best instead of the first: see
+    // device_rank. Ties keep enumeration order (strictly greater wins).
+    let mut best: Option<(u8, VkPhysicalDevice, u32)> = None;
+    for d in devs {
+        let mut m: u32 = 0;
+        unsafe { qfam_props(d, &mut m, ptr::null_mut()) };
+        let mut fams = vec![
+            VkQueueFamilyProps {
+                flags: 0,
+                count: 0,
+                _timestamp_bits: 0,
+                _granularity: [0; 3]
+            };
+            m as usize
+        ];
+        unsafe { qfam_props(d, &mut m, fams.as_mut_ptr()) };
+        let mut chosen: Option<u32> = None;
+        for (i, f) in fams.iter().enumerate() {
+            if f.flags & want_bits != want_bits || f.count == 0 {
+                continue;
+            }
+            if let (Some(surface), Some(get_sup)) = (present_surface, get_surface_support) {
+                let mut supported: u32 = 0;
+                let rc = unsafe { get_sup(d, i as u32, surface, &mut supported) };
+                if rc != VK_SUCCESS || supported == 0 {
+                    continue;
                 }
             }
+            chosen = Some(i as u32);
+            break;
         }
-        Err(format!("no {want_name} queue"))
-    })();
-    if result.is_err() {
-        unsafe { destroy(inst, ptr::null()) };
+        let Some(fam) = chosen else { continue };
+        let r = device_description(vk, inst, d)
+            .map(|(kind, _)| device_rank(kind))
+            .unwrap_or(0);
+        if best.map_or(true, |(br, _, _)| r > br) {
+            best = Some((r, d, fam));
+        }
     }
-    result
+    if let Some((_, d, fam)) = best {
+        record_device_summary(vk, inst, d);
+        return Ok((d, fam));
+    }
+    Err(format!("no {want_name} queue"))
+}
+
+fn pick_queue_device(
+    vk: &Vk,
+    want_bits: u32,
+    want_name: &str,
+) -> Result<(VkInstance, VkPhysicalDevice, u32), String> {
+    let inst = create_instance_with_extensions(vk, &[])?;
+    match pick_queue_device_on_instance(vk, inst, want_bits, want_name, None) {
+        Ok((phys, fam)) => Ok((inst, phys, fam)),
+        Err(e) => {
+            destroy_instance_raw(vk, inst);
+            Err(e)
+        }
+    }
 }
 
 // ---- minimal compute runner (M3 proof vehicle) -------------------------

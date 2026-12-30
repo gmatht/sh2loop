@@ -1,0 +1,8 @@
+# row 0 is the width the node reported, row h-1 (= 29) is the height it
+# reported, and the row between them is untouched
+size 40 30
+row 0 ffffff
+row 29 00ff00
+px 0 1 000000
+px 39 1 000000
+px 20 14 000000

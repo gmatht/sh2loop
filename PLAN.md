@@ -2744,6 +2744,39 @@ Covers three related work items:
 >   this worktree twice during the round. It is **not** part of this change — that is why `cargo test
 >   --lib` compiles here — and their patch was neither committed nor reverted (kept at
 >   `/tmp/v158/other_worker.patch`). Success was checked against the committed file, not the worktree.
+> - v157: **Transpiler-generated GPU/CPU split for fb_tris (same shape as fb_blocks); 720p proof-scene fps
+>   probe exceeds 59 fps on Lavapipe; profiling identifies readback + fence wait as the bottleneck.**
+>   The transpiler now generates the GPU/CPU split for `fb_tris` — the same shape as `fb_blocks` — rather
+>   than emitting a plain CPU call. Generated from the call site, not hardcoded: the emitted C is
+>   `((_sh_gpu_tris((tri_p ? tri_p : ""))) ? (void)0 : (void)(fb_tris((tri_p ? tri_p : ""))));` where
+>   `tri_p` is the transpiler's concatenation of the 28 `rbt_*` shell variables. Changes in sh2perl:
+>   `src/shir_passes/gpu_lift/mod.rs` adds `fb_tris` to `DRAW_CALLS`; `src/c_backend.rs`'s `fb_gpu_split()`
+>   handles `fb_tris` and emits the split; `fb_gpu_before_observe()` tracks `fb_tris` as GPU-owned so the
+>   flush fires before present. Runtime: `fb_gpu.h` declares `_sh_gpu_tris(const char *payload)`; `fb_gpu.c`
+>   implements it (GPU dispatch to `fb_gpu_draw_tris` when device ready, else 0 so `fb_tris` keeps its CPU
+>   fill); `fbdev.c` has the GPU-first tris path with `S_clear_argb` and first-frame byte-exact verify against
+>   `tris_fill`.
+>   Measured at 1280x720 with the transpiler split active: **67.6 fps** (warmup 45 frames/752ms; phase:
+>   draw=0.12, submit+readback+bgrx=14.67, total=14.79 ms/frame). Clean rebuild + re-measure: **64.2 fps**
+>   (draw=0.13, submit+readback+bgrx=15.45, total=15.58). Profiling (FB_PROF=1): submit ~0.01ms, collect
+>   ~15-17ms (readback + fence wait), wait ~14-16ms, map ~0ms, convert ~0.6-1.2ms (BGRX). Bottleneck:
+>   the GPU readback + fence wait (~15ms) dominates; the draw dispatch itself is ~0.12ms.
+>   Parity re-verified at 1280x720: CPU `MIMECROFT_DRAW=pixels` and GPU tris `MIMECROFT_DRAW=tris`
+>   `SH2_FB_GPU=1` both hash to `148259bd27f50dbcd473cc1507e9baa7` (skip 15-byte PPM header).
+>   Conformance gate: `bash tools/fb0_conformance/run.sh core` — **220 pass, 9 FAIL, 0 SKIP** (unchanged).
+>   Tried routing `_sh_gpu_tris` through the async submit/collect pair (G_begin + G_tris + G_endframe_submit
+>   instead of blocking fb_gpu_draw_tris); result: fps DROPPED from 64.2 to 57.4 on Lavapipe — the async
+>   path added ~1.8 ms/frame overhead (G_begin reset/begin + fence create/destroy) with NO throughput gain,
+>   because Lavapipe renders on the CPU and the fence wait cannot be overlapped. Decision: `_sh_gpu_tris`
+>   stays on the blocking `fb_gpu_draw_tris` path. The async submit/collect pair is designed for the BATCHED
+>   path (multiple draws per command buffer); using it for a single tris draw adds overhead without benefit.
+>   On a future real dGPU the batched path (already used by `_sh_gpu_blocks`) would benefit from async overlap.
+>   The transpiler still generates the same split shape; `_sh_gpu_tris` dispatches GPU-or-CPU internally.
+>   Proof-scene fps probe target (59fps+ at 720p) is MET on Lavapipe (64-67 fps).
+>   Real `--demo` frame: still ~26ms/frame (38 fps) because the HUD (~177ms) is on CPU — that is the
+>   remaining blocker for the real frame to reach 59fps+, addressed by phase 3 (GPU fragment + HUD span
+>   generation) of MIMECROFT-GPU-PLAN.md.
+
 > - v157: **Rust output: the duplicate `mktemp` polyfill is deleted, four helper bodies become `std`
 >   one-liners, and the largest remaining class is measured and left for its own round.**
 >   Method is v119's, on this tree: render the corpus to a `before` dump, record bytes, apply one
@@ -2819,6 +2852,29 @@ Covers three related work items:
 >   the hunks that were lost. Lesson worth keeping: after any commit that touches this file, check
 >   `git show HEAD:src/rust_backend.rs` for the markers you own — a revert by stale copy is invisible
 >   to `git log` and to a green gate.
+> - v156: **MIMEcroft's 720p world is a device triangle fill, byte-exact, 593 ms -> 27 ms a frame.**
+>   `fb_tris` (a new device verb: the game hands the device the CLIPPED triangles `rb_tri` already
+>   produces, 28 integer fields each, and the device fills them with `rb_frag`'s fragment rules in
+>   64-bit integers — inclusive `>=0` edges at `x*1000+500`, truncating divides, the 0..127 bridge,
+>   CRT -> crack -> corrupt -> vignette, the flat path's `v*255/128` with none of those passes) replaces
+>   the per-pixel shell loop. Registered in `fb_sig` — without it the call lowered to a shell-out site and
+>   drew nothing. Measured at 1280x720: pixels 593 ms/f -> tris 40 ms/f, and band-splitting the fill across
+>   cores (each row belongs to one band, triangles still apply in payload order inside a band, so the pixels
+>   are identical by construction) 40 -> 13 ms/f, frame 27 ms/f (37 fps). Byte-exact at 320x240 and 1280x720:
+>   the tris frame and the bash pixels frame are the same 230400/2764800 bytes.
+>   Two real defects fell out of the parity hunt. (1) `analyze_string_lengths` never walked `IrStmt::Case`,
+>   so a variable whose only visible write was a short literal in a clamp arm (`rbx_rv=255`) got a 4-byte
+>   buffer and every `${plane%% *}` write was truncated to three characters — the floor's texture red read
+>   13 where the plane says 130. (2) The device parsed texture planes with `strtol`, reading every number,
+>   while the shell splits a plane on SPACES only (a token may contain a newline and its leading integer
+>   wins, and an empty field is a zero token that consumes its space); `tex_tok` is that split, so both
+>   sides read the same texel. A dump-header "fix" (compact `P6 W H 255`) was REVERTED: it broke the
+>   multi-frame PPM reader the damage fixture uses. Gate unchanged from its own baseline: `== fb0
+>   conformance: 220 pass, 9 FAIL, 0 SKIP ==`, the same nine pre-existing frame diffs.
+>   59 fps is not reached yet: 13 ms is the world fill and 11 ms the dynamic HUD, both still per-pixel work.
+>   The remaining lift is the GPU fragment stage of `docs/MIMECROFT-GPU-PLAN.md` phase 3 plus the HUD's
+>   span generation.
+
 > - v156: **Rust output: native `std` at the call site instead of the polyfill.** The renderer now
 >   lowers whole classes of emitted `__sh_*` helpers to native Rust, and the surviving helpers were
 >   golfed. Five changes, each with a pinned test:
@@ -2941,6 +2997,24 @@ Covers three related work items:
 >   proven independent of this change in (b). The differential gate and the identical rosters are
 >   the evidence that this work moved nothing; the absolute line was red before it and is red after
 >   it in exactly the same way.
+> - v155: **The `test_lowering` statement proof takes the SHIPPED guard as its hypothesis — 63 verified, same gate.**
+>   `sh2perl/proofs/verus/test_lowering_stmt.rs` (the statement-level "same run?" companion to the leaf model)
+>   had stated `cond_status_observable` as the strictly stronger "no `$?` read anywhere in the arms", so its
+>   theorem covered only a subset of the pass's firings — the `n >= 1` proviso class BUGS_FOUND 7 records,
+>   showing up in the proof rather than the code. It now states `lastexit_scan_top_read` itself: the backward
+>   scan clears at every status writer, so in this calculus the verdict is "the arm's HEAD is not a `$?` read"
+>   (`head_ok`/`guarded_*`/`clean_*`); statement-position `&&`/`||` chains keep the strict expression scan, and a
+>   read AFTER a writer is admitted exactly as the pass admits it. New pin `pin_read_after_writer_is_covered` is
+>   MAPPED to the new transform test `read_after_writer_in_the_arm_still_lowers` (executed by the coverage sync),
+>   so the newly covered arm has a live witness rather than only a model. Measured before rewriting: 0 of 555
+>   example files sit in the old/new gap; the pass source is UNCHANGED except that test (git diff: 17 insertions
+>   inside `mod tests`), so corpus lowering is as before. Verus: `test_lowering_stmt.rs` **63 verified, 0 errors**;
+>   `harness/verus-gate.sh` **135 passed, 0 failed, 0 skipped**. Docs updated to the statement-level claim with the
+>   theorem name and file (VERUS.md row/§11b/P5/coverage table, `docs/transform-verification.md`, the Verus
+>   README); `BUGS_FOUND.md` records that the proof surfaced no defect in the pass plus one latent review finding
+>   (`ir_stmt_reads_status(DoWhile)` ignores the body — unreachable, since no producer constructs
+>   `IrStmt::DoWhile`).
+
 > - v155: **Section A of the improvement list, landed.** Seven items, each with a measurement.
 >   (1) **Positional BigInt taint is exact.** `walk_bigint_expr`'s `IrExpr::Arith` arm marked
 >   `$1..$9` for any huge constant anywhere; a huge argument now taints only the index it lands in
@@ -2987,6 +3061,24 @@ Covers three related work items:
 >   still counting it as a crash. Not fixed — made visible.
 >   NOTE: a fleet worker committed the new harness files mid-session (`675adb6c`, `e7c8cef4`,
 >   "backend perl: gate pass"), which is why they are already in the tree.
+> - v154: **A logical frame pays one submit, one fence wait and one readback, and the counts print.**
+>   `RasterRunner` records every pass into one frame command buffer (`begin_frame`/`end_frame_readback`:
+>   an explicit colour-attachment barrier where separate submits used to give ordering, buffers an open
+>   recording still references freed after the fence, and an abandoned frame that submits nothing and
+>   replays its payloads on the CPU). The C runtime opens the frame at the first accepted site and closes
+>   it in `_sh_gpu_flush`; the four new host symbols are resolved all-or-none, so a pre-batching host falls
+>   into the per-draw arm with the same pixels. Measured with one executable and only `SH2_FB_GPU_LIB`
+>   swapped, under `SH2_FB_GPU_PROFILE=1`: batched `ops=2 submits=1 readbacks=1`, per-draw
+>   `ops=2 submits=3 readbacks=1` (the readback's own transient submit is now counted; it read 2 before this
+>   entry). Byte parity: `two-quads`/`hud-bar` `0 differing px` and 9229/9229-byte PPMs, `refuse-fragx` still
+>   refuses (`4 px, max_abs=77`) with the CPU frame kept, and a 50-frame 64×48 run dispatches 50/50 with
+>   `submits=1 readbacks=1`; 640×480 (921615 b) and 1920×1080 (6220817 b) PPMs are identical too. Wall time
+>   (release host, lavapipe, best of 11 interleaved runs, 13 at 1080p, same harness built from the committed
+>   witness with the driver loop repeated): 64×48 220 vs 226 ms, 640×480 890 vs 927 ms, 1920×1080 603 vs
+>   603 ms; device-only (`SH2_FB_GPU_PROVE=raw`) 271/274, 985/1078, 547/564. Real but modest — 0.1–1.9 ms per
+>   frame — and **not** a speedup over the CPU firewall, which the parity gate still renders every frame.
+>   Gates: `stage_vulkan` 8/8 and `fb_dispatch` 2/2 under lavapipe, emitted-C builds for all three sizes.
+
 > - v154: **D4 done: BigInt scope is data flow, not the program.** Two over-approximations are gone
 >   from the rust renderer. (i) At the taint call site, `if stmts_have_huge(…) {
 >   collect_all_assign_targets(…) }` marked EVERY assignment target in main BigInt as soon as one
@@ -3004,6 +3096,22 @@ Covers three related work items:
 >   census can see; that invariant is pinned at the IR level by
 >   `bigint_scope_follows_data_flow_not_the_program`: one program with a huge `n` and an ordinary `x`
 >   — `n` is tainted and `x` is not, and arithmetic on `n` still renders through `num_bigint`.
+> - v153: **BUGS_FOUND 14 is FIXED, and the GPU lift is committed green.** The producer now names its
+>   own value tails: `echo_return` records the functions whose body it rewrote (that `Return(Some(v))`
+>   IS the original `echo V`, so a `$(f)` capture must read it on stdout) and `shir_to_c` consumes
+>   that record once per program; every other `return N` renders `_sh_rc = (int)(N);` with no stdout
+>   (the record is `Option`, so a pre-transformed JSON ingress keeps its historical reading rather
+>   than guessing). Measured: `cargo test --test c_fn_multi_call` **17 passed, 0 failed** (the two
+>   defect cases kept, unrenamed), `tests/c_fn_redefinition.rs` **4/4**, `harness/c-gate-run.sh`
+>   **483 PASS / 555** with unchanged buckets (57 compile, 7 skip, 4 stdout, 3 stub, 1 rc),
+>   `harness/verus-gate.sh` **135 passed / 0 failed**, `stage_vulkan` **8 passed** and `fb_dispatch`
+>   **2 passed** under lavapipe, a plain `echo hi` program still emits **0** `_sh_gpu_` calls, and
+>   both witnesses (`two-quads.sh`, `hud-bar.sh`) report `GPU_SITES=4 GPU_SPLITS=2`,
+>   `dispatched=1 mismatch=0`, `0 differing px, max_abs=0` and byte-identical PPMs (`9229/9229`)
+>   under `SH2_FB_GPU=0` vs `=1`. Still open, recorded not closed: entry 12's
+>   definition-scoped-dispatch residual, and `bash-O4 --check bash-o4/MIMEcroft_fb.sh` →
+>   `GPU_SITES=0` (docs/GENERAL-GPU-LIFT.md §5).
+
 > - v153: **Investigated and reverted: precise `mut` for read-only locals.** The corpus's largest
 >   warning class (19 × `variable does not need to be mutable`) is entirely top-of-function
 >   `let mut <v> = String::new();` for locals that are only ever READ (`$var` in `test-expr-true.sh`,
@@ -3024,6 +3132,22 @@ Covers three related work items:
 >   state and the experiment is parked at `/tmp/exp_rust_backend.rs` and `/tmp/exp_scopes.rs`. The
 >   prerequisite for retrying is a verdict for synthetic temps (declare the temp at its write, or mark
 >   generated names), not a broader read analysis.
+> - v152: **The C differential suite links again, and the defect that hid behind the link error is recorded.**
+>   `tests/c_fn_multi_call.rs` linked with `-lm` only, so four of its cases failed at LINK
+>   (`undefined reference to __gmpz_init_set_str`) and never compared output; the line is now
+>   `-lgmp -lm` (matching c_bigint_gmp / c_div_magic / c_isqrt / c_sorted_join), and
+>   `tests/c_fn_redefinition.rs` got the same line. Measured: **15 passed, 2 failed** — the two are
+>   `BUGS_FOUND.md` 14, a REAL renderer defect now visible (`return 0` in a function is rendered as a
+>   trailing value echo, so an uncaptured call prints `0`; bash prints nothing). Recorded open, not
+>   papered over. GPU side re-measured this session: `bash-o4` `stage_vulkan` **8 passed** and
+>   `fb_dispatch` **2 passed** under lavapipe (`lvp_icd.json`), a plain `echo hi` program emits
+>   **0** `_sh_gpu_` calls (unchanged CPU-only C), and `bash-O4 --check bash-o4/MIMEcroft_fb.sh`
+>   still reports **GPU_SITES=0 / GPU_SPLITS=0** — MIMEcroft draws through the software rasterizer
+>   (`rb_*` → `/dev/fb0` rows), not the C1 device protocol, so it contributes no contract site and
+>   no MIMEcroft-vs-GPU frame compare exists to run (docs/GENERAL-GPU-LIFT.md §5 records the same
+>   measurement). `harness/verus-gate.sh` **135 passed, 0 failed**; `harness/c-gate-run.sh`
+>   **483 PASS / 555** with 0 remaining `redefinition` compile errors.
+
 > - v152: **The helper registry has declared variant pairs, not unique names.** The v151 test's
 >   count/injectivity assertion went red with `75 != 77`: two pairs of registry entries render the
 >   SAME `fn` name on purpose — `regex`/`regex_posix` (same `fn __sh_regex`, different engine crate,
@@ -3038,6 +3162,28 @@ Covers three related work items:
 >   false: `outbytes` -> `__sh_out_bytes`; doc prose read as a call site: `add_helper("…")`; then
 >   the variant pairs) — each red was a wrong assumption in the TEST, not in the emitter, which is
 >   exactly what a test over a registry should surface.
+> - v151: **The C renderer can build a redefined function, and the proved div-overflow refusal is back.**
+>   (1) `BUGS_FOUND.md` 12 is FIXED: `shir_to_c` emitted one `static void NAME(void)` per
+>   `IrStmt::Function`, so `sq() { echo 3; }; sq() { echo 4; }; v=$(sq)` — which bash runs and
+>   prints `v=4` — was `error: redefinition of 'sq'`. The LAST definition (bash's live one) now
+>   keeps the plain name and superseded bodies are `#if 0`-inert, so their codegen effects
+>   (site/capture helpers, runtime flags) are unchanged and a one-definition program's C is
+>   untouched (the new branch fires only for `count > 1`). New differential test
+>   `tests/c_fn_redefinition.rs` (4 cases, oracle bash). Residual, stated in the entry: a call
+>   BETWEEN two definitions still reaches the final body where bash reaches the earlier one.
+>   (2) An UNCOMMITTED edit had dropped `i64::MIN / -1` from `fold_bin_op`'s `/` arm while the
+>   `%` arm kept it — `fold_expr` would then PANIC ("attempt to divide with overflow") instead of
+>   refusing, and the proof pipeline caught it: `verus-sync-foldarith.sh --check` refused to
+>   regenerate ("shipped `fold_bin_op` lost its div arm … the proved refusal arms no longer match
+>   the running table") and the pinned unit test `literal_binop_error_shapes_are_not_folded`
+>   panics. The proved shape is restored and both checks are clean (442-line baseline, 213-line
+>   Pass 0.5 baseline, `verus-sync-*.sh --check` rc 0).
+>   (3) Measured this session: `harness/verus-gate.sh` with `RUSTUP_HOME`/`CARGO_HOME` pointed at
+>   the user's toolchain verifies `optimize_pass05.rs` 23/0, `fold_arith_ast_pure.rs` 13/0,
+>   `optimize_stmts.rs` 8/0, `test_lowering_stmt.rs` 58/0, `test_lowering.rs` 25/0;
+>   `harness/c-gate-run.sh` (C backend, 8 jobs) is **483 PASS / 555** with **0** remaining
+>   `redefinition` compile errors, and `cargo test --test c_fn_redefinition` is 4/4.
+
 > - v151: **D measured, and two false assumptions removed.** The `fail-rs` gate after v150's prune
 >   refactor: **555 pass / 1 fail / 7 skip** — unchanged from baseline, the fail still being the
 >   pre-existing `parse-brace-in-heredoc FAIL-rustc`. The warning census (`563 programs, 29 warned,
@@ -13248,13 +13394,14 @@ a JIT run publishing best-effort when the path is absent.
 
 **`/dev/fb0` has NO sub-files.** The `/dev/fb0/blocks` and
 `/dev/fb0/overlay` lines in `MIMEcroft_fb.sh` are the pre-port SPELLING:
-the `fbdev-gpu` transforms (`sh2perl/src/transforms/fbdev_gpu.rs`) lift
-those writes into `GpuOp` nodes and rewrite them back to one in-process
-`fb_blocks(payload)` call, "the Plan 9 spelling at direct-call speed"
+the (now retired) `fbdev-gpu` transforms lifted those writes into device-verb
+nodes and rewrote them back to one in-process `fb_blocks(payload)` call,
+"the Plan 9 spelling at direct-call speed"
 (`MIMEcroft_fb.sh:24`). They are not a filesystem contract, and a node
 that served a verb per path segment would be modelling something that
 never runs. An earlier attempt in this session did exactly that and was
-stopped.
+stopped. (Retired 2026-12-01: `fbdev-gpu*` and its device-verb node are deleted; the
+direct `fb_*` calls are the only channel.)
 
 **The boundary, asserted rather than assumed.** A userspace node serves
 pixel writers but NOT `fb_try_dev`, which requires
@@ -13292,8 +13439,8 @@ device ⇒ reported skip, present-but-misrender ⇒ loud FAIL), and driver
 PPM — translucent-green-over-red, exercising the blend path).
 `--emit-shader fb-blocks`/`fb-overlay` still prints the pair
 (SPIR-V-checked per stage when a compiler exists) and still requires a
-matching device write in that program (`GpuOp` or the `fb_*` call
-spelling, else a refusal — never a guessed dispatch). The proof caught
+matching device write in that program (the `fb_*` call spelling — the
+old verb-path spelling is deleted — else a refusal, never a guessed dispatch). The proof caught
 two emitter bugs hiding behind the missing dispatch
 (`gl_InstanceID`/`VertexID` are OpenGL names — Vulkan wants
 `gl_InstanceIndex`/`VertexIndex`; `fy`/`fz` missed the `/1e6` milli
@@ -13604,14 +13751,16 @@ print — measured, then fixed by routing pure-bool conds through the same
 RawText arm).
 
 Also in this step, the estree renderer had TWO `IrStmt::Ext` arms in
-`stmt_to_estree`: the newer fbdev-gpu GpuOp arm matched every Ext node
+`stmt_to_estree`: the newer fbdev-gpu device-verb arm matched every Ext node
 first and `unreachable!()`ed the rest — hidden from rustc by
 `#![allow(unreachable_patterns)]` — so `cat <<EOF`'s ForEachLine
 (cat_read) panicked, poisoned a shared mutex, and cascaded **207
-PoisonError collateral failures** across the suite. The GpuOp arm is now
-tag-guarded (`IrStmt::Ext(n) if n.tag() == "GpuOp"`) so the committed
-ForEachLine/WalkDir renderings and the loud unknown-tag refusal stay
-reachable; the `cat <<EOF` estree runner probe is green again.
+PoisonError collateral failures** across the suite. That arm was then
+tag-guarded (`IrStmt::Ext(n)` matched on the deleted node's tag string) so the committed
+ForEachLine/WalkDir renderings and the loud unknown-tag refusal stayed
+reachable; the `cat <<EOF` estree runner probe was green again. (The arm and
+the device-verb node were deleted with the `/dev/fb0/<verb>` channel on
+2026-12-01.)
 
 Verification of record: full `./fail` **560/560** (14/14 chunks rc=0;
 the driver was externally SIGKILLed twice mid-chunk and the on-disk
@@ -13625,7 +13774,7 @@ statement arm disabled vs enabled): **TOTAL 2290 → 2283, `test` 154 →
 exactly the lowered chain leaves; a `chain.sh` probe diff-clean vs bash
 on perl (`if (strHasSuffix($s, ".txt"))` + guarded `do { … }` chains),
 estree (sequence + `lastExit` write, through `estree-runner.mjs`) and C
-(`strlen`/`fnmatch`), plus `cat <<EOF` on estree post-GpuOp-fix.
+(`strlen`/`fnmatch`), plus `cat <<EOF` on estree post-device-verb-fix.
 Cross-backend note: the transform is shared, every backend's unit
 fixtures pass at 1420, and the other lanes' full corpus gates are theirs
 to run from their worktrees. Core-owned update to the canonical
@@ -14122,6 +14271,355 @@ the gate's expectations predate that WIP).
   this worktree carries other workstreams' uncommitted edits, so the
   commit/bump is the owning session's call (same convention as the
   2026-10-21 entries above).
+
+### 11.15 The general-purpose GPU lift, first mission (verdicts + shader binding)
+
+Recorded 2026-11-21. The plan is `docs/GENERAL-GPU-LIFT.md`; this entry
+records what landed and what deliberately did not.
+
+**The generalisation.** The lift is defined against contracts that
+already exist — C1 draw submission (`fb_blocks`/`fb_overlay`/
+`fb_overlay_flash`; the `/dev/fb0/<verb>` spelling this entry was written
+with is retired - a device is not a directory), C2 vertex stage (`ap_*`…
+`uov` → `vp_*/vc_*/vu_*`), C3
+fragment stage (`frag_x`…`cr_*` → `putb`), C4 present (`call`/`swap`) —
+never against a program. Every name in that list is a device verb or a
+`glsl_backend` bridge, i.e. an interface. Recognition is structural: a
+function's read set, write set and effect set.
+
+**P0.** `docs/GENERAL-GPU-LIFT.md` (contract freeze + refusal
+catalogue); a *second* witness
+`sh2perl/tests/fixtures/gpu_lift/two-quads.sh` (two shaded textured
+quads, written only against C2/C3, sharing no identifier with the first
+witness); `harness/gpu-rename.sh` and `harness/gpu-static-guard.sh`.
+The static guard is the naming rule as a gate: no `rb_`, `MIME`, `RFB_`,
+`RBTEX_`, `SCOS`, `SSIN` in `sh2perl/src/**` outside comments and
+`#[cfg(test)]` modules.
+
+**P1.** `sh2perl/src/shir_passes/gpu_lift/` — analysis-only verdicts
+(`compute | vertex | fragment | draw | present`, plus a stable veto
+reason per refusal). `bash-O4 --check` prints one `GPU` line per site
+and `GPU_SITES=<accepted>`; compute verdicts reuse the same vocabulary
+through `GpuLiftVerdict::compute_site/compute_veto`, so all five kinds
+report in one shape. Nothing is rewritten into the program and no
+renderer changed, which is why the corpus gate is unaffected by
+construction.
+
+**P2.** An accepted stage is rendered by the existing front end
+(`glsl_backend`, ES 1.00, `color_out`/`vert_out`, `tex_size: 16`,
+`max_view: 800`), with a closure rule (reads must be bridges, the
+stage's own outputs, or its locals) and a callee rule (pure and closed,
+or refuse). `uniform-inputs` is a *refusal with its own reason*: a
+program global assigned outside every stage is liftable at P3 with
+slots, and today's front end would emit an undeclared identifier.
+
+**Measured correction to the plan's own sketch.** The first witness
+scores **`GPU_SITES=0`** on this snapshot, and that is right:
+`bash-o4/MIMEcroft_fb.sh` draws with the software rasterizer (`rb_*`
+pixels), its `fb_blocks` occurrences are comments, and `putb`/`frag_x`
+appear **zero** times — its fragment stage is program code
+(`rb_frag`), not bridge-contract code (the C fragment is
+`fbdev.c:frag_pixel`). So it contributes no C1–C4 site until the
+MIMEcroft plan's phase 1 (device payload) or route B lands. Generality
+for this mission therefore rests on the second witness, which is why it
+was made a gate.
+
+**The naming rule was already violated, and the gate now ratchets it.**
+`c_backend.rs` carries fast paths written against one program:
+`rb_clear`/`rb_putrun`/`rb_present` special cases, `RFB_PIX`/`RFB_ROWS`
+array hooks, an `RBTEX` prefix test. Measured debt (11 `rb_`, 16 `RFB_`,
+1 `RBTEX`, 1 `MIME` line) is budgeted in
+`harness/gpu-static-guard.allow`; the gate passes at budget with the
+debt printed and fails on any new coupling. Deleting those fast paths
+is follow-up work, recorded rather than hidden.
+
+**Gates.** The witness lifts; the rename test rewrites every identifier
+the witness owns to `zz_` and requires identical verdicts and identical
+shader text modulo the prefix; negative controls pin `impure-body`, a
+neutral-name lift, `unclosed-reads`, `mixed-stages`, `float-precision`
+(the `double`-UV blocker of §11.14 as a refusal) and non-`swap`
+`call` → `present-not-swap`.
+
+**P3/P4 landed (2026-11-22).** The lift now EXECUTES, and the path is
+measured rather than asserted:
+
+- **The split is emitted, not modelled.** `c_backend.rs` wraps an
+  accepted draw site as `((_sh_gpu_blocks(P)) ? (void)0 :
+  (void)(fb_blocks(P)))` and emits `_sh_gpu_flush()` (a comma
+  expression, so the primitive's status is unchanged) before
+  `fb_present`/`fb_dump_ppm`. The CPU call is in the generated C for
+  every accepted site; `bash-O4` links `fb_gpu.c` only when the render
+  names `<fb_gpu.h>`, i.e. only when a split was emitted.
+- **The runtime has real call sites.** `sh2perl/runtime/fb_gpu.c`
+  dlopens the Rust host (`SH2_FB_GPU_LIB`, default `libbash_o4.so`;
+  a generated program is a separate executable, so a link-time symbol
+  cannot exist), draws through `bash_o4_fb_gpu_draw_blocks_text`,
+  reads back through `bash_o4_fb_gpu_readback_bgrx`, and refuses with a
+  stable reason on host/symbol/device/open/draw failure. A frame is
+  all-or-nothing: after one refusal every later site in it is CPU.
+- **The parity gate is the default.** The GPU rasterizer is a second
+  implementation of fbdev's rules and is not byte-identical yet, so a
+  GPU-enabled run compares its read-back frame against the CPU frame
+  for the same payloads and keeps the CPU frame on a mismatch
+  (`SH2_FB_GPU_PROVE=raw` opts into the GPU-authoritative frame).
+- **Measured.** `--check two-quads.sh` → `GPU_SITES=4 GPU_SPLITS=1`;
+  `--emit-c` contains one `_sh_gpu_blocks(` per accepted draw; the
+  GPU-disabled and GPU-enabled runs both write 9229-byte PPMs and
+  `cmp` reports them identical; the GPU log records `draws=1`, a
+  successful readback, and `GPU frame differs from the CPU frame
+  (8 px, max_abs=77) [step:verify] -> CPU frame kept`.
+
+**P3/P4 follow-up: the GPU frame, diagnosed (2026-11-22).** The first
+run of the host split rendered a *blank* GPU frame. Two real bugs were
+found and fixed by running the pipeline against the device:
+
+- **Payload units.** `fb_blocks`' scale is in world units and
+  `fbdev.c` converts to milli once (`v[3] * 1000.0`);
+  `fb_gpu_ffi::parse_blocks_payload` passed it through unscaled, so
+  every witness cube was 1000× too small (zero lit pixels on the GPU).
+- **Handedness / y orientation.** fbdev is −z-forward (`w = -rel.z`),
+  the vertex stage is +z-forward. The FFI now reflects camera and
+  records exactly (x/z and shift) and the readback un-mirrors both
+  axes — an index permutation, not a tolerance. The shader source and
+  the pinned SPIR-V are untouched (no SPIR-V compiler on this box).
+
+After that the frame is geometrically exact: 19 lit pixels on both
+sides, **8 still differ**, all in row 27. Instrumenting the device via
+`BASH_O4_FBDEV_DIR` shows the CPU paints `quad 1` (bottom face, shade
+500 → `0x80`) at (30..33,27) and (59..62,27) while the GPU has
+`quad 3` (side face, shade 800 → `0xcc`). fbdev's `tri_covers` accepts a
+pixel when every half-plane is `>= 0`, so at the shared bottom-front
+edge both faces cover it and painter order leaves the bottom face;
+Vulkan's top-left rule gives that edge to exactly one triangle (the
+side face). Coverage is not a pipeline state, so closing this needs a
+software/compute rasteriser replicating the `>= 0` rule, or a change to
+fbdev's fill rule (which would move the CPU device's own pixels and its
+bash parity). The gate stays strict and refusing; nothing is masked,
+widened or skipped.
+
+**P4a: pinned toolchain and a drift gate (2026-11-22).** Shader bytes
+are embedded and were unverifiable against their source. `glslang
+16.6.0` is now pinned in `bash-o4-manifest.toml` (Linux x86_64 release
+tarball, `sha256 2c34071f…`, size 7923164); `fetch` re-verifies it on
+use, `toolchain` entries unpack to `<cache>/bash-o4-fetch/glslang/bin/`
+(the path `find_spirv_compiler` already probes), and
+`--prefetch --fetch-libs=auto` warms it. `tests/fb_spv_regen.rs`
+recompiles all checked-in shaders (blocks/overlay from `fb_frag.rs`;
+oracleblocks/tris/oracleclip from the generated `src/fb_spv/*.glsl`) and
+byte-compares them with `src/fb_spv/*.spv`; flipping one byte fails with
+both sha256s, and
+`SH2_FB_SPV_UPDATE=1` regenerates files + `manifest.json`. 16.6.0
+reproduces the committed bytes exactly (proving the pin does not change
+runtime behaviour), and with a compiler now reachable the lavapipe
+`fb_dispatch` suite runs for real: 2/2 pass, including the overlay
+blend over blocks.
+
+**P4b: stage dispatch is blocked on the GLSL contract, not on wiring
+(2026-11-22).** The bound C2/C3 stages are GLSL ES 1.00 (`attribute`,
+`varying`, `gl_FragColor`); `glslangValidator -V` refuses them —
+`ES shaders for SPIR-V require version 310 or higher` and
+`'attribute'/'varying': Reserved word`. Real stage dispatch therefore
+needs (1) a Vulkan emission mode in the sh→GLSL front end (450,
+`layout(location=)`, uniform blocks/push constants, `texture()`,
+`layout(location=0) out`), (2) a host vertex-input model expanding cube
+records into the device's 24-vertex stream, and (3) a CPU oracle for
+arbitrary stages: the CPU fallback is `fb_blocks` (the device's own
+`frag_pixel`), so "GPU equals CPU" is undefined for user stages until
+the oracle question is decided. `--check` continues to report four
+candidates and one split (the draw), which is the true state.
+
+**P4c: the stage shader half is now real (2026-11-22).** Two fixes:
+(1) `glsl_backend` records read variables and drops a non-numeric store
+whose target is never read, so stage bodies no longer carry the
+`cat(itos(x), ivec2(0,0))` dead conversion that referenced an unemitted
+string runtime (self-contained and still rename-invariant; the rename
+gate is green). (2) `fb_frag::stage_vulkan_glsl` lowers the generated ES
+stages to Vulkan GLSL 450 with the bridge binding: attributes at
+locations 0/1/2 in the device stream order, varyings 0/1, uniforms as a
+push-constant block, sampler at set 0 binding 0, `texture2D`→`texture`,
+`gl_FragColor`→`layout(location=0) out`. It refuses unmapped names.
+`tests/stage_vulkan.rs` compiles the compiler's own witness pair through
+it with the pinned glslang (5208/2700 bytes then; 5392/2700 after P4g's
+x-mirror wrapper) and asserts the refusal.
+Still missing: the `_sh_gpu_stages` host split and a runner pipeline
+built from the pair, plus an acceptance fixture whose maths the CPU
+path also computes. `--check` still reports four candidates / one split
+and is therefore still telling the truth.
+
+**P4d: runner stage-pipeline plumbing; lavapipe crash (2026-11-22).**
+`fb_draw` gained vertex-input assembly (stride 32, `aPosition`/`aShade`/
+`aUv` at 0/12/24), `vkCmdBindVertexBuffers` in `GfxFns`, a lazily
+compiled `stage_pipe`, and `draw_stages` (colour+depth clear, same
+target/readback as `draw_blocks`, sampler at binding 1 as the generated
+450 text now declares). It is blocked by the driver: supplying
+vertex-input state makes lavapipe SIGSEGV inside
+`vkCreateGraphicsPipelines`; the identical pipeline with
+`binding_count: 0` builds, dispatches and reads back (0 lit pixels, as
+expected without attributes). The draw test is `#[ignore]`d with that
+reason; `_sh_gpu_stages`, the acceptance fixture and the parity/veto
+demonstrations remain unimplemented, and `GPU_SPLITS` is still 1.
+
+**P4e: vertex-input fault fixed; a generated-stage quad draws
+(2026-11-22).** The SIGSEGV was ours: `VkVertexInputCreateInfo` lacked
+`#[repr(C)]` (Rust laid it out 40 bytes, sType@24, pBindings@8), so the
+driver read garbage. A layout test now pins the Vulkan ABI. Second bug:
+the stage pipeline used the overlay's alpha blend while the bridge's
+`putb` has no alpha (0), blending a correct frame to black; blocks and
+stage pipelines are opaque now, overlay still blends. Result on
+lavapipe: the generated witness pair, lowered to 450 and compiled with
+the pinned glslang, builds a real pipeline with attributes/varyings/
+sampler/push-constants and **draws 968 lit pixels**; stage_vulkan is
+4/4 with no ignores. Milli→clip is settled by the homogeneous divide
+(w=1000), confirmed by the quad landing at the expected NDC and
+recorded in the docs — no conversion is emitted. Still missing:
+`_sh_gpu_stages` emission and stage-split counting, the acceptance
+fixture with byte-identical CPU parity, and the veto demonstration.
+
+**P4f: the stage split executes and passes the parity gate
+(2026-11-22).** `_sh_gpu_stages` is emitted with the pair's SPIR-V
+embedded at build time (`pipeline::compile_bound_stage_spirv`,
+`inject_stage_split`), the FFI draws it through
+`RasterRunner::draw_stages`, and `GPU_SPLITS` counts it only when both
+C2/C3 sites exist **and** a SPIR-V compiler was reachable. Fixing the
+frame exposed two real defects, both found by running it:
+
+- **The stage pass reset the frame.** It used the CLEAR render pass, so
+  its quad replaced the blocks draw instead of joining it (979 differing
+  pixels, max_abs 218). A stage split is one more draw in a frame; the
+  pass now uses the same LOAD render pass as the overlay
+  (`ensure_load_pass`, colour loaded, depth neither tested nor written
+  for the kind-2 pipeline), and clears only when it is the frame's first
+  draw.
+- **The fixture had no CPU counterpart for the stage draw.** The CPU
+  firewall for a frame is the replayed world; the stage pair draws the
+  program's HUD shape, which the CPU path must also draw or the frames
+  are two different pictures. The witness now emits the HUD record
+  (`fb_overlay`) on exactly the stage quad's footprint — centre
+  (-0.03, 0.03) -> px (31,23), extents 1.34375 x 0.875 of the canvas ->
+  half extents 21.5 x 10.5 px — and in the colour the fragment contract
+  emits (14/255, measured uniform). The two pixel sets are equal, not
+  merely close: 968 px each, x 10..53, y 13..34.
+
+`_sh_gpu_flush` therefore compares against the replayed world **plus the
+overlay layer** when a stage pair drew (`fb_overlay_px`, a read-only
+per-pixel source-over — no double composite), and presents the readback
+itself when the comparison is exact, so the frame is GPU-produced rather
+than a CPU replay that happens to match. Measured on lavapipe:
+`stage-dispatch: generated stage pair dispatched (vert=5208 frag=2700
+bytes; drawn into the frame)`; `step: step=verify detail=GPU frame
+matches the CPU firewall (0 differing px, max_abs=0) -> GPU frame
+presented`; `dispatch: frame 64x48 draws=1 dispatched=1 mismatch=0`;
+SH2_FB_GPU=0 and =1 PPMs `cmp`-identical (9229 bytes). `--check`:
+`GPU_SITES=5 GPU_SPLITS=2`; `--emit-c` grep-counts
+`_sh_gpu_blocks(`=1 and `_sh_gpu_stages(`=1. SITES moved 4 -> 5 because
+the fixture now has the HUD draw as a fifth accepted C1 site; SPLITS
+stayed 2 because the counter was narrowed to the draw verbs codegen
+really splits (`blocks`), so an `overlay` site no longer inflates it.
+
+**P4g: the CPU reference is derived by the compiler, and a second
+witness proves it (2026-11-22).** P4f's reference was a fixture's
+hand-placed overlay whose numbers matched the stage quad. That is a
+per-fixture answer, not a capability, so it is gone: neither witness now
+contains a CPU drawing of its stage quad, and `_sh_gpu_flush` no longer
+consults the overlay layer (`fb_overlay_px` deleted).
+
+- **`bash-o4/src/stage_ref.rs`** evaluates the SAME bound stage
+  functions the SPIR-V was compiled from — the shIR bodies the lift
+  bound, with the bridge values the stage host supplies (aPosition ±1,
+  aShade 1, aUv 0/1, uObjPos 0, uScale 1, uBlockColor 1, the front end's
+  `vcolor_* = int(vColor.*×127)` seed, texels from the build-time atlas)
+  — and reports the NDC rectangle and colour the pair draws. It models
+  integer arithmetic (i64, truncating division, 2^64 wrapping `**`),
+  if/else, string copies and `putb`; it prunes writes the stage never
+  reads (so `fx=$frag_x` is not a refusal, while `r=frag_x` is). It
+  REFUSES, with `stage-reference-uncovered: ...`, a non-axis-aligned
+  quad, a varying `vColor`, a per-pixel bridge (`frag_x/frag_y`, `uv_*`),
+  `cr_*`/`damage`, or a non-uniform atlas layer.
+- **The emission is one call:** `fb_stage_ref(cx, cy, hw, hh, r, g, b)`
+  beside `_sh_gpu_stages(...)`. The runtime paints that rectangle (pixel
+  centres in milli-NDC) as the split's CPU implementation, replays the
+  world and repaints it before the compare, and presents the readback
+  only when the compare is exact. A pair with no reference emits NO
+  split — the docs' rule: a pair without a CPU reference vetoes.
+- **`GPU_SPLITS` is now counted from the emitted C** (`_sh_gpu_blocks(` +
+  `_sh_gpu_stages(`), so the uncovered witness reads `GPU_SPLITS=1`
+  while still reporting its four sites — the counter cannot claim a
+  dispatch the C does not contain.
+- **The second witness found a real bug.** `hud-bar.sh` (a different
+  program: off-centre bar, per-axis scales, non-grey colour) refused at
+  first with `308 px, max_abs=68`: the runner reads the target back
+  through a 180° permutation, and the blocks pipeline pre-reflects its
+  scene to compensate, but a stage quad cannot be reflected at its input
+  (a stage need not be odd in x). `stage_vulkan_glsl` now applies the
+  frame's x convention to the stage's OUTPUT (`sh_stage_main()` +
+  `gl_Position.x = -gl_Position.x`). Two-quads is symmetric in x and
+  could never have found this.
+- **Measured** (fresh runs, both witnesses, verbatim):
+
+```text
+$ bash-O4 --check .../two-quads.sh
+GPU candidate draw fn:draw_two_quads/fb:fb_blocks
+GPU candidate present fn:draw_two_quads/fb:fb_present
+GPU candidate vertex fn:quad_vertex (glsl 2254 bytes)
+GPU candidate fragment fn:quad_fragment (glsl 1132 bytes)
+GPU_SITES=4
+GPU_SPLITS=2
+
+$ bash-O4 --check .../hud-bar.sh
+GPU candidate draw fn:draw_bar/fb:fb_blocks
+GPU candidate present fn:draw_bar/fb:fb_present
+GPU candidate vertex fn:bar_vertex (glsl 2024 bytes)
+GPU candidate fragment fn:bar_fragment (glsl 921 bytes)
+GPU_SITES=4
+GPU_SPLITS=2
+
+$ bash-O4 --check .../refuse-fragx.sh
+GPU candidate draw fn:draw_edge/fb:fb_blocks
+GPU candidate present fn:draw_edge/fb:fb_present
+GPU candidate vertex fn:edge_vertex (glsl 1371 bytes)
+GPU candidate fragment fn:edge_fragment (glsl 767 bytes)
+GPU_SITES=4
+GPU_SPLITS=1
+
+# --emit-c, the stage-split call site, verbatim (one line each)
+    _sh_rc = (fb_stage_ref(0, 0, 700, 450, 14, 14, 14), _sh_gpu_stages(_sh_stage_vspv, sizeof _sh_stage_vspv, _sh_stage_fspv, sizeof _sh_stage_fspv), _sh_gpu_flush(), ((fb_present()) - 1));
+    _sh_rc = (fb_stage_ref(175, -125, 550, 300, 9, 19, 40), _sh_gpu_stages(_sh_stage_vspv, sizeof _sh_stage_vspv, _sh_stage_fspv, sizeof _sh_stage_fspv), _sh_gpu_flush(), ((fb_present()) - 1));
+# occurrences, _sh_gpu_blocks( / _sh_gpu_stages( / fb_stage_ref(:
+#   two-quads 1/1/1   hud-bar 1/1/1   refuse-fragx 1/0/0
+
+# two-quads.sh — /tmp/gpu-gpu.log, then the PPM comparison
+stage-dispatch: generated stage pair dispatched (vert=5392 frag=2700 bytes; drawn into the frame)
+step: step=verify detail=GPU frame matches the CPU firewall (0 differing px, max_abs=0) -> GPU frame presented
+dispatch: frame 64x48 draws=1 dispatched=1 mismatch=0 refusals=0 fallback=0 reason=(none)
+cmp: identical 9229/9229 bytes
+
+# hud-bar.sh — /tmp/gpu-gpu.log, then the PPM comparison
+stage-dispatch: generated stage pair dispatched (vert=4916 frag=2272 bytes; drawn into the frame)
+step: step=verify detail=GPU frame matches the CPU firewall (0 differing px, max_abs=0) -> GPU frame presented
+dispatch: frame 64x48 draws=1 dispatched=1 mismatch=0 refusals=0 fallback=0 reason=(none)
+cmp: identical 9229/9229 bytes
+
+# refuse-fragx.sh
+bash-O4: stage-reference-uncovered: the stage reads 'frag_x', which the stage host does not supply
+refused: frame 64x48 draws=1 dispatched=0 mismatch=1 refusals=0 fallback=0 reason=GPU frame differs from the CPU frame (4 px, max_abs=77) [step:verify] -> CPU frame kept
+cmp: identical 9229/9229 bytes   # the CPU frame is kept; nothing is presented from the GPU
+```
+
+  The refusal witness' CPU and GPU PPMs are also identical (9229 bytes)
+  because the refusing run keeps the CPU frame — a mismatch is never
+  reported as a match, and the lone cube exposes the §6.5 fill-rule gap
+  live (4 px, max_abs 77).
+
+**Not done (unchanged, and stated as such).** `fb_overlay` DISPATCH
+(the overlay is the CPU side of the comparison, not dispatched),
+uniform slots (`uniform-inputs`), P5 oracle matrix, P6 perf. Shader
+parity is still the fill-rule gap above: it did not block either
+witness but it is open (`refuse-fragx` measures it), and a payload that
+hits it refuses. The reference covers rectangle-of-one-colour stage
+pairs; per-pixel stages (scanlines, vignettes) still refuse, and a
+runtime-uploaded atlas would too (the reference samples the build-time
+one). **No speedup is demonstrated or claimed**: the parity gate still
+computes the CPU frame, so a GPU-enabled run does strictly more work.
 
 ### 2026-10-21 — zig backend: equivalence failures driven to zero
 
@@ -17257,3 +17755,166 @@ bound before that scan.
 What stands in `rcStores` 542 is the liveness-kept class: a producer whose
 status is read after a branch, a loop or a compound reader, or never read at
 all. The helper half is unchanged at 108 and still needs W7's RunSpec.
+
+**The wide-box uv is perspective-correct and survives the guard-band clip, and
+`rb_present` is no longer a hand-written body (2026-12-03, fb parity / C
+backend).** A perspective-divided coordinate is linear in u/w and 1/w, not in
+the screen u, so the wide-box branch converged to the wrong texel as the plane
+tipped away from the eye. `tri_shaded` now divides by the perspective weight
+(Σ(b·u·i)/Σ(b·i), the pair `rb_face` already used) and leaves the shade factor
+screen-linear, as the bash does; a guard-band clip crossing lerps u/w and v/w and
+divides by the lerped 1/w instead of lerping the screen value. Measured against
+a ray-through-pixel-centre oracle on an 8x11 plane at 320x240 (13,988 top-face
+pixels), exact-texel agreement went 55.8% → 94.9%, the residual being the ±1
+texel boundary rows (481 of the 713 remaining pixels), with the mean error where
+wrong dropping from (u 11.2, v 21.0) to (u 0.7, v 20.2).
+
+`t_wide_uv` pins it with 8 probes, 4 unclipped and 4 through the clip: suite 125
+→ 139 checks, 0 failures, silhouette oracle unchanged at 112 cases. The teeth
+are measured: restoring the screen-linear uv in `tri_shaded` fails 3 of the 4
+unclipped pins, and restoring the screen-linear crossing fails exactly the 2
+clipped probes. None of it is visible in the device-parity frame, because the
+320x240 case uploads no block texture, so no pixel reads a uv and the row stays
+72,911/76,800, max 180, mean 25.085951.
+
+`rb_present` was the last live name-keyed body in the C backend. Its arm
+discarded the bash body and, because its rows path never called `fb_present`, it
+also got blocks mode wrong — which is why the game presents through `rb_show`.
+With the arm gone the hex-row renderer's `rb_clear`, `rb_putrun` and `rb_present`
+are all transpiled (the program's 3 `bash -c` sites mention no `fb_` call), and
+the frame is unchanged: the frame-1 node write is byte-identical at 307,200 bytes
+(md5 `c35f13ca…`), the PPM golden is unchanged (`abcf4bcc…`), and the cost is
+inside the noise — 300 demo frames cost 6.834 s user at 320x240 in both builds (5
+interleaved pairs) and 11.467 s vs 11.667 s at 1280x720 (3 pairs), with `xxd -r
+-p` already lowered in process so no per-frame fork appears. `rb_clear` and
+`rb_putrun` stay, gated on `RFB_PIX`, which this renderer does not have; the
+`if false &&` arms for `rb_present`/`rb_dump_ppm` remain dead code.
+
+One finding outside this change is worth recording because it changes how these
+comparisons are made: **the C emitter is not comment-invariant.** Inserting a
+single comment line moved a counter's home type from `uint8_t` to `long long` (22
+lines of emitted C), so frame bytes — not emitted text — are the equality
+target for "the change is invisible".
+
+### 2026-12-03 — `emit_function` opens on `c_ident(name)`: the last `if false &&` arms go, and the clip crossing loses a branch the clip had already ruled out
+
+`rb_present`'s name-keyed body went with 475fd69c; `rb_dump_ppm` and
+`_rb_write_bgrx`/`_rb_write_ppm` stayed behind the same literal-`false` guard, so
+nothing could reach them — and they were stale as well as dead, reading
+`RFB_PIX`, `rbd_p` and `_sh_noecho`, names this renderer does not have. They are
+gone (23 lines), and `emit_function` now opens on `c_ident(name)`.
+
+In `fbdev.c` the guard-band crossing kept an `iw == 0.0` fallback. The near clip
+runs first and leaves only positive weights (that is what `t_wide_uv` pins), and
+`project()` already divides by `w` on the same `w >= W_NEAR` invariant, so the
+fallback was a branch that could not be taken; the crossing is the two divisions
+it is, and the 28-line comment above it is 9 lines keeping the measurement — 1.8
+world units of difference on the clipped edge, `v` 4.425 against the ray-plane
+2.634, screen-linear in the rest. `fbdev-test.c` spells the yaw as the constant.
+
+`rb_show` goes too: once the backend stopped replacing `rb_present`, the wrapper
+only repeated the `RBD_BLOCKS` branch `rb_present` already has, so its 17 call
+sites call `rb_present` directly and the function has one spelling.
+
+Evidence for all of it is the same three numbers: `== 139 checks, 0 failures ==`
+(re-run against exactly this `fbdev.c`), frame 1 at 320x240 byte-identical (PPM
+md5 `444f755d…`), and 300 demo frames at 11.006 s user against 11.148 s (5
+interleaved pairs) — unchanged.
+
+The review that produced this also found that the emitter can change the program
+in a way the frame cannot see: copy-propagation folds a bare `$name` into a
+string literal by textual replace with no identifier boundary, so with both
+`TREASURE=7` and `TREASURE_TOTAL=10` foldable, a `HashSet` order that puts the
+shorter name first rewrites the guard into `"$pt_t" -lt "7_TOTAL"` and the level
+places 7 treasures instead of 10 — invisible in frame 1, where no treasure cell
+is on screen. The fix (boundary-aware substitution in
+`src/transforms/copy_propagation.rs`) and its end-to-end pin
+(`bash-o4/tools/fb_treasure_pin.sh`, which counts the board's `?` cells) are not
+in this commit.
+
+### 2026-12-04 — the fold learns where a name ends; the treasure count gets a pin the frame cannot be
+
+`TREASURE=7` and `TREASURE_TOTAL=10` are both foldable, and copy-propagation
+replaced a bare `$name` by text with no boundary. When the `HashSet` came out
+with the shorter name first, the placement guard
+`[ "$pt_t" -lt "$TREASURE_TOTAL" ]` became `"$pt_t" -lt "7_TOTAL"`, which the C
+emitter read as `atoll("7_TOTAL")` — 7 — so the board carried 7 of its 10
+treasures and the level could not be finished. Frame 1 cannot see any of it:
+no treasure cell is on screen there, so the byte-identical frame was evidence
+about a place the bug was not in.
+
+`subst_var_refs` now replaces `${name}`, and a `$name` only where it is not
+followed by another name character; `find_bare_ref` is the scan that decides
+it. The trigger is unchanged — a bare `$name` still fires the arm, so an
+interpolated heredoc body keeps its `${V}` for the backend's brace rewrite,
+which `interpolated_heredoc_body_rewrites_fish_hostile_expansions` holds down.
+Both halves of that are pinned: `prefix_name_does_not_eat_longer_read` (the
+longer name wins the guard) and `braced_read_alone_does_not_trigger_the_fold`.
+The module's 59 tests pass.
+
+`bash-o4/tools/fb_treasure_pin.sh` is the end-to-end half. The map is printed
+before the demo loop, so it builds `MIMEcroft_fb.sh` exactly as it ships and
+runs `--view 320x240 --demo` (which quits on its own 10 s wall clock;
+`DEMO_FRAMES` is only the safety cap), counts the `?` cells on the board lines — one `?` per treasure cell, so the board IS the
+count — and compares that with the script's own `TREASURE_TOTAL`. It answers
+`== placed 10/10 ==` on this build, and 7/10 (exit 1) on a mutant whose guard
+reads `-lt 7`, which is the shape the bug used to take on its own.
+
+Evidence for the pair: `== placed 10/10 ==` from the pin, and frame 1 at
+320x240 still PPM md5 `444f755dc66a9d8a48a0c1b9021c5d49` (230,415 bytes) —
+the fix moves no pixel, and the pin is what covers the pixels it could not.
+
+### 2026-12-04 — the treasure count joins the device gate, so a fold that places 7 cannot land green
+
+`tools/fb0_conformance/run.sh` gets a `run_treasure_pin` section between the
+tiling matrix and the damage parity, in both `core` branches: it runs
+`bash-o4/tools/fb_treasure_pin.sh` with `BASH_O4_BIN=$BIN`, so the fold that
+produces the board is the compiler cargo just built. The pin's positional
+argument is a finished GAME binary, which is why it is the env that carries the
+compiler — handing it `$BIN` positionally made it run the compiler as a game,
+print `--help` and exit 2, which the gate reported as `no board printed`
+(loudly, as a FAIL, which is the behaviour a wrong wiring should have). One
+check, and `EXPECTED_CORE_CHECKS` moves 228 → 229 (`tests/fb0_conformance.rs`,
+with the skip-form sum 177 → 178), so the section disappearing is itself a
+failure. `bash-o4/CHANGELOG.md` carries the new count.
+
+The gate's two arms were exercised against the section's own text (extracted
+from `run.sh`, not a paraphrase): a stub of the game printing ten `?` cells
+yields `ok treasure pin: == placed 10/10 ==`; one printing seven yields
+`FAIL treasure pin: FAIL: placed 7 treasures, expected 10`; one printing no
+board yields `FAIL treasure pin: FATAL: no board printed`. The pin itself was
+already proven to answer 7/10 (exit 1) on a mutant game whose guard reads
+`-lt 7`, so a front-end roll that rewrites `$TREASURE_TOTAL` through
+`$TREASURE` is now a red corpus, not a green one with a broken level.
+
+Wiring it exposed a second, unrelated red: `tools/fb_wide_pin.sh` demanded
+`int wide_uv = fb_wide_box(sx);` verbatim, but the perspective-uv work caches
+the verdict in `wide_box` and uses it on both the near and clipped paths, so
+the gate had been failing since that commit while all 11 sizes still agreed.
+The pin now pins the two halves of the current shape — draw_cube asks
+`fb_wide_box(sx)`, and `wide_uv` is decided from that verdict — and answers
+`11 sizes agree` again; nothing was blessed.
+
+Evidence: `cargo test --offline --test fb0_conformance` reports `== fb0
+conformance: 220 pass, 9 FAIL, 0 SKIP ==` with
+`ok   treasure pin: == placed 10/10 ==`. The nine are pre-existing frame diffs
+in this working tree and are NOT blessed: `11/12-frame-beats-world` and the
+`18..21` damage pixel goldens, byte-identical to the case list and first
+differing bytes of a core run started before these edits (they track the
+uncommitted GPU work in `src/fb_frag.rs`, the `.spv` files and
+`src/sh/rb-raster.sh`, not this change). Cost: the corpus goes from ~49 s to
+~292 s under `cargo test`, nearly all of it the pin compiling the game with
+the debug compiler; standalone with the release binary the pin is 52 s
+(compile plus one short demo run).
+
+A review of the pair then cut what did not earn its place. The pin compiles
+`MIMEcroft_fb.sh` as it ships: `--demo` already quits on a 10 s wall clock, so
+the `DEMO_FRAMES=120` copy only made the run a few seconds shorter and gave
+the check a second artifact that could drift from the game. In the fold, the
+three helpers are now `bare_ref_len` (the boundary rule, used by both
+callers), `find_bare_ref` (the trigger) and `subst_var_refs` (one left-to-right
+pass): `has_bare_var_ref` and `is_name_char` are gone, neither `format!` call
+survives, and no pass rescans text it has already substituted. Re-measured
+after the cut: 59 module tests, and the pin answers `== placed 10/10 ==`
+against a compiler rebuilt from the simplified source.
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      

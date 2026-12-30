@@ -207,7 +207,7 @@ fn analyze_for_init(
             }
             let n = match expr {
                 IrExpr::Int(n) => Some(*n),
-                IrExpr::Arith(a) => {
+                IrExpr::Arith(a, _) => {
                     if let Some(n) = arith_num(a) {
                         Some(n)
                     } else {
@@ -242,7 +242,7 @@ fn analyze_for_init(
         [IrStmt::Assign { targets, expr, .. }] => {
             let is_var = targets.len() == 1 && targets[0].var == var;
             let d = match expr {
-                IrExpr::Arith(a) => match a.as_ref() {
+                IrExpr::Arith(a, _) => match a.as_ref() {
                     ArithAst::IncDec { var: v, delta, .. } if v == &var => Some(*delta),
                     ArithAst::Assign { var: v, op, rhs } if v == &var => match op.as_str() {
                         "+=" => arith_num(rhs),
@@ -311,7 +311,7 @@ fn arith_ident(a: &ArithAst) -> Option<&str> {
 /// (`static-bound` — the GLSL path owns those).
 fn cond_dyn_bound(cond: &IrExpr, var: &str) -> Option<(String, bool)> {
     // Structured form: `while i < N:` / `while i <= N:`.
-    if let IrExpr::Arith(a) = cond {
+    if let IrExpr::Arith(a, _) = cond {
         if let ArithAst::Bin { op, lhs, rhs } = strip_cast(a) {
             let op: &str = op;
             if op == "<" || op == "<=" {
@@ -415,7 +415,7 @@ fn finish(
         if !seen_arrays.insert(arr.to_string()) {
             return veto(scope, path, var, "overlapping-stores");
         }
-        let IrExpr::Arith(ast) = expr else {
+        let IrExpr::Arith(ast, _) = expr else {
             let scalar = match expr {
                 IrExpr::Var(name, _) | IrExpr::Ident(name) => read_scalar(&mut cx, var, name),
                 IrExpr::Call { func, args } if func == "getVar" => match args.first() {
@@ -671,7 +671,7 @@ fn seq_counted_header(
             }
             let n = match expr {
                 IrExpr::Int(n) => Some(*n),
-                IrExpr::Arith(a) => {
+                IrExpr::Arith(a, _) => {
                     if let Some(n) = arith_num(a) {
                         Some(n)
                     } else {
@@ -703,7 +703,7 @@ fn seq_counted_header(
         [IrStmt::Assign { targets, expr, .. }] => {
             let is_var = targets.len() == 1 && targets[0].var == var;
             let d = match expr {
-                IrExpr::Arith(a) => match a.as_ref() {
+                IrExpr::Arith(a, _) => match a.as_ref() {
                     ArithAst::IncDec { var: v, delta, .. } if v == &var => Some(*delta),
                     ArithAst::Assign { var: v, op, rhs } if v == &var => match op.as_str() {
                         "+=" => arith_num(rhs),
@@ -1028,7 +1028,7 @@ fn lower_seq_stmt(
             let [t] = targets.as_slice() else {
                 return None;
             };
-            let IrExpr::Arith(a) = expr else {
+            let IrExpr::Arith(a, _) = expr else {
                 return None;
             };
             let v = lower_arith(a, cx, Some(lanes)).ok()?;
@@ -1100,7 +1100,7 @@ fn lower_seq_stmt_flat(
     let [t] = targets.as_slice() else {
         return None;
     };
-    let IrExpr::Arith(a) = expr else {
+    let IrExpr::Arith(a, _) = expr else {
         return None;
     };
     let v = lower_arith(a, cx, Some(lanes)).ok()?;
@@ -1149,7 +1149,7 @@ fn lower_seq_test(
             let (o, a, b) = split_test_text(&texts[0])?;
             (o, Side::Text(a), Side::Text(b))
         }
-        IrExpr::Arith(a) => match a.as_ref() {
+        IrExpr::Arith(a, _) => match a.as_ref() {
             ArithAst::Bin { op, lhs, rhs }
                 if matches!(op.as_str(), "<" | ">" | "<=" | ">=" | "==" | "!=") =>
             {
@@ -1377,7 +1377,7 @@ fn acc_init_rule(prog: &IrProgram, acc: &str, skip_body: &[IrStmt]) -> Option<Ac
         match expr {
             IrExpr::Int(n) => Some(*n),
             IrExpr::Str(t, _) => t.trim().parse::<i64>().ok(),
-            IrExpr::Arith(a) => match a.as_ref() {
+            IrExpr::Arith(a, _) => match a.as_ref() {
                 ArithAst::Num(n) => Some(*n),
                 _ => None,
             },
@@ -1535,7 +1535,7 @@ fn analyze_reduce_init(
             }
             let n = match expr {
                 IrExpr::Int(n) => Some(*n),
-                IrExpr::Arith(a) => {
+                IrExpr::Arith(a, _) => {
                     if let Some(n) = arith_num(a) {
                         Some(n)
                     } else {
@@ -1568,7 +1568,7 @@ fn analyze_reduce_init(
         [IrStmt::Assign { targets, expr, .. }] => {
             let is_var = targets.len() == 1 && targets[0].var == var;
             let d = match expr {
-                IrExpr::Arith(a) => match a.as_ref() {
+                IrExpr::Arith(a, _) => match a.as_ref() {
                     ArithAst::IncDec { var: v, delta, .. } if v == &var => Some(*delta),
                     ArithAst::Assign { var: v, op, rhs } if v == &var => match op.as_str() {
                         "+=" => arith_num(rhs),
@@ -1622,7 +1622,7 @@ fn analyze_reduce_init(
     if !targets[0].indices.is_empty() || targets[0].var.contains('[') {
         return rveto(scope, path, &var, "accum-indexed");
     }
-    let IrExpr::Arith(ast) = expr else {
+    let IrExpr::Arith(ast, _) = expr else {
         return rveto(scope, path, &var, "non-arith-accum");
     };
     // Acc init (unconditional literal outside, or unset).
@@ -2111,7 +2111,7 @@ fn cu_to_arith(e: &debashl::cuda_backend::CuArith, counter: &str) -> Option<Arit
 fn cu_written(stmts: &[IrStmt]) -> Option<BTreeSet<String>> {
     fn wexpr(e: &IrExpr, out: &mut BTreeSet<String>) -> bool {
         match e {
-            IrExpr::Arith(a) => warith(a, out),
+            IrExpr::Arith(a, _) => warith(a, out),
             IrExpr::Array(items) => items.iter().all(|x| wexpr(x, out)),
             IrExpr::Call { func, args } => match func.as_str() {
                 "test" | "arith" | "getVar" | "param" | "echo" | "true" | "false" | ":" => {

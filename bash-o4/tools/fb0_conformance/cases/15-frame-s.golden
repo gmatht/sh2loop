@@ -1,0 +1,5 @@
+# one pixel from the literal %s payload; the rest of the surface is the clear
+size 8 8
+px 0 0 595857
+px 1 0 000000
+px 7 7 000000

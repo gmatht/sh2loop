@@ -1,0 +1,7 @@
+# Two palette rows, packed B,G,R,X; the fourth byte of each entry is padding
+# and the read side reports the X byte as ff, never as the payload's.
+size 4 2
+row 0 424752
+row 1 472e57
+px 0 0 424752
+px 3 1 472e57

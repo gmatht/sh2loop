@@ -1,0 +1,19 @@
+# Run/build artefacts — generated during local measurement and debug.
+# These keep showing up as untracked; real source lives elsewhere.
+build_*.log
+build_*.err
+play_sh_*.log
+play_*.log
+fps*_stderr.log
+fps*_stdout.log
+frames*_stderr.log
+frames*_stdout.log
+debashl_only_*.log
+*.err
+fbproof*.p6
+cargo_*_out.txt
+cargo_*.txt
+live-*.png
+*.keys
+share/
+VP_VULKANINFO_*.json

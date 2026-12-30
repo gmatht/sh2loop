@@ -1,0 +1,7 @@
+# fb_frame 'abcdefgh' paints pixels 0 and 1; the escaped fb_frame_b write
+# starts at 0 again and overwrites pixel 0 only.
+size 8 8
+px 0 0 332211
+px 1 0 676665
+px 2 0 000000
+px 7 7 000000

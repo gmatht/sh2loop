@@ -51,6 +51,19 @@ PIN="0.2026.10.18.7d82994"
 MODELS=(
   "optimize_stmts.rs:8:40"
   "optimize_fold.rs:23:40"
+  # PASS 0.5 (the fold every program goes through): pow_wrapping's
+  # repeated squaring == product mod 2^64, and fold_bin_op's refusal
+  # arms (div/mod by zero, MIN/-1, negative exponent).
+  "optimize_pass05.rs:23:60"
+  # THE RECURSION, proved over the RUNNING text: the `Ast` datatype and
+  # `fold_arith_ast` below are emitted from src/ir.rs by
+  # harness/verus-sync-foldarith.sh (which the SYNC list also runs), so
+  # there is no hand transcription of the driver to drift. The hand half
+  # (`fold_arith_ast_pure.in`) is the op-table model plus the theorems:
+  # `fold_identity` (a tree with no literal pair is unchanged — the refusal
+  # property) and `fold_value` (a literal tree keeps its value through the
+  # fold), both over the full recursion, plus three fidelity pins.
+  "fold_arith_ast_pure.rs:13:60"
   "dead_fn_elim.rs:25:40"
   "dead_store_elim.rs:45:40"
   "redundant_store_elim.rs:53:80"
@@ -99,7 +112,15 @@ MODELS=(
   "copy_propagation.rs:27:40"
   "function_purity.rs:41:40"
   "test_lowering.rs:25:40"
-  "test_lowering_stmt.rs:18:40"
+  # The STATEMENT-level companion: the condition exchange (a runtime
+  # `sh2.test(…)` call → the typed boolean the leaf model proves equal)
+  # preserves the RUN — (final status, trace) — for every If/While whose
+  # arms are status-blind, at every fuel. States bash's branch/$? rules as
+  # the execution semantics and takes the pass's dead-status guard as its
+  # premise, which `pin_guard_is_load_bearing` proves load-bearing. Two
+  # mutants measured red on copies (34v/1e each): drop the guard from the
+  # If arm, and make the runtime test call stop writing status.
+  "test_lowering_stmt.rs:63:60"
   "string_folds.rs:11:40"
   "arith_folds.rs:11:40"
   "test_folds.rs:7:40"
@@ -790,7 +811,7 @@ MODELS=(
   # 0-trip soundness hole — prologue runs while the original runs
   # nothing; see BUGS_FOUND.md 7, open). 8 unit-test pins. Mutant
   # (gate without invariant_reads) red 19v/3e.
-  "hoist_loop_invariants.rs:30:40"
+  "hoist_loop_invariants.rs:25:40"
   # Suites-then-proofs trio (Tier-1): capture-of-pure-function ->
   # direct call (direct_calls.rs 255 lines); statement cat ->
   # ForEachLine (cat_read.rs 171 lines); grep -o shapes ->
@@ -1298,9 +1319,27 @@ RETIRED_MODELS=(
 # the same pin<->test mapping this checker enforces. Their living tie
 # remains the pin<->test mapping audited in VERUS.md §(b).)
 SYNCS=(
+  # Pass 0.5 ANCHOR: the six ir.rs functions optimize_pass05.rs mirrors.
+  # Not a coverage checker (those map pins to source tests); this is the
+  # legacy regenerating driver: the six functions' verbatim text + hash must
+  # match the committed baseline, so an edit to the fold cannot leave the
+  # model describing old code.
+  "harness/verus-sync-pass05.sh:sh2perl/proofs/verus/optimize_pass05_sync.txt"
+  # The GENERATED model: unlike the anchor above (which only hashes the
+  # source), this extractor emits the enum + driver and the file it emits
+  # is the one MODELS verifies. The baseline is the model itself, so the
+  # gate checks `regenerate -> byte-identical` AND (via the model entry)
+  # `the regenerated text verifies`. An edit to fold_arith_ast regenerates
+  # a different file: the model re-verifies under the gate, and the diff
+  # fails until it is re-blessed.
+  "harness/verus-sync-foldarith.sh:sh2perl/proofs/verus/fold_arith_ast_pure.rs"
   "harness/verus-sync-coverage.sh:copy_propagation:sh2perl/proofs/verus/copy_propagation_sync.txt"
   "harness/verus-sync-coverage.sh:function_purity:sh2perl/proofs/verus/function_purity_sync.txt"
   "harness/verus-sync-coverage.sh:test_lowering:sh2perl/proofs/verus/test_lowering_sync.txt"
+  # The statement-level companion: its pins map to the same live suite
+  # (live_status_keeps_the_test is the guard's source tie) and its guards
+  # pin the dead-status verdict + pure-chain refusal it assumes.
+  "harness/verus-sync-coverage.sh:test_lowering_stmt:sh2perl/proofs/verus/test_lowering_stmt_sync.txt"
   "harness/verus-sync-coverage.sh:string_folds:sh2perl/proofs/verus/string_folds_sync.txt"
   "harness/verus-sync-coverage.sh:arith_folds:sh2perl/proofs/verus/arith_folds_sync.txt"
   "harness/verus-sync-coverage.sh:test_folds:sh2perl/proofs/verus/test_folds_sync.txt"
@@ -1512,7 +1551,11 @@ check_sync() { # $1=extractor $2=baseline(rel to root)
     pass=$((pass+1))
   else
     echo "FAIL  $name — baseline drifted from the live source:" >&2
-    diff <(command grep -v "$filt" "$base") <(command grep -v "$filt" "$tmp") 2>&1 | head -20 >&2
+    # `|| true`: with `set -e` + `pipefail` a failing diff here used to
+    # ABORT the whole gate before `fail` was incremented, truncating the
+    # report at the first drifted entry and hiding every entry after it
+    # (measured 2026-11-21: a stale hoist baseline never ran).
+    diff <(command grep -v "$filt" "$base") <(command grep -v "$filt" "$tmp") 2>&1 | head -20 >&2 || true
     fail=$((fail+1))
   fi
   rm -f "$tmp" "$tmp.err"
@@ -1560,7 +1603,9 @@ check_sync_cov() { # $1=script $2=model $3=baseline(rel to root)
     else
       echo "FAIL  $name — correspondence drifted from the live source:" >&2
     fi
-    diff <(command grep -v "^# source sha:" "$base") <(command grep -v "^# source sha:" "$tmp") 2>&1 | head -20 >&2
+    # same `|| true` as check_sync: a drift must be counted, not abort
+    # the run at the first failing entry.
+    diff <(command grep -v "^# source sha:" "$base") <(command grep -v "^# source sha:" "$tmp") 2>&1 | head -20 >&2 || true
     fail=$((fail+1))
   fi
   rm -f "$tmp" "$tmp.err"

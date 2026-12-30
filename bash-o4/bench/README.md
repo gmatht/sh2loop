@@ -223,3 +223,31 @@ absolute numbers.
 `TIMEOUT` (default 600) caps each single run — a hung leg fails loudly
 instead of wedging the suite (found live: the pre-timeout driver hung
 ~30 min on collatz).
+
+## fb0 GPU path — the proof scene's frame loop (Lavapipe)
+
+Separate from the CPU suite above: `bash-O4 --fb-proof=fps:60@1280x720`
+runs the fb0 fragment leg's own batched frame loop — the **two-draw proof
+scene**: one instanced **blocks** draw (a 12-float cube record, the
+`fb_blocks` payload shape) plus one translucent full-screen **overlay**
+quad, one submit + one fence wait + one readback per frame.
+`SH2_FPS_DEBUG=1` prints fps and the `phase ms/frame: draw=…
+submit+readback+bgrx=… total=…` split; `last frame: ops=2 submits=1
+readbacks=1` is the batching evidence.
+
+Measured 2026-12-03 on **Lavapipe** — Mesa `llvmpipe (LLVM 21.1.8, 256
+bits)`, a **software Vulkan** device (the raster runs on the CPU), not the
+dGPU — at 1280x720, release build, median of 5 runs, load average 5.7:
+
+| scene | fps | draw | submit+readback+bgrx | total |
+|---|--:|--:|--:|--:|
+| blocks + overlay (2 draws), 720p | 88.7 | 0.09 ms | 11.18 ms | 11.27 ms |
+
+Read it as a **lower bound**: Lavapipe is CPU-bound and the box was
+running other work, so the same cell measured 106.9 fps in the lower-load
+cube sweep. Host-side record is under 1% of the frame; the fence wait
+(which *is* the raster on a software device) plus the mandatory readback
+is over 99%. Full per-run capture and the exact command:
+[`results-fb-proof-gpu-2026-12-03.md`](results-fb-proof-gpu-2026-12-03.md).
+The cube-count sweep across all three devices is
+[`results-fb-proof-cubes-2026-12-03.md`](results-fb-proof-cubes-2026-12-03.md).

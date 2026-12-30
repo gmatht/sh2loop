@@ -33,7 +33,29 @@ use std::path::{Path, PathBuf};
 /// `bash-o4/src/`, so `../sh2perl` resolves to the workspace's sh2perl
 /// tree — the same tree the `debashl` path dependency builds against.
 const FBDEV_C: &str = include_str!("../../sh2perl/runtime/fbdev.c");
-const FBDEV_H: &str = include_str!("../../sh2perl/runtime/fbdev.h");
+pub(crate) const FBDEV_H: &str = include_str!("../../sh2perl/runtime/fbdev.h");
+const FBDEV_PROGRAM_GEN_H: &str =
+    include_str!("../../sh2perl/runtime/fbdev_program_gen.h");
+
+/// `FB_WIDE_X` (milli world units) read out of the embedded device header.
+///
+/// The header is the ONE definition of the world-xz tiling threshold; the
+/// shader text derives its constant from this accessor rather than keeping a
+/// second copy in Rust (the drift the pin exists to prevent).
+pub(crate) fn fb_wide_x_milli() -> Option<i32> {
+    let line = FBDEV_H
+        .lines()
+        .find(|l| l.trim_start().starts_with("#define FB_WIDE_X"))?;
+    let rest = line.trim_start()["#define FB_WIDE_X".len()..].trim();
+    let num: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    // `FB_WIDE_X` is ALREADY in milli world units (1/1000 of a unit), the
+    // same units the record's `sx` and the shader's `sc.x` carry.
+    let v: f64 = num.parse().ok()?;
+    Some(v.round() as i32)
+}
 const FBWIN_C: &str = include_str!("../../sh2perl/runtime/fbwin.c");
 const FBWIN_H: &str = include_str!("../../sh2perl/runtime/fbwin.h");
 const FBINPUT_C: &str = include_str!("../../sh2perl/runtime/fbinput.c");
@@ -47,9 +69,10 @@ const FB_GPU_H: &str = include_str!("../../sh2perl/runtime/fb_gpu.h");
 /// too: the render does `#include <fbdev.h>` and the sources do
 /// `#include "fbdev.h"`, and both need a real header on disk for the C
 /// compiler to find.
-const ALL: [(&str, &str); 10] = [
+const ALL: [(&str, &str); 11] = [
     ("fbdev.c", FBDEV_C),
     ("fbdev.h", FBDEV_H),
+    ("fbdev_program_gen.h", FBDEV_PROGRAM_GEN_H),
     ("fbinput.c", FBINPUT_C),
     ("fbinput.h", FBINPUT_H),
     ("fbwin.c", FBWIN_C),
@@ -155,6 +178,10 @@ mod tests {
     fn embedded_sources_are_the_device() {
         assert!(FBDEV_C.contains("fb_open"), "fbdev.c lost its entry point");
         assert!(FBDEV_C.contains("#include \"fbdev.h\""));
+        assert!(
+            FBDEV_C.contains("#include \"fbdev_program_gen.h\""),
+            "fbdev.c lost its generated program header"
+        );
         assert!(
             FBINPUT_C.contains("fb_input_line"),
             "fbinput.c lost its reader"

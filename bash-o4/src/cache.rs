@@ -141,6 +141,46 @@ pub(crate) fn render_env_key() -> String {
         "SH2_DEBUG_REC",
         "SH2_DEBUG_SVARS",
         "SH2_T",
+        // ── Later render-affecting gates (audited 2026-12-26 against
+        // `env::var` in sh2perl/src): each changes emitted C or the
+        // diagnostic stream, so leaving one out risks serving a render
+        // produced under the other setting. SH2_HUD_THREAD is the
+        // motivating case: it classifies HUD producers in c_backend and
+        // wraps calls in the threadable helper, yet was absent from this
+        // key (unchanged scripts could be served the other variant).
+        "SH2_HUD_THREAD",
+        "SH2_DEBUG_HUD",
+        "SH2_NO_ACC_LEN",
+        "SH2_NO_DIVMULHU",
+        "SH2_NO_ECHOFIX",
+        "SH2_NO_FUSEGRAB",
+        "SH2_NO_ITOA_FASTDIV",
+        "SH2_NO_SPLICE",
+        "SH2_NO_GPU_ROWS",
+        "SH2_DBG_ACC",
+        "SH2_DBG_CHOP",
+        "SH2_DBG_COVER",
+        "SH2_DIVMULHU_NOASM",
+        "SH2_GPU_LIFT_DUMP_DIR",
+        "SH2_SHADER_CAPS",
+        "SH2_SHADER_FLOAT64",
+        "SH2_SHADER_INT64",
+        "SH2_TL_DEBUG",
+        "SH2GLOB",
+        "SH2_EOF",
+        "SH2BADSUBST",
+        "SH2_BASH",
+        // …and the ShIR-layer-only gates (read by the parser/parse-time
+        // transforms, not the C renderer). They live here anyway so the
+        // parse cache (`parse_key` folds this string) is safe too — the
+        // cost of an extra constant is nil.
+        "SH2_ASSOC_DEBUG",
+        "SH2_ASSUME_FN_DYNAMIC",
+        "SH2_ASSUME_NATIVE_ASSOC",
+        "SH2_ASSUME_POSITIONAL_LOCAL",
+        "SH2_ASSUME_SYNC_FS",
+        "SH2_DBG_FOLD",
+        "SH2_DBG_POSL",
     ];
     let mut parts = Vec::new();
     for k in keys {
@@ -161,8 +201,9 @@ pub(crate) fn render_env_key() -> String {
 /// -43% snprintf, -21% atoll); 8 = Case/Select clause vars reach the
 /// fn-local hoist (case-assigned globals were undeclared) + bigint
 /// const-name sign sanitization + store-read decl guard; 9 = shared
-/// numstr vars×params seeding (with the GpuOp payload exemption —
-/// render-loop counters like MIMEcroft's `dt_i` home to long long)
+/// numstr vars×params seeding (the payload exemption went when the
+/// `/dev/fb0/<verb>` spelling was retired — render-loop counters like
+/// MIMEcroft's `dt_i` home to long long)
 /// + null-guard stable-substr source-copy elision (drops a per-slice
 /// strlen+strcpy of the whole source string); 10 = the `_sh_sset`
 /// in-place string store (reuses the old buffer when the new value
@@ -238,7 +279,24 @@ fn hex_of(digest: &[u8]) -> String {
 }
 
 /// Compute the artifact key for (ShIR, options, toolchain). The
-/// renderer revision is folded in (see RENDERER_REV).
+/// renderer revision is folded in (see RENDERER_REV), and so is
+/// `PIPELINE_REV` — a BUILD-time content hash of the compiler sources
+/// (HEAD + tracked diffs + untracked inventory of bash-o4, otranspilerl
+/// and the sh2perl submodule; see build.rs). That is the transpiler's
+/// identity inside this process: it changes whenever the code that
+/// produces a render changes, so a cache entry can never be served
+/// across a compiler upgrade. It deliberately does NOT use
+/// `CARGO_PKG_VERSION`, which dev builds keep constant.
+///
+/// The other build identity — the bytes of the `bash-O4` executable
+/// actually invoked (debug vs release, flags, target triple) — is not
+/// recomputable here cheaply, and for cache correctness it does not need
+/// to be: two binaries with the same PIPELINE_REV render the same C.
+/// Callers that must decide whether an ALREADY-BUILT artifact is still
+/// valid without invoking the compiler (play.sh) additionally fold a
+/// SHA-256 of the binary into their own key, plus the runtime sources cc
+/// links from the source tree (which are not embedded in the driver).
+/// See `bash-o4/play.sh` "game build: content-addressed skip".
 pub fn artifact_key(shir: &str, opts: &str, toolchain_id: &str) -> String {
     let mut h = Sha256::new();
     h.update(format!("bash-o4-cache-r{RENDERER_REV}:{PIPELINE_REV}\0").as_bytes());
@@ -633,3 +691,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+pub fn runtime_fingerprint() -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    // GPU path mode envs affect runtime behavior selection/build expectations.
+    for k in [
+        "SH2_FB_CPU_ONLY",
+        "SH2_FB_GPU",
+        "SH2_FB_GPU_PROVE",
+        "SH2_FB_GPU_ACCEPT",
+        "BASH_O4_FBDEV_DIR",
+    ] {
+        h.update(format!("{k}={}\0", std::env::var(k).unwrap_or_default()).as_bytes());
+    }
+    if let Ok(dir) = std::env::var("BASH_O4_FBDEV_DIR") {
+        h.update(b"fbdev_dir=override\0");
+        h.update(dir.as_bytes());
+        h.update([0]);
+        for name in [
+            "fbdev.c", "fbdev.h", "fbwin.c", "fbwin.h", "fbinput.c", "fbinput.h",
+            "fbsound.c", "fbsound.h", "fb_gpu.c", "fb_gpu.h", "uu_run.c", "uu_run.h",
+        ] {
+            let p = std::path::Path::new(&dir).join(name);
+            match std::fs::read(&p) {
+                Ok(b) => { h.update(name.as_bytes()); h.update([0]); h.update(&b); h.update([0]); }
+                Err(_) => { h.update(name.as_bytes()); h.update(b"=missing\0"); }
+            }
+        }
+    } else {
+        h.update(b"fbdev_dir=embedded\0");
+        h.update(crate::devices::content_digest().as_bytes());
+        h.update([0]);
+    }
+    // SPIR-V shaders/manifest (if present) must invalidate exe cache.
+    let mut spv_paths: Vec<std::path::PathBuf> = Vec::new();
+    for root in [
+        std::env::current_dir().ok(),
+        std::env::var("BASH_O4_SH2PERL").ok().map(std::path::PathBuf::from),
+    ].into_iter().flatten() {
+        let d = root.join("fb_spv");
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|s| s.to_str()) == Some("spv")
+                    || p.file_name().and_then(|s| s.to_str()) == Some("manifest")
+                    || p.file_name().and_then(|s| s.to_str()).map(|n| n.contains("manifest")).unwrap_or(false)
+                {
+                    spv_paths.push(p);
+                }
+            }
+        }
+    }
+    spv_paths.sort();
+    for p in spv_paths {
+        if let Ok(b) = std::fs::read(&p) {
+            h.update(p.to_string_lossy().as_bytes());
+            h.update([0]);
+            h.update(&b);
+            h.update([0]);
+        }
+    }
+    // Link-relevant compile flags/env that affect produced binary.
+    for k in ["CC", "CFLAGS", "LDFLAGS", "BASH_O4_TCC", "BASH_O4_CC"] {
+        h.update(format!("{k}={}\0", std::env::var(k).unwrap_or_default()).as_bytes());
+    }
+    hex_of(&h.finalize())
+}
+

@@ -205,7 +205,7 @@ fn int_valued(
     arrays: &HashSet<String>,
 ) -> bool {
     match e {
-        IrExpr::Int(_) | IrExpr::Arith(_) => true,
+        IrExpr::Int(_) | IrExpr::Arith(..) => true,
         // Strict canonical-numeric text: non-empty, all digits after an
         // optional `-`, parses as `i64`, and NO leading zeros (`"007"`
         // prints differently from an Int home — never propose it).
@@ -726,7 +726,7 @@ fn mark_redirect_text(
     arrs: &HashSet<String>,
 ) {
     match e {
-        IrExpr::Arith(_) | IrExpr::Int(_) => {}
+        IrExpr::Arith(..) | IrExpr::Int(_) => {}
         IrExpr::Var(n, _) | IrExpr::Ident(n) => {
             str_use.insert(n.clone());
         }
@@ -831,7 +831,7 @@ fn walk_uses_list(
 
 fn walk_uses_expr(e: &IrExpr, in_int: bool, str_use: &mut HashSet<String>) {
     match e {
-        IrExpr::Arith(a) => walk_uses_arith(a, str_use),
+        IrExpr::Arith(a, _) => walk_uses_arith(a, str_use),
         IrExpr::Var(n, _) | IrExpr::Ident(n) => {
             if !in_int {
                 str_use.insert(n.clone());
@@ -1157,7 +1157,7 @@ fn lit_int_arrays(
                     find_setarray(expr, writes, assigns);
                     // `v = v+1` increment: record the active guard bound
                     // for the global-upper map.
-                    if let IrExpr::Arith(x) = expr {
+                    if let IrExpr::Arith(x, _) = expr {
                         if let ArithAst::Bin { op, lhs, rhs } = x.as_ref() {
                             if op == "+" && matches!(rhs.as_ref(), ArithAst::Num(1)) {
                                 for t in targets {
@@ -1382,7 +1382,7 @@ fn lit_int_arrays(
         visiting: &mut Vec<String>,
     ) -> bool {
         match e {
-            IrExpr::Int(_) | IrExpr::Arith(_) => true,
+            IrExpr::Int(_) | IrExpr::Arith(..) => true,
             IrExpr::Str(s, _) => {
                 let t = s.trim();
                 !t.is_empty()
@@ -1611,7 +1611,7 @@ fn lit_int_arrays(
                             }
                             _ => return None,
                         },
-                        IrExpr::Arith(x) => match x.as_ref() {
+                        IrExpr::Arith(x, _) => match x.as_ref() {
                             ArithAst::Bin { op, lhs, rhs }
                                 if op == "+"
                                     && matches!(rhs.as_ref(), ArithAst::Num(1))
@@ -1678,7 +1678,7 @@ fn lit_int_arrays(
             let ok = a.rhs.iter().all(|e| match e {
                 IrExpr::Int(i) => *i >= 0,
                 IrExpr::Str(s, _) => matches!(s.trim().parse::<i64>(), Ok(n) if n >= 0),
-                IrExpr::Arith(x) => match x.as_ref() {
+                IrExpr::Arith(x, _) => match x.as_ref() {
                     ArithAst::Bin { op, lhs, rhs }
                         if op == "+" && matches!(rhs.as_ref(), ArithAst::Num(1)) =>
                     {
@@ -1808,7 +1808,7 @@ fn lit_int_arrays(
 /// text (same strict rule as the scalar leaf — no leading zeros).
 fn elem_int(e: &IrExpr) -> bool {
     match e {
-        IrExpr::Int(_) | IrExpr::Arith(_) => true,
+        IrExpr::Int(_) | IrExpr::Arith(..) => true,
         IrExpr::Str(s, _) => {
             let t = s.trim();
             !t.is_empty()
@@ -1890,12 +1890,41 @@ mod tests {
         assert_eq!(p.var_types.len(), before);
     }
 
+    /// Child half of `kill_switch_disables`. The variable is process-global,
+    /// so setting it in a parallel test raced every other test's
+    /// `seed_int_cycles` (pipeline calls it too) — `swap_cycle_homes_int`
+    /// flaked when the window was open. The parent spawns this ignored test
+    /// in a CHILD process with the variable in that process's own
+    /// environment, so the production read is still exercised end to end
+    /// without touching the suite's environment.
+    #[test]
+    #[ignore = "spawned by kill_switch_disables under SH2_NO_INT_CYCLES=1"]
+    fn kill_switch_child() {
+        let mut p = prog_of("#!/bin/bash\nfx() {\n  a=$((1))\n  b=$a\n}\nfx\n");
+        assert!(
+            !seed_int_cycles(&mut p),
+            "SH2_NO_INT_CYCLES=1 must disable int-cycle seeding"
+        );
+    }
+
     #[test]
     fn kill_switch_disables() {
-        let _env = env_lock();
-        std::env::set_var("SH2_NO_INT_CYCLES", "1");
-        let mut p = prog_of("#!/bin/bash\nfx() {\n  a=$((1))\n  b=$a\n}\nfx\n");
-        assert!(!seed_int_cycles(&mut p));
-        std::env::remove_var("SH2_NO_INT_CYCLES");
+        let exe = std::env::current_exe().expect("test binary path");
+        let out = std::process::Command::new(exe)
+            .args([
+                "--ignored",
+                "--exact",
+                "int_cycles::tests::kill_switch_child",
+                "--nocapture",
+            ])
+            .env("SH2_NO_INT_CYCLES", "1")
+            .output()
+            .expect("spawn the kill-switch child test");
+        assert!(
+            out.status.success(),
+            "kill-switch child failed under SH2_NO_INT_CYCLES=1:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }

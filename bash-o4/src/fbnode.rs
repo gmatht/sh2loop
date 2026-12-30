@@ -19,11 +19,11 @@
 //! pixels", and the only thing that differs between the device and the RAM
 //! fallback is whether the bytes go to a display or to a file.
 //!
-//! (`/dev/fb0/blocks`, `/dev/fb0/overlay` in `MIMEcroft_fb.sh` are the
-//! pre-port SPELLING: the `fbdev-gpu` transforms in
-//! `sh2perl/src/transforms/fbdev_gpu.rs` lift those writes into `GpuOp`
-//! nodes and rewrite them back to one in-process `fb_blocks(payload)` call.
-//! They are not a filesystem contract and are deliberately not served here.)
+//! A DRAW is not a write to this node: it is the `fb_blocks(payload)` /
+//! `fb_overlay(payload)` device call, which the C backend splits into a GPU
+//! dispatch with a CPU firewall. The old `/dev/fb0/blocks` subpath spelling
+//! was a compiler-private encoding (real hardware answers `ENOTDIR`) and has
+//! been retired, so nothing here serves a subpath.
 //!
 //! ## Why this box has no node, and what this module is instead
 //!
@@ -446,17 +446,17 @@ pub fn to_ppm(pixels: &[u8], geom: Geom, path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, MutexGuard, OnceLock};
 
-    /// `geom_parsing` and `path_and_disable_resolution` set `FB0_*` in the
-    /// PROCESS environment and do not always restore it, while `publish`
-    /// (called by the other tests) reads those same names. Under cargo's
-    /// parallel test threads that raced: `node_is_not_a_kernel_framebuffer`
-    /// failed 1 run in 10 with `$FB0_GEOM="640x0"` leaking in from
-    /// `geom_parsing`. Poisoning is recovered so one panic cannot cascade.
-    fn env_lock() -> MutexGuard<'static, ()> {
-        static L: OnceLock<Mutex<()>> = OnceLock::new();
-        L.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner())
+    /// These tests read and mutate the process environment (`FB0_NODE`,
+    /// `FB0_DEV`, `FB0_DISABLE`, `FB0_GEOM`), and the library reads it when
+    /// `publish`/`disabled` are called. The harness runs tests in parallel, so
+    /// one test's `FB0_NODE=off` could turn another test's `publish` into
+    /// "publishing disabled". Every test in this module holds this one lock;
+    /// separate per-test mutexes would not exclude each other.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn env_guard() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -470,7 +470,7 @@ mod tests {
     /// reading them back agrees byte for byte.
     #[test]
     fn published_node_holds_pixels() {
-        let _env = env_lock();
+        let _env = env_guard();
         let path = tmp("pixels").join("fb0");
         let mut node = publish(&path).expect("publish");
         assert_eq!(node.geom(), Geom::DEFAULT);
@@ -495,7 +495,7 @@ mod tests {
     /// a strip of the PREVIOUS frame on screen, which reads as a rendering bug.
     #[test]
     fn short_frame_is_refused() {
-        let _env = env_lock();
+        let _env = env_guard();
         let path = tmp("short").join("fb0");
         let mut node = publish(&path).expect("publish");
         let e = node.write_frame(&[0u8; 8]).unwrap_err();
@@ -507,7 +507,7 @@ mod tests {
     /// another: a stale node of the wrong size shears every row.
     #[test]
     fn stale_node_is_resized() {
-        let _env = env_lock();
+        let _env = env_guard();
         let path = tmp("resize").join("fb0");
         {
             let _n = publish(&path).expect("first");
@@ -522,7 +522,7 @@ mod tests {
     /// Publishing twice must not disturb the inode a running writer holds.
     #[test]
     fn publish_is_idempotent() {
-        let _env = env_lock();
+        let _env = env_guard();
         let path = tmp("idem").join("fb0");
         let a = publish(&path).expect("first");
         let ino0 = {
@@ -544,7 +544,7 @@ mod tests {
     /// root and the test must not depend on having it.
     #[test]
     fn non_regular_path_is_refused() {
-        let _env = env_lock();
+        let _env = env_guard();
         let root = tmp("dir");
         fs::create_dir_all(&root).unwrap();
         // A directory in the way is refused…
@@ -571,12 +571,10 @@ mod tests {
     /// until someone looks at the frame.
     #[test]
     fn geom_parsing() {
-        let _env = env_lock();
+        let _env = env_guard();
         assert_eq!(Geom { w: 64, h: 48 }.len(), 64 * 48 * 4);
         assert_eq!(Geom::DEFAULT, Geom { w: 320, h: 240 });
 
-        static G: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _g = G.lock().unwrap();
         let clear = || unsafe {
             std::env::remove_var("FB0_GEOM");
             std::env::remove_var("FB0_NODE");
@@ -605,9 +603,7 @@ mod tests {
     /// The path resolution order, and the two ways to switch publishing off.
     #[test]
     fn path_and_disable_resolution() {
-        let _env = env_lock();
-        static G: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _g = G.lock().unwrap();
+        let _env = env_guard();
         let clear = || unsafe {
             std::env::remove_var("FB0_NODE");
             std::env::remove_var("FB0_DEV");
@@ -640,7 +636,7 @@ mod tests {
     /// test is the tripwire for that.
     #[test]
     fn node_is_not_a_kernel_framebuffer() {
-        let _env = env_lock();
+        let _env = env_guard();
         let path = tmp("notkfb").join("fb0");
         let _node = publish(&path).expect("publish");
         let file = fs::File::open(&path).unwrap();
@@ -672,7 +668,7 @@ mod tests {
     /// dumped as PPM and written into the node without a byte changing.
     #[test]
     fn ppm_round_trip_is_lossless() {
-        let _env = env_lock();
+        let _env = env_guard();
         let g = Geom { w: 3, h: 2 };
         // A frame with every channel distinct, so a swapped byte is visible.
         let mut px = vec![0u8; g.len()];
@@ -695,7 +691,7 @@ mod tests {
     /// refused: each would otherwise shear or half-fill the frame silently.
     #[test]
     fn bad_ppm_is_refused() {
-        let _env = env_lock();
+        let _env = env_guard();
         let g = Geom { w: 2, h: 1 };
         assert!(from_ppm(b"P6\n2 1\n255\n\x00\x01\x02\x03\x04\x05", g).is_ok());
         // wrong dimensions
@@ -720,7 +716,7 @@ mod tests {
     /// `fb_dump_ppm` output reads a node's frame unchanged.
     #[test]
     fn ppm_bridge_matches_the_dump_layout() {
-        let _env = env_lock();
+        let _env = env_guard();
         let dir = tmp("ppm");
         fs::create_dir_all(&dir).unwrap();
         let geom = Geom { w: 2, h: 1 };

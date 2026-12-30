@@ -50,6 +50,381 @@ pre-existing fail, identical lists); sh2perl unit suite 1842 green with
 no regression attributable to the change. Seams: `SH2_NO_ARR_LOAD_FWD`
 and the new `SH2_NO_DSE_CALL_PURE`.
 
+## Unreleased — the fb0 channel has a contract, and the compiler refuses what it cannot prove
+
+### `fb_tris`: the world is a device triangle fill, and the 720p frame is 22x faster
+
+The game's world is now handed to the device as CLIPPED triangles (the 28-field
+record `rb_tri` already builds) and filled by `fb_tris` with the bash rasterizer's
+own fragment rules in 64-bit integers — inclusive `>=0` edges at `x*1000+500`,
+truncating divides, the 0..127 bridge, CRT -> crack -> corrupt -> vignette, and the
+flat path's `v*255/128` with none of those passes. `MIMECROFT_DRAW=tris` selects it;
+`pixels` stays the oracle. Registering the verb in `fb_sig` matters: without it the
+call lowered to a shell-out site and drew nothing at all.
+
+Measured at 1280x720, `--demo`: **593 ms/frame (pixels) -> 40 ms (tris) -> 27 ms**
+with the fill split into row bands across the cores (a row belongs to exactly one
+band and triangles keep payload order inside a band, so the pixels are identical by
+construction). At 320x240 and 1280x720 the tris frame is the same bytes as the bash
+pixels frame — 230400 and 2764800, no differing byte.
+
+Two defects the parity hunt exposed, both fixed at the source:
+
+- `analyze_string_lengths` (sh2perl) never walked `IrStmt::Case`, so a variable whose
+  only visible write was a short literal in a clamp arm (`rbx_rv=255`) got a 4-byte
+  buffer and every `${plane%% *}` write was silently truncated to three characters.
+  The floor's texture read red 13 where the plane says 130.
+- The device walked texture planes with `strtol` (every number in order) while the
+  shell splits a plane on SPACES only — a token may contain a newline and only its
+  leading integer counts, and an empty field is a zero token that consumes its space.
+  `tex_tok` reproduces the shell's split, so both sides sample the same texel.
+
+Gate: `== fb0 conformance: 220 pass, 9 FAIL, 0 SKIP ==` — the same nine pre-existing
+frame diffs as before this change, none blessed.
+
+`/dev/fb0` is now the whole device surface, so it gets a corpus instead of
+ad-hoc probes: `tools/fb0_conformance/` runs **21 tiny programs** (clear,
+`printf '%b'` and `%s` frames, every escape spelling through the lift, the
+direct `fb_frame`/`fb_frame_b` call forms plus a two-write sequence, a
+`\c`-terminated write, a packed palette frame through `%s`, a short frame,
+span, blend, blocks cube, camera, geometry read, derived size, the read side
+through `dd if=/dev/fb0`, the two ownership cases below, and one program
+per damage class) against
+**golden pixels** under `FBWIN=off` — fourteen of the programs additionally pin the
+WHOLE capture to a committed raw-frame golden (`cases/NN-*.pixels`, compared
+byte-for-byte, **14 frames**, with missing goldens/captures reported by
+count) — then **10 refusal fixtures** and, for **all
+ten of them**, the **non-C refusal**: perl, js, go, python and rust must each
+FAIL the compile with the pinned `UNLIFTED WRITE` sentence (construct,
+destination and reason clause, so the `printf -v` and argument-form wording is
+pinned too) and write NO output — no `open("/dev/fb0")`, no shell-out
+redirect — plus **the CLI verb vocabulary** (one case per real draw call, the
+retired spellings refused, and `--check` naming the `fb_*` draw sites).
+**229/229
+pass**, the count now including both layers of the differential, the
+tiling matrix and the treasure-placement pin below, and the ten raw-frame
+goldens. The whole
+corpus is one command — `bash bash-o4/tools/fb0_conformance/run.sh` — documented
+in `tools/fb0_conformance/README.md`, with `run.sh escapes` for the
+`%b` differential alone and `run.sh core` for everything that needs only the
+binary (**229 checks**, the non-C refusal, the treasure-placement pin and
+the CLI-vocabulary sections included). `cargo test --offline --test fb0_conformance` runs
+that `core` section from the project's own test command, handing it
+`$CARGO_BIN_EXE_bash-O4`, so a regression fails `cargo test` instead of
+waiting for someone to run the script. The `%b` grammar is
+pinned to **real bash** at BOTH layers, from the one command: the corpus's
+`cases/escapes/matrix.txt` pushes **51** cases through the emitted
+`printf '%b' '…' > /dev/fb0` lift and compares what the device holds with
+what bash wrote (`escapeframe.py` applies only the pixel framing: B,G,R,X per
+pixel, alpha forced opaque), and the SAME table is then diffed at the decoder
+level by `runtime/tools/fbdev-frame-diff.sh` (**51 more checks**) — the device
+does not carry a pixel's X byte, so that quarter of the decoded bytes is
+invisible end-to-end and the raw bytes are where it is compared. The script
+still walks its own **40-case** table when run on its own. Each case is padded to a whole pixel and
+followed by a sentinel pixel, so neither "stopped at `\c` too early" nor
+"kept decoding past `\c`" can hide in the sub-pixel tail the device drops.
+The oracle is bash itself — no case is derived from reading the manual, and
+the one out-of-grammar difference (`\u`/`\U`, which bash expands and
+`fb_frame_b` does not claim) is stated in the matrix header rather than
+silently skipped.
+
+The two channels also have **one owner**. A frame written to `/dev/fb0` while
+a world frame was outstanding used to be erased by the device readback landing
+at present time, so `fb_blocks` and the frame write disagreed about the
+surface. **The written frame wins**: it is the newest statement about the
+surface, so any outstanding world work is flushed and collected first, then
+the written bytes are painted over it, then presented. That rule is ONE NAMED
+RUNTIME STEP, `fbdev.c fb_surface_claim`, not two calls spelled inline in
+`frame_bytes`. It covers both shapes of outstanding - a submitted, pending
+`fb_world` frame, and a `fb_blocks` site recorded into the open frame but not
+yet submitted, whose draws would otherwise never be submitted at all and
+would leak into the next frame's flush - and it REPORTS what it did:
+`fb_precedence: resolved outstanding world work before the written frame
+(recorded=0 submitted=1 readback=1)` on stderr, plus
+`fb_surface_claim_resolved()`/`fb_surface_claim_readback()` for tests that
+cannot read stderr. `readback=1` means the GPU really landed the frame;
+`0` means a CPU replay stood in - still resolved, but not device evidence.
+(The pending bit must be sampled BEFORE the flush: `_sh_gpu_flush` collects a
+pending frame as its opening move, so reading it afterwards reported a
+resolution as "nothing happened".) Refusing the mix was the alternative and
+lost: it breaks programs that already write a frame into a live world and
+buys no safety the collect does not already give.
+`11-frame-beats-world` (submitted) and `12-frame-beats-recorded` (recorded)
+pin it under `SH2_FB_GPU=1`, which a case asks for itself on a `# env:` line,
+with a scene placed so the world covers the frame's first pixel, and assert
+both halves so neither channel can drop out: the frame colour at (0,0) where
+the world had drawn `cccccc`, and the landed world at (2,1). Remove the
+flush/collect and `11` fails with `px 0 0 ...: is rgb cccccc` and `12` with
+`px 2 1 ...: is rgb 000000`.
+
+**Unlifted device writes are a compile error, not a doomed `fopen`.** A
+write the pass cannot prove (a folded `echo`, `printf '%d'`, `cat`,
+`xxd -r`, and now `printf -v` indirection, whose decoded bytes — including a
+NUL — a C string cannot carry) stays in the IR; the C backend emits
+`#error` naming the producer, and every other code target returns
+`UNLIFTED WRITE (target …)` as its COMPILE ERROR before emitting a line
+(`otranspilerl::render_kind`, so `--target perl/js/go/python/rust` all
+refuse). The `printf -v` case is refused specifically (`${frame}`, "decoded
+at run time"), not as a generic fold.
+
+**The refusal names the source LOCATION.** Every sentence now begins
+`file:line:` — the offending write's file and line in the shell source, from
+the parser's per-statement `stmt_lines` markup plus the file the caller read
+(the basename: `prog.sh:6:`, not the temp directory) — and the same location
+is inside the C `#error`. The pins write `@FILE@` and the driver substitutes
+the fixture's basename; the artifact cache keys on the basename too, because
+the rendered C now depends on it. It is real plumbing, not "line 1": the fixtures put the write
+off line 1 behind a harmless self-assignment the optimizer removes, so the
+line survives a statement-index shift, and each pin names that fixture's own
+line (5–9). A statement the parser genuinely has no line for says
+`line unknown:` rather than guessing. The line survives the constant-echo
+fold because a DEVICE redirect is no longer folded to `WriteFile` (the fold
+kept the shape but lost the parser's line); `unlifted_stmt` names the folded
+shape in the same sentence, so the `printf -v`/computed-text wording is
+unchanged.
+
+**The refusal sees the shapes a statement walk cannot.** `a && b`, `a || b`
+and a `( … )` body keep their commands as `redirect` CALL EXPRESSIONS, not
+`IrStmt::Redirect`, so they used to fall through to the run-time `system()`
+that wrote `/dev/fb0` and failed there — a doomed write that compiled. They
+are now scanned by expression (`fbdev_frame::scan_expr`, reached from every
+statement that carries an expression) and refused with the same diagnostic,
+once per side; `r5-andor` pins a `printf '%b' … > /dev/fb0 && cat … >
+/dev/fb0` pair for C (both `#error`s, and the JIT must fail to build) and for
+all five non-C backends (both pinned sentences). Still accepted, unchanged:
+`printf '%s'/'%b' X > /dev/fb0` (lifted, pixels pinned by cases 01–10),
+`WriteFile` and literal formats.
+
+**Argument-form writes refuse too; the same syntax as a READ does not.**
+`tee /dev/fb0`, `dd … of=/dev/fb0` and `cp`/`mv`/`install … /dev/fb0` write the
+node through an OPERAND, so there is no redirect to lift and they used to
+compile into the run-time attempt. They now yield the same diagnostic, keyed
+by operand position: `tee`'s file operands, `dd`'s `of=`, the LAST operand of
+`cp`/`mv`/`install`. The read position of the same commands is untouched —
+`cat /dev/fb0` (lifted in-process), `dd if=/dev/fb0`, `xxd /dev/fb0` and
+`cp /dev/fb0 out` all still compile — and `13-read-dd` runs a program with
+`dd if=/dev/fb0` in it and pins the frame from the lifted read. `r6-tee`,
+`r7-dd` and `r8-cp` pin the writes for C (both `#error` and the failing
+build) and for all five non-C backends.
+
+UNDECIDED, deliberately, and not guessed at: an operand whose device path is
+not statically visible (`tee "$dev"`, `dd of=$dev`, `cp x "$dev"`) is not
+refused — refusing every `dd` with a variable `of=` would refuse ordinary
+files, and the compiler cannot see the path. Also undecided: `cp -t /dev/fb0`,
+`install -t`, `rsync`'s destination, and any path assembled at run time.
+
+**The written frame owns the surface.** When a `fb_blocks` payload is
+submitted and a frame is written before present, the frame wins:
+`fb_surface_claim` collects the pending world frame first, paints, lands it,
+then presents. `tools/fb_damage_parity.sh` proves `pending=1, stray_px=0,
+resolved=1, readback=1` and the printed report on the GPU leg; the CPU leg
+must show `resolved=0` and NO report, because there is nothing pending there.
+The symmetric order is pinned too, and was previously passing vacuously: the
+world-last arm used ONE WIDE plane, a wide box takes the world-xz tiling path
+(where the GPU fragment stage and the CPU painter disagree), so the parity
+gate kept the CPU frame and the arm "passed" while proving only the CPU
+fallback. The later world is now a FULL-COVERAGE COMPOSITION OF 216 NARROW
+blocks (`sx=1.0 < FB_WIDE_X=1.1`, 12x18 at z=6): the gate accepts it exactly
+(0 px, max_abs=0) and `readback=1` asserts the DEVICE landed it. Put the wide
+plane back and the arm fails with `readback=0 — ... did not land through the
+GPU read-back`; neuter `fb_surface_claim` and the pending arm fails with
+`frame_wins=0, stray_px=53`. (A corpus program cannot observe
+`fb_gpu_frame_pending`, so the driver is the one place the precedence is
+asserted.)
+
+**Damage states are deterministic, comparable and now agree**: `SH2_FB_DAMAGE=crt,
+corrupt,crack=N,flash` drives CRT, corrupt, crack and flash hooks through
+one seed, and `tools/fb_damage_parity.sh` compares CPU↔GPU at 64×48 for
+**frames 1, 2 and 4 in every state** — `base`, `crt`, `corrupt`, `crack=2`,
+`crack=40`, `flash` and all of them combined — at **tolerance 0** (max_delta
+0, 0 differing px, 4/4 gate verdicts per state). Both remaining divergences
+were fixed at their source, not recorded:
+
+* the device's fragment stage drew every x-dependent rule (the corrupt
+  hash, the vignette centre) at the **mirrored column**. The host renders
+  into a 180°-rotated target and the read-back un-rotates it, but the stage
+  un-flipped only the row, so `px` was `vw-1-surface_x` while the painter's
+  was `surface_x`.
+* `SH2_FB_DAMAGE=crack=N` reached only the painter (`draw_cube`); the device
+  drew each record's own level, so `crack=2` differed on every texel the
+  crack mix touches.
+
+The level now comes from one rule, `fb_effective_damage`, which the painter
+asks per record and `_sh_gpu_blocks` writes into the damage field of the
+device's copy of the payload — so the text the device parses is the frame
+the painter would draw, and the first frame is no longer the only one that
+agrees. The four classes now also have **committed corpus fixtures and
+goldens**: `cases/18-damage-crt` … `21-damage-flash` each force one state
+(`SH2_FB_DAMAGE=crt|corrupt|crack=40|flash`) with the payload's own damage at
+0, render **two frames** through `fb_world`, and capture the **second** — so
+the golden is a damaged frame past the untouched base, compared
+byte-for-byte against a committed CPU-rendered `.pixels`. The GPU run
+reproduces all four captures exactly (972 covered pixels at 64x48: CRT dims
+the scanline row, corrupt selects its (21,26) hash pixel, crack=40 mixes 968
+of them, flash composites over the surface). Turning the state off makes the
+same program's GPU frame differ from its golden, so the goldens cannot pass
+as base-scene copies.
+
+**One vocabulary for the fb0 draws — the three real calls, and nothing else.**
+The draws a program can contain are `fb_blocks`, `fb_overlay` and
+`fb_overlay_flash`, so those three ARE the vocabulary: `--emit-shader`
+resolves each real name and emits the pair of a draw the program actually
+names — `fb-overlay_flash` used to refuse because the shader family was
+looked up by the flag's old spelling (`overlay_flash`), a name no program
+can contain. That spelling is not aliased now: a `fb-`/bare spelling is
+refused by name with the roster (see "One vocabulary: the compiler's draw
+roster" below), because the tool must not advertise a vocabulary it does
+not parse. An unknown id is refused with the vocabulary in the message
+(`fb-frob` → "the fb0 draws are fb_blocks, fb_overlay and fb_overlay_flash";
+any other id gets the same sentence after `unknown loop id`, which used to
+name nothing), and no `/dev/fb0/<verb>` phrasing remains anywhere in the
+tree. `--check` names the draws codegen actually emits — `DRAW fb_blocks
+line=N` per site plus `FB_DRAWS=N`/`FB_DRAW_SITES=N`, counted from the
+`fb_*` calls in the emitted C — and the old `_sh_gpu_*` split counting is
+gone (the `GPU …`/`GPU_SITES=` lines above it are the C1..C4 lift-contract
+analysis, not a split count). `tests/check.rs` pins all of it in cases that
+fail under the old vocabulary: the overlay_flash emit case,
+`unknown_verb_names_the_accepted_draws`,
+`unknown_loop_id_also_names_the_draws`, and the `_sh_gpu_`-free assertion in
+`check_reports_fb_draw_sites` (**14 tests pass**; the fb0 corpus total is
+**197**).
+
+**One vocabulary: the compiler's draw roster.** `--emit-shader`'s accepted
+verbs are no longer a hand-maintained map: `gpu_lift::DRAW_CALLS` (the
+roster the lift matches on, now also the roster its own effect scan and
+site finder read) is the single source, and `fb_frag::draw_calls()`
+re-exports it. The aliases are REMOVED, not aliased — `fb-blocks`,
+`fb-overlay_flash`, `blocks` and `overlay_flash` name no call a program can
+contain, so they are unknown ids now. An unknown verb gets ONE message that
+names it and the roster; a real call the program does not draw still gets
+its own "this program never draws `fb_overlay`" diagnostic. `--check`
+derives its `DRAW <name> line=N` lines from the same roster. The corpus
+section runs `--emit-shader` for each of the three calls, refuses the three
+retired spellings with the one-line diagnostic (no output at all), and
+asserts `--check` names all three draws with no `_sh_gpu_` anywhere in its
+output (7 checks).
+
+**One definition for the world-xz tiling rule — and a matrix that proves the
+three consumers agree.** The rule: a box is WIDE iff its x extent in MILLI
+world units is STRICTLY greater than `FB_WIDE_X` (at the threshold it is
+narrow); a wide box (floor/ceiling plane) tiles its texture once per world
+unit in x/z, a narrow one keeps the cube UV. It used to be written out three
+times — the C macro, a Rust `FB_WIDE_X_MILLI` const emitted into GLSL, and a
+hand-written `-gt` in the bash painter. Now `runtime/fbdev.h`'s
+`#define FB_WIDE_X` is the only place the number appears, and both other
+consumers DERIVE from it: `fb_frag.rs` parses the embedded header
+(`devices::fb_wide_x_milli`, the const is gone) to emit
+`const float WIDE_X = …;` and `sc.x > WIDE_X`, and
+`tools/gen_cube_tables.py` generates `FB_WIDE_SX` plus the `rbc_is_wide()`
+predicate from the same header into `src/sh/cube_tables.sh`, which
+`rb-raster.sh` sources (the C backend can't execute `.`, so `MIMEcroft_fb.sh`
+inlines the generated block — byte-for-byte, checked).
+`tools/fb_wide_pin.sh` (the existing pin, not a new harness) now refuses a
+fourth copy (a bare literal, a resurrected Rust const, a hand-written
+comparison), checks the generated block is current, and then EVALUATES an
+**11-size matrix** instead of comparing text: it compiles and calls the
+device's `fb_wide_box`, reads the rule out of `--emit-shader blocks` and
+evaluates it over the same `sc.x`, and sources the painter and calls
+`rbc_is_wide`. The boundary sizes are DERIVED from `FB_WIDE_X` (just below,
+exactly at — NARROW — and just above, non-square at each, plus square and
+far-field cases), so moving the rule moves the test with it instead of
+freezing today's number into the matrix. All three agree on all 11. Non-vacuity: flipping only the painter's
+generated `-gt` to `-ge` makes the pin fail with
+`FAIL sx=1100 sy=1100 … device=0 glsl=0 bash=1` (and the stale-generated and
+MIMEcroft-desync checks); restoring the generated block is green. The
+conformance corpus now runs the same matrix through
+`tools/fb0_conformance/wide-size-matrix.sh` and counts each size as a check
+(core and the default run are the same set: **197**).
+
+**Read side.** `geom=$(cat /dev/fb0)` is the geometry question (`W H BPP`),
+`cat /dev/fb0 > F` is `fb_capture(F)`, and a bare `cat /dev/fb0` captures to
+stdout, so a program that writes frames no longer hardcodes its size.
+**`fbdev-gpu-hexrun` is gone — renamed, and the old spelling refused.** The
+pass was never GPU work: it recognises a program-defined run-builder and emits
+the shared `RepeatStr` node (the C backend fills the row with one
+`_sh_repeat_v`), so it kept a legitimate unique job and was RENAMED to
+`fbdev-hexrun` rather than deleted or kept behind an alias. The retired
+spelling is refused by name — `SH2_TRANSFORMS=fbdev-gpu-hexrun` prints
+``sh2: `fbdev-gpu-hexrun` is retired; use `fbdev-hexrun` (the pass does not run
+under the old name)`` and selects NOTHING (a list containing only retired names
+enables nothing instead of falling back to ALL, `transform_applies` is false
+for it, and the renderer hooks that read verdicts consult the same gate). It
+appears in no verb list and no `--emit-shader` surface — those take
+`fb_blocks`/`fb_overlay`/`fb_overlay_flash`, not transform names.
+`tests/check.rs` proves it end to end on the tree's real CLI: the run-builder
+witness is accepted under `fbdev-hexrun` with the
+`fbdev-hexrun: unit repeated` fill IN the emitted C, and under
+`fbdev-gpu-hexrun` the diagnostic above is printed and that fill is absent
+(**check tests pass**; the fb0 corpus is **197**, all of them run from
+`cargo test` by `tests/fb0_conformance.rs`). The stale
+vocabulary sweep removed the last device-verb-node/verb-channel wording from live code
+(`src/cache.rs`'s cache-key history, `shir_passes/gpu_lift/mod.rs`'s `Ext`-arm
+note, `transforms/fbdev_frame.rs`'s refusal rationale); what remains is dated
+history — this changelog, `PLAN.md`'s 2026-12-01 retirement entries,
+`docs/PHASE2_GPU.md` and `oracles/fb0-cpu/{PHASE2-AUDIT,PHASE4-PLAN}.md` (each
+carries a RETIRED/SUPERSEDED banner), and `sh2perl/docs/fm`'s Isabelle model of
+the retired node, kept deliberately as the model of the deleted channel. "No
+swapchain" in `fb_gpu.[ch]`, `fb_draw.rs` and `PRECONDITIONS.md` is a true
+negative, not a leftover claim.
+
+**No phantom present/readback API.** `fb_gpu.c`'s present-frame and
+on-demand-readback entry points were stubs that returned 0 while their comments
+promised a swapchain/no-readback path; the compare and texture-upload
+scaffolding beside them belonged to the same family. So the runtime advertised a
+present path it did not have, and the next analysis started at "wire up a
+swapchain". All four are deleted,
+together with the `present=`/`compare=` counters that could only ever print 0
+and the `fb_gpu_active` comment that described a swapchain. What the code does
+is narrower, and is now all the docs claim: the host renders the payload
+offscreen, the frame is read back into the device surface
+(`bash_o4_fb_gpu_readback_bgrx`, zero-copy when the sizes agree), and
+`fb_present` shows it — `fb_gpu.c` never presents and there is no WSI anywhere.
+
+## Unreleased — `--check` sees the canonical counter-while (MIMEcroft: 0 → 2 GLSL candidates)
+
+`counted_while_forinit` merges the shell's canonical counter loop
+(`i=0; while [ "$i" -lt N ]; do …; i=$((i+1)); done`) into one `ForInit`,
+but the Vk candidacy only understood the `for ((…))` spelling of that same
+node: `i=0` arrives as a `Str` (a shell assignment) rather than
+`Arith(Num)`, the step as `Arith(Bin{+, Var(i), Num(1)})` rather than
+`IncDec`/`+=`, and a `[ "$i" -lt 4 ]` test as a typed `BinOp` rather than
+text. Every canonical while was vetoed `non-counted-init` — on
+`MIMEcroft_fb.sh`, most of its 61 loops — no matter what its body did.
+
+`candidacy::init_num` / `step_delta` / `cond_bounds` accept both spellings,
+and a bound that is a runtime value now gets its own verdict
+(`dynamic-bound`) instead of a shape complaint: a `VkLoopSpec` carries
+static trips, so the bound is the blocker, not the loop's spelling.
+Measured on `bash-o4/MIMEcroft_fb.sh` (7,595 lines, 157 functions), same
+build, before → after:
+
+- GLSL candidates **0 → 2** — `draw_hud_canvas/body[6]` (`dm_i` 0..12,
+trips 12) and `start_level/body[8]` (`fl_i` 0..10, trips 10);
+- the 59 remaining vetoes now name the real blocker: `dynamic-bound` 27,
+`scalar-carry` 10, `non-counted-init` 6, `non-counted-cond` 4,
+`unproven-width` 3, `body-nested-loop` 3, `body-call` 3, `body-branch` 3.
+
+No `.sh` edit was needed: the game's loops were already in the shape the
+frontend normalizes, and the checker was the part that could not read it.
+
+## Unreleased — the fb0 HUD re-draws its static base every frame (parts of the HUD stopped disappearing after frame 1)
+
+The simple framebuffer has no retained HUD layer: `render_frame` opens with
+`rb_clear`, which wipes every pixel before the world is repainted, so the
+static base — the SCORE/HP/ART/FPS/LIC labels, the instructions line, the
+radar base and the gun — has to be re-emitted on every presented frame.
+`draw_hud_canvas` still gated it on `hud_static_dirty` (the rule for a device
+that keeps a persistent layer between swaps), so frame 1 was complete and
+every later frame carried only the dynamic parts (digits, mime blips,
+labels) — the "parts of the HUD disappearing" symptom.
+
+Proof, same build and same frame cadence, only the gate restored: frames 2-4
+of the gated build hash `ae92eced…`, while the fixed build's frames 1-4 all
+hash `965f7b3d…` — the frame-1/oracle image, HUD intact. Cost: the rebuild is
+13 ms/frame at 320x240 under `cc -O1` (hudb, 7% of the frame in the RAM
+build). With the base now re-drawn every frame, `MINIMAP_MODE=0` also skips
+the MAP_W*MAP_D radar scan it used to run and throw away (the default).
+
 ## Unreleased — fb0 runtime hot paths, round 3: per-frame debug I/O out, flash-dirty gate, row-term hoist, identity window blit (bit-exact; demo −5.1% / −2.7% instructions on tcc / gcc -O2)
 
 Round 3 takes the four remaining per-frame costs the round-1/2 profile
@@ -512,8 +887,8 @@ C-specific lowering wins — each with a kill switch.
   via `seed_numstr_fixpoint`): the vars×params fixpoint seeds `Int`
   verdicts into `var_types` ahead of `demote_stringy_ints`, which
   re-validates every seed, so an over-eager seed can only be removed.
-  The `GpuOp` Ext node is exempted from the walk's blanket block — a
-  lifted device write carries a payload and no variable target, i.e. an
+  A lifted device write's Ext node is exempted from the walk's blanket
+  block — it carries a payload and no variable target, i.e. an
   `Output`-like consumer. Render-loop counters (`dt_i` and 205 others)
   home to `long long`: no per-iteration `atoll`/`snprintf`/`strncpy`
   round trip. `SH2_NO_NUMSTR=1` disables.
