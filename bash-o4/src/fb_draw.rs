@@ -5897,14 +5897,15 @@ impl RasterRunner {
 
     /// Try to initialize an X11 WSI swapchain on the existing Vulkan device.
     ///
-    /// LIMITATION (vkffi.rs not modified per task): the instance must have been
-    /// created with VK_KHR_surface + VK_KHR_xlib_surface and the device with
-    /// VK_KHR_swapchain. vkffi::open_queue_device() currently does not enable
-    /// these extensions and does not expose the physical device handle. This
-    /// function therefore:
+    /// The surface and swapchain are created for the RUNNER's physical device
+    /// (`self.od.phys`, the one its `VkDevice` was created from); present
+    /// support is verified, never assumed, and a device that cannot present is
+    /// a clean error rather than a silent swap to a different GPU. Requires the
+    /// instance to have VK_KHR_surface + VK_KHR_xlib_surface and the device
+    /// VK_KHR_swapchain (the `*_for_xlib_wsi` open path enables both).
     /// - resolves extension procs dynamically (null => clear diagnostic)
     /// - creates an Xlib surface
-    /// - finds a physical device whose queue family supports present
+    /// - verifies the runner device's queue family supports present
     /// - creates a swapchain if the swapchain extension/device support exists
     /// On any failure it returns Err and leaves the offscreen path intact.
     pub fn init_wsi_xlib(&mut self, display: *mut c_void, window: u64) -> Result<(), String> {
@@ -5964,14 +5965,29 @@ impl RasterRunner {
             ));
         }
 
-        // Find a physical device with present support on our graphics queue family.
-        let phys = match self.find_present_physical_device(get_surface_support, surface) {
-            Ok(p) => p,
-            Err(e) => {
-                destroy_surface(self.od.inst, surface, ptr::null());
-                return Err(e);
-            }
-        };
+        // The swapchain must live on the SAME physical device the runner's
+        // VkDevice was created from. The old code enumerated physical devices
+        // here and picked a present-capable one independently, so the runner
+        // could render on one GPU while the swapchain presented on another —
+        // the rc=-4 (OUT_OF_DEVICE_MEMORY on submit) / rc=-3 (surface lost or
+        // wrong-device present) mismatch. vkffi exposes the runner's physical
+        // device on OpenDevice; use it and only VERIFY present support.
+        let phys = self.od.phys;
+        if let Err(e) = self.verify_present_support(get_surface_support, surface) {
+            destroy_surface(self.od.inst, surface, ptr::null());
+            return Err(e);
+        }
+        {
+            let devinfo = vkffi::device_summary();
+            vkffi::device_log_line(
+                "wsi",
+                &format!(
+                    "WSI surface on the runner physical device {} queue-family={} (same device the frames render on; no independent present-device pick)",
+                    if devinfo.is_empty() { "<unknown>" } else { devinfo.as_str() },
+                    self.od.family
+                ),
+            );
+        }
 
         let mut caps: VkSurfaceCapabilitiesKHR = std::mem::zeroed();
         vk_ok("surface-caps", get_surface_caps(phys, surface, &mut caps))
@@ -6113,9 +6129,17 @@ impl RasterRunner {
         let mut swapchain: VkSwapchainKHR = 0;
         let rc = create_swapchain(self.od.dev, &sci, ptr::null(), &mut swapchain);
         if rc != vkffi::VK_SUCCESS {
+            let devinfo = vkffi::device_summary();
             destroy_surface(self.od.inst, surface, ptr::null());
             return Err(format!(
-                "vkCreateSwapchainKHR failed rc={rc} (vkffi device likely missing VK_KHR_swapchain extension)"
+                "vkCreateSwapchainKHR rc={rc} on runner device {} (family {}, {}x{}, format={}, mode={}, images={}); VK_KHR_swapchain WAS enabled, so rc=-3 INITIALIZATION_FAILED = the driver refuses THIS surface on this adapter (window output on another GPU?). Set SH2_FB_GPU_DEVICE=intel|nvidia|<vendor:device>|<name>",
+                if devinfo.is_empty() { "<unknown>" } else { devinfo.as_str() },
+                self.od.family,
+                extent.width,
+                extent.height,
+                chosen_fmt.format,
+                present_mode,
+                image_count
             ));
         }
 
@@ -6313,54 +6337,36 @@ impl RasterRunner {
         Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&p) })
     }
 
-    unsafe fn find_present_physical_device(
+    /// Verify that the runner's physical device and queue family can present to
+    /// `surface`. This deliberately does NOT enumerate physical devices or
+    /// choose one: the swapchain has to live on the device the runner's
+    /// `VkDevice` was created from, or every acquire/submit/present against it
+    /// is a cross-device mismatch (rc=-4 on submit, rc=-3 on present). When the
+    /// selected device cannot present, say so precisely and leave the caller to
+    /// re-select with `SH2_FB_GPU_DEVICE` rather than silently moving the
+    /// swapchain to a device the frames are not rendered on.
+    unsafe fn verify_present_support(
         &self,
         get_surface_support: unsafe extern "C" fn(vkffi::VkPhysicalDevice, u32, VkSurfaceKHR, *mut u32) -> VkResult,
         surface: VkSurfaceKHR,
-    ) -> Result<vkffi::VkPhysicalDevice, String> {
-        let p_enum = self.od.vk.iproc(self.od.inst, "vkEnumeratePhysicalDevices");
-        if p_enum.is_null() {
-            return Err("vkEnumeratePhysicalDevices missing".to_string());
+    ) -> Result<(), String> {
+        let mut supported: u32 = 0;
+        let rc = get_surface_support(self.od.phys, self.od.family, surface, &mut supported);
+        if rc != vkffi::VK_SUCCESS {
+            return Err(format!(
+                "WSI refused: vkGetPhysicalDeviceSurfaceSupportKHR for the runner's device (queue family {}) failed rc={rc}; the swapchain must use the device the runner renders on",
+                self.od.family
+            ));
         }
-        let enumerate: unsafe extern "C" fn(vkffi::VkInstance, *mut u32, *mut vkffi::VkPhysicalDevice) -> VkResult =
-            std::mem::transmute(p_enum);
-        let mut n: u32 = 0;
-        vk_ok("enum-phys-wsi", enumerate(self.od.inst, &mut n, ptr::null_mut()))?;
-        if n == 0 {
-            return Err("no physical devices for WSI".to_string());
+        if supported == 0 {
+            let devinfo = vkffi::device_summary();
+            return Err(format!(
+                "WSI refused: runner device {} does not support present on this window's surface (queue family {}). Re-select the GPU with SH2_FB_GPU_DEVICE=intel|nvidia|<vendor:device>|<name>; the swapchain is NOT moved to a different device, because that is the rc=-4/rc=-3 mismatch",
+                if devinfo.is_empty() { "<unknown>" } else { devinfo.as_str() },
+                self.od.family
+            ));
         }
-        let mut devs = vec![ptr::null_mut(); n as usize];
-        vk_ok("enum-phys-wsi2", enumerate(self.od.inst, &mut n, devs.as_mut_ptr()))?;
-        // Prefer integrated GPUs (Intel) over discrete (NVIDIA/AMD) on Optimus
-        // laptops: the integrated GPU is wired to the display, while discrete
-        // GPUs are render-only and cannot present (VK_ERROR_OUT_OF_DEVICE_MEMORY).
-        let get_props: unsafe extern "C" fn(vkffi::VkPhysicalDevice, *mut c_void) =
-            std::mem::transmute(self.od.vk.iproc(self.od.inst, "vkGetPhysicalDeviceProperties"));
-        let mut best: Option<vkffi::VkPhysicalDevice> = None;
-        let mut best_score = -1i32;
-        for d in devs {
-            let mut supported: u32 = 0;
-            let rc = get_surface_support(d, self.od.family, surface, &mut supported);
-            if rc != vkffi::VK_SUCCESS || supported == 0 {
-                continue;
-            }
-            let mut props = [0u8; 1024];
-            get_props(d, props.as_mut_ptr() as *mut c_void);
-            let device_type = u32::from_ne_bytes([props[16], props[17], props[18], props[19]]);
-            // 1 = INTEGRATED_GPU (preferred on Optimus), 2 = DISCRETE_GPU
-            let score = if device_type == 1 { 100 } else { 50 };
-            if score > best_score {
-                best_score = score;
-                best = Some(d);
-            }
-        }
-        if let Some(d) = best {
-            return Ok(d);
-        }
-        Err(format!(
-            "no physical device supports present on queue family {} (vkffi does not expose selected physical device; cannot guarantee match)",
-            self.od.family
-        ))
+        Ok(())
     }
 
     fn make_present_render_pass(&self, format: u32) -> Result<VkRenderPass, String> {

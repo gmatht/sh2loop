@@ -738,6 +738,11 @@ fn pick_compute_device(vk: &Vk) -> Result<(VkInstance, VkPhysicalDevice, u32), S
 pub(crate) struct OpenDevice {
     pub(crate) vk: Vk, // NOTE: Vk has a Drop (dlclose) — OpenDevice must NEVER grow one (see destroy_instance)
     pub(crate) inst: VkInstance,
+    /// The physical device `dev` was created from. Kept so WSI surface and
+    /// swapchain work happens on THE SAME device as the runner: picking a
+    /// present-capable device independently is how the runner ended up on one
+    /// GPU and the swapchain on another (rc=-4 / rc=-3).
+    pub(crate) phys: VkPhysicalDevice,
     pub(crate) dev: VkDevice,
     pub(crate) queue: VkQueue,
     pub(crate) family: u32,
@@ -1158,6 +1163,7 @@ pub(crate) fn open_device_for_surface(
     Ok(OpenDevice {
         vk,
         inst,
+        phys,
         dev,
         queue,
         family,
@@ -1249,6 +1255,7 @@ pub(crate) fn open_queue_device(
     Ok(OpenDevice {
         vk,
         inst,
+        phys,
         dev,
         queue,
         family,
@@ -1285,39 +1292,58 @@ pub(crate) fn device_summary() -> String {
 /// Vulkan 1.0, but the symbol is probed, not assumed, and a missing one
 /// leaves the summary empty rather than asserting inside a diagnostic.
 fn record_device_summary(vk: &Vk, inst: VkInstance, dev: VkPhysicalDevice) {
-    if let Some((_, s)) = device_description(vk, inst, dev) {
+    if let Some(p) = device_props(vk, inst, dev) {
         if let Ok(mut g) = DEVICE_SUMMARY.lock() {
-            *g = Some(s);
+            *g = Some(p.summary());
         }
     }
 }
 
-/// Selection rank for a `VkPhysicalDeviceType`. A 3D game wants the discrete
-/// card when the box has one: enumeration order is the loader's business and
-/// put the Intel iGPU first on this machine, so "first device with a graphics
-/// queue" silently meant "never the RTX 2070" — even though the diagnostics
-/// claimed a discrete-Nvidia preference. Software rasterizers rank last: they
-/// are for correctness runs, and the parity gate refuses their frames.
-fn device_rank(kind: u32) -> u8 {
-    match kind {
-        // INTEGRATED_GPU FIRST. On this Optimus laptop the panel is wired
-        // to the Intel GPU; the discrete NVIDIA is render-only and every
-        // submit against it fails VK_ERROR_OUT_OF_DEVICE_MEMORY (rc=-4).
-        // The earlier fix only ranked integrated first in the WSI surface
-        // pick (fb_draw.rs find_present_physical_device), which is a
-        // DIFFERENT selection; this is the picker the runner's device
-        // comes from, so the RTX kept winning here.
-        1 => 4, // INTEGRATED_GPU
-        2 => 3, // DISCRETE_GPU
-        3 => 2, // VIRTUAL_GPU
-        0 => 1, // OTHER
-        _ => 0, // CPU_GPU (llvmpipe/lavapipe) and anything unknown
+/// The fields of `VkPhysicalDeviceProperties` device selection needs, read
+/// from the ABI-stable prefix of an oversized buffer (`vkGetPhysicalDeviceProperties`
+/// writes ALL ~800 bytes, and mirroring `VkPhysicalDeviceLimits` would be a
+/// second source of truth for no gain): apiVersion at 0, driverVersion at 4,
+/// vendorID at 8, deviceID at 12, deviceType at 16, deviceName[256] at 20.
+struct DeviceProps {
+    api: u32,
+    driver: u32,
+    vendor: u16,
+    device: u32,
+    kind: u32,
+    name: String,
+}
+
+impl DeviceProps {
+    fn kind_name(&self) -> &'static str {
+        match self.kind {
+            1 => "integrated",
+            2 => "discrete",
+            3 => "virtual",
+            4 => "CPU/software",
+            _ => "other",
+        }
+    }
+
+    /// `"<name>" type=<kind> vendor=0x… device=0x… api=… driver=0x…`.
+    fn summary(&self) -> String {
+        format!(
+            "\"{}\" type={} vendor=0x{:04x} device=0x{:04x} api={}.{}.{} driver=0x{:08x}",
+            self.name,
+            self.kind_name(),
+            self.vendor,
+            self.device,
+            self.api >> 22,
+            (self.api >> 12) & 0x3FF,
+            self.api & 0xFFF,
+            self.driver
+        )
     }
 }
 
-/// `(deviceType, one-line description)`; `None` when the properties symbol is
-/// missing (never on a real loader — core Vulkan 1.0).
-fn device_description(vk: &Vk, inst: VkInstance, dev: VkPhysicalDevice) -> Option<(u32, String)> {
+/// `None` when the properties symbol is missing (never on a real loader —
+/// core Vulkan 1.0). A diagnostic must never assert, so callers degrade to
+/// "unknown kind" instead of failing.
+fn device_props(vk: &Vk, inst: VkInstance, dev: VkPhysicalDevice) -> Option<DeviceProps> {
     let p = vk.iproc(inst, "vkGetPhysicalDeviceProperties");
     if p.is_null() {
         return None;
@@ -1328,29 +1354,157 @@ fn device_description(vk: &Vk, inst: VkInstance, dev: VkPhysicalDevice) -> Optio
     unsafe { get_props(dev, raw.as_mut_ptr() as *mut c_void) };
     let at = |o: usize| u32::from_ne_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
     let end = raw[20..276].iter().position(|b| *b == 0).unwrap_or(256);
-    let name = String::from_utf8_lossy(&raw[20..20 + end]).to_string();
-    let (api, driver, vendor, device, kind) = (at(0), at(4), at(8), at(12), at(16));
-    let kind_name = match kind {
-        1 => "integrated",
-        2 => "discrete",
-        3 => "virtual",
-        4 => "CPU/software",
-        _ => "other",
+    Some(DeviceProps {
+        api: at(0),
+        driver: at(4),
+        vendor: (at(8) & 0xFFFF) as u16,
+        device: at(12),
+        kind: at(16),
+        name: String::from_utf8_lossy(&raw[20..20 + end]).to_string(),
+    })
+}
+
+/// Kind tie-break among devices that are EQUALLY able to present to the
+/// surface. It is no longer the primary key: "which GPU the display is wired
+/// to" is a surface question (`vkGetPhysicalDeviceSurfaceSupportKHR`), and
+/// ranking kinds alone is what let the runner open the render-only discrete
+/// card while the swapchain went to the integrated one. INTEGRATED still ranks
+/// first among equals because on this Optimus box panel present support has
+/// historically only been reliable there; the explicit override
+/// (`SH2_FB_GPU_DEVICE`) exists for when the panel is wired elsewhere.
+fn device_rank(kind: u32) -> u8 {
+    match kind {
+        1 => 4, // INTEGRATED_GPU
+        2 => 3, // DISCRETE_GPU
+        3 => 2, // VIRTUAL_GPU
+        0 => 1, // OTHER
+        _ => 0, // CPU_GPU (llvmpipe/lavapipe) and anything unknown
+    }
+}
+
+/// Score for the composite key: present-capable beats every non-present
+/// device, and `device_rank` only breaks ties within a present class. A
+/// surface-less pick treats every device as present-capable (the constraint
+/// does not apply), which reduces to the old kind ranking.
+const PRESENT_TIER: u16 = 16;
+fn selection_score(present_capable: bool, kind: u32) -> u16 {
+    let tier = if present_capable { PRESENT_TIER } else { 0 };
+    tier + device_rank(kind) as u16
+}
+
+/// Explicit GPU selection override from `SH2_FB_GPU_DEVICE`:
+/// `intel` | `nvidia` | `amd` | `<vendor:device>` in hex (e.g. `10de:1e91`) |
+/// a case-insensitive substring of the device name.
+#[derive(Clone, Debug)]
+enum GpuOverride {
+    Vendor(u16),
+    VendorDevice(u16, u32),
+    Name(String),
+}
+
+impl GpuOverride {
+    fn matches(&self, p: &DeviceProps) -> bool {
+        match self {
+            GpuOverride::Vendor(v) => p.vendor == *v,
+            GpuOverride::VendorDevice(v, d) => p.vendor == *v && p.device == *d,
+            GpuOverride::Name(n) => p.name.to_ascii_lowercase().contains(n.as_str()),
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            GpuOverride::Vendor(v) => format!("vendor 0x{v:04x}"),
+            GpuOverride::VendorDevice(v, d) => format!("vendor 0x{v:04x} device 0x{d:04x}"),
+            GpuOverride::Name(n) => format!("name substring \"{n}\""),
+        }
+    }
+}
+
+fn parse_gpu_override(raw: Option<String>) -> Option<GpuOverride> {
+    let s = raw?;
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let low = s.to_ascii_lowercase();
+    let vendor = match low.as_str() {
+        "intel" => Some(0x8086u16),
+        "nvidia" => Some(0x10de),
+        "amd" => Some(0x1002),
+        _ => None,
     };
-    Some((
-        kind,
-        format!(
-            "\"{}\" type={} vendor=0x{:04x} device=0x{:04x} api={}.{}.{} driver=0x{:08x}",
-            name,
-            kind_name,
-            vendor & 0xFFFF,
-            device,
-            api >> 22,
-            (api >> 12) & 0x3FF,
-            api & 0xFFF,
-            driver
-        ),
-    ))
+    if let Some(v) = vendor {
+        return Some(GpuOverride::Vendor(v));
+    }
+    if let Some((v, d)) = low.split_once(':') {
+        let hex16 = |t: &str| u16::from_str_radix(t.trim().trim_start_matches("0x"), 16).ok();
+        let hex32 = |t: &str| u32::from_str_radix(t.trim().trim_start_matches("0x"), 16).ok();
+        if let (Some(v), Some(d)) = (hex16(v), hex32(d)) {
+            return Some(GpuOverride::VendorDevice(v, d));
+        }
+    }
+    Some(GpuOverride::Name(low))
+}
+
+/// One-shot diagnostics: warn at most once about an override that cannot be
+/// honoured, so a per-frame re-open does not spam the log.
+static OVERRIDE_WARNED: Mutex<bool> = Mutex::new(false);
+
+/// Diagnostics channel for device selection. stderr is NOT enough: a
+/// transpiled program does `freopen("/dev/null", "w", stderr)` at startup, so
+/// the selection line has to land in the same file the C device layer logs to
+/// (`SH2_FB_GPU_LOG`, default `/tmp/sh2-fb-gpu.log`, same one-line record
+/// format). Both are written; the file write is gated exactly like
+/// `gpu_log` in sh2perl/runtime/fb_gpu.c, so a CPU-only run stays silent.
+fn device_log(tag: &str, msg: &str) {
+    // The picker runs more than once per process (capability probe, then the
+    // real open), so an identical consecutive line is the same decision — log
+    // it once.
+    static LAST: Mutex<Option<String>> = Mutex::new(None);
+    if let Ok(mut last) = LAST.lock() {
+        if last.as_deref() == Some(msg) {
+            return;
+        }
+        *last = Some(msg.to_string());
+    }
+    eprintln!("fb_gpu: {msg}");
+    let explicit_log = std::env::var("SH2_FB_GPU_LOG")
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    let gpu_enabled = std::env::var("SH2_FB_GPU").map(|v| v == "1").unwrap_or(false);
+    if !explicit_log && !gpu_enabled {
+        return;
+    }
+    let path = std::env::var("SH2_FB_GPU_LOG")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "/tmp/sh2-fb-gpu.log".to_string());
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        use std::io::Write;
+        let _ = writeln!(f, "[fb_gpu pid={}] {}: {msg}", std::process::id(), tag);
+    }
+}
+
+/// Same channel, for diagnostics raised outside this module (fb_draw's WSI
+/// setup): one line to stderr and to the `SH2_FB_GPU_LOG` file.
+#[allow(dead_code)]
+pub(crate) fn device_log_line(tag: &str, msg: &str) {
+    device_log(tag, msg);
+}
+
+fn warn_override_once(msg: String) {
+    let mut warned = match OVERRIDE_WARNED.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    if !*warned {
+        *warned = true;
+        device_log("device", &msg);
+    }
 }
 
 /// Create a Vulkan instance with the given enabled extensions.
@@ -1396,6 +1550,17 @@ fn destroy_instance_raw(vk: &Vk, inst: VkInstance) {
     unsafe { destroy(inst, ptr::null()) };
 }
 
+/// One candidate physical device, with the queue family a device created from
+/// it would use.
+struct DeviceCand {
+    dev: VkPhysicalDevice,
+    fam: u32,
+    present_capable: bool,
+    score: u16,
+    props: Option<DeviceProps>,
+    matched_override: bool,
+}
+
 fn pick_queue_device_on_instance(
     vk: &Vk,
     inst: VkInstance,
@@ -1425,9 +1590,16 @@ fn pick_queue_device_on_instance(
     vk_ok("enum-devices", unsafe {
         enum_devs(inst, &mut n, devs.as_mut_ptr())
     })?;
-    // Rank every candidate and take the best instead of the first: see
-    // device_rank. Ties keep enumeration order (strictly greater wins).
-    let mut best: Option<(u8, VkPhysicalDevice, u32)> = None;
+
+    let override_raw = std::env::var("SH2_FB_GPU_DEVICE").ok();
+    let ov = parse_gpu_override(override_raw.clone());
+
+    // Rank every candidate instead of taking the first. The PRIMARY key is
+    // present capability on the caller's surface (see selection_score): a
+    // device that cannot present to the window must not beat one that can,
+    // no matter what kind it is. Ties keep enumeration order (strictly
+    // greater wins).
+    let mut cands: Vec<DeviceCand> = Vec::new();
     for d in devs {
         let mut m: u32 = 0;
         unsafe { qfam_props(d, &mut m, ptr::null_mut()) };
@@ -1441,34 +1613,128 @@ fn pick_queue_device_on_instance(
             m as usize
         ];
         unsafe { qfam_props(d, &mut m, fams.as_mut_ptr()) };
-        let mut chosen: Option<u32> = None;
+        // Prefer one family carrying BOTH `want_bits` and present support
+        // (the swapchain and the draws share the queue); fall back to a plain
+        // `want_bits` family so a non-present device can still be chosen when
+        // nothing on this surface can present (fb_draw then refuses WSI with
+        // a precise message instead of the picker failing to open at all).
+        let mut present_fam: Option<u32> = None;
+        let mut plain_fam: Option<u32> = None;
         for (i, f) in fams.iter().enumerate() {
             if f.flags & want_bits != want_bits || f.count == 0 {
                 continue;
             }
+            if plain_fam.is_none() {
+                plain_fam = Some(i as u32);
+            }
             if let (Some(surface), Some(get_sup)) = (present_surface, get_surface_support) {
                 let mut supported: u32 = 0;
                 let rc = unsafe { get_sup(d, i as u32, surface, &mut supported) };
-                if rc != VK_SUCCESS || supported == 0 {
-                    continue;
+                if rc == VK_SUCCESS && supported != 0 {
+                    present_fam = Some(i as u32);
+                    break;
                 }
             }
-            chosen = Some(i as u32);
-            break;
         }
-        let Some(fam) = chosen else { continue };
-        let r = device_description(vk, inst, d)
-            .map(|(kind, _)| device_rank(kind))
-            .unwrap_or(0);
-        if best.map_or(true, |(br, _, _)| r > br) {
-            best = Some((r, d, fam));
+        let Some(fam) = present_fam.or(plain_fam) else {
+            continue;
+        };
+        let present_capable = match present_surface {
+            None => true, // no surface = no present constraint
+            Some(_) => present_fam.is_some(),
+        };
+        let props = device_props(vk, inst, d);
+        let kind = props.as_ref().map(|p| p.kind).unwrap_or(0);
+        let matched_override = match (&ov, &props) {
+            (Some(o), Some(p)) => o.matches(p),
+            _ => false,
+        };
+        cands.push(DeviceCand {
+            dev: d,
+            fam,
+            present_capable,
+            score: selection_score(present_capable, kind),
+            props,
+            matched_override,
+        });
+    }
+    if cands.is_empty() {
+        return Err(format!("no {want_name} queue"));
+    }
+
+    // Surface-aware best: highest score, ties keep enumeration order.
+    let best_idx = |pool: &[usize]| -> usize {
+        let mut bi = pool[0];
+        for &i in &pool[1..] {
+            if cands[i].score > cands[bi].score {
+                bi = i;
+            }
         }
-    }
-    if let Some((_, d, fam)) = best {
-        record_device_summary(vk, inst, d);
-        return Ok((d, fam));
-    }
-    Err(format!("no {want_name} queue"))
+        bi
+    };
+    let all: Vec<usize> = (0..cands.len()).collect();
+    let surface_aware = best_idx(&all);
+
+    let has_surface = present_surface.is_some();
+    let (chosen, from_override) = match &ov {
+        Some(o) => {
+            let matching: Vec<usize> = all
+                .iter()
+                .copied()
+                .filter(|&i| cands[i].matched_override)
+                .collect();
+            match matching.iter().copied().find(|&i| cands[i].present_capable) {
+                Some(i) => (i, true),
+                None => {
+                    // The override is a request, not a mandate: honouring it
+                    // would hand the swapchain a device that cannot present.
+                    match matching.first() {
+                        Some(&i) => warn_override_once(format!(
+                            "SH2_FB_GPU_DEVICE={} ({}) matched \"{}\", which does not support present on this surface; falling back to the surface-aware choice",
+                            override_raw.as_deref().unwrap_or("?"),
+                            o.describe(),
+                            cands[i].props.as_ref().map(|p| p.name.as_str()).unwrap_or("?")
+                        )),
+                        None => warn_override_once(format!(
+                            "SH2_FB_GPU_DEVICE={} ({}) matched no enumerable device; falling back to the surface-aware choice",
+                            override_raw.as_deref().unwrap_or("?"),
+                            o.describe()
+                        )),
+                    }
+                    (surface_aware, false)
+                }
+            }
+        }
+        None => (surface_aware, false),
+    };
+
+    let c = &cands[chosen];
+    let p = c.props.as_ref();
+    let (name, vendor, device, kind_name) = match p {
+        Some(p) => (p.name.as_str(), p.vendor, p.device, p.kind_name()),
+        None => ("<properties unavailable>", 0u16, 0u32, "unknown"),
+    };
+    device_log(
+        "device",
+        &format!(
+            "chosen device \"{}\" vendor=0x{:04x} device=0x{:04x} kind={} present-capable={} source={} family={}",
+            name,
+            vendor,
+            device,
+            kind_name,
+            if !has_surface {
+                "n/a (no surface)"
+            } else if c.present_capable {
+                "yes"
+            } else {
+                "no"
+            },
+            if from_override { "SH2_FB_GPU_DEVICE" } else { "surface-aware-rank" },
+            c.fam
+        ),
+    );
+    record_device_summary(vk, inst, c.dev);
+    Ok((c.dev, c.fam))
 }
 
 fn pick_queue_device(
