@@ -5928,26 +5928,25 @@ impl RasterRunner {
             if has(m) { m } else { 1 }
         } else if has(1) { 1 } else if has(0) { 0 } else { 2 }; // 0=IMMEDIATE 1=MAILBOX 2=FIFO
 
-        let extent = if caps.current_extent.width != u32::MAX {
-            caps.current_extent
-        } else {
-            VkExtent2D {
-                width: self.width.clamp(caps.min_image_extent.width, caps.max_image_extent.width),
-                height: self.height.clamp(caps.min_image_extent.height, caps.max_image_extent.height),
-            }
+        // THE SWAPCHAIN IS THE RUNNER'S RENDER SIZE, not the surface's
+        // current extent. The finalize present pipeline has a STATIC
+        // viewport/scissor at the runner size and a 1:1 texelFetch — it
+        // cannot scale — so a swapchain at the window extent draws only a
+        // canvas-sized corner and leaves the rest unwritten (LOAD_DONT_CARE
+        // => black). That is the blank window after a maximize. A differing
+        // imageExtent is scaled by the presentation engine (legal per
+        // VkSwapchainCreateInfoKHR::imageExtent).
+        let extent = VkExtent2D {
+            width: self.width.clamp(caps.min_image_extent.width, caps.max_image_extent.width),
+            height: self.height.clamp(caps.min_image_extent.height, caps.max_image_extent.height),
         };
         if extent.width == 0 || extent.height == 0 {
             destroy_surface(self.od.inst, surface, ptr::null());
             return Err("swapchain extent is zero".to_string());
         }
-        // The surface may report a fixed extent different from the
-        // runner's render size (HiDPI/scaled nested compositor). The
-        // swapchain must use the surface extent, but the runner renders
-        // at its own size and the present pass blits/scales the color
-        // image into the swapchain framebuffer — so a mismatch is safe.
         if extent.width != self.width || extent.height != self.height {
             eprintln!(
-                "fb_gpu: WSI swapchain extent {}x{} != runner {}x{} (scaling present)",
+                "fb_gpu: WSI swapchain clamped to {}x{} (runner {}x{})",
                 extent.width, extent.height, self.width, self.height
             );
         }
@@ -6320,6 +6319,9 @@ impl RasterRunner {
 
         let f = self.gf;
         let cmd = self.cmd;
+        // The previous submission may still be executing THIS command
+        // buffer: resetting/recording it now is a use-while-in-flight.
+        if self.pending_fence != 0 { self.wait_pending_fence()?; }
         // If no frame is open, begin one so we can record the present pass.
         if !self.frame_open {
             vk_ok("wsi-reset-cmd", unsafe { (f.reset_command_buffer)(cmd, 0) })?;
@@ -6413,6 +6415,9 @@ impl RasterRunner {
         // fence is waited at the start of the next present (or teardown).
         self.submit_cmd_async()?;
         self.frame_submits += 1;
+        // vkQueuePresentKHR has no wait semaphore/fence here, so the
+        // submission must be complete before the image is handed over.
+        self.wait_pending_fence()?;
 
         let sc = self.wsi.as_ref().unwrap().swapchain;
         let present_info = VkPresentInfoKHR {
