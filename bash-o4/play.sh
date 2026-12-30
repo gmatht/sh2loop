@@ -32,6 +32,9 @@
 #   --no-viewer run the normal temp-file path but do NOT start the python
 #               viewer (isolates the game's file write from the viewer)
 #   --scale N   window scale (default 2 => 640x480 at 320x240); viewer only
+#   --gpu NAME  override the GPU device (intel | nvidia | amd |
+#               <vendor:device> or a name substring); default is the
+#               surface-aware choice
 #   --mem MB    address-space cap for the game (default 4096; 0 = no cap)
 #   --size WxH  framebuffer geometry (default 320x240) — sizes the temp
 #               frame file, the viewer and the game ($FB0_GEOM), which is
@@ -109,6 +112,8 @@ while [ $# -gt 0 ]; do
     --build) BUILD_MODE=force; shift ;;
     --no-build) BUILD_MODE=skip; shift ;;
     --cpu-only) CPU_ONLY=1; shift ;;
+    --gpu) GPU_OVERRIDE=$2; shift 2 ;;
+    --gpu=*) GPU_OVERRIDE=${1#--gpu=}; shift ;;
     --fps) FPS_N=900; shift ;;
     --fps=*) FPS_N=${1#--fps=}; FPS_N=${FPS_N:-900}; shift ;;
     --fps-live) FPS_N=120; FPS_LIVE=1; shift ;;
@@ -122,7 +127,7 @@ while [ $# -gt 0 ]; do
     --no-music) MUSIC_ENV=0; FORWARD_ARGS="$FORWARD_ARGS --no-music"; shift ;;
     --) shift; break ;;
     -h|--help)
-      echo "usage: $0 [--scale N] [--mem MB] [--size|--view WxH] [--native|--no-viewer] [--fps[=N]] [--fps-live[=N]] [--cpu-only] [--build|--no-build] [--music] [-- <game args...>]"
+      echo "usage: $0 [--scale N] [--mem MB] [--size|--view WxH] [--native|--no-viewer] [--fps[=N]] [--fps-live[=N]] [--cpu-only] [--gpu NAME] [--build|--no-build] [--music] [-- <game args...>]"
       exit 0 ;;
     *) break ;;
   esac
@@ -173,6 +178,13 @@ esac
 
 if [ "$CPU_ONLY" = "1" ]; then
   export SH2_FB_CPU_ONLY=1
+fi
+# --gpu overrides the GPU device selection (see the device log in
+# /tmp/sh2-fb-gpu.log). Accepted values: intel | nvidia | amd |
+# <vendor:device> (e.g. 10de:1e91) | a name substring. An invalid
+# override warns and falls back to the surface-aware choice.
+if [ -n "${GPU_OVERRIDE:-}" ]; then
+  export SH2_FB_GPU_DEVICE="$GPU_OVERRIDE"
 fi
 
 # ── game build: content-addressed skip, release-first transpiler ─────────
