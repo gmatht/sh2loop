@@ -1,0 +1,12 @@
+--- a/src/plugins/platforms/wayland/CMakeLists.txt
++++ b/src/plugins/platforms/wayland/CMakeLists.txt
+@@ -104,6 +104,9 @@
+         Qt::Core
+         Qt::Gui
+         Wayland::Client
++        # Static wayland-client archives need libffi. The configure step sets
++        # this only when the selected wayland-client needs extra libraries.
++        ${QT_WAYLAND_EXTRA_LIBRARIES}
+     PRIVATE_MODULE_INTERFACE
+         Qt::CorePrivate
+         Qt::GuiPrivate

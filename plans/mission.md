@@ -82,7 +82,7 @@ deliberately NOT proved here):
 The proof is already registered in three places:
 
 1. **Gate entry** — `harness/verus-gate.sh` line 872: `"shir_native_perl_emit.rs:16:40"`. The gate entry already exists.
-2. **Sync manifest** — `sh2perl/proofs/verus/shir_native_perl_emit_sync.txt` — source sha `3b243603f88f` (committed blob at HEAD), proof sha `5b837fdbaed4`, `[counts]` `16 verified, 0 errors`.
+2. **Sync manifest** — `sh2perl/proofs/verus/shir_native_perl_emit_sync.txt` — source sha `a83ae74d3e4c`, proof sha `8e7aa717ad37`, `[counts]` `35 verified, 0 errors`.
 3. **Pin spec** — `sh2perl/proofs/verus/pin_specs/` (if any) — the two model-level pins `pin_first_argument_is_first` and `pin_unknown_escape_is_refused` are UNMIRRORED by design (the plan's rule: 52 of 60 folds have no source test, so there is no row to invent).
 
 Nothing further is required on this target this turn. The next agent should

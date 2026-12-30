@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fil-C Qt/Kate patches</title>
+<style>
+  body { font-family: sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  code { background: #f2f2f2; padding: 0.1em 0.3em; border-radius: 3px; }
+  a { color: #0645ad; }
+</style>
+</head>
+<body>
+<h1>Fil-C Qt/Kate patches</h1>
+
+<p>Patches for the Fil-C build of Qt and Kate. Apply them from the source tree root
+with <code>patch -p1</code>.</p>
+
+<p>0001-0011 patch qtbase. 0012-0013 patch Kate 25.12.0. The helper scripts that
+configure these trees are in <code>../config/</code>.</p>
+
+<h2>qtbase: corelib</h2>
+<ul>
+<li><a href="0001-tagged-pointers.patch">0001-tagged-pointers.patch</a>: keep tagged pointers
+  in pointer-typed fields so Fil-C keeps the capabilities.</li>
+<li><a href="0002-atomics.patch">0002-atomics.patch</a>: add <code>stdfil.h</code> and change atomic
+  storage for Fil-C.</li>
+<li><a href="0003-qmodelindex.patch">0003-qmodelindex.patch</a>: store the model index
+  private pointer in a pointer field instead of an integer.</li>
+<li><a href="0004-alignment.patch">0004-alignment.patch</a>: fix allocator and array data
+  alignment handling.</li>
+<li><a href="0005-qtcore-filc-bringup.patch">0005-qtcore-filc-bringup.patch</a>: corelib
+  bring-up fixes. For example, disable the raw <code>clone</code> forkfd path and the
+  PCRE2 JIT under Fil-C.</li>
+<li><a href="0006-remaining-targets-filc.patch">0006-remaining-targets-filc.patch</a>:
+  thread and test crash handler fixes for the remaining targets.</li>
+<li><a href="0007-tst-qvariant-filc.patch">0007-tst-qvariant-filc.patch</a>: fix the
+  qvariant test to use the current internal API.</li>
+<li><a href="0008-corelib-test-fixes.patch">0008-corelib-test-fixes.patch</a>: keep hook
+  pointers in pointer storage and fix corelib test failures.</li>
+</ul>
+
+<h2>qtbase: GUI and Wayland</h2>
+<ul>
+<li><a href="0009-qtgui-avx2-fallback.patch">0009-qtgui-avx2-fallback.patch</a>: check
+  <code>_mm256_lddqu_si256</code> at configure time and use an unaligned load if it fails
+  at run time. Replace the AVX2 gather intrinsic with scalar loads under
+  <code>#ifdef __FILC__</code>.</li>
+<li><a href="0010-qtwayland-extra-link-libraries.patch">0010-qtwayland-extra-link-libraries.patch</a>:
+  replace the hard-coded Wayland <code>libffi.a</code> with
+  <code>${QT_WAYLAND_EXTRA_LIBRARIES}</code>. <code>configure-qt-gui.sh</code> sets it only when the
+  static <code>wayland-client</code> archive needs libffi.</li>
+<li><a href="0011-qtgui-freetype-font-database.patch">0011-qtgui-freetype-font-database.patch</a>:
+  prefer the FreeType font database under <code>defined(__FILC__)</code> or when
+  fontconfig is off, because fontconfig crashes under Fil-C.</li>
+</ul>
+
+<h2>Kate</h2>
+<ul>
+<li><a href="0012-kate-static-kateprivate.patch">0012-kate-static-kateprivate.patch</a>:
+  build <code>kateprivate</code> as a static library when <code>BUILD_SHARED_LIBS</code> is off.</li>
+<li><a href="0013-kate-smoke-hook.patch">0013-kate-smoke-hook.patch</a>: add the
+  <code>KATE_SMOKE</code> environment hook for a short Wayland smoke test.</li>
+</ul>
+</body>
+</html>

@@ -1,0 +1,224 @@
+# harness/py-golden-shapes.txt — must-contain / must-not-contain shape pins.
+#
+# The census counts classes; it cannot see that a line was replaced by a
+# different line of the same length, or that one program lost a `for` while
+# another gained one and the total stayed flat. These pins are the mechanical
+# form of the hand-read the mission asked for on three goldens: the shape a
+# python reader would write, asserted on the emitted text.
+#
+# Format: <program><TAB><kind><TAB><extended regex>
+#   +  the render MUST contain a matching line (an improvement that survives)
+#   -  the render MUST NOT contain a matching line (a shape that must not come back)
+#
+# A failure is a red in `harness/py-static.sh`, never a blessing: when an
+# improvement legitimately changes one of these shapes, update the pin in the
+# same commit and say which class it is.
+#
+# Scope: only rendered programs are checked, so a `py-static.sh <prefix>` run
+# skips the goldens outside the prefix and reports them as skipped.
+
+010_substring_loop	+	^for i in range\(0, 10\):$
+010_substring_loop	+	print\(ch, end=""
+010_substring_loop	-	__sh_atoi\(
+010_substring_loop	-	__sh_scalar\(
+010_substring_loop	-	^ *while[ ]
+010_substring_loop	-	sys\.exit\(
+010_substring_loop	-	^i = "0"$
+
+055_factorize	+	^def factorize\(\*_sh_args\):$
+055_factorize	+	print\(f"Factors of \{n\}: ", end=""
+055_factorize	+	factors = f"\{factors\} * \{divisor\}"
+055_factorize	-	chr\(34\)
+055_factorize	-	__sh_scalar\(
+055_factorize	-	\+ str\(
+
+063_09_complex_function_parameter_handling	+	^def complex_function\(\*_sh_args\):$
+063_09_complex_function_parameter_handling	+	return f"Processed
+063_09_complex_function_parameter_handling	+	fnmatch\.fnmatchcase\(	063_09_complex_function_parameter_handling	-	__sh_scalar\(
+063_09_complex_function_parameter_handling	-	chr\(34\)
+063_09_complex_function_parameter_handling	-	TODO\(unsupported\)
+063_09_complex_function_parameter_handling	-	sys\.exit\(
+
+# M6 (W7 process seams): a herestring into a literal argv is one run, not a
+# deparsed line handed to bash; the six file predicates are native.
+063_18_complex_here_string	+	__sh_here\(\["tr"
+063_18_complex_here_string	-	__sh_bash_in\(
+063_18_complex_here_string	-	"bash", "-c"
+parse-herestring	+	__sh_here\(\["grep", "-q", "hello"\]
+parse-herestring	-	__sh_bash_in\(
+test-operator-missing	+	os\.path\.getmtime\("a"\)
+test-operator-missing	+	os\.path\.samefile\("a", "b"\)
+test-operator-missing	+	os\.stat("/dev/null"\)\.st_uid == os\.geteuid\(\)
+test-operator-missing	+	os\.stat("/dev/null"\)\.st_gid == os\.getegid\(\)
+045_shell_calling_perl	+	__sh_here\(\["perl"]
+070_gnuisms_thorough	+	__sh_here\(\["cat"]
+heredoc-binary-data	+	__sh_here\(\[INTERPRETER_UNDER_TEST, "-E", "-"]
+063_hard_to_parse	+	__sh_here\(\["tr"
+063_18_redirect_here_string	+	__sh_here\(\["cat"]
+test-operator-missing	+	os\.path\.exists("/dev/null"\) and \(s := os\.stat("/dev/null"\)\)\.st_mtime > s\.st_atime
+n_walrus	+	s := os\.stat
+n_walrus	-	__sh_bash\(
+test-operator-missing	-	[ a -nt b ]
+test-operator-missing	-	[ a -ot b ]
+test-operator-missing	-	\s[ -O
+test-operator-missing	-	\s[ -G
+test-operator-missing	-	\s[ -N
+test-operator-missing	-	__sh_bash\(
+test-operator-missing	-	"bash"
+
+# M6c (W7 capture-side run_spec): a capture whose shell text was one static
+# command is an argv capture now; the fork/here helpers a redirect-shaped
+# capture needed are gone with it.
+016_grep_basic	+	^matched = __sh_cap\(\["grep", "-c",
+016_grep_basic	-	"bash", "-c"
+064_07_complex_array_operations	+	^sorted_ = \[\(\(__sh_cap\(\["sort"\]
+064_07_complex_array_operations	-	__sh_fork_capture\(
+064_07_complex_array_operations	-	TODO\(unsupported\)
+064_07_complex_array_operations	-	"bash", "-c"
+
+# M6d (W7 child environment): an export-free program hands its argv children
+# the inherited environment and drops the `__sh_env()`/`__sh_names` builder;
+# a program that hands a process-substitution temp through the environment
+# keeps it (the verdict's handoff veto), and its argv capture still passes it.
+016_grep_basic	-	def __sh_env\(	016_grep_basic	-	__sh_names
+016_grep_basic	+	, __in=f"test" \+ chr\(10\)\)\)
+096_head_procsub	+	def __sh_env\(	096_head_procsub	+	__sh_cap\(\["mktemp"\), __sh_env\(\)\)
+
+# M6b' (bad substitution): a sliced `!`-name listing is bash's "bad
+# substitution" — no stdout, status 1 — not a read of a variable called
+# `!prefix*` printing an empty line.
+063_04_complex_parameter_expansion	-	sh2_getVar\("!
+063_04_complex_parameter_expansion	+	__sh_rc = 1
+063_04_complex_parameter_expansion	+	sys\.exit\(__sh_rc\)
+
+# M6e (W7 shell-text argv): a static argv whose only redirect is an input
+# file is `__sh_cap_file(argv, path)` — the path may be a VARIABLE, so it
+# needs no deparsed `'wc' '-c' 0<…` line for `bash -c`. The assignment form
+# and the `captureWords` form (inside `printf`) both take it.
+test_simple_function	+	__sh_cap_file\(\["wc", "-c"\), file\)
+test_simple_function	-	"bash", "-c"
+heredoc-with-braces	+	\(__sh_cap_file\(\["wc", "-c"\), "test.py"\)\)\)\.split\( \)
+heredoc-with-braces	-	"bash", "-c"
+
+# M6f (W7 reentry via the run_spec/pipeline verdicts): a captured `2>&1` is
+# stderr=STDOUT (`__err=True`), a pipeline stage's stderr file and the last
+# stage's stdout file ride `__sh_pipe_in` instead of a deparsed `bash -c`
+# line, and a herestring head + redirected stage is one `__sh_pipe_in` run
+# rather than `__sh_bash_in`.
+dollar-question-in-bracket	+	__sh_cap\(\["dpkg-query".*__err=True\)
+dollar-question-in-bracket	-	__sh_bash\(	018_grep_params	+	__sh_pipe_in\(None, \[\["grep", "-r"\]
+018_grep_params	+	__out=open\(/tmp/grep_out.txt"
+018_grep_params	-	__sh_bash\('echo' '-e' 'foo
+104_pipeline_failure_var_capture	+	__errs=\[open\(/dev/null"
+104_pipeline_failure_var_capture	-	__sh_bash\(	complex-command-substitution	+	__sh_pipe_in\(\("hi"\), \[\["gzip"\"], __out=open
+
+063_hard_to_parse	-	sh2_getVar\("!
+# M6g: a `$( … )` operand of `$(( … ))` is a Capture argument of the arith
+# call (transforms::arith_cmdsub), not shell text for `arith_bind` to hand
+# to bash. The path may be a literal or an array element.
+064_14_nested_command_substitution_arithmetic	+	__sh_acap0_ = \(__sh_cap_file\(\["wc", "-l"\), /etc/passwd"\)
+064_14_nested_command_substitution_arithmetic	+	__sh_arith_operand\(__sh_acap1_\)\)
+064_14_nested_command_substitution_arithmetic	-	__sh_bash\(	063_20_final_complex_construct	+	__sh_acap0_ = \(__sh_cap_file\( \)
+063_20_final_complex_construct	+	__sh_arith_operand\(__sh_acap0_\)\)
+063_hard_to_parse	+	__sh_acap0_ = \(__sh_cap_file\( \)
+# M6f review: a pipeline's LAST stage may carry both files at once — its fd 2
+# rides `__errs` (None for the stages that do not redirect) and its fd 1
+# replaces the captured read end with `__out`, one `open(...)` each.
+064_15_complex_pipeline_multiple_redirects	+	__errs=\[None, None, None, open\("errors.log", "w"\]\), __out=open\("users.txt", "w"\
+
+# M6 heredoc payload: an interpolating heredoc body is a stdin EXPRESSION
+# (`run_spec::heredoc_payload` — `getVar` reads for `$name`/`${name}`/`$1`/`$?`),
+# so `__sh_here(argv, payload)` replaces the `bash -c "cmd <<…"` line.
+# Only a body that needs a parser (`$( … )`, backticks, `${v:-d}`) keeps the
+# shell text.
+parse-heredoc-eof-unexpected	+	__sh_here\(\["cat"\), f"{VAR} more {VAR2} text
+parse-heredoc-eof-unexpected	-	__HEREDOC__
+parse-heredoc-paren	+	__sh_here\(\["cat"\), f"\(\(sys\.argv\[1\]
+parse-heredoc-paren	-	__HEREDOC__
+parse-unterminated-heredoc	+	__sh_here\(\["cat"\), f"hello world
+parse-unterminated-heredoc	-	__sh_bash\(|__HEREDOC__
+# M6 `command -v`: a PATH lookup is a VALUE (`__sh_which`), not a
+# `["bash", "-c", …]` argv word — the `if !` reads the helper's rc.
+double-bracket-and-chain	+	__sh_which\(\["ls"\] \)\)	018_grep_params	-	'echo' 'subfile content'
+redirect-all	+	__sh_which\(\["nonexistent"\] \)\)	018_grep_params	-	'echo' 'subfile content'
+# M6c `||` branch: a capture whose two sides are literal runs is a status
+# branch (`__sh_cap_fd` first, `__sh_cap`/`__sh_cap_file` fallback), so the
+# `bash -c` chain line — and that program's own `__sh_bash` — are gone.
+058_advanced_bash_idioms	+	__sh_or0 := __sh_cap_fd\( \)
+058_advanced_bash_idioms	-	__sh_bash\(	parse-standalone-redirect	+	__sh_or0 := __sh_cap_fd\( \)
+parse-standalone-redirect	-	__sh_bash\(	# M6d `${VAR:-$(cmd)}`: a default that is one literal command substitution is
+# a value — `$(pwd)` reads the logical `$PWD` (no child), a literal external is
+# a `__sh_cap`; a builtin default (`$(echo ~)`) keeps the shell text.
+062_05_nested_command_substitution	+	os\.environ\.get\("PWD", os\.getcwd\(\\)
+062_05_nested_command_substitution	-	__sh_bash\(	062_12_complex_string_interpolation	+	__sh_cap\(\["whoami"\]
+062_hard_to_lex	+	os\.environ\.get\("PWD", os\.getcwd\(\\)
+062_hard_to_lex	+	__sh_cap\(\["whoami"\]
+# M6e `echo … > file` as an `&&`/`||` operand (018_grep_params): the builtin
+# is a real program and the runtime takes the fd table, so the operand no
+# longer becomes a `bash -c` capture (which also lost echo's newline).
+018_grep_params	+	__sh_redirect_run\(\["echo", "subfile content"\), \(1, "w"\)
+018_grep_params	-	'echo' 'subfile content'
+# M6f `$(pwd)` is a capture of ONE literal program: `__sh_cap(["pwd"])`, not a
+# `bash -c "'pwd'"` (the program's answer is the one our os.chdir-based cwd
+# model gives; `-P`/`-L` stay refused because the option changes the answer).
+000__04a_basic_command_substitution	+	__sh_cap\(\["pwd"\]\)\)
+000__04a_basic_command_substitution	-	'pwd'
+999_pwd	+	__sh_cap\(\["pwd"]\)\)
+999_pwd	-	'pwd'
+# M6b: the exec-argv `test` form uses the same native verdicts as `[ … ]`, so a
+# literal predicate never forks /usr/bin/test. `-S`/`-t`/`-O`/`-G` are the same
+# st_mode/isatty/geteuid spellings, and `-ef` is a guarded `samefile`.
+interactive-test-minus-t	+	os\.isatty\(int\( \)
+interactive-test-minus-t	-	\["test",
+parse-samefile-operator	+	os\.path\.samefile\( \)
+parse-samefile-operator	-	\["test",
+samefile-operator	+	os\.path\.samefile\( \)
+samefile-operator	-	\["test",
+test-operator-S	+	0o140000
+test-operator-S	-	\["test",
+# a native `test`/`[` verdict is a python bool: the `&&`/`||` truthy wrapper
+# must not turn a false comparison into `(False or 1)`.
+dollar-positional-arithmetic	+	\(str\(n\) == str\( \)
+dollar-positional-arithmetic	-	str\(n\) == str\(.*or 1
+# M6h: a simple command's argv may carry VALUES, the same one-word spelling a
+# plain capture already uses, so `2>` and `||` no longer fall back to shell
+# text to keep up with a `"$var"` word. A literal head is still required, and
+# a builtin head (`echo`) still demands literal words.
+000__04h_complex_examples	+	__sh_cap_fd\(\["ls", "-1"\]
+000__04h_complex_examples	-	'ls' '-1'
+grep_p	+	__sh_cap_fd\(\["pgrep"\)
+grep_p	-	__sh_bash\('pgrep' '-P'
+heredoc-redirects-same-line	+	__sh_cap_fd\(\["cat", tmpf\]
+heredoc-redirects-same-line	-	__sh_bash\('cat'
+keyword-in-arg	+	__sh_cap_fd\(\["stat", "-c%s", tmpf\]
+keyword-in-arg	-	__sh_bash\('stat' '-c%s'
+parse-heredoc-redirect-chain	+	__sh_cap_fd\(\["cat", tmpf\]
+realpath-cmdsub	+	__sh_cap_fd\(\["cat"\)
+realpath-cmdsub	-	__sh_bash\(
+
+# M6a witness: the third herestring case (>/dev/null <<< data) is a
+# __sh_here(argv=["cat"], payload, __out=open("/dev/null", "w")), verified by render.
+063_18_redirect_here_string	+	__sh_here\(\["cat], .*__out=open\(/dev/null"
+063_18_redirect_here_string	-	__sh_bash_in\(
+
+# M6b exec-argv `test` form: the six FsPredicate flags (-nt/-ot/-ef/-O/-N/-G)
+# render native, with no shell re-entry, on the exec-argv seam programs whose
+# rendered text is verified to contain no bash re-entry.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -nt \.\.\.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -ot \.\.\.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -ef \.\.\.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -O \.\.\.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -N \.\.\.
+parse-samefile-operator	-	__sh_bash\(\.\.\. -G \.\.\.
+samefile-operator	-	__sh_bash\(\.\.\. -nt \.\.\.
+samefile-operator	-	__sh_bash\(\.\.\. -ot \.\.\.
+samefile-operator	-	__sh_bash\(\.\.\. -ef \.\.\.
+samefile-operator	-	__sh_bash\(\.\.\. -O \.\.\.
+samefile-operator	-	__sh_bash\(\.\.\. -N \.\.\.
+samefile-operator	-	__sh_bash\(\.\.\. -G \.\.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -nt \.\.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -ot \.\.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -ef \.\.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -O \.\.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -N \.\.\.
+test-operator-missing	-	__sh_bash\(\.\.\. -G \.\.\.

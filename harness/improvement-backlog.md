@@ -106,3 +106,8 @@ buffers the global analysis throws away.
 M8 "cheapest correct lowering" mandate as Task 1, and the
 improvement-mode metric (sh2.* call sites) is untouched by design:
 this is the C generator's correctness floor, not a JS speedup.
+
+## Unrunnable equivalence harnesses (documented, not dropped)
+
+- `harness/go_equiv.sh`: unrunnable because Go toolchain is not installed (`go` not on PATH) and `sh2perl/backends/go/` is empty (no `shir_render` binary). Not a code bug — frontend/toolchain absent. Do not remove; install Go + build shir_render to enable.
+- `harness/py2cy-parity.sh` (removed): Python/Cython frontend (`sh2perl/frontends/py-sh-go/`) absent. Removed per user request.

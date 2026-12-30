@@ -74,6 +74,19 @@ my $skip_build = ($ENV{OTRANSPILERL_SKIP_BUILD} // '') eq '1';
 my $examples = "$sh2perl/examples";
 my $gate = "$root/harness/estree_gate.pl";
 my $runner = "$root/harness/estree-runner.mjs";
+my $hermetic = "$root/harness/hermetic-env.sh";
+# Resolve node BEFORE the example environment is pinned: node lives in a
+# user-local bin dir on many boxes, while corpus examples must see the
+# minimal hermetic PATH.
+my $node_bin = $ENV{SH2_NODE};
+if (!defined $node_bin || $node_bin eq '') {
+    $node_bin = 'node';
+    for my $dir (split /:/, ($ENV{PATH} // '')) {
+        next if $dir eq '';
+        my $cand = "$dir/node";
+        if (-x $cand) { $node_bin = $cand; last; }
+    }
+}
 my $timeout_per_test = 20;   # seconds per individual test (perl + estree paths)
 # Per-test stdout byte cap (see harness/cap-capture.pl). Measured 2026-09-29:
 # the largest legitimate stdout in this corpus is 7,470 bytes, so 1 MiB sits
@@ -189,7 +202,7 @@ sub run_one_test {
     # ---- PERL path (mirrors ./fail) ----
     my $perl_verdict = 'PASS';
     my $perl_reason = '';
-    my $gen_out = `timeout $timeout_per_test sh -c '"$run_bin" --target pl "$test_file" 2>/dev/null'`;
+    my $gen_out = `cd '$root' && timeout $timeout_per_test sh -c '"$run_bin" --target pl "$test_file" 2>/dev/null'`;
     if ($? != 0) {
         $perl_verdict = 'FAIL';
         $perl_reason = 'otranspilerl failed';
@@ -256,7 +269,7 @@ sub run_one_test {
     # ---- ESTREE path ----
     my $est_verdict = 'PASS';
     my $est_reason = '';
-    my $json_out = `timeout $timeout_per_test sh -c '"$run_bin" -O3 --target estree "$test_file" 2>/dev/null'`;
+    my $json_out = `cd '$root' && timeout $timeout_per_test sh -c '"$run_bin" -O3 --target estree "$test_file" 2>/dev/null'`;
     # Capture the wait status ONCE and say WHICH failure it was. The old message
     # said "otranspilerl --target estree failed" for a nonzero exit of any kind,
     # so a 20s TIMEOUT (124) on a loaded box read exactly like a render
@@ -284,7 +297,7 @@ sub run_one_test {
             $est_verdict = 'FAIL';
             $est_reason = 'gate: ' . (split /\n/, $gate_out)[0];
         } else {
-            my $est_out = `$cd timeout $timeout_per_test node "$runner" "$json_file" --source "$test_file" 2>"$art/estderr.txt" | $cap_cmd estree`;
+            my $est_out = `$cd timeout $timeout_per_test '$hermetic' '$node_bin' "$runner" "$json_file" --source "$test_file" 2>"$art/estderr.txt" | $cap_cmd estree`;
             my $est_exit = $? >> 8;
             # The runner exits with the PROGRAM's exit code (the exit
             # builtin, errexit aborts, and the program-final status via

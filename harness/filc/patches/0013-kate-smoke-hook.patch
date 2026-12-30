@@ -1,0 +1,39 @@
+--- a/apps/kate/main.cpp
++++ b/apps/kate/main.cpp
+@@ -7,6 +7,10 @@
+  */
+ 
+ #include "kateapp.h"
++#include "katemainwindow.h"
++#include <ktexteditor/document.h>
++#include <ktexteditor/view.h>
++#include <QTimer>
+ 
+ #include <KAboutData>
+ #include <KLocalizedString>
+@@ -587,6 +591,25 @@
+         QObject::connect(singleApplicationInstance.get(), &SingleApplication::receivedMessage, &kateApp, &KateApp::remoteMessageReceived);
+     }
+ 
++    if (qEnvironmentVariableIsSet("KATE_SMOKE")) {
++        QTimer::singleShot(qMax(0, qEnvironmentVariableIntValue("KATE_SMOKE")), &kateApp, [&kateApp] {
++            auto *mw = kateApp.activeKateMainWindow();
++            auto *view = mw ? mw->activeView() : nullptr;
++            auto *doc = view ? view->document() : nullptr;
++            const QByteArray platform = QGuiApplication::platformName().toUtf8();
++            fprintf(stderr, "smoke: platform=%s windows=%d docs=%d\n",
++                    platform.constData(), kateApp.mainWindowsCount(), (int)kateApp.documents().size());
++            if (doc) {
++                const QString text = doc->text();
++                fprintf(stderr, "smoke: doc=%s lines=%d readback=%s\n",
++                        doc->url().toString().toUtf8().constData(), doc->lines(),
++                        text.contains(QLatin1String("FILC-KATE-SMOKE")) ? "ok" : "mismatch");
++            } else {
++                fprintf(stderr, "smoke: no active document\n");
++            }
++            QCoreApplication::quit();
++        });
++    }
+     /**
+      * start main event loop for our application
+      */

@@ -1,0 +1,6 @@
+x = ["bash", "-c", "echo hi"]
+def __sh_bash(text, pos, env):
+    r = subprocess.run(["bash", "-c", text], capture_output=True)
+def __sh_eval(text):
+    r = ["bash", "-c", "echo 1"]
+y = ["bash", "-c", "echo two"]

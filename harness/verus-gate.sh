@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # verus-gate.sh — re-run every checked Verus model and the sync --check.
 #
-#   ./harness/verus-gate.sh                # verify all models + sync status
+#   ./harness/verus-gate.sh                # verify models, pin checks and sync status
 #   ./harness/verus-gate.sh --list         # show what would be checked
+#   ./harness/verus-gate.sh --only TEXT    # run only entries containing TEXT
+#   ./harness/verus-gate.sh --list --only TEXT  # show the filtered entries
 #
-# Two things are checked, because the proofs have two failure modes:
+# Three things are checked, because the proofs have three failure modes:
 #
 #   1. MODELS — each standalone proof file re-verified with the pinned
 #      binary, asserting the EXACT obligation count (`N verified, 0 errors`).
@@ -13,7 +15,13 @@
 #      An entry is `file:expected:rlimit`; a `+` joins files verified as
 #      one crate (the Tier-1 i32 pair: generated sync output + hand proof).
 #
-#   2. SYNC — for every registered extractor, regenerate to temp and diff
+#   2. PIN HYGIENE — c-pin-evidence.sh (every UNMIRRORED pin in the six
+#      c_* manifests has a valid evidence row), pin-map-stale.sh (every
+#      pin_map entry names a pin its model still defines), and
+#      pin-mutation-ledger.sh --check (the mutation gap has not grown past
+#      its cap and the ratchet agrees with the live ledger).
+#
+#   3. SYNC — for every registered extractor, regenerate to temp and diff
 #      against the committed baseline. Two drivers: the legacy
 #      regenerating extractor (`verus-sync.sh`, whose `--check` tail was
 #      missing so the check lives here and the generator stays untouched)
@@ -23,23 +31,48 @@
 #      manifest. A missing baseline is a loud SKIP (Tier 1 pending),
 #      never green-by-absence.
 #
-# Exit: 0 every model green and every registered sync clean;
-#       1 any model count mismatch / Verus error / sync drift;
-#       2 the Verus binary is absent (nothing was verified — do NOT read
-#         that as green).
+# SELECTIVE FILTER — `--only TEXT` (repeatable, or `--only=TEXT`) is a
+#   case-sensitive literal substring match. With one or more filters,
+#   MODELS, RETIRED_MODELS, GUARDS and SYNCS are reduced to entries whose
+#   full entry text contains any TEXT; unmatched checks are skipped. The
+#   three global pin checks still run (they are cross-cutting, not per-model).
+#   If the filters match no model, retired model, guard or sync entry, the
+#   gate exits 2 before running anything. Without --only, every check runs
+#   exactly as before. `--list` accepts the same filters and prints only the
+#   selected models, guards and syncs. `--help` prints this header.
 #
-# Env: VERUS_BIN (default /opt/verus-0.2026.10.18.7d82994/verus),
-#      RUSTUP_HOME/CARGO_HOME (defaults match the README), VERUS_TIMEOUT
-#      (seconds per file, default 600).
+# Exit: 0 every selected model is green, every pin check is clean and every
+#         selected sync is clean;
+#       1 any model count mismatch / Verus error / pin check failure / sync
+#         drift;
+#       2 the Verus binary is absent, RUSTUP_HOME / CARGO_HOME is not a
+#         usable directory, the arguments are invalid, or --only matched
+#         nothing (nothing was verified — do NOT read that as green).
+#
+# Env: VERUS_BIN (default: /opt/verus-<PIN>/verus, else $HOME/verus-<PIN>/verus),
+#      RUSTUP_HOME/CARGO_HOME (default: $HOME/.rustup, $HOME/.cargo, else
+#      /root/.rustup, /root/.cargo), VERUS_TIMEOUT (seconds per file,
+#      default 600), VERUS_GATE_JOBS (parallel sync checks, default 4).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PV="$root/sh2perl/proofs/verus"
-VERUS_BIN="${VERUS_BIN:-/opt/verus-0.2026.10.18.7d82994/verus}"
-export RUSTUP_HOME="${RUSTUP_HOME:-/root/.rustup}"
-export CARGO_HOME="${CARGO_HOME:-/root/.cargo}"
-TIMEOUT="${VERUS_TIMEOUT:-600}"
 PIN="0.2026.10.18.7d82994"
+if [ -z "${VERUS_BIN:-}" ]; then
+  if [ -x "/opt/verus-$PIN/verus" ]; then
+    VERUS_BIN="/opt/verus-$PIN/verus"
+  else
+    VERUS_BIN="$HOME/verus-$PIN/verus"
+  fi
+fi
+if [ -z "${RUSTUP_HOME:-}" ]; then
+  if [ -d "$HOME/.rustup" ]; then RUSTUP_HOME="$HOME/.rustup"; else RUSTUP_HOME=/root/.rustup; fi
+fi
+if [ -z "${CARGO_HOME:-}" ]; then
+  if [ -d "$HOME/.cargo" ]; then CARGO_HOME="$HOME/.cargo"; else CARGO_HOME=/root/.cargo; fi
+fi
+export RUSTUP_HOME CARGO_HOME
+TIMEOUT="${VERUS_TIMEOUT:-600}"
 
 # file(s):expected-verified:rlimit — `+` = verify as one crate.
 # NOTE: `interval.rs` / `i32_bounds_exec.rs` are RETIRED (see VERUS.md §(a)
@@ -68,13 +101,135 @@ MODELS=(
   "dead_store_elim.rs:45:40"
   "redundant_store_elim.rs:53:80"
   "array_len_fold.rs:10:40"
+  # The seq-range `bounds` cluster now specified ON THE REAL FUNCTION
+  # (sh2perl/src/transforms/seq_range_for.rs::bounds) by
+  # proofs/verus/seq_range_bounds.rs, instead of only in the hand-written
+  # seq_range.rs model. gen_seq_range_bounds.py re-pastes the real body and
+  # fails if the proof drifts; the gate re-verifies the law (2 obligations).
+  "seq_range_bounds.rs:2:40"
+  # TEXT_OPS_FIELD — the real `parse_field_spec` decision: `cut -f LIST`
+  # splits on commas, refuses empty parts, splits the first dash, parses u32
+  # endpoints (open start 1; open end needs the count), skips an open range
+  # past the count, refuses zero/reversed/non-numeric/open-without-count,
+  # deduplicates the inclusive range members, sorts and clamps to the field
+  # count. The source primitives are unfolded into `Seq<char>` decisions
+  # (no unstated parser assumption); legal range + all refusal pins are
+  # computed, and `range_seq_is_sorted_unique` is general. 24 verified.
+  # gen_text_ops_field_spec.py re-derives the decision shapes and order from
+  # the source and is run by the GUARDS loop above.
+  "text_ops_field_spec.rs:24:40"
+  # TEXT_OPS_DECISIONS — the five remaining real helper decisions in
+  # text_ops.rs: decode_tr_escapes (owned escape table; unknown/trailing
+  # refuse), tr_class_members (only the three whole-set classes),
+  # decode_echo_escapes (fixed + 3-digit octal + 2-digit hex, NUL/\c/\u/\U
+  # refuse, unknown stays literal), seq_text (1/2/3 operand shapes, step 0,
+  # 4096-line budget, checked_add, empty range has no trailing newline), and
+  # head_count (string filter, -n/-c K immediate parse, -K digit+parse, skip).
+  # 17 verified. gen_text_ops_decisions_spec.py re-derives all five anchor
+  # sets from the source (GUARDS loop).
+  "text_ops_decisions_spec.rs:17:40"
+  # PARSE_FIND_ARGS — the real `parse_find_args` decision (`find ARGS`):
+  # one path, `-type f|d`, `-maxdepth N` parsed as i64, and one `-name`
+  # glob; refuses no path, a second path, a second `-name`, an unknown
+  # flag, a bad `-type`, a non-numeric `-maxdepth`, a missing operand and
+  # a non-literal argument. `accepted_path_is_an_arg` is general: any
+  # accepted path is one of the arguments. 8 verified.
+  # gen_parse_find_args_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "parse_find_args_spec.rs:8:40"
+  # TRY_LOWER_SORT — the real `try_lower_sort` decision (`sort ARGS`):
+  # literal args only; `-n`/`-r`/`-u`/`-f`; combined short flags; `-t X`
+  # with a one-character separator; `-kN` with a positive u32 field and
+  # a separator. Refuses file operands, unknown flags, a missing or
+  # multi-char `-t` operand, a zero or non-digit `-k` field, and a field
+  # key without a separator. `accepted_args_are_literal` is general.
+  # `parse::<u32>` is unfolded over `Seq<char>`. 9 verified.
+  # gen_try_lower_sort_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_sort_spec.rs:9:40"
+  # TRY_LOWER_UNIQ — the real `try_lower_uniq` decision (`uniq ARGS`):
+  # literal args only; `-c` count; `-s N` with a literal operand that
+  # parses as a non-negative i64 (skip). Refuses non-literal arguments,
+  # file operands, combined forms (`-cs3`), filter flags (`-d`/`-u`),
+  # unknown flags, a missing `-s` operand, and a negative or non-numeric
+  # `-s` value. `accepted_args_are_literal` is general.
+  # `parse::<i64>` is unfolded over `Seq<char>`. 7 verified.
+  # gen_try_lower_uniq_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_uniq_spec.rs:7:40"
+  # TRY_LOWER_XARGS — the real `try_lower_xargs` decision (bare `xargs`):
+  # no arguments, a literal word, an offered `StringTrim`, and a trimmed
+  # text with no internal newline, tab, or double space. Refuses any
+  # argument, a dynamic word, a non-literal text, a forbidden whitespace
+  # run, and an unoffered `StringTrim`. `str::trim()` (Unicode White_Space)
+  # is unfolded over `Seq<char>` (`is_ws`, `trim_start_from`,
+  # `trim_end_from`) and the forbidden-substring check is a recursive
+  # range decision (`has_forbidden_range`), with no subrange constructed
+  # in a computed branch. Refusal/accepted shapes are pins;
+  # `accepted_means_ok`, `accepted_shape`, `clean_accepts` and
+  # `dirty_refuses` are general. 10 verified.
+  # gen_try_lower_xargs_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_xargs_spec.rs:10:40"
+
+  # The next two text_ops decisions in the same style: head/tail argument
+  # scan and wc flag-word mode selection. gen_*_spec.py guards derive
+  # from the source (GUARDS loop).
+  "try_lower_head_tail_spec.rs:8:40"
+  "try_lower_wc_spec.rs:7:40"
+  # TRY_LOWER_GREP — the real `try_lower_grep` decision (`grep ARGS`):
+  # quiet literal substring test only (`-q` plus one literal pattern),
+  # offered `StringContains`; every argument must be a literal string, so
+  # any non-literal argument refuses. 8 verified.
+  # gen_try_lower_grep_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_grep_spec.rs:8:40"
+  # TRY_LOWER_CUT — the real `try_lower_cut` decision (`cut ARGS`):
+  # every argument literal, `-d`/`-f` attached or separate, `-s`, last `-o`
+  # output delimiter, and the `-c`/`-b`/`--` refusal; the `parse_field_spec`
+  # verdict is a boolean input (proved in text_ops_field_spec.rs).
+  # 13 verified.
+  # gen_try_lower_cut_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_cut_spec.rs:13:40"
+  # TRY_LOWER_PARAM_LEN — the real `try_lower_param_len` decision for
+  # `param("length", var)` / `param("len", var)`: at least two arguments,
+  # the op word exactly `length` or `len`, a literal variable argument, and
+  # an offered `StrLen`; arguments past the second are ignored (pinned
+  # quirk). 6 verified.
+  # gen_try_lower_param_len_spec.py re-derives the decision shapes and order
+  # from the source (GUARDS loop).
+  "try_lower_param_len_spec.rs:6:40"
+  # TRY_LOWER_GETVAR_LEN — the real `try_lower_getvar_len` decision for
+  # `getVar("##name")`: exactly one literal argument, a name starting with
+  # `#` and longer than one character, and an offered `StrLen`; only the
+  # first `#` is stripped (`##x` -> `#x`, pinned quirk). 6 verified.
+  # gen_try_lower_getvar_len_spec.py re-derives the decision shapes and
+  # order from the source (GUARDS loop).
+  "try_lower_getvar_len_spec.rs:6:40"
+  # TRY_LOWER_PRINTF_REPEAT — the real `try_lower_printf_repeat` decision
+  # for `printf FORMAT ARGS...`: a literal format ending in `%.0s` with a
+  # `%`-free unit, per-argument contributions (1 for a literal word or
+  # `e - s + 1` for a well-formed brace range), a positive total, and an
+  # offered `RepeatStr`; the empty-unit quirk is pinned. 7 verified.
+  # gen_try_lower_printf_repeat_spec.py re-derives the decision shapes and
+  # order from the source (GUARDS loop).
+  "try_lower_printf_repeat_spec.rs:7:40"
   "const_status_cond.rs:35:60"
 
   # The two P19 verdict/value models (arith_identity's identity table with
   # error preservation, and div_mod_pow2's non-negativity guard).
   "arith_identity.rs:19:60"
   "div_mod_pow2.rs:32:60"
-  "for_recovery.rs:22:60"
+  # P20 (closed P23): the counter-while -> Range recovery. Ascending trace
+  # and trip-count laws through `fires`; descending loops, `continue` in
+  # the body, the i64::MIN `end` corner and empty ranges are refused and
+  # pinned as refusal theorems (the earlier divergences are fixed in the
+  # transform, not only recorded). Four correct-behaviour theorems are added
+  # on top, each refuted by the pre-fix decision function (descending Gt,
+  # continue, the i64::MIN wrap, the descending-empty Ge singleton) and
+  # passing now: 26 verified.
+  "for_recovery.rs:26:60"
   # P21: the big-integer range analysis (shir_passes/bigint_range.rs).
   # `range_sound` is the consumer law (reported interval bounds every value),
   # built from the floor-div/mod characterisation, the per-operator laws,
@@ -154,7 +309,7 @@ MODELS=(
   "case_lowering.rs:29:40"
   "elseif_flatten.rs:22:40"
   "seq_range.rs:11:40"
-  "ternary_desugar.rs:9:40"
+  "ternary_desugar.rs:5:40"
   # P12 — the two VERDICT analyses with a stateable Tier-1 obligation
   # and a firing consumer. escape-classes: the census->class decision
   # (`class_of`) over the C renderer's local-vs-store predicate
@@ -273,7 +428,6 @@ MODELS=(
   # the caller's gate, not 2^31 alone; the cross-branch magnitude
   # identity is solver-opaque (probed red even under nonlinear_arith).
   "c_int_helpers.rs:69:40"
-  "shir_native_perl_emit.rs:23:40"
   # The C generator's `_sh_*` string helpers it emits
   # (sh2perl/src/c_backend.rs `need_sh` runtime block).
   # Proves the shared b/e clamp total and in-bounds; substr byte-exact
@@ -774,17 +928,20 @@ MODELS=(
   # join, the 64-bit width law (is_pow2 => d = 2^k, k <= 62; mask = %,
   # shift = //) by the div_mod_pow2 bit-vector technique, refusals beside
   # accepted rows, and the three divergences as counterexample theorems.
-  # The arbitrary-tree skel_bounds/threshold_bounds law is NAMED OPEN in
-  # the model header (Verus will not unfold fold(e) from a datatype
-  # equality). 6 unit-test pins. Mutants: lin_t accepting a negative
-  # coefficient (81v/1e), jmin as max (80v/2e), square lt bracket
-  # collapsed onto le (81v/1e).
-  "maskable.rs:82:200"
-  # Verdict-analyses sweep (Tier-1): span coverage + consumption
-  # liveness + escape-conservatism (lifetime.rs 1190 lines). Census
-  # walk as oracle. 10 pins mirror the 12 unit tests. Mutant (shrunk
-  # span) red 12v/2e.
-  "lifetime.rs:14:40"
+  # The arbitrary-tree consumer law is CLOSED: counter_shape_bounds (case
+  # analysis over E), skel_bounds (const/counter_shape via fold_ev/const_ev)
+  # and threshold_bounds (nested_mods recursion through jmin_some) prove
+  # mask_threshold(e, d, lo_ok, lt) == Some(t) => 0 <= ev(e, i) <= i64max
+  # for every tree. 6 unit-test pins. Mutants: lin_t accepting a negative
+  # coefficient (88v/1e), jmin as max (87v/2e), square lt bracket
+  # collapsed onto le (87v/2e).
+  "maskable.rs:89:200"
+  # Verdict-analyses sweep (Tier-1): walk-level correctness of the shipped
+  # lifetime access/escape walk: span coverage (min/max touch, no span
+  # shrink), escape conservatism, and consumption (liveness/escape) as
+  # corollaries. 13 pins mirror 13 of the 14 unit tests (the deterministic
+  # sort test is output-only); the model carries the pre-fix witness.
+  "lifetime.rs:73:40"
   # Verdict-analyses sweep (Tier-1): seed-table consistency
   # (numstr.rs 1180 lines). Pinned stability, var/position soundness
   # under earned sets, revalidate removal-only. Fixpoint and
@@ -895,6 +1052,153 @@ MODELS=(
   # mutant_prefix_check_removed_diverges. Nine pins, each the pass's own
   # unit test. 30 verified.
   "arith_cmdsub.rs:30:40"
+  # TRY_LOWER_SED — the real `try_lower_sed` decision for `sed ARGS`: the
+  # source's literal filter (non-literal arguments are dropped, pinned
+  # quirk), the ordered scan for the first qualifying `s/PAT/REP[/FLAGS]`
+  # word, `split('/')` with at least two parts, flags from `parts[2]` else
+  # empty (extra parts ignored, pinned quirk), and only `g`/`i` flags
+  # accepted (empty tail accepted; p, w, N and any digit refused). 13
+  # verified.
+  # gen_try_lower_sed_spec.py re-derives the decision shapes and order from
+  # the source and is run by the GUARDS loop above, so the spec cannot drift.
+  "try_lower_sed_spec.rs:13:40"
+  # TRY_LOWER_TR — the real `try_lower_tr` decision (`tr ARGS`): literal and
+  # single-literal-interpolate arguments, `-d`/`-s` flags, the first two
+  # collected words fill from/to (empty words skipped), whole-set classes,
+  # owned escapes, ranges a-z/z-a and literal dashes, and the newline
+  # fixed-point rule; refuses empty from, delete+squeeze, squeeze with a
+  # dash, unknown/mixed classes, unknown or trailing escapes, an escaped set
+  # with a dash, non-ASCII endpoints, and a newline map that is not a fixed
+  # point. 2 general laws + 34 concrete pins. 47 verified.
+  # gen_try_lower_tr_spec.py re-derives the decision shapes and order from
+  # the source and is run by the GUARDS loop above, so the spec cannot drift.
+  "try_lower_tr_spec.rs:47:40"
+  # TRY_LOWER_YES_HEAD — the real `try_lower_yes_head` + `head_count`
+  # decision for `yes X | head ARGS`: one exec/builtin yes call with a
+  # literal or single-literal-interpolate first word (extra yes args are
+  # ignored), head_count over literal head args (`-n`/`-c`, attached `-K`,
+  # non-Str skipped), and an offered RepeatStr. Pins `-c` as a line count,
+  # negative counts accepted and `-1x` skipped. 15 verified.
+  # gen_try_lower_yes_head_spec.py re-extracts the decision shapes and order
+  # from the source and is run by the GUARDS loop above.
+  "try_lower_yes_head_spec.rs:15:40"
+  # TRY_LOWER_FIND_STMT — the real `try_lower_find_stmt` wrapper and its
+  # `parse_find_args` parser for a statement-level `find ARGS`: one path,
+  # optional `-type f|d`, `-maxdepth N` and one `-name GLOB`; the wrapper
+  # passes the accepted fields into `WalkDir` and refuses when the parser
+  # refuses. 22 named pins + 6 general laws. 31 verified.
+  # gen_try_lower_find_stmt_spec.py re-extracts both functions and checks
+  # the shapes, order and every spec/law/pin name; it is run by GUARDS.
+  "try_lower_find_stmt_spec.rs:31:40"
+  # TRY_NORMALIZE_LET_COND — the real `try_normalize_let_cond` +
+  # `let_cond_from_text` decision for `let TEXT` in condition position:
+  # exactly [Str("let"), Array([Str(TEXT)])], then parse_arith accepts.
+  # The assignment-shaped guard is proved dead (trim removes `=`), so any
+  # valid shape accepts iff the parser accepts. 15 verified.
+  # gen_try_normalize_let_cond_spec.py re-extracts both functions and
+  # emits the registered sync baseline `try_normalize_let_cond_spec_sync.txt`.
+  "try_normalize_let_cond_spec.rs:15:40"
+  # NORMALIZE_FRONTEND_CONSTRUCTS — the real `normalize_read`, `cond_let`
+  # and `wrap_unquoted_vars` helpers inside `normalize_frontend_constructs`:
+  # `read VAR` needs an exec/builtin call with one non-dash literal word;
+  # `let TEXT` needs the same call shape and `let_cond_from_text` acceptance;
+  # `wrap_unquoted_vars` turns bare `getVar` words into `split(getVar)` and
+  # reports `changed` iff a bare `getVar` exists (already-wrapped words stay
+  # alone). 21 verified.
+  # gen_normalize_frontend_constructs_spec.py re-extracts all four functions
+  # and the required spec fragments (GUARDS loop).
+  "normalize_frontend_constructs_spec.rs:21:40"
+  # COLLECT_ARRAY_NAMES — the real array-variable census: DeclareArray,
+  # indexed assigns, array/setArray/setArrayAppend RHS shared by every target,
+  # setArray/setArrayAppend/readarray/mapfile first Str argument with leading
+  # `-` stripped, and recursion into every nested body; membership `census`
+  # with a monotone fuel bound. 18 verified.
+  # gen_collect_array_names_spec.py re-extracts the statement arms, order and
+  # markers (GUARDS loop).
+  "collect_array_names_spec.rs:18:40"
+  # COLLECT_SCALAR_WRITES — the real `collect_scalar_writes` and
+  # `collect_scalar_writes_expr` walker: records plain scalar targets, the For
+  # loop variable, and the first Str argument of `assign(...)`; refuses
+  # indexed/sigiled targets (names recorded before the refusal stay), dynamic
+  # store calls, Arith Assign/IncDec, Capture, Function/Declare/DeclareArray
+  # and the wildcard; records names before a later refusal. Soundness: every
+  # recorded name is a plain scalar target, a For variable or an `assign` Str.
+  # 41 verified. gen_collect_scalar_writes_spec.py re-extracts both functions
+  # and the required spec fragments (GUARDS loop).
+  "collect_scalar_writes_spec.rs:41:40"
+  # STREAMING_LINE_COUNT — the real `streaming_line_count` and
+  # `loop_var_read`: refuses unless `ForEachLine` is offered; otherwise builds
+  # exactly a three-statement Block (`cnt = 0`, `ForEachLine` with the fresh
+  # loop var and guarded/bare `cnt = cnt + 1` body, `Output` counter plus
+  # newline); `loop_var_read` is a plain `Var`. 7 verified.
+  # gen_streaming_line_count_spec.py re-extracts both functions and the
+  # required spec fragments (GUARDS loop).
+  "streaming_line_count_spec.rs:7:40"
+  # LITERAL_TEXT — the real `literal_text`: accepts a `Str` with its own
+  # bytes and a non-empty all-`Lit` `Interpolate` as the concatenation; refuses
+  # an empty interpolation, any `Expr` part and every other shape; `all_lit`
+  # is exactly "has no `Expr` part". 13 verified.
+  # gen_literal_text_spec.py re-extracts the decision arms, order and final
+  # fallback (GUARDS loop).
+  "literal_text_spec.rs:13:40"
+  # APPEND_TRAILING_NEWLINE — the real `append_trailing_newline`: a `Str`
+  # gains exactly one newline with its style kept; every other expression is
+  # wrapped as `Interpolate [Expr(e), Lit("\n")]`; general law: the rendered
+  # output equals the input text followed by one newline. 9 verified.
+  # gen_append_trailing_newline_spec.py re-extracts the decision arms and
+  # order (GUARDS loop).
+  "append_trailing_newline_spec.rs:9:40"
+  # PARAM_VAR — the real `param_var` helper: a `Str` name yields the
+  # `param("", name)` call; every other shape refuses. The source marks the
+  # function `#[allow(dead_code)]` (live callers use `param_var_read`).
+  # 5 verified. gen_param_var_spec.py re-extracts the function and anchors
+  # (GUARDS loop).
+  "param_var_spec.rs:5:40"
+  # TRY_LOWER_PARAM_OP — the scalar `param` op decision (`${var,,}`,
+  # `${var^^}`, `${var:N:M}`): literal op and variable, non-array base,
+  # two non-negative i64 operands, offered CaseTransform/SubStrExtract;
+  # extra args ignored; `${var^}` and `${var,}` refuse. 23 verified.
+  # gen_try_lower_param_op_spec.py is run by the GUARDS loop.
+  "try_lower_param_op_spec.rs:23:40"
+  # LOWER_TEXT_CMD — the guard/dispatch matrix for the text commands:
+  # cut/sed need a single-line literal, tr/head/tail a trailing newline,
+  # grep !stmt_level; wc/xargs/sort/uniq have no guard; unknown refuses.
+  # 10 verified. gen_lower_text_cmd_spec.py is run by the GUARDS loop.
+  "lower_text_cmd_spec.rs:10:40"
+  # TRY_LOWER_CHAIN — multi-stage pipeline folding: <2 refuses, 2 delegates,
+  # 3+ keeps intermediate stage allowlist, line_structured from sort/uniq/
+  # sed, stmt_level only on the last stage. 23 verified.
+  # gen_try_lower_chain_spec.py is run by the GUARDS loop.
+  "try_lower_chain_spec.rs:23:40"
+  # CAPTURE_TRIM_ONE_NEWLINE — RepeatStr capture fold: literal unit ending
+  # in newline, non-negative Int count k, output unit repeated k-1 times
+  # plus unit without its final newline (empty for k=0). 8 verified.
+  # gen_capture_trim_one_newline_spec.py is run by the GUARDS loop.
+  "capture_trim_one_newline_spec.rs:8:40"
+  # TRY_LOWER_CAT_PIPE — `cat F | wc -l` / `cat F | cut ...` streaming
+  # ForEachLine decisions, with the wc-only offered(ForEachLine) asymmetry.
+  # 9 verified. gen_try_lower_cat_pipe_spec.py is run by the GUARDS loop.
+  "try_lower_cat_pipe_spec.rs:9:40"
+  # EXPAND_TR_SET — the `tr` set decision of the real source: accepts a
+  # whole-set class it carries ([:lower:]/[:upper:]/[:digit:]) or a dash-free
+  # ASCII string whose escapes decode; refuses a mixed class, an unknown
+  # class, an unknown escape, a trailing backslash, an owned escape next to
+  # a dash, and a non-ASCII range endpoint. Ranges a-z/z-a are proved as
+  # the ascending/descending closed forms. 24 proofs.
+  # gen_expand_tr_set_spec.py re-derives the decision and the escape table
+  # from the source and is run by the GUARDS loop above.
+  "expand_tr_set_spec.rs:24:40"
+  # RUN_SPEC — the shared static-run decision: a statement is one literal-head
+  # exec/builtin command with representable redirects, not shell text.
+  # `accepted_is_representable`: every accepted spec has a literal head, at
+  # least one argv word, valid channel codes and never stdout beside stderr;
+  # `capture_iff_representable`: the source's four `is_capture` conjuncts are
+  # exactly no stdout / no empty word / no stderr-with-file-stdin / no
+  # stderr-file-with-stdin; `builtin_head_requires_exec_verdict`: a builtin
+  # head needs execable=true, a wholly literal argv and the program-equivalence
+  # table. Negative control: dropping the stdout refusal lets a stdout-file
+  # capture through. 22 pins, every one of the module's own unit tests. 35 verified.
+  "run_spec.rs:35:40"
   # Text->Int loop lift (Tier-1): a `for` over a LITERAL list of canonical
   # decimal strings, when the variable carries an INT verdict and the body
   # never reads it as text. THE LAW is a binding-agreement theorem —
@@ -919,12 +1223,13 @@ MODELS=(
   "loop_int_lift.rs:23:40"
   "status_reads.rs:28:40"
   # Cluster G* (Tier-1): the Perl-emission quoting law
-  # (shir_native_perl_emit.rs 23 obligations). `perl -e CODE ARGS...` emits
+  # (shir_native_perl_emit.rs 35 obligations). `perl -e CODE ARGS...` emits
   # `@ARGV = (perl_quote(w), ...)` and the CODE verbatim. The round trip for
   # every word, the list order/count, the print-prefix table and its
-  # conservative refusal, the `$?`-crossing law, and the escaping law (no
-  # live `$` in every emitted body). 3 model-level pins; mutant row red.
-  "shir_native_perl_emit.rs:23:40"
+  # conservative refusal, the `$?`-crossing law, the escaping law (no live `$`
+  # in every emitted body), and the `-ne` fold's byte law (blank lines kept,
+  # chomp vs plain, unterminated last record). 7 model-level pins; mutant rows red.
+  "shir_native_perl_emit.rs:35:40"
   # uae_terminators: the ForInit arm has BOTH executed witnesses now
   # (`pin_trunc_forinit`: a const-true `for ((;;))` with a live tail, run
   # through the real transform; `pin_escapable_forinit_keeps_the_tail`: the
@@ -957,13 +1262,15 @@ MODELS=(
   # Lane-verdict (Tier-1): lane-nest classification soundness
   # (lane_private.rs 500 lines). Dominating-defs + tail + acc-clean;
   # 9 unit-test pins. Mutant (uninit write admitted) red 10v/2e.
-  "lane_private.rs:13:40"
+  "lane_private.rs:62:40"
   # Footprint-verdict (Tier-1): RuntimeFootprint walk soundness
-  # (analysis.rs 686 lines). False implies all-pure (the consumer's
-  # licence for plain host code); true claims nothing. 8 pins, all
-  # UNMIRRORED by design (no footprint unit test exists). Mutant
-  # (redirect as pure) red 19v/2e.
-  "analysis.rs:21:40"
+  # (shir_passes/analysis.rs, full walker, no fuel). The model separates
+  # the walker from an independent runtime-free fragment and covers every
+  # live stmt/expr/arith arm, the 15-name pure-call table, the Output fd
+  # target and the fail-closed arms; footprint_complete proves
+  # walk == !fragment and footprint_sound the false => fragment licence.
+  # 8 pins, all MAPPED and executed. Mutant row drop_negation 0v/2e.
+  "analysis.rs:54:40"
   # Loop-hoist (Tier-1): leading maximal pure-invariant run ->
   # prologue (loop_opt.rs 1294 lines). Whole-loop induction,
   # pointwise agreement (n >= 1); twin of the proved
@@ -988,7 +1295,7 @@ MODELS=(
   "shir_native_chain.rs:21:40"
   "shir_native_echo.rs:26:40"
   "shir_native_cond.rs:10:40"
-  "shir_native_status_folds.rs:71:40"
+  "shir_native_status_folds.rs:72:40"
   "shir_native_redirect.rs:21:40"
   "shir_native_quoting.rs:19:40"
   "shir_native_herestring.rs:20:40"
@@ -1310,6 +1617,31 @@ MODELS=(
   "shir_native_pipelines.rs:211:40"
   "status_reads_traversal.rs:70:40"
   "text_capture_fold.rs:43:40"
+  # Real-code proofs added 2026-12-29 (shipped source included via #[path]).
+  "const_str_cmp_fold_real.rs:13:40"
+  "not_identity_real.rs:14:40"
+  "arith_identity_real.rs:11:40"
+  "seq_range_for_real.rs:13:40"
+  "escape_classes_real.rs:14:40"
+  "else_if_flatten_real.rs:15:40"
+  "scc_real.rs:7:40"
+  "split_fold_real.rs:27:40"
+  "split_set_real.rs:42:40"
+  "str_splice_fold_real.rs:19:40"
+  "status_reads_real.rs:11:40"
+  "case_lowering_real.rs:19:40"
+  "lifetime_real.rs:9:40"
+  "numstr_real.rs:13:40"
+  "numeric_observed_real.rs:24:40"
+  "used_before_decl_real.rs:20:40"
+  "f32_narrow_real.rs:25:40"
+  "function_purity_real.rs:9:40"
+  "scoped_hoist_real.rs:18:40"
+  "split_inplace_real.rs:23:40"
+  "strip_real.rs:6:40"
+  "type_query_real.rs:8:40"
+  "text_filter_lift_real.rs:12:40"
+  "string_accumulator_real.rs:17:40"
 )
 
 BRIDGE_MODELS=(
@@ -1331,6 +1663,41 @@ RETIRED_MODELS=(
   # API (see the note where it used to sit in MODELS). Verified as a record.
   "arr_load_fwd.rs:37:40"
 )
+
+# Regeneration guards: a script that re-extracts a spec from the live source
+# and fails when the committed proof no longer contains it. Unlike MODELS
+# (which re-verifies an already-proved file), a guard proves nothing on its
+# own — it is the drift check that makes the MODELS entry honest. Run before
+# the model list, so a drifted spec fails the gate even if the count matches.
+#
+# DERIVED from the tree, not a hand-kept allowlist: every Python file under
+# proofs/verus whose first lines say "Regeneration guard for" or whose name
+# is gen_*_spec.py is run. A guard that exists but is not run would rot
+# silently, so only intentional exclusions are listed here, each with the
+# reason. (The explicit list below is exclusions, NOT the guard list.)
+declare -A GUARD_EXCLUDED=(
+  # (none at present; add a guard path with its reason here when one is
+  # intentionally excluded)
+)
+GUARDS=()
+while IFS= read -r g; do
+  rel="${g#"$root/"}"
+  if [[ -n "${GUARD_EXCLUDED[$rel]+x}" ]]; then
+    continue
+  fi
+  GUARDS+=("$rel")
+done < <(
+  {
+    find "$PV" -maxdepth 1 -type f -name 'gen_*_spec.py' -print
+    awk 'FNR <= 5 && /Regeneration guard for/ { print FILENAME }' "$PV"/*.py 2>/dev/null || true
+  } | sort -u
+)
+# A stale exclusion (file gone) is harmless but misleading; report it.
+for g in "${!GUARD_EXCLUDED[@]}"; do
+  if [ ! -f "$root/$g" ]; then
+    echo "verus-gate: WARNING: guard exclusion names absent file: $g" >&2
+  fi
+done
 
 # extractor:baseline — the generator script and the file it must reproduce.
 # Three coverage extractors (one per P3/P4/P5 model) plus the deliberately
@@ -1385,6 +1752,8 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:elseif_flatten:sh2perl/proofs/verus/elseif_flatten_sync.txt"
   "harness/verus-sync-coverage.sh:seq_range:sh2perl/proofs/verus/seq_range_sync.txt"
   "harness/verus-sync-coverage.sh:ternary_desugar:sh2perl/proofs/verus/ternary_desugar_sync.txt"
+  "harness/verus-sync-coverage.sh:inline_pure_fns:sh2perl/proofs/verus/inline_pure_fns_sync.txt"
+  "harness/verus-sync-coverage.sh:glob_match_real:sh2perl/proofs/verus/glob_match_real_sync.txt"
   "harness/verus-sync-coverage.sh:escape_classes:sh2perl/proofs/verus/escape_classes_sync.txt"
   "harness/verus-sync-coverage.sh:f32_narrow:sh2perl/proofs/verus/f32_narrow_sync.txt"
   "harness/verus-sync-coverage.sh:append_store:sh2perl/proofs/verus/append_store_sync.txt"
@@ -1405,8 +1774,8 @@ SYNCS=(
   # (cat_read / grep_o have no sync baseline: their sources are suites-less,
   # and a baseline without an executed pin would be green-by-absence. Their
   # model pins stay UNMIRRORED in VERUS.md §(b).4. Re-add when a suite lands.)
-  # tern_dsr_gate_exp — gate expectation for ternary_desugar_sync.txt,
-  # regenerated 2026-11-27: all 6 pins UNMIRRORED (by design — see VERUS.md §(b).4)
+  # ternary_desugar_sync.txt is regenerated by the coverage checker; the
+  # standalone model keeps the 2 semantic pins mapped to source tests.
   "harness/verus-sync-coverage.sh:exec_call_fold:sh2perl/proofs/verus/exec_call_fold_sync.txt"
   "harness/verus-sync-coverage.sh:interp_lit_merge:sh2perl/proofs/verus/interp_lit_merge_sync.txt"
   "harness/verus-sync-coverage.sh:strip:sh2perl/proofs/verus/strip_sync.txt"
@@ -1435,6 +1804,7 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:echo_fold_output:sh2perl/proofs/verus/echo_fold_output_sync.txt"
   "harness/verus-sync-coverage.sh:c_process_subst:sh2perl/proofs/verus/c_process_subst_sync.txt"
   "harness/verus-sync-coverage.sh:arith_cmdsub:sh2perl/proofs/verus/arith_cmdsub_sync.txt"
+  "harness/verus-sync-coverage.sh:run_spec:sh2perl/proofs/verus/run_spec_sync.txt"
   # 2026-12-09: dormant models registered through coverage (models that had a
   # gate count but no manifest, so only the count tied them to the source).
   # Each has every pin mapped to the pass's own unit tests, executed below.
@@ -1461,7 +1831,7 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:frontend_capture_fold:sh2perl/proofs/verus/frontend_capture_fold_sync.txt"
   "harness/verus-sync-coverage.sh:fs_cmd_lift:sh2perl/proofs/verus/fs_cmd_lift_sync.txt"
   # 2026-12-16: shir_native_status_folds registered. The proof is gated
-  # (MODELS: shir_native_status_folds.rs:71:40) but no generator re-derived
+  # (MODELS: shir_native_status_folds.rs:72:40) but no generator re-derived
   # its 23 pins until now; they all live in the pass's generated
   # src/transforms/native_pin_tests.rs (the pin spec merged into the file the
   # F1 and pipelines specs also write), so every pin maps to a real test.
@@ -1480,6 +1850,13 @@ SYNCS=(
   "harness/verus-sync-coverage.sh:shir_native_constant_pipeline:sh2perl/proofs/verus/shir_native_constant_pipeline_sync.txt"
   "harness/verus-sync-coverage.sh:shir_native_f1:sh2perl/proofs/verus/shir_native_f1_sync.txt"
   "harness/verus-sync-coverage.sh:shir_native_pipelines:sh2perl/proofs/verus/shir_native_pipelines_sync.txt"
+  # The four previously-stale models (echo / files_invariant / perl_emit /
+  # redirect). Their pins had real gated proofs but no matching test; the
+  # generated tests now exist (native_pin_tests.rs) and all 32 are MAPPED.
+  "harness/verus-sync-coverage.sh:shir_native_echo:sh2perl/proofs/verus/shir_native_echo_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_files_invariant:sh2perl/proofs/verus/shir_native_files_invariant_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_perl_emit:sh2perl/proofs/verus/shir_native_perl_emit_sync.txt"
+  "harness/verus-sync-coverage.sh:shir_native_redirect:sh2perl/proofs/verus/shir_native_redirect_sync.txt"
   # c_decl_coverage: the FIRST TRANSCRIPTION model in this list — its
   # checker does not just pin guards, it EXTRACTS the modelled walker
   # arm chains (patterns + guards + callee sets) from c_backend.rs and
@@ -1492,15 +1869,86 @@ SYNCS=(
   # the fact — a new arm or a reflowed guard fails until the model is
   # updated. Two-field entry: harness/fold-table-extract.sh takes no model.
   "harness/fold-table-extract.sh:sh2perl/proofs/verus/optimize_fold_sync.txt"
+  # try_normalize_let_cond: the guard emits a canonical manifest (anchors and
+  # proof fragments) for the two live functions it extracts; the
+  # provenance line is stripped, so only fact drift fails.
+  "sh2perl/proofs/verus/gen_try_normalize_let_cond_spec.py:sh2perl/proofs/verus/try_normalize_let_cond_spec_sync.txt"
 )
 
-if [ "${1:-}" = "--list" ]; then
-  echo "models:"; printf '  %s\n' "${MODELS[@]}"
-  echo "syncs:"; printf '  %s\n' "${SYNCS[@]}"
-  exit 0
+LIST_ONLY=0
+FILTERS=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --list) LIST_ONLY=1 ;;
+    --only)
+      if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+        echo "verus-gate: --only needs a non-empty substring (try --help)" >&2
+        exit 2
+      fi
+      FILTERS+=("$2")
+      shift
+      ;;
+    --only=*)
+      v="${1#--only=}"
+      if [ -z "$v" ]; then
+        echo "verus-gate: --only needs a non-empty substring (try --help)" >&2
+        exit 2
+      fi
+      FILTERS+=("$v")
+      ;;
+    -h|--help)
+      sed -n '2,/^$/p' "$0" | command grep '^#' | sed 's/^# //;s/^#//'
+      exit 0
+      ;;
+    *)
+      echo "verus-gate: unknown argument: $1 (try --help)" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+filter_match() { # $1=entry text; true when any --only substring matches
+  local s="$1" p
+  for p in "${FILTERS[@]}"; do
+    case "$s" in *"$p"*) return 0 ;; esac
+  done
+  return 1
+}
+
+filter_entries() { # $1=name of an array to filter in place
+  local -n src_arr="$1"
+  local -a kept=()
+  local e
+  for e in "${src_arr[@]}"; do
+    if filter_match "$e"; then kept+=("$e"); fi
+  done
+  src_arr=("${kept[@]}")
+}
+
+if [ "${#FILTERS[@]}" -gt 0 ]; then
+  filter_entries MODELS
+  filter_entries RETIRED_MODELS
+  filter_entries GUARDS
+  filter_entries SYNCS
+  selected=$(( ${#MODELS[@]} + ${#RETIRED_MODELS[@]} + ${#GUARDS[@]} + ${#SYNCS[@]} ))
+  if [ "$selected" -eq 0 ]; then
+    echo "verus-gate: no models, retired models, guards, or syncs match --only: ${FILTERS[*]}" >&2
+    exit 2
+  fi
 fi
-if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-  sed -n '2,/^$/p' "$0" | grep '^#' | sed 's/^# //;s/^#//'
+
+if [ "$LIST_ONLY" -eq 1 ]; then
+  echo "models:"
+  if [ "${#MODELS[@]}" -gt 0 ]; then printf '  %s\n' "${MODELS[@]}"; fi
+  echo "guards:"
+  if [ "${#GUARDS[@]}" -gt 0 ]; then printf '  %s\n' "${GUARDS[@]}"; fi
+  echo "guard exclusions:"
+  if [ "${#GUARD_EXCLUDED[@]}" -gt 0 ]; then
+    for g in "${!GUARD_EXCLUDED[@]}"; do echo "  $g — ${GUARD_EXCLUDED[$g]}"; done
+  fi
+  echo "syncs:"
+  if [ "${#SYNCS[@]}" -gt 0 ]; then printf '  %s\n' "${SYNCS[@]}"; fi
   exit 0
 fi
 
@@ -1508,13 +1956,40 @@ if [ ! -x "$VERUS_BIN" ]; then
   echo "verus-gate: no Verus binary at $VERUS_BIN (set VERUS_BIN) — nothing verified" >&2
   exit 2
 fi
+# Preflight the toolchain directories before any check runs: without this a
+# wrong RUSTUP_HOME/CARGO_HOME makes every model fail with a rustup error
+# that reads like a proof failure.
+if [ ! -d "$RUSTUP_HOME" ] || [ ! -r "$RUSTUP_HOME" ] || [ ! -x "$RUSTUP_HOME" ]; then
+  echo "verus-gate: RUSTUP_HOME=$RUSTUP_HOME is not a usable directory (set RUSTUP_HOME) — nothing verified" >&2
+  exit 2
+fi
+if [ ! -d "$CARGO_HOME" ] || [ ! -w "$CARGO_HOME" ] || [ ! -x "$CARGO_HOME" ]; then
+  echo "verus-gate: CARGO_HOME=$CARGO_HOME is not a usable directory (set CARGO_HOME) — nothing verified" >&2
+  exit 2
+fi
 # Capture-then-match: a streamed `verus --version | grep -q` races SIGPIPE
 # under load (grep exits at first match, verus dies writing the rest,
 # pipefail turns that into a false negative).
-verus_version=$("$VERUS_BIN" --version 2>&1 || true)
+verus_version=$("$VERUS_BIN" --version 2>&1) || {
+  echo "verus-gate: $VERUS_BIN --version failed (check RUSTUP_HOME/CARGO_HOME) — nothing verified" >&2
+  exit 2
+}
 if [[ "$verus_version" != *"$PIN"* ]]; then
   echo "verus-gate: WARNING: binary is not the pinned $PIN — counts were measured with the pin" >&2
 fi
+
+# Disable errexit from here on: every check handles its own failure and
+# counts it. An unexpected non-zero command must not stop the remaining
+# checks or suppress the final summary. The exit status is decided by
+# $fail at the end.
+set +e
+summary_printed=0
+print_summary() {
+  echo "verus-gate: $pass passed, $fail failed, $skip skipped, $retired retired-record checks (excluded from the pass count)"
+  summary_printed=1
+}
+sync_dir=""
+trap 'if [ -n "$sync_dir" ]; then for p in $(jobs -p); do kill "$p" 2>/dev/null || true; done; rm -rf "$sync_dir"; fi; if [ "$summary_printed" = 0 ]; then print_summary; echo "verus-gate: WARNING: aborted before all checks completed" >&2; fi' EXIT
 
 pass=0; fail=0; skip=0; retired=0
 check_model() { # $1=entry [$2=retired]
@@ -1603,14 +2078,17 @@ check_sync() { # $1=extractor $2=baseline(rel to root)
     pass=$((pass+1))
   else
     echo "FAIL  $name — baseline drifted from the live source:" >&2
-    # `|| true`: with `set -e` + `pipefail` a failing diff here used to
-    # ABORT the whole gate before `fail` was incremented, truncating the
-    # report at the first drifted entry and hiding every entry after it
-    # (measured 2026-11-21: a stale hoist baseline never ran).
-    diff <(command grep -v "$filt" "$base") <(command grep -v "$filt" "$tmp") 2>&1 | head -20 >&2 || true
+
+    # Write the diff to a file, then print its first 20 lines. A
+    # `diff ... | head -20` pipeline fails under `pipefail` (diff exits 1
+    # on differences, or SIGPIPE when head closes early), which aborted the
+    # whole gate before the summary and the remaining checks.
+    diff <(command grep -v "$filt" "$base") <(command grep -v "$filt" "$tmp") >"$tmp.diff" 2>&1 || true
+    sed -n '1,20p' "$tmp.diff" >&2
+
     fail=$((fail+1))
   fi
-  rm -f "$tmp" "$tmp.err"
+  rm -f "$tmp" "$tmp.err" "$tmp.diff"
 }
 
 check_sync_cov() { # $1=script $2=model $3=baseline(rel to root)
@@ -1629,7 +2107,7 @@ check_sync_cov() { # $1=script $2=model $3=baseline(rel to root)
   # never read as green: the summary keeps SKIPs separate from passes.
   if [ "$rc" -ne 0 ] && command grep -q "is not a module of the crate" "$tmp.err"; then
     echo "SKIP  $name — source module not wired into the crate (model cannot execute):"
-    sed -n 's/.*FATAL: //p' "$tmp.err" | head -1
+    command grep -m1 'FATAL: ' "$tmp.err" | sed 's/.*FATAL: //' || true
     skip=$((skip+1)); rm -f "$tmp" "$tmp.err"; return 0
   fi
   if [ "$rc" -ne 0 ]; then
@@ -1655,14 +2133,53 @@ check_sync_cov() { # $1=script $2=model $3=baseline(rel to root)
     else
       echo "FAIL  $name — correspondence drifted from the live source:" >&2
     fi
-    # same `|| true` as check_sync: a drift must be counted, not abort
-    # the run at the first failing entry.
-    diff <(command grep -v "^# source sha:" "$base") <(command grep -v "^# source sha:" "$tmp") 2>&1 | head -20 >&2 || true
+
+    # Write the diff to a file, then print its first 20 lines. A
+    # `diff ... | head -20` pipeline fails under `pipefail` (diff exits 1
+    # on differences, or SIGPIPE when head closes early), which aborted the
+    # whole gate before the summary and the remaining checks.
+    diff <(command grep -v "^# source sha:" "$base") <(command grep -v "^# source sha:" "$tmp") >"$tmp.diff" 2>&1 || true
+    sed -n '1,20p' "$tmp.diff" >&2
+
     fail=$((fail+1))
   fi
-  rm -f "$tmp" "$tmp.err"
+  rm -f "$tmp" "$tmp.err" "$tmp.diff"
 }
 
+echo "== verus-gate: regeneration guards =="
+for g in "${GUARDS[@]}"; do
+  if [ ! -f "$root/$g" ]; then
+    echo "FAIL  $g — guard absent: a registered drift check that is not in the tree is a hole, not a green" >&2
+    fail=$((fail+1)); continue
+  fi
+  if python3 "$root/$g" >/tmp/.vguard.$$ 2>&1; then
+    echo "OK    $g — reproduces the live source"
+    pass=$((pass+1))
+  else
+    echo "FAIL  $g — regeneration guard failed: the proof no longer matches the live source" >&2
+    sed -n '1,12p' /tmp/.vguard.$$ >&2
+    fail=$((fail+1))
+  fi
+  rm -f /tmp/.vguard.$$
+done
+echo "== verus-gate: pin checks =="
+check_pin_script() { # $1=label, rest=command
+  local label="$1"
+  shift
+  local out rc
+  if out=$("$@" 2>&1); then
+    echo "OK    $label — ${out//$'\n'/; }"
+    pass=$((pass+1))
+  else
+    rc=$?
+    echo "FAIL  $label — exit $rc:" >&2
+    printf '%s\n' "$out" | sed -n '1,12p' >&2
+    fail=$((fail+1))
+  fi
+}
+check_pin_script "c-pin-evidence.sh" bash "$root/harness/c-pin-evidence.sh"
+check_pin_script "pin-map-stale.sh" bash "$root/harness/pin-map-stale.sh"
+check_pin_script "pin-mutation-ledger.sh --check" bash "$root/harness/pin-mutation-ledger.sh" --check
 echo "== verus-gate: models =="
 for m in "${MODELS[@]}"; do check_model "$m"; done
 echo "== verus-gate: retired records (verified, never counted) =="
@@ -1671,7 +2188,12 @@ echo "== verus-gate: sync =="
 if [ "${#SYNCS[@]}" -eq 0 ]; then
   echo "(no sync extractors registered)"
 fi
-for s in "${SYNCS[@]}"; do
+# Sync checks are independent and dominated by cargo test, so run up to
+# $SYNC_JOBS of them at once. Each job writes its stdout/stderr and its
+# pass/fail/skip increments to files; the parent replays them in SYNCS order,
+# so the printed lines and the summary are deterministic.
+sync_job() { # $1=index $2=entry $3=dir
+  local idx="$1" s="$2" dir="$3" rest p0=$pass f0=$fail k0=$skip
   # three-field entries (script:model:baseline) go to the coverage driver;
   # two-field entries (script:baseline) to the legacy regenerating driver.
   rest="${s#*:}"
@@ -1680,6 +2202,32 @@ for s in "${SYNCS[@]}"; do
   else
     check_sync "${s%%:*}" "$rest"
   fi
-done
-echo "verus-gate: $pass passed, $fail failed, $skip skipped, $retired retired-record checks (excluded from the pass count)"
+  echo "$((pass-p0)) $((fail-f0)) $((skip-k0))" > "$dir/$idx.cnt"
+}
+SYNC_JOBS="${VERUS_GATE_JOBS:-4}"
+case "$SYNC_JOBS" in ''|*[!0-9]*|0) SYNC_JOBS=4 ;; esac
+if [ "${#SYNCS[@]}" -gt 0 ]; then
+  sync_dir=$(mktemp -d)
+  sync_idx=0
+  for s in "${SYNCS[@]}"; do
+    sync_job "$sync_idx" "$s" "$sync_dir" >"$sync_dir/$sync_idx.out" 2>"$sync_dir/$sync_idx.err" &
+    sync_idx=$((sync_idx+1))
+    while [ "$(jobs -rp | wc -l)" -ge "$SYNC_JOBS" ]; do wait -n; done
+  done
+  wait
+  for ((i=0; i<sync_idx; i++)); do
+    [ -s "$sync_dir/$i.out" ] && cat "$sync_dir/$i.out"
+    [ -s "$sync_dir/$i.err" ] && cat "$sync_dir/$i.err" >&2
+    if [ -f "$sync_dir/$i.cnt" ]; then
+      read -r dp df dk < "$sync_dir/$i.cnt"
+      pass=$((pass+${dp:-0})); fail=$((fail+${df:-0})); skip=$((skip+${dk:-0}))
+    else
+      echo "FAIL  sync check ${SYNCS[$i]} — job produced no result file" >&2
+      fail=$((fail+1))
+    fi
+  done
+  rm -rf "$sync_dir"
+  sync_dir=""
+fi
+print_summary
 [ "$fail" -eq 0 ]

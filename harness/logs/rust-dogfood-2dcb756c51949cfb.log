@@ -1,0 +1,349 @@
+[3/292] ast_words_clean.rs rc=1
+[4/292] ast_words.rs rc=1
+[1/292] ast_annotations.rs rc=0
+[8/292] bin/dump_ast.rs rc=1
+[5/292] bc.rs rc=1
+[7/292] bin/convert_examples.rs rc=1
+[6/292] bin/c_backend.rs rc=1
+[2/292] ast.rs rc=0
+[15/292] bin/sh2_herestring_trace.rs rc=1
+[14/292] bin/sh2glsl.rs rc=1
+[9/292] bin/java_backend.rs rc=1
+[11/292] bin/python_backend.rs rc=1
+[12/292] bin/scan_backend.rs rc=1
+[13/292] bin/sh2_bash_in_attribute.rs rc=1
+[17/292] bin/shir_render.rs rc=1
+[10/292] bin/perl_backend.rs rc=1
+[16/292] bin/sh_backend.rs rc=1
+[18/292] bin/shir_to_c.rs rc=1
+[22/292] debug.rs rc=0
+[20/292] c_profile.rs rc=1
+[21/292] cuda_backend.rs rc=1
+[23/292] debug_tokens.rs rc=1
+[30/292] lexer.rs rc=1
+[26/292] glsl_backend.rs rc=1
+[31/292] lib.rs rc=0
+[32/292] lint_backend.rs rc=1
+[25/292] fish_backend.rs rc=1
+[33/292] mir_new.rs rc=1
+[34/292] mir.rs rc=1
+[29/292] java_backend.rs rc=1
+[27/292] go_backend.rs rc=1
+[35/292] mir_simple.rs rc=1
+[36/292] mir_words.rs rc=1
+[41/292] parser/errors.rs rc=0
+[37/292] naming.rs rc=1
+[42/292] parser/mod.rs rc=0
+[28/292] ir.rs rc=1
+[24/292] estree.rs rc=1
+[19/292] c_backend.rs rc=1
+[43/292] parser/normalize.rs rc=1
+[38/292] parser/assignments.rs rc=1
+[39/292] parser/commands.rs rc=1
+[46/292] parser/utilities.rs rc=1
+[45/292] parser/test_integration.rs rc=1
+[40/292] parser/control_flow.rs rc=1
+[44/292] parser/redirects.rs rc=1
+[47/292] parser/words.rs rc=1
+[49/292] pipeline_native/capabilities/awk.rs rc=1
+[50/292] pipeline_native/capabilities/cat.rs rc=1
+[51/292] pipeline_native/capabilities/cdchain.rs rc=1
+[52/292] pipeline_native/capabilities/cmp.rs rc=1
+[53/292] pipeline_native/capabilities/cut.rs rc=1
+[54/292] pipeline_native/capabilities/declare.rs rc=1
+[61/292] pipeline_native/capabilities/mod.rs rc=0
+[56/292] pipeline_native/capabilities/grepflags.rs rc=1
+[57/292] pipeline_native/capabilities/grep.rs rc=1
+[58/292] pipeline_native/capabilities/head.rs rc=1
+[59/292] pipeline_native/capabilities/ls.rs rc=1
+[60/292] pipeline_native/capabilities/mktemp.rs rc=1
+[63/292] pipeline_native/capabilities/pipe.rs rc=1
+[65/292] pipeline_native/capabilities/sed.rs rc=1
+[66/292] pipeline_native/capabilities/sort.rs rc=1
+[48/292] perl_generator_fixed.rs rc=1
+[67/292] pipeline_native/capabilities/sysinfo.rs rc=1
+[69/292] pipeline_native/capabilities/typeset.rs rc=1
+[68/292] pipeline_native/capabilities/tail.rs rc=1
+[70/292] pipeline_native/capabilities/unset.rs rc=1
+[55/292] pipeline_native/capabilities/fileops.rs rc=1
+[71/292] pipeline_native/capabilities/wc.rs rc=1
+[64/292] pipeline_native/capabilities/rm.rs rc=1
+[62/292] pipeline_native/capabilities/pathops.rs rc=1
+[72/292] pipeline_native/mod.rs rc=1
+[75/292] python_backend/w6_tests.rs rc=1
+[80/292] render_ext_estree/handlers/argv.rs rc=0
+[73/292] python_backend/m6_verifier.rs rc=1
+[74/292] python_backend.rs rc=1
+[77/292] python_backend/word_split_tests.rs rc=1
+[76/292] python_backend/w7_tests.rs rc=1
+[79/292] render_ext_estree/handlers/affix_strip.rs rc=1
+[78/292] render_ext_estree/handlers/address_of.rs rc=1
+[82/292] render_ext_estree/handlers/clone_deep.rs rc=1
+[81/292] render_ext_estree/handlers/cgo_call.rs rc=1
+[84/292] render_ext_estree/handlers/deref.rs rc=1
+[83/292] render_ext_estree/handlers/cutset_trim.rs rc=1
+[90/292] render_ext_estree/handlers/mod.rs rc=0
+[86/292] render_ext_estree/handlers/err_line.rs rc=1
+[85/292] render_ext_estree/handlers/element_read.rs rc=1
+[94/292] render_ext_estree/mod.rs rc=1
+[87/292] render_ext_estree/handlers/field_read.rs rc=1
+[88/292] render_ext_estree/handlers/gpu_op.rs rc=1
+[89/292] render_ext_estree/handlers/map_literal.rs rc=1
+[92/292] render_ext_estree/handlers/spread.rs rc=1
+[93/292] render_ext_estree/handlers/type_assert.rs rc=1
+[91/292] render_ext_estree/handlers/regexp_find.rs rc=1
+[99/292] render_ext_expr/handlers/cgo_call.rs rc=1
+[95/292] render_ext_expr/handlers/affix_strip.rs rc=1
+[96/292] render_ext_expr/handlers/all_nodes.rs rc=1
+[97/292] render_ext_expr/handlers/array_len.rs rc=1
+[98/292] render_ext_expr/handlers/case_transform.rs rc=1
+[101/292] render_ext_expr/handlers/char_translate.rs rc=1
+[100/292] render_ext_expr/handlers/char_extract.rs rc=1
+[102/292] render_ext_expr/handlers/clone_deep.rs rc=1
+[107/292] render_ext_expr/handlers/fs_command.rs rc=1
+[111/292] render_ext_expr/handlers/mod.rs rc=0
+[103/292] render_ext_expr/handlers/cut_at.rs rc=1
+[104/292] render_ext_expr/handlers/cutset_trim.rs rc=1
+[112/292] render_ext_expr/handlers/newline_strip.rs rc=1
+[105/292] render_ext_expr/handlers/field_extract.rs rc=1
+[106/292] render_ext_expr/handlers/field_read.rs rc=1
+[113/292] render_ext_expr/handlers/path_name.rs rc=1
+[109/292] render_ext_expr/handlers/fs_newer_than.rs rc=1
+[110/292] render_ext_expr/handlers/fs_same_file.rs rc=1
+[108/292] render_ext_expr/handlers/fs_modified_since_read.rs rc=1
+[115/292] render_ext_expr/handlers/regexp_find.rs rc=1
+[118/292] render_ext_expr/handlers/sort_lines.rs rc=1
+[114/292] render_ext_expr/handlers/reg_count.rs rc=1
+[116/292] render_ext_expr/handlers/reg_sub.rs rc=1
+[117/292] render_ext_expr/handlers/repeat_str.rs rc=1
+[120/292] render_ext_expr/handlers/string_affix.rs rc=1
+[121/292] render_ext_expr/handlers/string_contains.rs rc=1
+[119/292] render_ext_expr/handlers/split.rs rc=1
+[123/292] render_ext_expr/handlers/str_len.rs rc=1
+[129/292] render_ext_expr/mod.rs rc=1
+[127/292] render_ext_expr/handlers/uniq_lines.rs rc=1
+[124/292] render_ext_expr/handlers/sub_str_extract.rs rc=1
+[133/292] render_ext/handlers/mod.rs rc=0
+[134/292] render_ext/mod.rs rc=1
+[125/292] render_ext_expr/handlers/take_lines.rs rc=1
+[122/292] render_ext_expr/handlers/string_trim.rs rc=1
+[136/292] shared_utils.rs rc=1
+[126/292] render_ext_expr/handlers/text_filter.rs rc=1
+[128/292] render_ext_expr/handlers/word_count.rs rc=1
+[132/292] render_ext/handlers/gpu_op.rs rc=1
+[131/292] render_ext/handlers/for_each_line.rs rc=1
+[139/292] shir_json.rs rc=1
+[130/292] render_ext/handlers/counted_for.rs rc=1
+[144/292] shir_passes/bad_substitution.rs rc=0
+[137/292] sh_backend.rs rc=1
+[146/292] shir_passes/char_lit.rs rc=1
+[140/292] shir_nodes/enc.rs rc=1
+[143/292] shir_passes/arith_text.rs rc=1
+[142/292] shir_passes/analysis.rs rc=1
+[135/292] rust_backend.rs rc=1
+[149/292] shir_passes/dead_predecl.rs rc=1
+[148/292] shir_passes/context.rs rc=1
+[150/292] shir_passes/decl_defaults.rs rc=1
+[145/292] shir_passes/bigint_range.rs rc=1
+[151/292] shir_passes/definedor_hoist.rs rc=1
+[156/292] shir_passes/fs_predicate.rs rc=1
+[147/292] shir_passes/child_env.rs rc=1
+[152/292] shir_passes/echo_fold.rs rc=1
+[153/292] shir_passes/frontend_capture_fold.rs rc=1
+[157/292] shir_passes/glob_match.rs rc=1
+[155/292] shir_passes/frontend_types.rs rc=1
+[154/292] shir_passes/frontend_int_lift.rs rc=1
+[141/292] shir_nodes/mod.rs rc=1
+[159/292] shir_passes/lane_private.rs rc=1
+[138/292] shir_json_in.rs rc=1
+[160/292] shir_passes/lifetime.rs rc=1
+[158/292] shir_passes/interval.rs rc=1
+[164/292] shir_passes/list_profile/mod.rs rc=1
+[163/292] shir_passes/list_profile/list_only.rs rc=1
+[165/292] shir_passes/list_profile/scopes.rs rc=1
+[162/292] shir_passes/list_profile/census.rs rc=1
+[161/292] shir_passes/list_profile/bounds.rs rc=1
+[166/292] shir_passes/list_profile/select.rs rc=1
+[170/292] shir_passes/metric.rs rc=1
+[175/292] shir_passes/param_default.rs rc=1
+[169/292] shir_passes/maskable.rs rc=1
+[171/292] shir_passes/mod.rs rc=1
+[174/292] shir_passes/optimize.rs rc=1
+[168/292] shir_passes/loop_range.rs rc=1
+[172/292] shir_passes/numeric_observed.rs rc=1
+[167/292] shir_passes/loop_opt.rs rc=1
+[176/292] shir_passes/pattern/contains.rs rc=1
+[179/292] shir_passes/py_globals.rs rc=1
+[173/292] shir_passes/numstr.rs rc=1
+[178/292] shir_passes/pattern/mod.rs rc=1
+[182/292] shir_passes/scc.rs rc=1
+[180/292] shir_passes/restructure.rs rc=1
+[183/292] shir_passes/scoped_hoist.rs rc=1
+[181/292] shir_passes/run_spec.rs rc=1
+[185/292] shir_passes/split_inplace.rs rc=1
+[177/292] shir_passes/pattern/grep_to_case.rs rc=1
+[189/292] shir_passes/status_register.rs rc=1
+[186/292] shir_passes/status_reads_liveness_pin_tests.rs rc=1
+[187/292] shir_passes/status_reads_pin_tests.rs rc=1
+[195/292] transforms/affix_pin_tests.rs rc=1
+[188/292] shir_passes/status_reads.rs rc=1
+[191/292] shir_passes/strip.rs rc=1
+[190/292] shir_passes/status_site.rs rc=1
+[192/292] shir_passes/transform.rs rc=1
+[193/292] shir_passes/used_before_decl.rs rc=1
+[197/292] transforms/append_to_store.rs rc=1
+[200/292] transforms/arith_identity.rs rc=1
+[201/292] transforms/arith_normalize.rs rc=1
+[202/292] transforms/array_len_fold.rs rc=1
+[184/292] shir_passes/split_fold.rs rc=1
+[204/292] transforms/bc_float_clean.rs rc=1
+[199/292] transforms/arith_forms.rs rc=1
+[203/292] transforms/background_decide.rs rc=1
+[205/292] transforms/bc_float_pin_tests.rs rc=1
+[196/292] transforms/affix_strip_fold.rs rc=1
+[208/292] transforms/builtin.rs rc=1
+[198/292] transforms/arith_cmdsub.rs rc=1
+[207/292] transforms/builtin-lift.rs rc=1
+[211/292] transforms/cat_heredoc.rs rc=1
+[213/292] transforms/cnn_pin_tests.rs rc=1
+[206/292] transforms/brace_fold.rs rc=1
+[212/292] transforms/cat_read.rs rc=1
+[210/292] transforms/case_lowering.rs rc=1
+[209/292] transforms/capture_node_fold.rs rc=1
+[214/292] transforms/const_capture_fold.rs rc=1
+[215/292] transforms/const_condition_elim.rs rc=1
+[221/292] transforms/cp_pin_tests.rs rc=1
+[222/292] transforms/cv_pin_tests.rs rc=1
+[217/292] transforms/const_str_cmp_fold.rs rc=1
+[219/292] transforms/counted_arith_forinit.rs rc=1
+[218/292] transforms/copy_propagation.rs rc=1
+[216/292] transforms/const_status_cond.rs rc=1
+[220/292] transforms/counted_while_forinit.rs rc=1
+[223/292] transforms/dead_fn_elim.rs rc=1
+[224/292] transforms/dead_store_elim.rs rc=1
+[225/292] transforms/default_empty_fold.rs rc=1
+[194/292] shir.rs rc=1
+[229/292] transforms/else_if_flatten.rs rc=1
+[226/292] transforms/direct_calls.rs rc=1
+[227/292] transforms/div_mod_pow2.rs rc=1
+[230/292] transforms/escape_classes.rs rc=1
+[232/292] transforms/f32_narrow.rs rc=1
+[231/292] transforms/exec_call_fold.rs rc=1
+[233/292] transforms/fbdev_gpu_batch.rs rc=1
+[234/292] transforms/fbdev_gpu_calls.rs rc=1
+[235/292] transforms/fbdev_gpu_elim.rs rc=1
+[237/292] transforms/for_recovery.rs rc=1
+[228/292] transforms/echo_return.rs rc=1
+[244/292] transforms/grep_pin_tests.rs rc=1
+[239/292] transforms/fs_lift.rs rc=1
+[236/292] transforms/fbdev_gpu.rs rc=1
+[238/292] transforms/fs_cmd_lift.rs rc=1
+[240/292] transforms/function_purity.rs rc=1
+[242/292] transforms/grep_o.rs rc=1
+[247/292] transforms/inline_pure_fns.rs rc=1
+[241/292] transforms/fuse_fill_consume.rs rc=1
+[248/292] transforms/interp_fold.rs rc=1
+[246/292] transforms/i32_provable.rs rc=1
+[245/292] transforms/hoist_loop_invariants.rs rc=1
+[243/292] transforms/grep_pcre.rs rc=1
+[249/292] transforms/interp_lit_merge.rs rc=1
+[250/292] transforms/isolate_accumulate.rs rc=1
+[251/292] transforms/loop_int_lift.rs rc=1
+[255/292] transforms/not_identity.rs rc=1
+[253/292] transforms/merge_init_assignments.rs rc=1
+[258/292] transforms/redundant_store_elim.rs rc=1
+[252/292] transforms/loop_return_lift.rs rc=1
+[259/292] transforms.rs rc=1
+[260/292] transforms/seq_range_for.rs rc=1
+[264/292] transforms/split_set.rs rc=1
+[265/292] transforms/stray_reserved_word.rs rc=1
+[267/292] transforms/string_accumulator.rs rc=1
+[262/292] transforms/shir_pipeline_native.rs rc=1
+[266/292] transforms/str_chop_cursor.rs rc=1
+[254/292] transforms/native_pin_tests.rs rc=1
+[257/292] transforms/process_subst.rs rc=1
+[261/292] transforms/shir_native_stmt.rs rc=1
+[271/292] transforms/ternary_desugar.rs rc=1
+[268/292] transforms/str_splice_fold.rs rc=1
+[269/292] transforms/sub.rs rc=1
+[263/292] transforms/slice_identity.rs rc=1
+[275/292] transforms/text_capture_pin_tests.rs rc=1
+[272/292] transforms/test_lowering.rs rc=1
+[273/292] transforms/test_simplification.rs rc=1
+[274/292] transforms/text_capture_fold.rs rc=1
+[276/292] transforms/text_filter_lift.rs rc=1
+[280/292] transforms/typeset_attrs.rs rc=1
+[281/292] transforms/uae_terminators_pin_tests.rs rc=1
+[277/292] transforms/text_ops_planner.rs rc=1
+[282/292] transforms/unreachable_after_exit.rs rc=1
+[270/292] transforms/sync_ok_loops.rs rc=1
+[278/292] transforms/text_ops.rs rc=1
+[256/292] transforms/planner.rs rc=1
+[279/292] transforms/type_query.rs rc=1
+[284/292] vulkan_backend.rs rc=1
+[283/292] variable_analysis.rs rc=0
+[290/292] wasm.rs rc=1
+[285/292] w6_tests.rs rc=1
+[286/292] w7_fs_predicate_probe.rs rc=1
+[292/292] zsh_backend.rs rc=1
+[287/292] w7_tests.rs rc=1
+[288/292] w7_tests/w7_fs_predicate_probe.rs rc=1
+[291/292] zig_backend.rs rc=1
+[289/292] wasi_api.rs rc=1
+rust-frontend dogfooding scoreboard
+  source:      /home/john/src/sh2loop/sh2perl/src
+  src hash:    2dcb756c51949cfb  (292 .rs files)
+  LOWERED:     13 / 292  (4.5%)
+  refused:     279
+
+  first-blocker histogram (each file stops at its FIRST refusal):
+   77  unsupported Rust: call to unknown function `X`
+   67  unsupported Rust: method `X` on receiver (no proven JS-equivalent yet)
+   23  unsupported Rust: method `X` on array receiver (no proven JS-equivalent yet)
+   20  unsupported Rust: assignment target (only plain variables are supported)
+    7  unsupported Rust: expression kind `X`
+    6  unsupported Rust: {:?} on a non-proven-integer argument (Debug != Display)
+    5  unsupported Rust: tuple destructure (right-hand side must be a proven tuple)
+    4  unsupported Rust: payload field pattern (a plain name, `X`, a literal, or Some/None)
+    4  unsupported Rust: match pattern (only unit variants, payload variants of a registered enum, `X`/`X`, literals, and `X`)
+    4  unsupported Rust: macro `X` in value position
+    4  unsupported Rust: item-level macro invocation (creates state / selects code)
+    3  unsupported Rust: push target (a plain variable receiver is required)
+    3  unsupported Rust: iterator chain (only SRC.iter()[.map(closure-or-fn)].collect())
+    3  unsupported Rust: is_empty on unproven receiver
+    3  unsupported Rust: indexing base (plain variables only)
+    3  unsupported Rust: condition operand (variable or integer literal only)
+    3  unsupported Rust: closure parameter pattern
+    3  unsupported Rust: cast to `X`
+    3  unsupported Rust: `X` pattern (only unit variants, or-patterns of them, and `X`)
+    2  unsupported Rust: vec! arguments: expected `X`
+    2  unsupported Rust: option map (one inline closure)
+    2  unsupported Rust: method `X` on string receiver (no proven JS-equivalent yet)
+    2  unsupported Rust: method `X` on option receiver (no proven JS-equivalent yet)
+    2  unsupported Rust: impl of generic/qualified type
+    2  unsupported Rust: for-loop iterator (ranges and Vec/array iteration only)
+    1  unsupported Rust: unwrap_or_else with a non-empty default (lazy default not lowered)
+    1  unsupported Rust: tuple-index field read
+    1  unsupported Rust: tuple pattern (plain names and `X` only)
+    1  unsupported Rust: statement form
+    1  unsupported Rust: semantic attribute on a function
+    1  unsupported Rust: pattern literal type (only strings, integers, bools)
+    1  unsupported Rust: no method `X` on struct `X` (dropped: method `X` on receiver (no proven JS-equivalent yet))
+    1  unsupported Rust: no method `X` on struct `X` (dropped: assignment target (only plain variables are supported))
+    1  unsupported Rust: iterator source length unproven (param-len arrays core request)
+    1  unsupported Rust: integer literal suffix
+    1  unsupported Rust: for-loop pattern (destructuring not supported)
+    1  unsupported Rust: for-loop iterator chain (iter/skip/take only — use .collect() for map/filter/enumerate/rev)
+    1  unsupported Rust: first() receiver (plain variable only)
+    1  unsupported Rust: filter predicate (must be a proven boolean)
+    1  unsupported Rust: clear target (a plain variable receiver is required)
+    1  unsupported Rust: call target path
+    1  unsupported Rust: `X` with an explicit return type
+    1  unsupported Rust: `X` with a value
+    1  unsupported Rust: `X` receiver (a proven string only)
+    1  unsupported Rust: `X` on an unproven (non-array) receiver
+    1  unsupported Rust: `X` on a compound subject in value/condition position (the test grammar reads a $variable; re-evaluating the subject would not be exact)
+    1  unsupported Rust: `X` (its initializer does not lower)
+
+  (the census over the WHOLE tree, not just first-blockers:
+   cd sh2perl/frontends/rust-frontend && ./target/debug/census /home/john/src/sh2loop/sh2perl/src/*.rs)

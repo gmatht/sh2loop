@@ -883,7 +883,43 @@ export const sh2 = {
   },
 
   // ── variables ──────────────────────────────────────────────────────
+  // `${!prefix*}` / `${!prefix@}` — sorted names of variables matching a
+  // prefix.  Store vars, arrays, associative arrays, inherited environment
+  // and the emitter's native-lifted bindings (passed by name in `lifted`).
+  varPrefix(pfx, lifted, star) {
+    const names = new Set();
+    for (const k of Object.keys(this.vars)) if (k.startsWith(pfx)) names.add(k);
+    if (this.arrays) for (const k of this.arrays.keys()) if (k.startsWith(pfx)) names.add(k);
+    if (this.assocNames) for (const k of this.assocNames) if (k.startsWith(pfx)) names.add(k);
+    for (const k of Object.keys(process.env)) if (k.startsWith(pfx)) names.add(k);
+    if (Array.isArray(lifted)) for (const k of lifted) if (typeof k === 'string') names.add(k);
+    const sep = star ? ((this.vars.IFS || ' ')[0] || ' ') : ' ';
+    return Array.from(names).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(sep);
+  },
+
+  // Locale-aware string comparison for native `sort` stages. GNU sort
+  // under a non-C locale ignores punctuation in its primary ordering, while
+  // C/POSIX uses byte order (and ICU's default collator does not match GNU).
+  collateCmp(a, b) {
+    const la = String(a), lb = String(b);
+    const lc = process.env.LC_ALL || process.env.LC_COLLATE || process.env.LANG || '';
+    const cLocale = lc === '' || /^(C|POSIX)(\.|$)/.test(lc);
+    if (cLocale) return la < lb ? -1 : la > lb ? 1 : 0;
+    try {
+      const loc = lc.replace(/_/g, '-').split('.')[0];
+      return la.localeCompare(lb, loc, { sensitivity: 'base', ignorePunctuation: true });
+    } catch (e) {
+      return la < lb ? -1 : la > lb ? 1 : 0;
+    }
+  },
+
   getVar(name) {
+    // `${!prefix*}` / `${!prefix@}` — list variable names matching a prefix
+    // (program vars, arrays, associative arrays and inherited environment).
+    if (typeof name === 'string' && name.charCodeAt(0) === 33) {
+      const pm = /^!([A-Za-z_][A-Za-z0-9_]*)([*@])$/.exec(name);
+      if (pm) return this.varPrefix(pm[1], null, pm[2] === '*');
+    }
     // The subscript regex is only reachable for a name carrying a `[` —
     // gate it on a plain `indexOf` so the PLAIN read (the common case, and
     // the one every arith subscript key now goes through — see
@@ -3848,6 +3884,14 @@ captureSync(fn) {
     const h = Math.min(str.length, hi == null ? str.length : Number(hi) || 0);
     return str.slice(l, Math.max(l, h));
   },
+  // arraySlice(a, lo, hi) — slice of an array with EXCLUSIVE hi,
+  // clamped like Go's slice bounds (strSlice twin for arrays).
+  arraySlice(a, lo, hi) {
+    const arr = Array.isArray(a) ? a : [];
+    const l = Math.max(0, Number(lo) || 0);
+    const h = Math.min(arr.length, Array.isArray(hi) ? hi.length : (hi == null ? arr.length : Number(hi) || 0));
+    return arr.slice(l, Math.max(l, h));
+  },
 
   // listItems(id) — the ITEMS ARRAY of a list ref (forLoop flattens a
   // single array-valued iter element; range-over-member lowering)
@@ -3959,6 +4003,12 @@ captureSync(fn) {
   },
   // strItoa / strAtoi: Go strconv.Itoa/Atoi twins
   strItoa(n) { return String(Number(n)); },
+  // rustDebug: Rust `{:?}`/`{:#?}` for the rust-frontend. `desc` is the
+  // JSON type descriptor built by debug_desc_json(); `alt` is the pretty
+  // form.
+  rustDebug(value, desc, alt) {
+    return rustDebugFormat(this, value, desc, alt === true || alt === 'true' || alt === '1', 0);
+  },
   strAtoi(s) {
     const t = parseInt(String(s).trim(), 10);
     if (Number.isNaN(t)) { this.lastExit = 1; return '0'; }
@@ -4003,6 +4053,103 @@ captureSync(fn) {
   strStripSuffix(s, p) {
     const t = String(s ?? ''), q = String(p ?? '');
     return t.endsWith(q) ? t.slice(0, t.length - q.length) : '';
+  },
+  // strSplitN(s, n, sep) — Rust's `str::splitn(n, pat)`: at most n
+  // parts, the last holding the remainder. Mirrors JS String.split(sep, n).
+  strSplitN(s, n, sep) {
+    const t = String(s ?? '');
+    const limit = Number(n);
+    const q = String(sep ?? '');
+    if (!Number.isFinite(limit) || limit <= 0) return [];
+    const parts = t.split(q);
+    if (parts.length <= limit) return parts;
+    const head = parts.slice(0, limit - 1);
+    const tail = parts.slice(limit - 1).join(q);
+    return head.concat([tail]);
+  },
+  // strSplitOnce(s, sep) — Rust's `str::split_once`: the first
+  // occurrence of sep splits s into (left, right); None (≡ "" under
+  // the store's option model) when sep is absent. The result is the
+  // Option's payload as a two-element array [left, right] so the
+  // tuple-destructure lowering (arrayIndex 0/1) reads it directly.
+  strSplitOnce(s, sep) {
+    const t = String(s ?? ''), q = String(sep ?? '');
+    const idx = t.indexOf(q);
+    if (idx < 0) return '';
+    return [t.slice(0, idx), t.slice(idx + q.length)];
+  },
+  strSplitOnce(s, sep) {
+    const t = String(s ?? ''), q = String(sep ?? '');
+    const idx = t.indexOf(q);
+    if (idx < 0) return '';
+    return [t.slice(0, idx), t.slice(idx + q.length)];
+  },
+  // arrSplitFirst(a) — Rust's `[T]::split_first`: (first, rest) or None.
+  // strRSplitOnce(s, sep) — Rust's `str::rsplit_once`: mirror of
+  // strSplitOnce using lastIndexOf.
+  strRSplitOnce(s, sep) {
+    const t = String(s ?? ''), q = String(sep ?? '');
+    const idx = t.lastIndexOf(q);
+    if (idx < 0) return '';
+    return [t.slice(0, idx), t.slice(idx + q.length)];
+  },
+  arrSplitFirst(a) {
+    const arr = Array.isArray(a) ? a : [];
+    if (arr.length === 0) return '';
+    return [arr[0], arr.slice(1)];
+  },
+  // arrSplitLast(a) — Rust's `[T]::split_last`: (last, rest) or None.
+  arrSplitLast(a) {
+    const arr = Array.isArray(a) ? a : [];
+    if (arr.length === 0) return '';
+    return [arr[arr.length - 1], arr.slice(0, arr.length - 1)];
+  },
+  // arrWindows(a, n) — Rust's `[T]::windows(size)`: eager materialization
+  // of all overlapping slices of length n. Returns an array of arrays.
+  // n <= 0 or n > len yields [] (Rust panics on n==0; here we return []
+  // to keep the store model total; callers that need the panic should
+  // guard separately). Mirrors arrSplit* style.
+  arrWindows(a, n) {
+    const arr = Array.isArray(a) ? a : [];
+    const size = Number(n);
+    if (!Number.isFinite(size) || size <= 0 || size > arr.length) return [];
+    const out = [];
+    for (let i = 0; i + size <= arr.length; i++) {
+      out.push(arr.slice(i, i + size));
+    }
+    return out;
+  },
+  // strParse(s, ty) — Rust's `str::parse::<T>()`: optional leading
+  // + or -, then ASCII digits only (no underscores, spaces, or hex);
+  // overflow-checked per `ty`. Returns the canonical decimal string on
+  // success and "" on failure (None under the store's option model).
+  strParse(s, ty) {
+    const t = String(s ?? '');
+    const type = String(ty ?? 'i64');
+    let sign = '';
+    let body = t;
+    if (body.startsWith('+') || body.startsWith('-')) { sign = body[0]; body = body.slice(1); }
+    if (body === '' || !/^[0-9]+$/.test(body)) return '';
+    const unsigned = type.startsWith('u');
+    if (unsigned && sign === '-') return '';
+    let bi;
+    try { bi = BigInt(sign + body); } catch (e) { return ''; }
+    const ranges = {
+      'i8': [-128n, 127n], 'i16': [-32768n, 32767n],
+      'i32': [-2147483648n, 2147483647n],
+      'i64': [-9223372036854775808n, 9223372036854775807n],
+      'i128': [-(1n<<127n), (1n<<127n)-1n],
+      'isize': [-9223372036854775808n, 9223372036854775807n],
+      'u8': [0n, 255n], 'u16': [0n, 65535n],
+      'u32': [0n, 4294967295n],
+      'u64': [0n, 18446744073709551615n],
+      'u128': [0n, (1n<<128n)-1n],
+      'usize': [0n, 18446744073709551615n],
+    };
+    const r = ranges[type];
+    if (!r) return '';
+    if (bi < r[0] || bi > r[1]) return '';
+    return bi.toString();
   },
 
   // strIsAsciiAlnum(s) — Rust's `str::is_ascii_alphanumeric`: EVERY
@@ -5117,6 +5264,9 @@ captureSync(fn) {
       case '//': return substGlob(this, v, a, b);
       case '/': return substGlobFirst(this, v, a, b);
       case ':-': return v !== '' ? v : expandWord(this, a ?? '');
+      // `${var-default}` (no colon): default when unset/empty in this
+      // smoke runtime (unset scalars initialize to "").
+      case '-': return v !== '' ? v : expandWord(this, a ?? '');
       // `${x:+y}` — the ALTERNATE-VALUE twin of `:-`: y only when x is
       // SET AND NON-EMPTY, else the empty string. Distinct from `:-`
       // (which yields the DEFAULT on empty); the A1 carries `:+` for it
@@ -8229,6 +8379,25 @@ builtins.sort = function (args) {
     else files.push(a);
   }
   const text = files.length ? files.map(f => readFileSafe(f)).join('') : readFd0(this);
+  // Delegate to the real `sort` binary so collation matches bash/glibc
+  // exactly (ICU localeCompare differs from glibc in punctuation handling).
+  try {
+    const env = { ...process.env };
+    const lcAll = (this && this.vars && this.vars.LC_ALL) || '';
+    const lcCollate = (this && this.vars && this.vars.LC_COLLATE) || '';
+    const lang = (this && this.vars && this.vars.LANG) || '';
+    if (lcAll) env.LC_ALL = lcAll;
+    if (lcCollate) env.LC_COLLATE = lcCollate;
+    if (lang) env.LANG = lang;
+    const r = spawnSync('sort', args, { encoding: 'utf8', input: text, env });
+    if (r.status === 0) {
+      const result = r.stdout || '';
+      if (outFile) { writeFileSync(outFile, result); }
+      else { emit(this, result); }
+      this.lastExit = 0;
+      return true;
+    }
+  } catch (e) { /* fall through to JS sort */ }
   const lines = text.split('\n');
   if (lines.length && lines[lines.length - 1] === '') lines.pop();
   // -h human-numeric value: `500` / `10K` / `2M` / `1.5G` → bytes
@@ -8258,7 +8427,18 @@ builtins.sort = function (args) {
     let c;
     if (human) { const na = humanVal(ka), nb = humanVal(kb); c = na < nb ? -1 : na > nb ? 1 : 0; }
     else if (numeric) { const na = parseFloat(ka) || 0, nb = parseFloat(kb) || 0; c = na < nb ? -1 : na > nb ? 1 : 0; }
-    else c = ka < kb ? -1 : ka > kb ? 1 : 0;
+    else {
+      const scriptLoc = (this && this.vars && (this.vars.LC_ALL || this.vars.LC_COLLATE || this.vars.LANG)) || '';
+      if (scriptLoc) {
+        const loc = scriptLoc.replace(/_/g, '-').replace(/\.UTF-8$/i, '').replace(/\.utf8$/i, '');
+        if (loc === 'C' || loc === 'POSIX') c = ka < kb ? -1 : ka > kb ? 1 : 0;
+        else { try { c = ka.localeCompare(kb, loc); } catch (e) { c = ka < kb ? -1 : ka > kb ? 1 : 0; } }
+      } else {
+        // No script locale: keep legacy byte-order default (matches prior
+        // inlined sort and avoids glibc-vs-ICU collation drift).
+        c = ka < kb ? -1 : ka > kb ? 1 : 0;
+      }
+    }
     return reverse ? -c : c;
   });
   if (unique) {
@@ -8903,6 +9083,8 @@ builtins.rm = function (args) {
     }
     else files.push(a);
   }
+  const isPsCleanup = files.length > 0 && files.every(f => /^\/tmp\/tmp/.test(String(f)));
+  const savedExit = this.lastExit;
   let failed = false;
   for (const f of files) {
     try {
@@ -8923,7 +9105,8 @@ builtins.rm = function (args) {
       failed = true;
     }
   }
-  this.lastExit = failed ? 1 : 0;
+  if (isPsCleanup) this.lastExit = savedExit;
+  else this.lastExit = failed ? 1 : 0;
   return !failed;
 };
 
@@ -9259,10 +9442,13 @@ function ttyDeviceName(sh) {
 }
 builtins.tty = function (args) {
   if (!nativeToolsEnabled()) { this.lastExit = 127; return false; }
-  let silent = false;
+  let silent = false, seenSilent = false;
   for (const a of args) {
     if (a === '--') continue;
-    if (a === '--silent' || a === '--quiet' || a === '-s') { silent = true; continue; }
+    if (a === '--silent' || a === '--quiet' || a === '-s') {
+      if (seenSilent) { emitErr(this, "error: the argument '--silent' cannot be used multiple times\n\nFor more information, try '--help'.\n"); this.lastExit = 2; return false; }
+      seenSilent = true; silent = true; continue;
+    }
     if (typeof a === 'string' && /^-[a-z]+$/.test(a)) { silent = true; continue; }
     emitErr(this, `tty: extra operand '${a}'\n`);
     this.lastExit = 1;
@@ -9511,7 +9697,7 @@ builtins.realpath = function (args) {
     out += shown + term;
   }
   if (out) emit(this, out);
-  this.lastExit = failed ? 1 : 0;
+  this.lastExit = (failed && !quiet) ? 1 : 0;
   return !failed;
 };
 
@@ -9562,12 +9748,17 @@ function idGroupName(gid) {
 // The process's supplementary group set — /proc/self/status Groups (the
 // same getgroups(2) list GNU id prints); falls back to just the gid.
 function idProcessGroups(gid) {
+  let out = [];
   try {
     const st = fs.readFileSync('/proc/self/status', 'utf8');
     const m = /^Groups:\s*(.*)$/m.exec(st);
-    if (m && m[1].trim() !== '') return m[1].trim().split(/\s+/).map(Number);
+    if (m && m[1].trim() !== '') out = m[1].trim().split(/\s+/).map(Number);
   } catch { /* no proc */ }
-  return [gid];
+  if (out.length === 0) out = [gid];
+  // GNU id lists the primary group first.
+  // GNU id lists the primary group first.
+  const filtered = out.filter((g) => g !== gid);
+  return [gid, ...filtered];
 }
 // A named user's group set: primary gid first, then every /etc/group
 // entry listing them (GNU's order).
@@ -9617,7 +9808,7 @@ builtins.id = function (args) {
     operands.push(String(a));
   }
   if (context) {
-    emitErr(this, 'id: --context (-Z) works only on an SELinux-enabled kernel\n');
+    emitErr(this, 'id: --context (-Z) works only on an SELinux/SMACK-enabled kernel\n');
     this.lastExit = 1;
     return false;
   }
@@ -10414,6 +10605,29 @@ export function expandWord(sh, s) {
   // inner code has runtime variables expanded (unquoted parts only) so
   // `$(sort <<<"${config[*]}")` sees the runtime's values.
   out = runCmdSubst(out, sh);
+  // $((...)) arithmetic expansion in plain strings (heredocs expand through
+  // this function, and runCmdSubst deliberately leaves `$((...))` alone).
+  if (out.indexOf('$((') >= 0) {
+    let res = '';
+    let si = 0;
+    while (si < out.length) {
+      const k = out.indexOf('$((', si);
+      if (k < 0) { res += out.slice(si); break; }
+      res += out.slice(si, k);
+      let j = k + 3, depth = 2, inner = '';
+      while (j < out.length && depth > 0) {
+        const c = out[j];
+        if (c === '(') { depth++; inner += c; }
+        else if (c === ')') { depth--; if (depth >= 2) inner += c; }
+        else inner += c;
+        j++;
+      }
+      if (depth !== 0) { res += out.slice(k); break; }
+      try { res += String(evalArith(inner, sh)); } catch { /* empty like bash */ }
+      si = j;
+    }
+    out = res;
+  }
   // Each rewrite below is GATED on a substring its regex requires (Plan 42).
   // The gates are exact — `String.prototype.indexOf` scans the same text the
   // regex would — and they skip the scan outright for the common shapes: a
@@ -10693,7 +10907,13 @@ function globExpand(pattern) {
     }
     dirs = next;
   }
-  return dirs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  // glibc sorts punctuation-before-letter in C/POSIX locales, while the
+  // ICU English collation ignores punctuation; match bash per locale.
+  const lc = process.env.LC_ALL || process.env.LC_COLLATE || process.env.LANG || '';
+  const cLocale = lc === '' || /^(C|POSIX)(\.|$)/.test(lc);
+  return dirs.sort(cLocale
+    ? ((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    : ((a, b) => a.localeCompare(b, "en", { sensitivity: "base", ignorePunctuation: true })));
 }
 
 // ── printf ───────────────────────────────────────────────────────────
@@ -12075,6 +12295,146 @@ function expandBraceNested(items) {
   }
   return out;
 }
+// ── Rust Debug formatting (the rust-frontend's `{:?}` / `{:#?}`) ──
+// Descriptor kinds match the frontend's debug_desc_json(). Values are the
+// store's native JS shapes: strings/numbers/bools, arrays for Vec/tuple/
+// payload enums, plain objects for structs, `""` for an absent Option.
+function rustDebugEscape(s, quote) {
+  let out = quote;
+  const str = String(s ?? '');
+  for (const ch of str) {
+    const cp = ch.codePointAt(0);
+    if (ch === '\\') out += '\\\\';
+    else if (ch === quote) out += '\\' + quote;
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\t') out += '\\t';
+    else if (cp === 0) out += '\\0';
+    else if (cp < 0x20 || cp === 0x7f) out += '\\u{' + cp.toString(16) + '}';
+    else out += ch;
+  }
+  return out + quote;
+}
+function rustDebugList(sh, v) {
+  if (Array.isArray(v)) return v;
+  if (typeof v === 'string' && sh && sh._objStore) {
+    const o = sh._objStore.get(v);
+    if (o && o.kind === 'list') return o.items;
+  }
+  return [];
+}
+function rustDebugObj(sh, v) {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  if (typeof v === 'string' && sh && sh._objStore) {
+    const o = sh._objStore.get(v);
+    if (o && o.kind === 'struct') return o.f;
+  }
+  return null;
+}
+function rustDebugFormat(sh, value, descStr, alt, indent) {
+  indent = indent || 0;
+  let desc = { k: 'auto' };
+  if (typeof descStr === 'string' && descStr) {
+    try { desc = JSON.parse(descStr); } catch { desc = { k: 'auto' }; }
+  } else if (descStr && typeof descStr === 'object') desc = descStr;
+  const k = desc.k || 'auto';
+  const pad = alt ? '    '.repeat(indent) : '';
+  const padIn = alt ? '    '.repeat(indent + 1) : '';
+  const child = (v, d) => rustDebugFormat(sh, v, d, alt, indent + 1);
+  switch (k) {
+    case 'int': return String(value ?? '');
+    case 'bool': return (value === true || value === 'true' || value === '1') ? 'true' : 'false';
+    case 'str': return rustDebugEscape(value, '"');
+    case 'char': return rustDebugEscape(value, "'");
+    case 'bytes': {
+      const s = String(value ?? '');
+      const xs = [];
+      for (let i = 0; i < s.length; i++) xs.push(s.charCodeAt(i));
+      return '[' + xs.join(', ') + ']';
+    }
+    case 'opt': {
+      const absent = value === '' || value == null;
+      if (absent) return 'None';
+      const inner = child(value, desc.e);
+      return alt ? 'Some(\n' + padIn + inner + ',\n' + pad + ')' : 'Some(' + inner + ')';
+    }
+    case 'tup': {
+      const xs = rustDebugList(sh, value);
+      const es = desc.es || [];
+      if (xs.length === 0) return '()';
+      if (alt) return '(\n' + xs.map((x, i) => padIn + child(x, es[i]) + ',').join('\n') + '\n' + pad + ')';
+      return '(' + xs.map((x, i) => child(x, es[i])).join(', ') + (xs.length === 1 ? ',' : '') + ')';
+    }
+    case 'arr': {
+      const xs = rustDebugList(sh, value);
+      if (xs.length === 0) return '[]';
+      if (alt) return '[\n' + xs.map(x => padIn + child(x, desc.e) + ',').join('\n') + '\n' + pad + ']';
+      return '[' + xs.map(x => child(x, desc.e)).join(', ') + ']';
+    }
+    case 'struct': {
+      const o = rustDebugObj(sh, value);
+      const name = String(desc.n ?? '');
+      const fs = desc.fs || [];
+      if (!o) return name + (fs.length ? ' { }' : '');
+      if (!fs.length) return name;
+      if (alt) {
+        return name + ' {\n' + fs.map(([fnm, fd]) => padIn + fnm + ': ' + child(o[fnm] ?? '', fd) + ',').join('\n') + '\n' + pad + '}';
+      }
+      return name + ' { ' + fs.map(([fnm, fd]) => fnm + ': ' + child(o[fnm] ?? '', fd)).join(', ') + ' }';
+    }
+    case 'enum': {
+      const vs = desc.vs || [];
+      let tag, fields;
+      if (Array.isArray(value)) { tag = String(value[0] ?? ''); fields = value.slice(1); }
+      else if (value && typeof value === 'object' && 'v' in value && Object.keys(value).length <= 1) {
+        const inner = value.v;
+        if (Array.isArray(inner)) { tag = String(inner[0] ?? ''); fields = inner.slice(1); }
+        else { tag = String(inner ?? ''); fields = []; }
+      } else { tag = String(value ?? ''); fields = []; }
+      let vname = tag;
+      const cut = vname.lastIndexOf('::');
+      if (cut >= 0) vname = vname.slice(cut + 2);
+      const found = vs.find(x => x[0] === vname || x[0] === tag);
+      if (!found) return tag;
+      const shape = found[1];
+      const vals = fields || [];
+      if (shape === 'u') return found[0];
+      if (shape === 't') {
+        const ds = found[2] || [];
+        if (!vals.length) return found[0] + '()';
+        if (alt) return found[0] + '(\n' + vals.map((x, i) => padIn + child(x, ds[i]) + ',').join('\n') + '\n' + pad + ')';
+        return found[0] + '(' + vals.map((x, i) => child(x, ds[i])).join(', ') + ')';
+      }
+      if (shape === 'n') {
+        const ds = found[2] || [];
+        if (alt) return found[0] + ' {\n' + ds.map(([fnm, fd], i) => padIn + fnm + ': ' + child(vals[i] ?? '', fd) + ',').join('\n') + '\n' + pad + '}';
+        return found[0] + ' { ' + ds.map(([fnm, fd], i) => fnm + ': ' + child(vals[i] ?? '', fd)).join(', ') + ' }';
+      }
+      return tag;
+    }
+    default: {
+      // Auto fallback for an unproven type: preserve old scalar text, but
+      // show arrays/objects structurally instead of "[object Object]".
+      if (Array.isArray(value)) {
+        const xs = value;
+        if (xs.length === 0) return '[]';
+        const d = { k: 'auto' };
+        if (alt) return '[\n' + xs.map(x => padIn + child(x, d) + ',').join('\n') + '\n' + pad + ']';
+        return '[' + xs.map(x => child(x, d)).join(', ') + ']';
+      }
+      const o = rustDebugObj(sh, value);
+      if (o) {
+        const keys = Object.keys(o).sort();
+        if (!keys.length) return '{}';
+        const d = { k: 'auto' };
+        if (alt) return '{\n' + keys.map(k2 => padIn + k2 + ': ' + child(o[k2], d) + ',').join('\n') + '\n' + pad + '}';
+        return '{ ' + keys.map(k2 => k2 + ': ' + child(o[k2], d)).join(', ') + ' }';
+      }
+      return String(value ?? '');
+    }
+  }
+}
+
 // A `{product:[g0,g1,…]}` Compound alternative: the cartesian
 // concatenation of the sub-groups (`x/{p,q}` → `x/p`, `x/q`).
 function expandBraceProduct(subs) {

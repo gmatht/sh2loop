@@ -1,0 +1,16 @@
+# pin-mutation ratchet: one row per tranche (tranche<TAB>cap<TAB>covered).
+# `cap` is the largest allowed anti-vacuity gap; `covered` is the number of
+# MAPPED pins behind a mutation row when the tranche closed.
+# Rules enforced by harness/pin-mutation-ledger.sh --check:
+#   - a tranche must lower the cap by at least PIN_MUTATION_RATCHET_STEP (10),
+#   - a tranche must GROW the covered count (no zero-improvement tranche),
+#   - the newest cap must sit at least one full step ABOVE the measured gap,
+#   - the newest covered count must equal the live ledger's count, so a new
+#     MAPPED pin without a row breaks the check instead of widening the gap,
+#   - a row may never raise the cap ("regressed upward"),
+#   - VERUS.md may not name a tranche that has no row here.
+# harness/pin-mutation-ratchet-selftest.sh feeds hostile tables to prove each
+# rule fires. Edit this file deliberately: it is the improvement contract.
+4	755	76
+5	743	80
+6	733	81

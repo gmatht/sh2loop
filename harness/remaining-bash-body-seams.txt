@@ -1,0 +1,184 @@
+# M6 remaining body __sh_bash( / __sh_bash_in( / bash -c sites — audit artifact
+# Generated over the rendered corpus sh2perl/examples (556 programs) with otranspilerl-cli --target py.
+# Source files: /tmp/sh2_seam_audit/seam_scan.json (render counts) + seam_classified.json (per-line classification).
+# NOT committed, pushed, or opened as a PR — per M6 instructions.
+
+## 1. Aggregate counts by seam pattern (body scopes only)
+
+| Pattern | Body call sites | Programs |
+|---|---|---|
+| __sh_bash( | 40 | 32 |
+| __sh_bash_in( | 1 | 1 |
+| bash -c | 37 | 28 |
+
+Note: `bash -c` body sites here are the __sh_cap(["bash", "-c", …]) spellings the census counts under shellTextArgv/bashText. They are the same seam class the mission's bashReentry -> bash -c move is about.
+
+## 2. Remaining site rows, per refused-reason class
+
+Each row: program | render line | class | why it is still bash (one line) | snippet (truncated)
+
+### 2.1 herestring-via-bash (5 sites)
+
+| Program | Line | Class | Why still bash | Snippet |
+|---|---|---|---|---|
+| 000__04h_complex_examples.sh | 54 | herestring-via-bash | herestring payload re-enters bash instead of __sh_here(argv, data+chr(10)) | here_string_result = __sh_bash("( 'tr' 'a-z' 'A-Z' ) <<<'hello world'", (), __sh_env()).stdout.decode().rstrip("\n") |
+| 015_grep_advanced.sh | 24 | herestring-via-bash | herestring payload re-enters bash instead of __sh_here(argv, data+chr(10)) | matched = __sh_bash("( 'grep' '-c' '.*' ) <<<'test'", (), __sh_env()).stdout.decode().rstrip("\n") |
+| 016_grep_basic.sh | 26 | herestring-via-bash | herestring payload re-enters bash instead of __sh_here(argv, data+chr(10)) | matched = __sh_bash("( 'grep' '-c' '.*' ) <<<'test'", (), __sh_env()).stdout.decode().rstrip("\n") |
+| 017_grep_context.sh | 39 | herestring-via-bash | herestring payload re-enters bash instead of __sh_here(argv, data+chr(10)) | matched = __sh_bash("( 'grep' '-c' '.*' ) <<<'test'", (), __sh_env()).stdout.decode().rstrip("\n") |
+| 019_grep_regex.sh | 40 | herestring-via-bash | herestring payload re-enters bash instead of __sh_here(argv, data+chr(10)) | matched = __sh_bash("( 'grep' '-c' '.*' ) <<<'test'", (), __sh_env()).stdout.decode().rstrip("\n") |
+
+Recommended next cut (M6a): these are the herestring arm's __sh_bash_in customers. The renderer already has __sh_here([argv…], data+chr(10)). Add a herestring arm that tries run_spec first and falls back to the __sh_bash_in text path on failure, route through rc_effect, keep the fallback. Verify with 063_18_complex_here_string, parse-herestring, and a ‘… >/dev/null <<< data’ witness (bash==python3, no __sh_bash_in( and no "bash", "-c"). Add + __sh_here\(? and - __sh_bash_in\(? shape pins for those programs to py-golden-shapes.txt.
+
+### 2.2 binary-predicate (7 sites)
+
+| Program | Line | Class | Why still bash | Snippet |
+|---|---|---|---|---|
+| 064_23_complex_error_handling_traps.sh | 13 | binary-predicate | test-operator shape needs native verdict (FsPredicate / test arm) | atexit.register(lambda: sys.stdout.write(__sh_bash("echo \"Cleaning up...\"; rm -f /tmp/064_23_temp_*", (), __sh_env()).stdout.decode())) |
+| 064_hard_to_generate.sh | 170 | binary-predicate | test-operator shape needs native verdict (FsPredicate / test arm) | atexit.register(lambda: sys.stdout.write(__sh_bash("echo \"Cleaning up...\"; rm -f /tmp/064_hard_temp_*", (), __sh_env()).stdout.decode())) |
+| dollar-question-in-bracket.sh | 14 | binary-predicate | stderr-redirect command misread as predicate (dpkg-query 2>&1); native __sh_cap stderr path available | LIBSSL = __sh_bash("( 'dpkg-query' '-f' '${db:Status-Abbrev}' '-W' 'libssl1.0.?' ) 2>&1", (), __sh_env()).stdout.decode().rstrip("\n") |
+| parse-db-status-fmt.sh | 11 | binary-predicate | stderr-redirect command misread as predicate (dpkg-query 2>&1); native __sh_cap stderr path available | LIBSSL = __sh_bash("( 'dpkg-query' '-f' '${db:Status-Abbrev}\\t${binary:Package}\\n' '-W' 'libssl1.0.?' ) 2>&1", (), __sh_env()).stdout.decode().rstrip("\n") |
+| qx-sed-in-command-var.sh | 11 | binary-predicate | stdin-redirect command misread as predicate (sed </dev/null); native __sh_cap_file path available | result = __sh_bash("( 'sed' '-n' 's/foo/bar/p' ) <'/dev/null'", (), __sh_env()).stdout.decode().rstrip("\n") |
+| qx-var-builtin-sed.sh | 11 | binary-predicate | stdin-redirect command misread as predicate (sed </dev/null); native __sh_cap_file path available | all_interfaces = __sh_bash("( 'sed' '-n' 's/.*//p' ) <'/dev/null'", (), __sh_env()).stdout.decode().rstrip("\n") |
+| sed-redirect-to-qx.sh | 11 | binary-predicate | stdin-redirect command misread as predicate (sed </dev/null); native __sh_cap_file path available | result = __sh_bash("( 'sed' '-n' 's/foo/bar/p' ) <'/dev/null'", (), __sh_env()).stdout.decode().rstrip("\n") |
+
+Recommended next cut (M6b): 5 of 7 rows are misclassified — they are stdin/stderr-redirect commands (dpkg-query 2>&1 and sed </dev/null), not [-nt/-ot/-ef/-O/-N/-G] predicates. The real predicate class is small in this corpus. Verify FsPredicate::parse against the six flag spellings and the renderer's six guarded arms against the mission's named LLM-body seams (not only this corpus).
+
+### 2.3 shell-text-argv (1 sites)
+
+| Program | Line | Class | Why still bash | Snippet |
+|---|---|---|---|---|
+| parse-dollar-paren-pipe.sh | 39 | shell-text-argv | static argv still hands text to bash -c instead of __sh_cap(argv) | ((r := __sh_fork_capture("print(\"before\")\n__sh_pr = __sh_bash(\"( 'echo' 'sub' )  | 'cat'\", (), __sh_env())\nsys.stdout.write(__sh_pr.stdout.decode())\nprint(\"after\")")) or s… |
+
+Recommended next cut (M6e): one site, high reentry-audit visibility. The snippet is a multi-line captured body ending in a __sh_cap(["bash", "-c", "x=${?}"], __sh_env()) status capture. Native path is a status-capture verdict, not a deparsed bash line. Inspect parse-dollar-paren-pipe.sh L39 first.
+
+### 2.4 compound-redirect (14 sites)
+
+| Program | Line | Class | Why still bash | Snippet |
+|---|---|---|---|---|
+| 000__04h_complex_examples.sh | 51 | compound-redirect | compound list (`;`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | process_result = __sh_bash("( __ps_tmp0=$('mktemp'); 'sort' 'file1.txt' 1>\"$__ps_tmp0\"; __ps_tmp1=$('mktemp'); 'sort' 'file2.txt' 1>\"$__ps_tmp1\"; 'comm' '-23' \"$__ps_tmp0\" \"… |
+| 058_advanced_bash_idioms.sh | 133 | compound-redirect | compound list (`||`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | file_info = (__sh_bash("'stat' '-c' '%s %y' 'nonexistent_file' 2>'/dev/null' || 'echo' 'File not found'", (), __sh_env()).stdout.decode().rstrip("\n")) |
+| arith-ambiguous-double-paren.sh | 19 | compound-redirect | compound list (`;`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | __sh_pr = __sh_bash("( 'gzip' '-cdfq' '--' \"${file}\" ; 'echo' \"${?}\" >&4 )  | 'cat'", (), __sh_env()) |
+| complex-command-substitution.sh | 16 | compound-redirect | compound list (`;`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | result = (__sh_bash("'gzip' '-cdfq' '--' \"${d}\"'/f1' 2>'/dev/null'; 'gzip' '-cdfq' '--' \"${d}\"'/f2' 2>'/dev/null'", (), __sh_env()).stdout.decode().rstrip("\n")) |
+| double-paren-subshell.sh | 16 | compound-redirect | compound list (`;`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | result = (__sh_bash("'gzip' '-cdfq' '--' \"${d}\"'/f1' 2>'/dev/null'; 'gzip' '-cdfq' '--' \"${d}\"'/f2' 2>'/dev/null'", (), __sh_env()).stdout.decode().rstrip("\n")) |
+| grep_p.sh | 69 | compound-redirect | compound list (`||`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | CPID = (__sh_bash("'pgrep' '-P' \"${BGPID}\" 'no-such-name-xyz' 2>'/dev/null' || 'true'", (), __sh_env()).stdout.decode().rstrip("\n")) |
+| heredoc-redirects-same-line.sh | 31 | compound-redirect | compound list (`||`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | print(f"heredoc+redirects output=[{(__sh_bash("'cat' \"${tmpf}\" 2>'/dev/null' || 'echo' '(empty)'", (), __sh_env()).stdout.decode().rstrip("\n"))}]\n", end="") |
+| keyword-in-arg.sh | 19 | compound-redirect | compound list (`||`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | print(f"dd output file size={(__sh_bash("'stat' '-c%s' \"${tmpf}\" 2>'/dev/null' || 'wc' '-c' 0<\"$tmpf\"", (), __sh_env()).stdout.decode().rstrip("\n"))}\n", end="") |
+| nested-subshell-paren.sh | 18 | compound-redirect | compound list (`;`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | result = __sh_bash("( ( 'gzip' '-cdfq' '--' \"${file1}\" 2>'/dev/null'; 'gzip' '-cdfq' '--' \"${file2}\" 2>'/dev/null' ) ) 3>&- 5<&- <'/dev/null'", (), __sh_env()).stdout.decode().… |
+| parse-eval-multiline.sh | 14 | compound-redirect | stderr redirect / fd dup inside one __sh_bash text — deferred to M6c (2>/dup fds) | __sh_pr = __sh_bash("'echo' 'doselect is a function' 2>'/dev/null' | 'head' '-1'", (), __sh_env()) |
+| parse-heredoc-redirect-chain.sh | 14 | compound-redirect | compound list (`||`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | print(f"heredoc+redirect-chain output=[{(__sh_bash("'cat' \"${tmpf}\" 2>'/dev/null' || 'echo' '(empty)'", (), __sh_env()).stdout.decode().rstrip("\n"))}]\n", end="") |
+| parse-standalone-redirect.sh | 17 | compound-redirect | compound list (`||`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | print(f"standalone redirect file size={(__sh_bash("'stat' '-c%s' 'somefile' 2>'/dev/null' || 'wc' '-c' 0<'somefile'", (), __sh_env()).stdout.decode().rstrip("\n"))}\n", end="") |
+| question-in-singlequote.sh | 11 | compound-redirect | stderr redirect / fd dup inside one __sh_bash text — deferred to M6c (2>/dup fds) | LIBSSL = __sh_bash("( 'dpkg-query' '-W' 'libssl1.0.?' ) 2>&1", (), __sh_env()).stdout.decode().rstrip("\n") |
+| realpath-cmdsub.sh | 41 | compound-redirect | compound list (`||`) inside one __sh_bash text — not a single run_spec; defer to M6c or split | stderr = (__sh_bash("'cat' '/tmp/realpath_stderr.'\"${__SH2_PID}\" 2>'/dev/null' || 'true'", tuple(_sh_args), dict(__sh_env(), **{k: str(v) for k, v in list(locals().items()) if is… |
+
+Recommended next cut (M6c/M6f): highest-count remaining class (14 body sites across 13 programs). Most are not a single-run opportunity. The ;/|| compound-list cases need either a run_spec compound extension or a split. The 2>/dev/null / 2>&1 / >&4 cases are the M6c 2>/fd-dup class the plan defers. The pipeline-text cases (9, including parse-eval-multiline.sh reclassified here) are M6f. Do not treat as an M6 single-cut win.
+
+### 2.5 redirected-command (11 sites)
+
+| Program | Line | Class | Why still bash | Snippet |
+|---|---|---|---|---|
+| 018_grep_params.sh | 107 | redirected-command | single-command stdin-redirect body site; native capture/__sh_cap_file path available | print(f"  -A 2 lines: {__sh_bash("( 'wc' '-l' ) <'/tmp/grep_out.txt'", (), __sh_env()).stdout.decode().rstrip("\n")} (expected 3)") |
+| 018_grep_params.sh | 110 | redirected-command | single-command stdin-redirect body site; native capture/__sh_cap_file path available | print(f"  -B 2 lines: {__sh_bash("( 'wc' '-l' ) <'/tmp/grep_out.txt'", (), __sh_env()).stdout.decode().rstrip("\n")} (expected 3)") |
+| 018_grep_params.sh | 113 | redirected-command | single-command stdin-redirect body site; native capture/__sh_cap_file path available | print(f"  -C 1 lines: {__sh_bash("( 'wc' '-l' ) <'/tmp/grep_out.txt'", (), __sh_env()).stdout.decode().rstrip("\n")} (expected 3)") |
+| 018_grep_params.sh | 147 | redirected-command | single-command stdin-redirect body site; native capture/__sh_cap_file path available | print(f"  -w word match lines: {__sh_bash("( 'wc' '-l' ) <'/tmp/grep_out.txt'", (), __sh_env()).stdout.decode().rstrip("\n")} (expected 1)") |
+| 063_20_final_complex_construct.sh | 32 | redirected-command | single-command stdin-redirect body site; native __sh_cap_file path available (variable path OK) | __sh_a2_ = __sh_bash("wc -l < \"${files[i]}\"", (), __sh_env()).stdout.decode().strip() |
+| 063_hard_to_parse.sh | 314 | redirected-command | single-command stdin-redirect body site; native __sh_cap_file path available (variable path OK) | __sh_a8_ = __sh_bash("wc -l < \"${files[i]}\"", (), __sh_env()).stdout.decode().strip() |
+| 064_14_nested_command_substitution_arithmetic.sh | 13 | redirected-command | single-command stdin-redirect body site; native __sh_cap_file path available (variable path OK) | __sh_a0_ = __sh_bash("wc -l < /etc/passwd", (), __sh_env()).stdout.decode().strip() |
+| 064_14_nested_command_substitution_arithmetic.sh | 14 | redirected-command | single-command stdin-redirect body site; native __sh_cap_file path available (variable path OK) | __sh_a1_ = __sh_bash("wc -l < /etc/group", (), __sh_env()).stdout.decode().strip() |
+| 064_hard_to_generate.sh | 105 | redirected-command | single-command stdin-redirect body site; native __sh_cap_file path available (variable path OK) | __sh_a0_ = __sh_bash("wc -l < /etc/passwd", (), __sh_env()).stdout.decode().strip() |
+| 064_hard_to_generate.sh | 106 | redirected-command | single-command stdin-redirect body site; native __sh_cap_file path available (variable path OK) | __sh_a1_ = __sh_bash("wc -l < /etc/group", (), __sh_env()).stdout.decode().strip() |
+| parse-heredoc-redirect-chain.sh | 13 | redirected-command | heredoc payload still re-enters bash via __sh_bash text instead of a capture/helper path | open(tmpf, "w").write(__sh_bash("'cat' <<__HEREDOC__\nhello\n__HEREDOC__", (), __sh_env()).stdout.decode()) |
+
+Recommended next cut (M6e): the 4 018_grep_params.sh wc -l < /tmp/grep_out.txt rows and the 6 wc -l < /etc/passwd / wc -l < /etc/group rows are single-command stdin-redirect body sites; the M6e __sh_cap_file(["wc", "-l"], path) path covers them (path may be a variable). The parse-heredoc-redirect-chain.sh heredoc row is a heredoc payload — reclassify as heredoc-via-bash, not a simple stdin redirect.
+
+### 2.6 unknown (2 sites)
+
+| Program | Line | Class | Why still bash | Snippet |
+|---|---|---|---|---|
+| 062_12_complex_string_interpolation.sh | 15 | unknown | builtin default `$(echo ~)` is a shell-text argv seam (M6d default-case), not a literal external | message = f"Hello, {__sh_param_or(os.environ.get("USER", ""), __sh_cap(["whoami"]))}! Your home is {__sh_param_or(os.environ.get("HOME", ""), __sh_bash("echo $(echo ~)", (), __sh_e… |
+| 062_hard_to_lex.sh | 61 | unknown | builtin default `$(echo ~)` is a shell-text argv seam (M6d default-case), not a literal external | message = f"Hello, {__sh_param_or(os.environ.get("USER", ""), __sh_cap(["whoami"], __sh_env()))}! Your home is {__sh_param_or(os.environ.get("HOME", ""), __sh_bash("echo $(echo ~)"… |
+
+Recommended next cut: reclassify before cutting. The echo $(echo ~) rows are a shell-text argv seam in an f"...{__sh_bash("echo $(echo ~)"..)}" interpolation (M6d). The parse-eval-multiline.sh row was reclassified to compound-redirect (pipeline text inside __sh_bash) in this final pass.
+
+## 3. Ranked next M6 cuts by refused class
+
+Order: classes that still have a native path in M6 first, by site count and by how directly a single cut removes them.
+
+| Rank | Refused class | Body sites | Programs | Native path available in M6 | Recommended next cut |
+|---|---|---|---|---|---|
+| 1 | herestring-via-bash | 5 | 5 | M6a: run_spec herestring arm -> __sh_here([argv…], data+chr(10)) via rc_effect; fallback __sh_bash_in text path kept | Add the herestring run_spec arm to the renderer, guard it behind run_spec(stmts) success, route through rc_effect, keep fallback. Verify with 063_18_complex_here_string, parse-herestring, and a ‘… >/dev/null <<< data’ witness (bash==python3, no __sh_bash_in( / no "bash", "-c"). Add + __sh_here\(? and - __sh_bash_in\(? shape pins for those programs to py-golden-shapes.txt. |
+| 2 | redirected-command (stdin-redirect) | 11 | 6 | M6e: __sh_cap_file([head…], path) for literal-head single-command stdin-redirect (path may be a variable). The 6 wc -l < /etc/passwd / wc -l < /etc/group + 4 wc -l < /tmp/grep_out.txt rows are the target. | Add the stdin-redirect capture arm (__sh_cap_file) to the renderer for the literal-head single-command case, with a variable path allowance. Verify the named wc -l < file bodies bash==python3, no "bash", "-c". |
+| 3 | binary-predicate | 7 | 7 | M6b: FsPredicate enum + parse(flag) + guarded renderer arms. BUT 5 of 7 are misclassified (stdin/stderr-redirect commands), so the real predicate count in this corpus is 2, both misclassified. Verify against the mission's 6 named LLM-body seams, not only this corpus. | Run FsPredicate::parse against the six flag spellings and the renderer's six guarded arms; confirm the named LLM bodies render native. Do not count the dpkg-query 2>&1 / sed </dev/null rows here. |
+| 4 | shell-text-argv | 1 | 1 | M6e/M6f: status-capture verdict for the trailing bash -c status read; the multi-line capture body is the harder part. | Inspect parse-dollar-paren-pipe.sh L39 first; the cut is the status-capture path, not the surrounding multi-line body. Low site count, high reentry-audit visibility. |
+| 5 | compound-redirect (2>/>&/| fd semantics + pipeline text) | 14 | 13 | M6c (2>/dup fds) / M6f (pipe verdict). Deferred in the plan; no single-run M6native cut removes these without extending run_spec. | Do not treat as an M6 single-cut win. Fold the pipe-text case into M6f and the 2>/>& cases into M6c; otherwise leave them as the deferred class. |
+| 6 | unknown (builtin-default $(echo ~)) | 2 | 2 | M6d (builtin default). | Reclassify, then cut under M6d. |
+
+## 4. Per-program rollup (programs that still have a body seam)
+
+| Program | __sh_bash( | __sh_bash_in( | bash -c | Classes present |
+|---|---|---|---|---|
+| 000__03_file_manipulation_commands.sh | 0 | 0 | 1 | — |
+| 000__04a_basic_command_substitution.sh | 0 | 0 | 2 | — |
+| 000__04e_file_manipulation.sh | 0 | 0 | 1 | — |
+| 000__04h_complex_examples.sh | 2 | 0 | 2 | compound-redirect, herestring-via-bash |
+| 012_process_substitution.sh | 0 | 0 | 2 | — |
+| 015_grep_advanced.sh | 1 | 0 | 0 | herestring-via-bash |
+| 016_grep_basic.sh | 1 | 0 | 0 | herestring-via-bash |
+| 017_grep_context.sh | 1 | 0 | 0 | herestring-via-bash |
+| 018_grep_params.sh | 4 | 0 | 2 | redirected-command |
+| 019_grep_regex.sh | 1 | 0 | 0 | herestring-via-bash |
+| 042_process_substitution_advanced.sh | 0 | 0 | 2 | — |
+| 058_advanced_bash_idioms.sh | 1 | 0 | 0 | compound-redirect |
+| 062_12_complex_string_interpolation.sh | 1 | 0 | 0 | unknown |
+| 062_hard_to_lex.sh | 1 | 0 | 0 | unknown |
+| 063_20_final_complex_construct.sh | 1 | 0 | 0 | redirected-command |
+| 063_hard_to_parse.sh | 1 | 0 | 0 | redirected-command |
+| 064_14_nested_command_substitution_arithmetic.sh | 2 | 0 | 0 | redirected-command |
+| 064_23_complex_error_handling_traps.sh | 1 | 0 | 0 | binary-predicate |
+| 064_hard_to_generate.sh | 3 | 0 | 0 | binary-predicate, redirected-command |
+| 083_process_sub_missing_files.sh | 0 | 0 | 2 | — |
+| 999_pwd.sh | 0 | 0 | 1 | — |
+| arith-ambiguous-double-paren.sh | 1 | 0 | 0 | compound-redirect |
+| check-qx-aa-exec.sh | 0 | 0 | 1 | — |
+| complex-command-substitution.sh | 1 | 0 | 0 | compound-redirect |
+| complex-pipe-subshell.sh | 0 | 0 | 1 | — |
+| dollar-positional-arithmetic.sh | 0 | 0 | 1 | — |
+| dollar-question-in-bracket.sh | 1 | 0 | 0 | binary-predicate |
+| double-bracket-and-chain.sh | 0 | 0 | 1 | — |
+| double-paren-subshell.sh | 1 | 0 | 0 | compound-redirect |
+| grep_p.sh | 1 | 0 | 0 | compound-redirect |
+| heredoc-backtick-quote-span.sh | 0 | 0 | 1 | — |
+| heredoc-redirects-same-line.sh | 1 | 0 | 0 | compound-redirect |
+| heredoc-singlequote-span.sh | 0 | 0 | 1 | — |
+| heredoc-with-braces.sh | 0 | 0 | 1 | — |
+| keyword-in-arg.sh | 1 | 0 | 0 | compound-redirect |
+| lex-dot-in-var.sh | 0 | 0 | 2 | — |
+| nested-subshell-paren.sh | 1 | 0 | 0 | compound-redirect |
+| parse-db-status-fmt.sh | 1 | 0 | 0 | binary-predicate |
+| parse-dollar-paren-or.sh | 0 | 0 | 1 | — |
+| parse-dollar-paren-pipe.sh | 1 | 0 | 1 | shell-text-argv |
+| parse-dot-after-var.sh | 0 | 0 | 2 | — |
+| parse-ef-test-operator.sh | 0 | 0 | 2 | — |
+| parse-error-block-in-pipeline.sh | 0 | 0 | 1 | — |
+| parse-eval-multiline.sh | 1 | 0 | 0 | compound-redirect |
+| parse-heredoc-dollar-at.sh | 0 | 1 | 0 | — |
+| parse-heredoc-or-dangling.sh | 0 | 0 | 1 | — |
+| parse-heredoc-redirect-chain.sh | 2 | 0 | 0 | compound-redirect, redirected-command |
+| parse-multi-command-while-condition.sh | 0 | 0 | 1 | — |
+| parse-redirect-in-case-body.sh | 0 | 0 | 1 | — |
+| parse-standalone-redirect.sh | 1 | 0 | 0 | compound-redirect |
+| ps-system-call.sh | 0 | 0 | 1 | — |
+| question-in-singlequote.sh | 1 | 0 | 0 | compound-redirect |
+| qx-sed-in-command-var.sh | 1 | 0 | 0 | binary-predicate |
+| qx-var-builtin-sed.sh | 1 | 0 | 0 | binary-predicate |
+| realpath-cmdsub.sh | 1 | 0 | 0 | compound-redirect |
+| redirect-all.sh | 0 | 0 | 1 | — |
+| sed-redirect-to-qx.sh | 1 | 0 | 0 | binary-predicate |
+| test_simple_function.sh | 0 | 0 | 1 | — |
+
+## 5. Method and caveats
+
+- Scope: the rendered corpus sh2perl/examples/*.sh (556 programs) rendered with otranspilerl-cli --target py. The mission's named LLM-generated bodies in dist/prod/yq-0.18-LLM-HTTP-bodies/ are NOT in this checkout (no such directory found), so this audit covers the rendered corpus only and flags the LLM-body predicates separately.
+- Helper scope split: body lines = non-indented top-level program lines; helper lines = lines inside def __sh_* blocks. This mirrors the census helper/body partition; it is approximate for multi-def helpers.
+- Classification is regex-based on the rendered text of each __sh_bash( body line. Misclassifications are flagged inline (the dpkg-query 2>&1 / sed </dev/null rows read as binary-predicate by the -[otefOGN] regex but are redirect commands; the reason field says so). parse-eval-multiline.sh was reclassified to compound-redirect (pipeline text inside __sh_bash) in this final pass.
+- This artifact is derived from an aggregation step (render every program, split body/helper, extract __sh_bash( body lines, classify), not from hand-written guesses.
+- No commit, push, or PR was made. The artifact file itself is in the repo; the working render body/helper files are in /tmp/sh2_seam_audit/ for this session.

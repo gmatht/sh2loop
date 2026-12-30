@@ -38,8 +38,10 @@ LOG="$OUT/verdicts.log"
 CAP="$ROOT/harness/cap-capture.pl"
 mkdir -p "$OUT"; touch "$LOG"
 [ -x "$CLI" ] || { echo "fail-py: CLI missing: $CLI (build otranspilerl-cli)" >&2; exit 2; }
-command -v python3 >/dev/null || { echo "fail-py: python3 not installed" >&2; exit 2; }
+PYTHON_BIN="$(command -v python3)" || { echo "fail-py: python3 not installed" >&2; exit 2; }
 command -v perl >/dev/null || { echo "fail-py: perl (cap-capture) not installed" >&2; exit 2; }
+HERMETIC="$ROOT/harness/hermetic-env.sh"
+[ -x "$HERMETIC" ] || { echo "fail-py: missing $HERMETIC" >&2; exit 2; }
 
 pass=0; fail=0; skip=0; resumed=0
 for f in "$EX"/"$prefix"*.sh; do
@@ -63,7 +65,7 @@ for f in "$EX"/"$prefix"*.sh; do
   ref="$OUT/$name.ref"; act="$OUT/$name.out"
   : >"$ref"; : >"$act"
   bash_rc=0
-  ( cd "$d" && env -u BASH_ENV timeout "$TMO" bash prog.sh ) 2>/dev/null | perl "$CAP" 1048576 stdout > "$ref"
+  ( cd "$d" && timeout "$TMO" "$HERMETIC" bash prog.sh ) 2>/dev/null | perl "$CAP" 1048576 stdout > "$ref"
   bash_rc=${PIPESTATUS[0]}
   # `$0`: the reference is `bash prog.sh` in $d, so its `$0` is the relative
   # string "prog.sh". The render reads `$0` as
@@ -71,7 +73,7 @@ for f in "$EX"/"$prefix"*.sh; do
   # reports "prog.py" and 057_case fails on the filename alone. Only the
   # python side gets it — bash defines $0 itself.
   py_rc=0
-  ( cd "$d" && SH2_ARGV0=prog.sh timeout "$TMO" python3 prog.py ) 2>/dev/null | perl "$CAP" 1048576 stdout > "$act"
+  ( cd "$d" && SH2_ARGV0=prog.sh timeout "$TMO" "$HERMETIC" "$PYTHON_BIN" prog.py ) 2>/dev/null | perl "$CAP" 1048576 stdout > "$act"
   py_rc=${PIPESTATUS[0]}
   if [ "$py_rc" != 124 ] && [ "$bash_rc" != 124 ] && [ "$py_rc" = "$bash_rc" ] \
      && cmp -s "$ref" "$act"; then

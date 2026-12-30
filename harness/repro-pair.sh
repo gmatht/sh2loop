@@ -24,7 +24,7 @@ case "$FE" in
       fish-sh-go) BIN="$FE_DIR/fish-sh-go"; EXT=fish;;
       go-sh) BIN="$FE_DIR/go-sh"; EXT=go;;
       powershell-sh-go) BIN="$FE_DIR/powershell-sh-go"; EXT=ps1;;
-      rust-frontend) BIN="$FE_DIR/target/debug/rust-frontend"; EXT=rs;;
+      rust-frontend) BIN="$FE_DIR/target/release/rust-frontend"; [ -x "$BIN" ] || BIN="$FE_DIR/target/debug/rust-frontend"; EXT=rs;;
       zig-sh-go) BIN="$FE_DIR/zig-sh-go"; EXT=zig;;
     esac
     SRC="$FE_DIR/testdata/$EX"

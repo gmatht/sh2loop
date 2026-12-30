@@ -1,0 +1,70 @@
+--- a/src/corelib/thread/qthread_unix.cpp
++++ b/src/corelib/thread/qthread_unix.cpp
+@@ -57,7 +57,8 @@
+ # define SCHED_IDLE    5
+ #endif
+ 
+-#if defined(Q_OS_DARWIN) || !defined(Q_OS_ANDROID) && !defined(Q_OS_OPENBSD) && defined(_POSIX_THREAD_PRIORITY_SCHEDULING) && (_POSIX_THREAD_PRIORITY_SCHEDULING-0 >= 0)
++#if (defined(Q_OS_DARWIN) || !defined(Q_OS_ANDROID) && !defined(Q_OS_OPENBSD) && defined(_POSIX_THREAD_PRIORITY_SCHEDULING) && (_POSIX_THREAD_PRIORITY_SCHEDULING-0 >= 0)) \
++    && !defined(__FILC__)
+ #define QT_HAS_THREAD_PRIORITY_SCHEDULING
+ #endif
+ 
+@@ -349,7 +350,11 @@
+ {
+     auto setit = [](const char *name) {
+ #  if defined(Q_OS_LINUX) && !defined(QT_LINUXBASE)
++#    if defined(__FILC__)
++        prctl(PR_SET_NAME, name, 0, 0, 0);
++#    else
+         prctl(PR_SET_NAME, (unsigned long)name, 0, 0, 0);
++#    endif
+ #  elif defined(Q_OS_DARWIN)
+         pthread_setname_np(name);
+ #  elif defined(Q_OS_QNX)
+--- a/src/testlib/qtestcrashhandler_unix.cpp
++++ b/src/testlib/qtestcrashhandler_unix.cpp
+@@ -585,6 +585,7 @@
+     freeAlternateStack();
+ }
+ 
++#if defined(SA_ONSTACK) && !defined(Q_OS_TVOS) && !defined(Q_OS_WATCHOS) && !defined(__FILC__)
+ static auto alternateStackSize() noexcept
+ {
+     struct R { size_t size, pageSize; };
+@@ -600,12 +601,13 @@
+ 
+     return R{ size + pageSize, pageSize };
+ }
++#endif
+ 
+ int FatalSignalHandler::setupAlternateStack()
+ {
+     // tvOS/watchOS both define SA_ONSTACK (in sys/signal.h) but mark sigaltstack() as
+     // unavailable (__WATCHOS_PROHIBITED __TVOS_PROHIBITED in signal.h)
+-#  if defined(SA_ONSTACK) && !defined(Q_OS_TVOS) && !defined(Q_OS_WATCHOS)
++#  if defined(SA_ONSTACK) && !defined(Q_OS_TVOS) && !defined(Q_OS_WATCHOS) && !defined(__FILC__)
+     // Let the signal handlers use an alternate stack
+     // This is necessary if SIGSEGV is to catch a stack overflow
+     auto r = alternateStackSize();
+@@ -633,7 +635,7 @@
+ 
+ void FatalSignalHandler::freeAlternateStack()
+ {
+-#  if defined(SA_ONSTACK) && !defined(Q_OS_TVOS) && !defined(Q_OS_WATCHOS)
++#  if defined(SA_ONSTACK) && !defined(Q_OS_TVOS) && !defined(Q_OS_WATCHOS) && !defined(__FILC__)
+     if (alternateStackBase != MAP_FAILED) {
+         stack_t stack = {};
+         stack.ss_flags = SS_DISABLE;
+--- a/src/testlib/qtestcrashhandler_p.h
++++ b/src/testlib/qtestcrashhandler_p.h
+@@ -66,7 +66,9 @@
+ 
+         int setupAlternateStack();
+         void freeAlternateStack();
++#if !defined(__FILC__)
+         void *alternateStackBase = MAP_FAILED;
++#endif
+     };
+ #else // Q_OS_WASM or weird systems
+ class Q_TESTLIB_EXPORT FatalSignalHandler {};

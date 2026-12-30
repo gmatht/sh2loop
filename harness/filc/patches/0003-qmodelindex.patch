@@ -1,0 +1,465 @@
+--- a/src/corelib/itemmodels/qabstractitemmodel.h
++++ b/src/corelib/itemmodels/qabstractitemmodel.h
+@@ -126,13 +126,13 @@
+ {
+     friend class QAbstractItemModel;
+ public:
+-    constexpr inline QModelIndex() noexcept : r(-1), c(-1), i(0), m(nullptr) {}
++    constexpr inline QModelIndex() noexcept : r(-1), c(-1), i(0), m(nullptr), p(nullptr) {}
+     // compiler-generated copy/move ctors/assignment operators are fine!
+     constexpr inline int row() const noexcept { return r; }
+     constexpr inline int column() const noexcept { return c; }
+     constexpr inline quintptr internalId() const noexcept { return i; }
+-    inline void *internalPointer() const noexcept { return reinterpret_cast<void*>(i); }
+-    inline const void *constInternalPointer() const noexcept { return reinterpret_cast<const void *>(i); }
++    inline void *internalPointer() const noexcept { return const_cast<void *>(p); }
++    inline const void *constInternalPointer() const noexcept { return p; }
+     inline QModelIndex parent() const;
+     inline QModelIndex sibling(int row, int column) const;
+     inline QModelIndex siblingAtColumn(int column) const;
+@@ -163,12 +163,22 @@
+     Q_DECLARE_STRONGLY_ORDERED_LITERAL_TYPE(QModelIndex)
+ private:
+     inline QModelIndex(int arow, int acolumn, const void *ptr, const QAbstractItemModel *amodel) noexcept
+-        : r(arow), c(acolumn), i(reinterpret_cast<quintptr>(ptr)), m(amodel) {}
++        : r(arow), c(acolumn), i(reinterpret_cast<quintptr>(ptr)), m(amodel), p(ptr) {}
+     constexpr inline QModelIndex(int arow, int acolumn, quintptr id, const QAbstractItemModel *amodel) noexcept
+-        : r(arow), c(acolumn), i(id), m(amodel) {}
++        : r(arow), c(acolumn), i(id), m(amodel), p(nullptr) {}
++    inline QModelIndex withRowColumn(int arow, int acolumn) const noexcept
++    {
++        QModelIndex result(*this);
++        result.r = arow;
++        result.c = acolumn;
++        return result;
++    }
+     int r, c;
+     quintptr i;
+     Qt::totally_ordered_wrapper<const QAbstractItemModel *> m;
++    // Capability-bearing pointer for pointer-based indexes. It is null for
++    // indexes created with an integer id. i keeps the legacy numeric value.
++    const void *p;
+ };
+ Q_DECLARE_TYPEINFO(QModelIndex, Q_RELOCATABLE_TYPE);
+ 
+--- a/src/corelib/itemmodels/qabstractitemmodel.cpp
++++ b/src/corelib/itemmodels/qabstractitemmodel.cpp
+@@ -1238,7 +1238,8 @@
+     \fn void *QModelIndex::internalPointer() const
+ 
+     Returns a \c{void} \c{*} pointer used by the model to associate
+-    the index with the internal data structure.
++    the index with the internal data structure. Returns \c{nullptr} if the
++    index was created with an integer id instead of a pointer.
+ 
+     \sa QAbstractItemModel::createIndex()
+ */
+@@ -3153,10 +3154,10 @@
+ 
+     const int numMoved = removeChange.last - removeChange.first + 1;
+     if (insertChange.needsAdjust)
+-      adjustedDestination = createIndex(adjustedDestination.row() - numMoved, adjustedDestination.column(), adjustedDestination.internalPointer());
++      adjustedDestination = adjustedDestination.withRowColumn(adjustedDestination.row() - numMoved, adjustedDestination.column());
+ 
+     if (removeChange.needsAdjust)
+-      adjustedSource = createIndex(adjustedSource.row() + numMoved, adjustedSource.column(), adjustedSource.internalPointer());
++      adjustedSource = adjustedSource.withRowColumn(adjustedSource.row() + numMoved, adjustedSource.column());
+ 
+     d->itemsMoved(adjustedSource, removeChange.first, removeChange.last, adjustedDestination, insertChange.first, Qt::Vertical);
+ 
+@@ -3372,10 +3373,10 @@
+ 
+     const int numMoved = removeChange.last - removeChange.first + 1;
+     if (insertChange.needsAdjust)
+-      adjustedDestination = createIndex(adjustedDestination.row(), adjustedDestination.column() - numMoved, adjustedDestination.internalPointer());
++      adjustedDestination = adjustedDestination.withRowColumn(adjustedDestination.row(), adjustedDestination.column() - numMoved);
+ 
+     if (removeChange.needsAdjust)
+-      adjustedSource = createIndex(adjustedSource.row(), adjustedSource.column() + numMoved, adjustedSource.internalPointer());
++      adjustedSource = adjustedSource.withRowColumn(adjustedSource.row(), adjustedSource.column() + numMoved);
+ 
+     d->itemsMoved(adjustedSource, removeChange.first, removeChange.last, adjustedDestination, insertChange.first, Qt::Horizontal);
+     emit columnsMoved(adjustedSource, removeChange.first, removeChange.last, adjustedDestination, insertChange.first, QPrivateSignal());
+--- a/src/corelib/itemmodels/qidentityproxymodel.cpp
++++ b/src/corelib/itemmodels/qidentityproxymodel.cpp
+@@ -132,7 +132,9 @@
+         return QModelIndex();
+ 
+     Q_ASSERT(sourceIndex.model() == d->model);
+-    return createIndex(sourceIndex.row(), sourceIndex.column(), sourceIndex.internalPointer());
++    if (sourceIndex.constInternalPointer())
++        return createIndex(sourceIndex.row(), sourceIndex.column(), sourceIndex.constInternalPointer());
++    return createIndex(sourceIndex.row(), sourceIndex.column(), sourceIndex.internalId());
+ }
+ 
+ /*!
+@@ -190,7 +192,9 @@
+     if (!d->model || !proxyIndex.isValid())
+         return QModelIndex();
+     Q_ASSERT(proxyIndex.model() == this);
+-    return createSourceIndex(proxyIndex.row(), proxyIndex.column(), proxyIndex.internalPointer());
++    if (proxyIndex.constInternalPointer())
++        return createSourceIndex(proxyIndex.row(), proxyIndex.column(), proxyIndex.internalPointer());
++    return createSourceIndexFromId(proxyIndex.row(), proxyIndex.column(), proxyIndex.internalId());
+ }
+ 
+ /*!
+--- a/src/corelib/itemmodels/qabstractproxymodel.h
++++ b/src/corelib/itemmodels/qabstractproxymodel.h
+@@ -70,6 +70,7 @@
+ 
+ protected:
+     QModelIndex createSourceIndex(int row, int col, void *internalPtr) const;
++    QModelIndex createSourceIndexFromId(int row, int col, quintptr id) const;
+     QAbstractProxyModel(QAbstractProxyModelPrivate &, QObject *parent);
+ 
+ private:
+--- a/src/corelib/itemmodels/qabstractproxymodel.cpp
++++ b/src/corelib/itemmodels/qabstractproxymodel.cpp
+@@ -578,6 +578,13 @@
+     return QModelIndex();
+ }
+ 
++QModelIndex QAbstractProxyModel::createSourceIndexFromId(int row, int col, quintptr id) const
++{
++    if (sourceModel())
++        return sourceModel()->createIndex(row, col, id);
++    return QModelIndex();
++}
++
+ QT_END_NAMESPACE
+ 
+ #include "moc_qabstractproxymodel.cpp"
+--- a/src/corelib/itemmodels/qtransposeproxymodel.cpp
++++ b/src/corelib/itemmodels/qtransposeproxymodel.cpp
+@@ -16,7 +16,9 @@
+     if (!model || !proxyIndex.isValid())
+         return QModelIndex();
+     Q_Q(const QTransposeProxyModel);
+-    return q->createSourceIndex(proxyIndex.column(), proxyIndex.row(), proxyIndex.internalPointer());
++    if (proxyIndex.constInternalPointer())
++        return q->createSourceIndex(proxyIndex.column(), proxyIndex.row(), proxyIndex.internalPointer());
++    return q->createSourceIndexFromId(proxyIndex.column(), proxyIndex.row(), proxyIndex.internalId());
+ }
+ 
+ QModelIndex QTransposeProxyModelPrivate::uncheckedMapFromSource(const QModelIndex &sourceIndex) const
+@@ -24,7 +26,9 @@
+     if (!model || !sourceIndex.isValid())
+         return QModelIndex();
+     Q_Q(const QTransposeProxyModel);
+-    return q->createIndex(sourceIndex.column(), sourceIndex.row(), sourceIndex.internalPointer());
++    if (sourceIndex.constInternalPointer())
++        return q->createIndex(sourceIndex.column(), sourceIndex.row(), sourceIndex.constInternalPointer());
++    return q->createIndex(sourceIndex.column(), sourceIndex.row(), sourceIndex.internalId());
+ }
+ 
+ void QTransposeProxyModelPrivate::onLayoutChanged(const QList<QPersistentModelIndex> &parents, QAbstractItemModel::LayoutChangeHint hint)
+--- a/src/corelib/itemmodels/qconcatenatetablesproxymodel.cpp
++++ b/src/corelib/itemmodels/qconcatenatetablesproxymodel.cpp
+@@ -156,7 +156,11 @@
+     if (sourceIndex.column() >= d->m_columnCount)
+         return QModelIndex();
+     int rowsPrior = d_func()->computeRowsPrior(sourceModel);
+-    return createIndex(rowsPrior + sourceIndex.row(), sourceIndex.column(), sourceIndex.internalPointer());
++    if (sourceIndex.constInternalPointer()) {
++        return createIndex(rowsPrior + sourceIndex.row(), sourceIndex.column(),
++                           sourceIndex.constInternalPointer());
++    }
++    return createIndex(rowsPrior + sourceIndex.row(), sourceIndex.column(), sourceIndex.internalId());
+ }
+ 
+ /*!
+--- a/src/corelib/kernel/qvariant.h
++++ b/src/corelib/kernel/qvariant.h
+@@ -17,6 +17,7 @@
+ #include <QtCore/q20type_traits.h>
+ #include <QtCore/q23utility.h>
+ #include <variant>
++#include <stdfil.h>
+ 
+ #if !defined(QT_LEAN_HEADERS) || QT_LEAN_HEADERS < 1
+ #  include <QtCore/qlist.h>
+@@ -127,23 +128,53 @@
+             PrivateShared *shared;
+             double _forAlignment; // we want an 8byte alignment on 32bit systems as well
+         } data;
+-        quintptr is_shared : 1;
+-        quintptr is_null : 1;
+-        quintptr packedType : sizeof(QMetaType) * 8 - 2;
++        // Low two bits hold the is_shared and is_null flags. The rest is the
++        // QMetaTypeInterface pointer. Keep the tagged value in a pointer-typed
++        // field so Fil-C keeps the pointer capability.
++        const void *typeAndFlags = nullptr;
++
++        static constexpr quintptr sharedFlag = 0x1;
++        static constexpr quintptr nullFlag = 0x2;
++        static constexpr quintptr typeMask = ~quintptr(0x3);
+ 
+-        constexpr Private() noexcept : is_shared(false), is_null(true), packedType(0) {}
++        Private() noexcept
++            : typeAndFlags(zorptr(nullptr, static_cast<unsigned long>(nullFlag))) {}
+         explicit Private(const QtPrivate::QMetaTypeInterface *iface) noexcept;
+         template <typename T> explicit Private(std::piecewise_construct_t, const T &t);
+ 
++        void setFlag(quintptr flag, bool value) noexcept
++        {
++            void *p = const_cast<void *>(typeAndFlags);
++            typeAndFlags = value
++                    ? zorptr(p, static_cast<unsigned long>(flag))
++                    : zandptr(p, static_cast<unsigned long>(~flag));
++        }
++        bool isShared() const noexcept
++        { return (reinterpret_cast<quintptr>(typeAndFlags) & sharedFlag) != 0; }
++        void setShared(bool value) noexcept { setFlag(sharedFlag, value); }
++        bool isNull() const noexcept
++        { return (reinterpret_cast<quintptr>(typeAndFlags) & nullFlag) != 0; }
++        void setNull(bool value) noexcept { setFlag(nullFlag, value); }
++        void setTypeInterface(const QtPrivate::QMetaTypeInterface *iface) noexcept
++        {
++            Q_ASSERT((reinterpret_cast<quintptr>(iface) & ~typeMask) == 0);
++            typeAndFlags = zretagptr(
++                    const_cast<void *>(static_cast<const void *>(iface)),
++                    const_cast<void *>(typeAndFlags),
++                    static_cast<unsigned long>(typeMask));
++        }
++
+         const void *storage() const
+-        { return is_shared ? data.shared->data() : &data.data; }
++        { return isShared() ? data.shared->data() : &data.data; }
+ 
+         template<typename T> const T &get() const
+         { return *static_cast<const T *>(storage()); }
+ 
+         inline const QtPrivate::QMetaTypeInterface *typeInterface() const
+         {
+-            return reinterpret_cast<const QtPrivate::QMetaTypeInterface *>(packedType << 2);
++            return static_cast<const QtPrivate::QMetaTypeInterface *>(
++                    zandptr(const_cast<void *>(typeAndFlags),
++                            static_cast<unsigned long>(typeMask)));
+         }
+ 
+         inline QMetaType type() const
+@@ -411,7 +442,7 @@
+     // conditionally noexcept trivial or trivially-copyable
+     // (most of these are noexcept on 64-bit)
+     QVariant(const QJsonValue &jsonValue) noexcept(Private::FitsInInternalSize<sizeof(CborValueStandIn)>);
+-    QVariant(const QModelIndex &modelIndex) noexcept(Private::FitsInInternalSize<8 + 2 * sizeof(quintptr)>);
++    QVariant(const QModelIndex &modelIndex) noexcept(Private::FitsInInternalSize<8 + 3 * sizeof(quintptr)>);
+     QVariant(QUuid uuid) noexcept(Private::FitsInInternalSize<16>);
+     QVariant(QSize size) noexcept;
+     QVariant(QSizeF size) noexcept(Private::FitsInInternalSize<sizeof(qreal) * 2>);
+@@ -628,7 +659,7 @@
+         // If possible we reuse the current QVariant private.
+         if (isDetached() && d.type() == metaType) {
+             *reinterpret_cast<VT *>(const_cast<void *>(constData())) = std::forward<T>(avalue);
+-            d.is_null = false;
++            d.setNull(false);
+         } else {
+             *this = QVariant::fromValue<VT>(std::forward<T>(avalue));
+         }
+@@ -770,7 +801,7 @@
+     friend const T *get_if(const QVariant *v) noexcept
+     {
+         // (const) data() will not detach from is_null, return nullptr
+-        if (!v || v->d.is_null || v->d.type() != QMetaType::fromType<T>())
++        if (!v || v->d.isNull() || v->d.type() != QMetaType::fromType<T>())
+             return nullptr;
+         return static_cast<const T*>(v->data());
+     }
+@@ -780,7 +811,7 @@
+     friend T cvref get(QVariant cvref v) \
+     { \
+         if constexpr (std::is_const_v<T cvref>) \
+-            Q_ASSERT(!v.d.is_null); \
++            Q_ASSERT(!v.d.isNull()); \
+         Q_ASSERT(v.d.type() == QMetaType::fromType<q20::remove_cvref_t<T>>()); \
+         return static_cast<T cvref>(*get_if<T>(&v)); \
+     } \
+@@ -886,7 +917,7 @@
+ #endif
+ 
+ inline bool QVariant::isDetached() const
+-{ return !d.is_shared || d.data.shared->ref.loadRelaxed() == 1; }
++{ return !d.isShared() || d.data.shared->ref.loadRelaxed() == 1; }
+ 
+ inline void swap(QVariant &value1, QVariant &value2) noexcept
+ { value1.swap(value2); }
+@@ -918,11 +949,11 @@
+             // If T in principle fits into the internal space, it may be using
+             // it (depending on e.g. QTypeInfo, which, generally, can change
+             // from version to version, so we need to check is_shared:
+-            if (!v.d.is_shared)
++            if (!v.d.isShared())
+                 return std::move(*reinterpret_cast<T *>(v.d.data.data));
+         }
+         // Otherwise, it cannot possibly be using internal space:
+-        Q_ASSERT(v.d.is_shared);
++        Q_ASSERT(v.d.isShared());
+         if (v.d.data.shared->ref.loadRelaxed() == 1)
+             return std::move(*reinterpret_cast<T *>(v.d.data.shared->data()));
+         else
+--- a/src/corelib/kernel/qvariant.cpp
++++ b/src/corelib/kernel/qvariant.cpp
+@@ -254,10 +254,10 @@
+     // need to check for nullptr_t here, as this can get called by fromValue(nullptr). fromValue() uses
+     // std::addressof(value) which in this case returns the address of the nullptr object.
+     // ### Qt 7: remove nullptr_t special casing
+-    d->is_null = !copy QT6_ONLY(|| isInterfaceFor<std::nullptr_t>(iface));
++    d->setNull(!copy QT6_ONLY(|| isInterfaceFor<std::nullptr_t>(iface)));
+ 
+     if (QVariant::Private::canUseInternalSpace(iface)) {
+-        d->is_shared = false;
++        d->setShared(false);
+         if (!copy && !iface->defaultCtr)
+             return;     // trivial default constructor and it's OK to build in 0-filled storage, which we've already done
+         if constexpr (moveOption == ForceMove && nullability == NonNull)
+@@ -271,7 +271,7 @@
+             else
+                 construct(iface, where, copy);
+         });
+-        d->is_shared = true;
++        d->setShared(true);
+     }
+ }
+ 
+@@ -280,7 +280,7 @@
+     const QtPrivate::QMetaTypeInterface *iface = d->typeInterface();
+     if (!iface)
+         return;
+-    if (!d->is_shared) {
++    if (!d->isShared()) {
+         QtMetaTypePrivate::destruct(iface, d->data.data);
+     } else {
+         QtMetaTypePrivate::destruct(iface, d->data.shared->data());
+@@ -291,7 +291,7 @@
+ static QVariant::Private clonePrivate(const QVariant::Private &other)
+ {
+     QVariant::Private d = other;
+-    if (d.is_shared) {
++    if (d.isShared()) {
+         d.data.shared->ref.ref();
+     } else if (const QtPrivate::QMetaTypeInterface *iface = d.typeInterface()) {
+         if (Q_LIKELY(d.canUseInternalSpace(iface))) {
+@@ -519,7 +519,7 @@
+ 
+ QVariant::~QVariant()
+ {
+-    if (!d.is_shared || !d.data.shared->ref.deref())
++    if (!d.isShared() || !d.data.shared->ref.deref())
+         customClear(&d);
+ }
+ 
+@@ -589,7 +589,7 @@
+     // so that we can change relocatability of internal types
+     if (!Private::canUseInternalSpace(type.iface())) {
+         d.data.shared = PrivateShared::create(type.sizeOf(), type.alignOf());
+-        d.is_shared = true;
++        d.setShared(true);
+     }
+ }
+ 
+@@ -616,15 +616,15 @@
+     };
+     if (Private::canUseInternalSpace(type.iface())) { // (1)
+         clear();
+-        d.packedType = quintptr(type.iface()) >> 2;
++        d.setTypeInterface(type.iface());
+         return d.data.data;
+-    } else if (d.is_shared && isDetached() && typeFits()) { // (2)
++    } else if (d.isShared() && isDetached() && typeFits()) { // (2)
+         QtMetaTypePrivate::destruct(d.typeInterface(), d.data.shared->data());
+         // compare QVariant::PrivateShared::create
+         const auto ps = d.data.shared;
+         const auto align = type.alignOf();
+         ps->offset =  PrivateShared::computeOffset(ps, align);
+-        d.packedType = quintptr(type.iface()) >> 2;
++        d.setTypeInterface(type.iface());
+         return ps->data();
+     }
+     // (3)
+@@ -979,7 +979,7 @@
+ QVariant::QVariant(const QJsonArray &jsonArray) noexcept : d(std::piecewise_construct_t{}, jsonArray) {}
+ QVariant::QVariant(const QJsonDocument &jsonDocument) : d(std::piecewise_construct_t{}, jsonDocument) {}
+ #if QT_CONFIG(itemmodel)
+-QVariant::QVariant(const QModelIndex &modelIndex) noexcept(Private::FitsInInternalSize<8 + 2 * sizeof(quintptr)>)
++QVariant::QVariant(const QModelIndex &modelIndex) noexcept(Private::FitsInInternalSize<8 + 3 * sizeof(quintptr)>)
+     : d(std::piecewise_construct_t{}, modelIndex) {}
+ QVariant::QVariant(const QPersistentModelIndex &modelIndex) : d(std::piecewise_construct_t{}, modelIndex) {}
+ #endif
+@@ -1063,7 +1063,7 @@
+ 
+ void QVariant::detach()
+ {
+-    if (!d.is_shared || d.data.shared->ref.loadRelaxed() == 1)
++    if (!d.isShared() || d.data.shared->ref.loadRelaxed() == 1)
+         return;
+ 
+     Q_ASSERT(isValidMetaTypeForVariant(d.typeInterface(), constData()));
+@@ -1096,7 +1096,7 @@
+ */
+ void QVariant::clear()
+ {
+-    if (!d.is_shared || !d.data.shared->ref.deref())
++    if (!d.isShared() || !d.data.shared->ref.deref())
+         customClear(&d);
+     d = {};
+ }
+@@ -1242,7 +1242,7 @@
+         }
+     }
+     create(typeId, nullptr);
+-    d.is_null = is_null;
++    d.setNull(is_null);
+ 
+     if (!isValid()) {
+         if (s.version() < QDataStream::Qt_5_0) {
+@@ -1250,7 +1250,7 @@
+             QString x;
+             s >> x;
+         }
+-        d.is_null = true;
++        d.setNull(true);
+         return;
+     }
+ 
+@@ -1337,7 +1337,7 @@
+     }
+     s << typeId;
+     if (s.version() >= QDataStream::Qt_4_2)
+-        s << qint8(d.is_null);
++        s << qint8(d.isNull());
+     if (typeName)
+         s << typeName;
+ 
+@@ -2095,11 +2095,11 @@
+         return false;
+ 
+     // Fail if the value is not initialized or was forced null by a previous failed convert.
+-    if (oldValue.d.is_null && oldValue.d.type().id() != QMetaType::Nullptr)
++    if (oldValue.d.isNull() && oldValue.d.type().id() != QMetaType::Nullptr)
+         return false;
+ 
+     bool ok = QMetaType::convert(oldValue.d.type(), oldValue.constData(), targetType, data());
+-    d.is_null = !ok;
++    d.setNull(!ok);
+     return ok;
+ }
+ 
+@@ -2423,7 +2423,7 @@
+ {
+     detach();
+     // set is_null to false, as the caller is likely to write some data into this variant
+-    d.is_null = false;
++    d.setNull(false);
+     return const_cast<void *>(constData());
+ }
+ 
+@@ -2476,7 +2476,7 @@
+ */
+ bool QVariant::isNull() const
+ {
+-    if (d.is_null || !metaType().isValid())
++    if (d.isNull() || !metaType().isValid())
+         return true;
+     if (metaType().flags() & QMetaType::IsPointer)
+         return d.get<void *>() == nullptr;

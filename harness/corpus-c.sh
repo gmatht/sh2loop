@@ -20,13 +20,18 @@
 #        valgrind (TSan binaries under valgrind are noisy) — valgrind is
 #        skipped with a note when both are set.)
 #     c       shir_render --target c      → gcc (round-trip)
+#     filc    shir_render --target c --fil-c → filcc (Fil-C runtime checks:
+#             a trap or a stub hit is a failure. FILCC overrides the compiler,
+#             default: filcc from PATH)
 #
 # A test passes per target only when transpiled stdout == native stdout.
 # No allowlist: a red cell is a pipeline gap signal. A target whose
 # toolchain is missing is reported SKIP (documented, not silent).
 #
-# Usage: corpus-c.sh [--gate] [--only tgt,tgt] [--verbose] [dir]
+# Usage: corpus-c.sh [--gate] [--only tgt,tgt] [--fil-c] [--verbose] [dir]
 #   dir default: frontends/corpus-c   TMO: per-step timeout seconds (120)
+#   --fil-c         shorthand for --only filc
+#   FILCC=path      Fil-C compiler for the filc target (default: filcc)
 #   ZIG_VALGRIND=1  memcheck each passing zig binary under valgrind
 #   ZIG_TSAN=1      build zig with -fsanitize-thread (data-race detector)
 set -uo pipefail
@@ -35,11 +40,13 @@ CLI="${CLI:-$ROOT/otranspilerl/target/debug/otranspilerl-cli}"
 CSHGO="${CSHGO:-$ROOT/sh2perl/frontends/c-sh-go/c-sh-go}"
 OUTPARAM="$ROOT/harness/outparam_to_returns.py"
 ESTREE_RUNNER="$ROOT/harness/estree-runner.mjs"
-GATE=0; ONLY=""; DIR=""; VERBOSE=0
+FILCC="${FILCC:-filcc}"
+GATE=0; ONLY=""; DIR=""; VERBOSE=0; FIL_C=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --gate) GATE=1 ;;
     --only) ONLY="${2:-}"; shift ;;
+    --fil-c) FIL_C=1 ;;
     --verbose|-v) VERBOSE=1 ;;
     *) DIR="$1" ;;
   esac
@@ -50,8 +57,9 @@ TMO="${TMO:-120}"
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
-TARGETS=(perl python sh estree js go rust java zig c)
+TARGETS=(perl python sh estree js go rust java zig c filc)
 if [ -n "$ONLY" ]; then IFS=',' read -ra TARGETS <<< "$ONLY"; fi
+if [ "$FIL_C" = 1 ] && [ -z "$ONLY" ]; then TARGETS=(filc); fi
 # The zig target compiles each example with `zig build-exe` — prune the zig
 # global cache to its 8 GiB ceiling first (best-effort; never fails the gate).
 case " ${TARGETS[*]} " in *" zig "*) "$ROOT/harness/zig-cache-prune.sh" || true ;; esac
@@ -65,7 +73,11 @@ CLIBS=""
 if printf 'int main(void){return 0;}\n' | gcc -x c - -o "$tmp/probe_libs" -lgmp -lm 2>/dev/null; then
   CLIBS="-lgmp -lm"
 fi
-rm -f "$tmp/probe_libs"
+FILC_LIBS=""
+if have "$FILCC" && printf 'int main(void){return 0;}\n' | "$FILCC" -x c - -o "$tmp/probe_libs_filc" -lgmp -lm 2>/dev/null; then
+  FILC_LIBS="-lgmp -lm"
+fi
+rm -f "$tmp/probe_libs" "$tmp/probe_libs_filc"
 
 total=0; passes=0; fails=0; skips=0
 declare -a FAILCELLS
@@ -83,6 +95,7 @@ render() { # render <tgt> <a1> <od> — renderer invocation only
     java)   "$CLI" - --target java < "$a1" > "$od/Sh2Program.java" 2>"$od/render.err" ;;
     zig)    "$CLI" - --target zig  < "$a1" > "$od/prog.zig" 2>"$od/render.err" ;;
     c)      "$CLI" - --target c    < "$a1" > "$od/prog.c"   2>"$od/render.err" ;;
+    filc)   "$CLI" - --target c --fil-c < "$a1" > "$od/prog.c" 2>"$od/render.err" ;;
     *) return 9 ;;
   esac
 }
@@ -122,6 +135,9 @@ exec_target() { # exec_target <tgt> <od> [src] — compile(if needed)+run; stdou
               timeout "$TMO" "$od/progbin" > "$od/out" 2> "$od/run.err" </dev/null
             fi ;;
     c)      gcc -o "$od/progbin" "$od/prog.c" $CLIBS 2>>"$od/run.err" || return 3
+            timeout $TMO "$od/progbin" > "$od/out" 2> "$od/run.err" </dev/null ;;
+    filc)   have "$FILCC" || return 4
+            timeout $((TMO*3)) "$FILCC" -o "$od/progbin" "$od/prog.c" $FILC_LIBS 2>>"$od/run.err" || return 3
             timeout $TMO "$od/progbin" > "$od/out" 2> "$od/run.err" </dev/null ;;
     *) return 4 ;;
   esac

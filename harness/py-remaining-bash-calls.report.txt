@@ -1,0 +1,244 @@
+=== Remaining bash-reentry seams, by refused class ===
+reason                               count  programs body helper
+argv_text_to_bash                       33        31   33    0
+compound_body                            7         7    7    0
+dynamic_payload                          2         2    2    0
+fd_redirect_deferred                     1         1    1    0
+herestring_emitted_as_bash_in            1         1    1    0
+non_literal_or_complex_command           1         1    1    0
+def_preamble                            28        22   28    0
+def                                     31        30   31    0
+
+programs rendered: 556  (emit failed 0, bash -n rejected 0)
+total matched lines across __sh_bash( / __sh_bash_in( / ["bash","-c",...] patterns: 126
+programs with any matched line: 38
+programs with a def line: 30
+
+reentry sites (excludes def / def_preamble / auxiliary shims): 67
+programs with a reentry site: 38
+
+of which argv_text_to_bash (["bash","-c",...] text indirection): 33
+of which herestring_emitted_as_bash_in (__sh_bash_in for a herestring): 1
+of which test_predicate_not_native ([ -nt/-ot/-ef/-O/-N/-G ]): 0
+of which compound_body ( ; && || ):  7
+of which dynamic_payload ($( ) / fork_capture): 2
+of which fd_redirect_deferred (2> / >&) : 1
+of which non_literal_or_complex_command: 1
+of which heredoc_as_bash_text: 0
+unclassified : 0
+
+per program (one line per program; counts by reason):
+000__04h_complex_examples                    4 sites  argv_text_to_bash=1, compound_body=1, def=1, def_preamble=1
+000__07_find_path_commands                   4 sites  argv_text_to_bash=1, def=1, def_preamble=2
+015_grep_advanced                            4 sites  argv_text_to_bash=1, def=1, def_preamble=2
+018_grep_params                              4 sites  argv_text_to_bash=1, def=1, def_preamble=2
+045_shell_calling_perl                       3 sites  =2, def=1
+062_12_complex_string_interpolation          4 sites  argv_text_to_bash=1, def=1, def_preamble=1, dynamic_payload=1
+062_hard_to_lex                              4 sites  argv_text_to_bash=1, def=1, def_preamble=1, dynamic_payload=1
+063_04_complex_parameter_expansion           1 sites  argv_text_to_bash=1
+063_12_complex_eval                          1 sites  argv_text_to_bash=1
+063_18_complex_here_string                   3 sites  =2, def=1
+063_hard_to_parse                            5 sites  =2, argv_text_to_bash=2, def=1
+064_23_complex_error_handling_traps          4 sites  argv_text_to_bash=1, compound_body=1, def=1, def_preamble=1
+064_hard_to_generate                         4 sites  argv_text_to_bash=1, compound_body=1, def=1, def_preamble=1
+070_gnuisms_thorough                         7 sites  =3, argv_text_to_bash=1, def=2, def_preamble=1
+075_eval_complex                             1 sites  argv_text_to_bash=1
+arith-ambiguous-double-paren                 4 sites  argv_text_to_bash=1, compound_body=1, def=1, def_preamble=1
+backslash-dollar-brace                       1 sites  argv_text_to_bash=1
+complex-command-substitution                 4 sites  argv_text_to_bash=1, compound_body=1, def=1, def_preamble=1
+dollar-positional-arithmetic                 4 sites  =1, argv_text_to_bash=1, def=1, def_preamble=1
+double-paren-subshell                        4 sites  argv_text_to_bash=1, compound_body=1, def=1, def_preamble=1
+eval-assign                                  1 sites  argv_text_to_bash=1
+for-loop-dollar-at                           4 sites  argv_text_to_bash=1, def=1, def_preamble=2
+heredoc-binary-data                          3 sites  =2, def=1
+heredoc-subshell-redirects                   1 sites  argv_text_to_bash=1
+nested-subshell-paren                        4 sites  argv_text_to_bash=1, compound_body=1, def=1, def_preamble=1
+parse-dollar-in-arithmetic                   4 sites  =1, argv_text_to_bash=1, def=1, def_preamble=1
+parse-dollar-paren-pipe                      4 sites  argv_text_to_bash=1, def=1, def_preamble=2
+parse-eval-multiline                         5 sites  argv_text_to_bash=2, def=1, def_preamble=1, fd_redirect_deferred=1
+parse-heredoc-dollar-at                      4 sites  argv_text_to_bash=1, def=1, def_preamble=1, herestring_emitted_as_bash_in=1
+parse-heredoc-eof-unexpected                 3 sites  =2, def=1
+parse-heredoc-paren                          3 sites  =2, def=1
+parse-heredoc-redirect-chain                 4 sites  argv_text_to_bash=1, def=1, def_preamble=1, non_literal_or_complex_command=1
+parse-herestring                             3 sites  =2, def=1
+parse-unterminated-heredoc                   3 sites  =2, def=1
+subshell-heredoc-close                       1 sites  argv_text_to_bash=1
+sync-loop-function-call                      4 sites  =1, argv_text_to_bash=1, def=1, def_preamble=1
+typeset-cmdsub                               4 sites  argv_text_to_bash=1, def=1, def_preamble=2
+zsh-style-eval-redirect                      1 sites  argv_text_to_bash=1
+
+=== representative excerpt: one site per nonzero reason class ===
+- argv_text_to_bash: 000__04h_complex_examples L103 [body] return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE)
+- compound_body: 000__04h_complex_examples L181 [body] process_result = __sh_bash("( __ps_tmp0=$('mktemp'); 'sort' 'file1.txt' 1>\"$__ps_tmp0\"; __ps_tmp1=$('mktemp'); 'sort' 'file2.txt' 1>\"$__p
+- dynamic_payload: 062_12_complex_string_interpolation L60 [body] message = f"Hello, {__sh_param_or(os.environ.get("USER", ""), __sh_cap(["whoami"]))}! Your home is {__sh_param_or(os.environ.get("HOME", "")
+- fd_redirect_deferred: parse-eval-multiline L65 [body] __sh_pr = __sh_bash("'echo' 'doselect is a function' 2>'/dev/null' | 'head' '-1'", (), __sh_env())
+- herestring_emitted_as_bash_in: parse-heredoc-dollar-at L72 [body] sys.stdout.write(__sh_bash_in("'readarray' '-t' 'files'", (), __sh_env(), ((__sh_fork_capture("for d in [*sys.argv[1:]]:\n    print(os.envir
+- non_literal_or_complex_command: parse-heredoc-redirect-chain L86 [body] open(tmpf, "w").write(__sh_bash("'cat' <<__HEREDOC__\nhello\n__HEREDOC__", (), __sh_env()).stdout.decode())
+- def_preamble: 000__04h_complex_examples L90 [body] def __sh_bash(text, pos=(), env=None):
+- def: 000__04h_complex_examples L90 [body] def __sh_bash(text, pos=(), env=None):
+
+=== CSV block (program,line,kind,simple,scope,text_snippet,reason) ===
+000__04h_complex_examples,90,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+000__04h_complex_examples,90,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+000__04h_complex_examples,103,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+000__04h_complex_examples,181,sh_bash_call,call,body,process_result = __sh_bash("( __ps_tmp0=$('mktemp'); 'sort' 'file1.txt' 1>\"$__ps_tmp0\"; __ps_tmp1=$('mktemp'); 'sort' 'file2.txt' 1>\"$__ps_tmp1\"; 'comm' '-2,compound_body
+
+000__07_find_path_commands,93,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+000__07_find_path_commands,93,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+000__07_find_path_commands,106,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+000__07_find_path_commands,108,sh_bash_call,def,body,r = __sh_bash(text, pos, env),def_preamble
+
+015_grep_advanced,85,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+015_grep_advanced,85,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+015_grep_advanced,98,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+015_grep_advanced,100,sh_bash_call,def,body,r = __sh_bash(text, pos, env),def_preamble
+
+018_grep_params,121,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+018_grep_params,121,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+018_grep_params,134,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+018_grep_params,136,sh_bash_call,def,body,r = __sh_bash(text, pos, env),def_preamble
+
+045_shell_calling_perl,49,__sh_here,def,body,def __sh_here(argv, text, __out=None):,def
+045_shell_calling_perl,49,sh_here_call,call,body,def __sh_here(argv, text, __out=None):,
+045_shell_calling_perl,134,sh_here_call,call,body,__sh_rc = __sh_here(["perl"], "use strict;\nuse warnings;\n\nmy @numbers = (1, 2, 3, 4, 5);\nmy $sum = 0;\n\nforeach my $num (@numbers) {\n    $sum += $num;\n  ,
+
+062_12_complex_string_interpolation,33,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+062_12_complex_string_interpolation,33,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+062_12_complex_string_interpolation,46,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+062_12_complex_string_interpolation,60,sh_bash_call,call,body,message = f"Hello, {__sh_param_or(os.environ.get("USER", ""), __sh_cap(["whoami"]))}! Your home is {__sh_param_or(os.environ.get("HOME", ""), __sh_bash("echo $(,dynamic_payload
+
+062_hard_to_lex,83,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+062_hard_to_lex,83,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+062_hard_to_lex,96,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+062_hard_to_lex,156,sh_bash_call,call,body,message = f"Hello, {__sh_param_or(os.environ.get("USER", ""), __sh_cap(["whoami"], __sh_env()))}! Your home is {__sh_param_or(os.environ.get("HOME", ""), __sh_b,dynamic_payload
+
+063_04_complex_parameter_expansion,16,bash_text_argv,call,body,return subprocess.run(["bash", "-c", "printf %s " + text], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode(errors='replace'),argv_text_to_bash
+
+063_12_complex_eval,42,bash_text_argv,call,body,r = subprocess.run(["bash", "-c", pre + text + chr(10) + "echo __SH2_EVAL_END__" + chr(10) + "declare -p"], env=e, stdout=subprocess.PIPE, stderr=subprocess.DEV,argv_text_to_bash
+
+063_18_complex_here_string,10,__sh_here,def,body,def __sh_here(argv, text, __out=None):,def
+063_18_complex_here_string,10,sh_here_call,call,body,def __sh_here(argv, text, __out=None):,
+063_18_complex_here_string,36,sh_here_call,call,body,__sh_rc = __sh_here(["tr", "[:upper:]", "[:lower:]"], ((__sh_cap(["echo", f"UPPER: {os.environ.get("var", "").upper()}"])) + chr(10))),
+
+063_hard_to_parse,224,bash_text_argv,call,body,return subprocess.run(["bash", "-c", "printf %s " + text], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode(errors='replace'),argv_text_to_bash
+063_hard_to_parse,268,__sh_here,def,body,def __sh_here(argv, text, __out=None):,def
+063_hard_to_parse,268,sh_here_call,call,body,def __sh_here(argv, text, __out=None):,
+063_hard_to_parse,361,bash_text_argv,call,body,r = subprocess.run(["bash", "-c", pre + text + chr(10) + "echo __SH2_EVAL_END__" + chr(10) + "declare -p"], env=e, stdout=subprocess.PIPE, stderr=subprocess.DEV,argv_text_to_bash
+063_hard_to_parse,672,sh_here_call,call,body,__sh_here(["tr", "[:upper:]", "[:lower:]"], ((__sh_cap(["echo", f"UPPER: {os.environ.get("var", "").upper()}"], __sh_env())) + chr(10))),
+
+064_23_complex_error_handling_traps,25,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+064_23_complex_error_handling_traps,25,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+064_23_complex_error_handling_traps,38,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+064_23_complex_error_handling_traps,42,sh_bash_call,call,body,atexit.register(lambda: sys.stdout.write(__sh_bash("echo \"Cleaning up...\"; rm -f /tmp/064_23_temp_*", (), __sh_env()).stdout.decode())),compound_body
+
+064_hard_to_generate,331,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+064_hard_to_generate,331,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+064_hard_to_generate,344,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+064_hard_to_generate,551,sh_bash_call,call,body,atexit.register(lambda: sys.stdout.write(__sh_bash("echo \"Cleaning up...\"; rm -f /tmp/064_hard_temp_*", (), __sh_env()).stdout.decode())),compound_body
+
+070_gnuisms_thorough,81,__sh_here,def,body,def __sh_here(argv, text, __out=None):,def
+070_gnuisms_thorough,81,sh_here_call,call,body,def __sh_here(argv, text, __out=None):,
+070_gnuisms_thorough,131,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+070_gnuisms_thorough,131,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+070_gnuisms_thorough,144,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+070_gnuisms_thorough,151,sh_bash_call,call,body,_r = __sh_bash(text + ';' + ' printf ' + "'" + '%s' + '\\' + 'n' + "'" + ' ' + '"' + '${PIPESTATUS[@]}' + '"' + ' > ' + "'" + _p + "'", pos, env),
+070_gnuisms_thorough,273,sh_here_call,call,body,__sh_here(["cat"], ((f"hello herestring") + chr(10))),
+
+075_eval_complex,42,bash_text_argv,call,body,r = subprocess.run(["bash", "-c", pre + text + chr(10) + "echo __SH2_EVAL_END__" + chr(10) + "declare -p"], env=e, stdout=subprocess.PIPE, stderr=subprocess.DEV,argv_text_to_bash
+
+arith-ambiguous-double-paren,29,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+arith-ambiguous-double-paren,29,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+arith-ambiguous-double-paren,42,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+arith-ambiguous-double-paren,48,sh_bash_call,call,body,__sh_pr = __sh_bash("( 'gzip' '-cdfq' '--' \"${file}\" ; 'echo' \"${?}\" >&4 )  | 'cat'", (), __sh_env()),compound_body
+
+backslash-dollar-brace,42,bash_text_argv,call,body,r = subprocess.run(["bash", "-c", pre + text + chr(10) + "echo __SH2_EVAL_END__" + chr(10) + "declare -p"], env=e, stdout=subprocess.PIPE, stderr=subprocess.DEV,argv_text_to_bash
+
+complex-command-substitution,68,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+complex-command-substitution,68,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+complex-command-substitution,81,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+complex-command-substitution,114,sh_bash_call,call,body,result = (__sh_bash("'gzip' '-cdfq' '--' \"${d}\"'/f1' 2>'/dev/null'; 'gzip' '-cdfq' '--' \"${d}\"'/f2' 2>'/dev/null'", (), __sh_env()).stdout.decode().rstrip(",compound_body
+
+dollar-positional-arithmetic,25,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+dollar-positional-arithmetic,25,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+dollar-positional-arithmetic,38,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+dollar-positional-arithmetic,41,sh_bash_call,call,body,_r = __sh_bash('printf %s ' + '"' + '$(( ' + text + ' ))' + '"' + ' 2>/dev/null', tuple(argv)),
+
+double-paren-subshell,68,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+double-paren-subshell,68,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+double-paren-subshell,81,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+double-paren-subshell,114,sh_bash_call,call,body,result = (__sh_bash("'gzip' '-cdfq' '--' \"${d}\"'/f1' 2>'/dev/null'; 'gzip' '-cdfq' '--' \"${d}\"'/f2' 2>'/dev/null'", (), __sh_env()).stdout.decode().rstrip(",compound_body
+
+eval-assign,42,bash_text_argv,call,body,r = subprocess.run(["bash", "-c", pre + text + chr(10) + "echo __SH2_EVAL_END__" + chr(10) + "declare -p"], env=e, stdout=subprocess.PIPE, stderr=subprocess.DEV,argv_text_to_bash
+
+for-loop-dollar-at,25,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+for-loop-dollar-at,25,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+for-loop-dollar-at,38,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+for-loop-dollar-at,40,sh_bash_call,def,body,r = __sh_bash(text, pos, env),def_preamble
+
+heredoc-binary-data,32,__sh_here,def,body,def __sh_here(argv, text, __out=None):,def
+heredoc-binary-data,32,sh_here_call,call,body,def __sh_here(argv, text, __out=None):,
+heredoc-binary-data,58,sh_here_call,call,body,__sh_rc = __sh_here([INTERPRETER_UNDER_TEST, "-E", "-"], "print('Hello from embedded Python')\n"),
+
+heredoc-subshell-redirects,46,bash_text_argv,call,body,r = subprocess.run(["bash", "-c", pre + text + chr(10) + "echo __SH2_EVAL_END__" + chr(10) + "declare -p"], env=e, stdout=subprocess.PIPE, stderr=subprocess.DEV,argv_text_to_bash
+
+nested-subshell-paren,68,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+nested-subshell-paren,68,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+nested-subshell-paren,81,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+nested-subshell-paren,116,sh_bash_call,call,body,result = __sh_bash("( ( 'gzip' '-cdfq' '--' \"${file1}\" 2>'/dev/null'; 'gzip' '-cdfq' '--' \"${file2}\" 2>'/dev/null' ) ) 3>&- 5<&- <'/dev/null'", (), __sh_env,compound_body
+
+parse-dollar-in-arithmetic,11,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+parse-dollar-in-arithmetic,11,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+parse-dollar-in-arithmetic,24,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+parse-dollar-in-arithmetic,27,sh_bash_call,call,body,_r = __sh_bash('printf %s ' + '"' + '$(( ' + text + ' ))' + '"' + ' 2>/dev/null', tuple(argv)),
+
+parse-dollar-paren-pipe,54,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+parse-dollar-paren-pipe,54,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+parse-dollar-paren-pipe,67,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+parse-dollar-paren-pipe,111,sh_bash_call,def,body,((r := __sh_fork_capture("print(\"before\")\n__sh_pr = __sh_bash(\"( 'echo' 'sub' )  | 'cat'\", (), __sh_env())\nsys.stdout.write(__sh_pr.stdout.decode())\nprin,def_preamble
+
+parse-eval-multiline,26,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+parse-eval-multiline,26,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+parse-eval-multiline,39,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+parse-eval-multiline,56,bash_text_argv,call,body,r = subprocess.run(["bash", "-c", pre + text + chr(10) + "echo __SH2_EVAL_END__" + chr(10) + "declare -p"], env=e, stdout=subprocess.PIPE, stderr=subprocess.DEV,argv_text_to_bash
+parse-eval-multiline,65,sh_bash_call,call,body,__sh_pr = __sh_bash("'echo' 'doselect is a function' 2>'/dev/null' | 'head' '-1'", (), __sh_env()),fd_redirect_deferred
+
+parse-heredoc-dollar-at,54,sh_bash_in_call,def,body,def __sh_bash_in(text, pos, env, data):,def_preamble
+parse-heredoc-dollar-at,54,__sh_ba__sh_in,def,body,def __sh_bash_in(text, pos, env, data):,def
+parse-heredoc-dollar-at,68,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, input=inp, stdout=subprocess.PIPE),argv_text_to_bash
+parse-heredoc-dollar-at,72,sh_bash_in_call,call,body,sys.stdout.write(__sh_bash_in("'readarray' '-t' 'files'", (), __sh_env(), ((__sh_fork_capture("for d in [*sys.argv[1:]]:\n    print(os.environ.get(\"d\", \"\")),herestring_emitted_as_bash_in
+
+parse-heredoc-eof-unexpected,9,__sh_here,def,body,def __sh_here(argv, text, __out=None):,def
+parse-heredoc-eof-unexpected,9,sh_here_call,call,body,def __sh_here(argv, text, __out=None):,
+parse-heredoc-eof-unexpected,22,sh_here_call,call,body,__sh_here(["cat"], f"{VAR} more {VAR2} text\n"),
+
+parse-heredoc-paren,9,__sh_here,def,body,def __sh_here(argv, text, __out=None):,def
+parse-heredoc-paren,9,sh_here_call,call,body,def __sh_here(argv, text, __out=None):,
+parse-heredoc-paren,19,sh_here_call,call,body,__sh_here(["cat"], f"{(sys.argv[1] if len(sys.argv) > 1 else "")}\n"),
+
+parse-heredoc-redirect-chain,39,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+parse-heredoc-redirect-chain,39,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+parse-heredoc-redirect-chain,52,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+parse-heredoc-redirect-chain,86,sh_bash_call,call,body,open(tmpf, "w").write(__sh_bash("'cat' <<__HEREDOC__\nhello\n__HEREDOC__", (), __sh_env()).stdout.decode()),non_literal_or_complex_command
+
+parse-herestring,9,__sh_here,def,body,def __sh_here(argv, text, __out=None):,def
+parse-herestring,9,sh_here_call,call,body,def __sh_here(argv, text, __out=None):,
+parse-herestring,20,sh_here_call,call,body,__sh_rc = __sh_here(["grep", "-q", "hello"], ((f"hello world") + chr(10))),
+
+parse-unterminated-heredoc,9,__sh_here,def,body,def __sh_here(argv, text, __out=None):,def
+parse-unterminated-heredoc,9,sh_here_call,call,body,def __sh_here(argv, text, __out=None):,
+parse-unterminated-heredoc,20,sh_here_call,call,body,__sh_rc = __sh_here(["cat"], f"hello world\nthis line is not terminated\n\necho \"done: {"0"}\"\n"),
+
+subshell-heredoc-close,55,bash_text_argv,call,body,r = subprocess.run(["bash", "-c", pre + text + chr(10) + "echo __SH2_EVAL_END__" + chr(10) + "declare -p"], env=e, stdout=subprocess.PIPE, stderr=subprocess.DEV,argv_text_to_bash
+
+sync-loop-function-call,10,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+sync-loop-function-call,10,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+sync-loop-function-call,23,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+sync-loop-function-call,26,sh_bash_call,call,body,_r = __sh_bash('printf %s ' + '"' + '$(( ' + text + ' ))' + '"' + ' 2>/dev/null', tuple(argv)),
+
+typeset-cmdsub,83,sh_bash_call,def,body,def __sh_bash(text, pos=(), env=None):,def_preamble
+typeset-cmdsub,83,__sh_bash,def,body,def __sh_bash(text, pos=(), env=None):,def
+typeset-cmdsub,96,bash_text_argv,call,body,return subprocess.run(["bash", "-c", full], env=e, stdout=subprocess.PIPE),argv_text_to_bash
+typeset-cmdsub,98,sh_bash_call,def,body,r = __sh_bash(text, pos, env),def_preamble
+
+zsh-style-eval-redirect,42,bash_text_argv,call,body,r = subprocess.run(["bash", "-c", pre + text + chr(10) + "echo __SH2_EVAL_END__" + chr(10) + "declare -p"], env=e, stdout=subprocess.PIPE, stderr=subprocess.DEV,argv_text_to_bash
+

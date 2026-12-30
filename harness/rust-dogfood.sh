@@ -94,6 +94,7 @@ fi
 # bound the cache (one dir per source revision, /tmp is not swept for
 # this pattern) — keep 2 days of revisions.
 find "${TMPDIR:-/tmp}/rust-dogfood-cache" -mindepth 1 -maxdepth 1 -mtime +2 -exec rm -rf {} + 2>/dev/null || true
+find "${TMPDIR:-/tmp}/rust-dogfood-results" -mindepth 1 -maxdepth 1 -mtime +2 -exec rm -rf {} + 2>/dev/null || true
 
 mapfile -t FILES < <( cd "$SNAP/src" && find . -name '*.rs' | sort )
 total=${#FILES[@]}
@@ -108,23 +109,37 @@ total=${#FILES[@]}
 # byte-identical to the serial run. PAR defaults to 8 (box measured
 # healthy: io PSI ~0, 31 G free — the cost is CPU, not I/O).
 PAR=${PAR:-8}
+# Persistent per-file result cache keyed by (source hash, frontend binary hash)
+# so a re-run over an unchanged tree + unchanged binary skips every frontend
+# invocation. FE_HASH covers binary rebuilds; SRC_HASH covers source edits.
+FE_HASH=$(sha256sum "$FE" 2>/dev/null | cut -c1-16)
+[ -n "$FE_HASH" ] || FE_HASH="unknown"
+RESULTS_CACHE="${TMPDIR:-/tmp}/rust-dogfood-results/${SRC_HASH:-x}-${FE_HASH}"
 RES=$(mktemp -d "${TMPDIR:-/tmp}/rust-dogfood-res.XXXXXX") || exit 1
 trap 'rm -rf "$WORK" "$RES"' EXIT
-i=0
-for rel in "${FILES[@]}"; do
-  i=$((i+1))
-  (
-    err=$(timeout "$TMO" "$FE" --shir "$SNAP/src/$rel" --raw 2>&1 >/dev/null)
-    rc=$?
-    printf '%s\n%s\n' "$rc" "$err" > "$RES/$i"
-    # streaming progress (stderr): real-time per-file verdict
-    printf '[%d/%d] %s rc=%s\n' "$i" "$total" "${rel#./}" "$rc" >&2
-  ) &
-  while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do
-    wait -n 2>/dev/null || sleep 0.1
+# cache hit?
+CACHED=0
+if [ -d "$RESULTS_CACHE" ] && [ -f "$RESULTS_CACHE/.done" ]; then
+  cp -a "$RESULTS_CACHE/." "$RES/" 2>/dev/null && CACHED=1
+fi
+if [ "$CACHED" -eq 0 ]; then
+  i=0
+  for rel in "${FILES[@]}"; do
+    i=$((i+1))
+    (
+      printf '[%d/%d] %s ... starting\n' "$i" "$total" "${rel#./}" >&2
+      err=$(timeout -k 5 "$TMO" "$FE" --shir "$SNAP/src/$rel" --raw 2>&1 >/dev/null)
+      rc=$?
+      printf '%s\n%s\n' "$rc" "$err" > "$RES/$i"
+      # streaming progress (stderr): real-time per-file verdict
+      printf '[%d/%d] %s rc=%s\n' "$i" "$total" "${rel#./}" "$rc" >&2
+    ) &
+    while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do
+      wait -n 2>/dev/null || sleep 0.1
+    done
   done
-done
-wait
+  wait
+fi
 
 pass=0; refuse=0; crash=0
 declare -A HIST=()
@@ -149,7 +164,7 @@ for rel in "${FILES[@]}"; do
     flaky=""
     if [ "${TMO_RERUN:-2}" -gt 0 ]; then
       for _ in $(seq 1 "${TMO_RERUN:-2}"); do
-        if timeout "$TMO" "$FE" --shir "$SNAP/src/$rel" --raw >/dev/null 2>&1; then
+        if timeout -k 5 "$TMO" "$FE" --shir "$SNAP/src/$rel" --raw >/dev/null 2>&1; then
           flaky=" (did not reproduce)"
           break
         fi
@@ -171,6 +186,28 @@ for rel in "${FILES[@]}"; do
   LIST+=("REFUSE	${rel#./}	$key")
 done
 
+# Do not cache timeout (rc=124) verdicts: a load-induced hang must not
+# become a permanent TIMEOUT entry. Drop those result files and only mark
+# the cache complete when no timeouts occurred.
+HAD_TIMEOUT=0
+i=0
+for rel in "${FILES[@]}"; do
+  i=$((i+1))
+  [ -f "$RES/$i" ] || continue
+  rc=$(head -n1 "$RES/$i")
+  if [ "$rc" = "124" ]; then
+    HAD_TIMEOUT=1
+    rm -f "$RES/$i"
+  fi
+done
+# persist per-file results for next run
+if [ "$CACHED" -eq 0 ]; then
+  mkdir -p "$RESULTS_CACHE"
+  cp -a "$RES/." "$RESULTS_CACHE/" 2>/dev/null || true
+  if [ "$HAD_TIMEOUT" -eq 0 ]; then
+    : > "$RESULTS_CACHE/.done"
+  fi
+fi
 pct=$(awk -v p="$pass" -v t="$total" 'BEGIN{printf "%.1f", (t?100*p/t:0)}')
 
 case "$MODE" in

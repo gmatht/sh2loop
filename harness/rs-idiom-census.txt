@@ -453,21 +453,36 @@ census 559
 # byte-identical, 0 grown, net -651 B. bashSpawn 100 -> 96,
 # spawnCall/spawnTotal/longLineBytes and every other metric hold;
 # total 61864 -> 61860. Shrink-only.
-total 60146
+# Committed-status census receipt (2026-12-25, sh2perl HEAD b38f8036):
+# record only the legitimate committed rises relative to the 2026-12-10 pins
+# (renders 559; 3 examples added after the old pin are already in the corpus).
+# Status observability in a8b26ce3/c56aa877 and the 051_primes spawn/status
+# path raise the committed tree to typed 806, rcStore 376, rcLoad 151,
+# rcSolo 190 (t_pinned total 64167), measured on clean HEAD.
+# 051_primes contributes rcStore +16, rcLoad +1, rcSolo +9; the remaining
+# committed rises sit in 000__04h_complex_examples, 012_process_substitution,
+# 042_process_substitution_advanced, 063_04_complex_parameter_expansion,
+# 083_process_sub_missing_files, eq-string-num-var and realpath-cmdsub.
+# Other committed rows (longLine, longLineBytes, printClone, spawn rows) stay
+# at their old caps: the current source fixes lower them below those caps.
+# NOT recorded here: another worker's uncommitted rc_barrier / status changes
+# add rcStore +4 and rcSolo +2 in 000__03_file_manipulation_commands and
+# 000__04e_file_manipulation (both 2 stores + 1 solo each).
+total 64167
 metric 58681 longLineBytes
-metric 802 typed
+metric 806 typed
 metric 0 varAccess
-metric 348 rcStore
+metric 376 rcStore
 metric 256 spawnTotal
 metric 182 longLine
 metric 148 spawnCall
 metric 46 atoiInline
-metric 172 rcSolo
+metric 190 rcSolo
 metric 108 qCall
 metric 148 whileScaffold
 metric 96 bashSpawn
 metric 81 printClone
-metric 138 rcLoad
+metric 151 rcLoad
 metric 108 spawnArgv
 metric 75 vec_char
 metric 1 format_ident

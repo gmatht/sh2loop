@@ -1,0 +1,551 @@
+--- a/src/corelib/tools/qtaggedpointer.h
++++ b/src/corelib/tools/qtaggedpointer.h
+@@ -8,6 +8,7 @@
+ #include <QtCore/qalgorithms.h>
+ #include <QtCore/qmath.h>
+ #include <QtCore/qtypeinfo.h>
++#include <stdfil.h>
+ 
+ QT_BEGIN_NAMESPACE
+ 
+@@ -43,11 +44,12 @@
+     static constexpr quintptr tagMask() { return QtPrivate::TagInfo<T>::alignment - 1; }
+     static constexpr quintptr pointerMask() { return ~tagMask(); }
+ 
+-    Q_NODISCARD_CTOR constexpr QTaggedPointer() noexcept : d(0) {}
++    Q_NODISCARD_CTOR constexpr QTaggedPointer() noexcept : d(nullptr) {}
+     Q_NODISCARD_CTOR constexpr QTaggedPointer(std::nullptr_t) noexcept : QTaggedPointer() {}
+ 
+     Q_NODISCARD_CTOR explicit QTaggedPointer(T *pointer, Tag tag = Tag()) noexcept
+-        : d(quintptr(pointer) | quintptr(tag))
++        : d(zorptr(const_cast<void *>(static_cast<const void *>(pointer)),
++                 static_cast<unsigned long>(tag)))
+     {
+         static_assert(sizeof(Type*) == sizeof(QTaggedPointer));
+ 
+@@ -84,7 +86,8 @@
+     QTaggedPointer &operator=(U *other) noexcept
+     {
+         T *otherT = other;
+-        d = reinterpret_cast<quintptr>(otherT) | (d & tagMask());
++        d = zretagptr(const_cast<void *>(static_cast<const void *>(otherT)), d,
++                      static_cast<unsigned long>(pointerMask()));
+         return *this;
+     }
+ 
+@@ -92,7 +95,8 @@
+               std::enable_if_t<std::is_null_pointer_v<U>, bool> = false>
+     QTaggedPointer &operator=(U) noexcept
+     {
+-        d = reinterpret_cast<quintptr>(static_cast<T *>(nullptr)) | (d & tagMask());
++        d = zretagptr(const_cast<void *>(static_cast<const void *>(static_cast<T *>(nullptr))),
++                      d, static_cast<unsigned long>(pointerMask()));
+         return *this;
+     }
+ #endif
+@@ -109,17 +113,20 @@
+                 "QTaggedPointer<T, Tag>::setTag",
+                 "Tag is larger than allowed by number of available tag bits");
+ 
+-        d = (d & pointerMask()) | static_cast<quintptr>(tag);
++        d = zorptr(zandptr(d, static_cast<unsigned long>(pointerMask())),
++                   static_cast<unsigned long>(tag));
+     }
+ 
+     Tag tag() const noexcept
+     {
+-        return TagType(typename QtPrivate::TagInfo<T>::TagType(d & tagMask()));
++        return TagType(typename QtPrivate::TagInfo<T>::TagType(
++            reinterpret_cast<quintptr>(d) & tagMask()));
+     }
+ 
+     T* data() const noexcept
+     {
+-        return reinterpret_cast<T*>(d & pointerMask());
++        return static_cast<T *>(
++            zandptr(d, static_cast<unsigned long>(pointerMask())));
+     }
+ 
+     bool isNull() const noexcept
+@@ -173,7 +180,7 @@
+     }
+ 
+ protected:
+-    quintptr d;
++    void *d;
+ };
+ 
+ template <typename T, typename Tag>
+@@ -182,7 +189,7 @@
+ 
+ template <typename T, typename Tag>
+ class QTypeInfo<QTaggedPointer<T, Tag>>
+-    : public QTypeInfoMerger<QTaggedPointer<T, Tag>, quintptr> {};
++    : public QTypeInfoMerger<QTaggedPointer<T, Tag>, void *> {};
+ 
+ QT_END_NAMESPACE
+ 
+--- a/src/corelib/kernel/qpropertyprivate.h
++++ b/src/corelib/kernel/qpropertyprivate.h
+@@ -20,6 +20,7 @@
+ #include <QtCore/qmetatype.h>
+ #include <QtCore/qcontainerfwd.h>
+ #include <QtCore/qttypetraits.h>
++#include <stdfil.h>
+ 
+ #include <functional>
+ 
+@@ -139,7 +140,7 @@
+ struct QPropertyProxyBindingData
+ {
+     // acts as QPropertyBindingData::d_ptr
+-    quintptr d_ptr;
++    void *d_ptr;
+     /*
+         The two members below store the original binding data and property
+         data pointer of the property which gets proxied.
+@@ -232,7 +233,7 @@
+ {
+     // Mutable because the address of the observer of the currently evaluating binding is stored here, for
+     // notification later when the value changes.
+-    mutable quintptr d_ptr = 0;
++    mutable void *d_ptr = nullptr;
+     friend struct QT_PREPEND_NAMESPACE(QPropertyBindingDataPointer);
+     friend class QT_PREPEND_NAMESPACE(QQmlPropertyBinding);
+     friend struct QT_PREPEND_NAMESPACE(QPropertyDelayedNotifications);
+@@ -252,8 +253,10 @@
+     // Is d_ptr pointing to QPropertyProxyBindingData (1) or to an actual binding/list of notifiers?
+     static inline constexpr quintptr DelayedNotificationBit = 0x2;
+ 
+-    bool hasBinding() const { return d_ptr & BindingBit; }
+-    bool isNotificationDelayed() const { return d_ptr & DelayedNotificationBit; }
++    bool hasBinding() const
++    { return reinterpret_cast<quintptr>(d_ptr) & BindingBit; }
++    bool isNotificationDelayed() const
++    { return reinterpret_cast<quintptr>(d_ptr) & DelayedNotificationBit; }
+ 
+     QUntypedPropertyBinding setBinding(const QUntypedPropertyBinding &newBinding,
+                                        QUntypedPropertyData *propertyDataPtr,
+@@ -262,9 +265,10 @@
+ 
+     QPropertyBindingPrivate *binding() const
+     {
+-        quintptr dd = d();
+-        if (dd & BindingBit)
+-            return reinterpret_cast<QPropertyBindingPrivate*>(dd - BindingBit);
++        void *dd = d();
++        if (reinterpret_cast<quintptr>(dd) & BindingBit)
++            return static_cast<QPropertyBindingPrivate *>(
++                zandptr(dd, static_cast<unsigned long>(~BindingBit)));
+         return nullptr;
+ 
+     }
+@@ -298,18 +302,20 @@
+         - only the tag value is accessed (e.g. hasBinding) or
+         - inside a constructor.
+      */
+-    quintptr &d_ref() const
++    void *&d_ref() const
+     {
+-        quintptr &d = d_ptr;
++        void *&d = d_ptr;
+         if (isNotificationDelayed())
+             return proxyData()->d_ptr;
+         return d;
+     }
+-    quintptr d() const { return d_ref(); }
++    void *d() const { return d_ref(); }
+     QPropertyProxyBindingData *proxyData() const
+     {
+         Q_ASSERT(isNotificationDelayed());
+-        return reinterpret_cast<QPropertyProxyBindingData *>(d_ptr & ~(BindingBit|DelayedNotificationBit));
++        return static_cast<QPropertyProxyBindingData *>(
++            zandptr(d_ptr,
++                    static_cast<unsigned long>(~(BindingBit | DelayedNotificationBit))));
+     }
+     void registerWithCurrentlyEvaluatingBinding_helper(BindingEvaluationState *currentBinding) const;
+     void removeBinding_helper();
+@@ -328,18 +334,28 @@
+     constexpr QTagPreservingPointerToPointer() = default;
+ 
+     QTagPreservingPointerToPointer(T **ptr)
+-        : d(reinterpret_cast<quintptr*>(ptr))
++        : d(reinterpret_cast<void **>(ptr))
++    {}
++
++    QTagPreservingPointerToPointer(void **ptr)
++        : d(ptr)
+     {}
+ 
+     QTagPreservingPointerToPointer<T, Tag> &operator=(T **ptr)
+     {
+-        d = reinterpret_cast<quintptr *>(ptr);
++        d = reinterpret_cast<void **>(ptr);
++        return *this;
++    }
++
++    QTagPreservingPointerToPointer<T, Tag> &operator=(void **ptr)
++    {
++        d = ptr;
+         return *this;
+     }
+ 
+     QTagPreservingPointerToPointer<T, Tag> &operator=(QTaggedPointer<T, Tag> *ptr)
+     {
+-        d = reinterpret_cast<quintptr *>(ptr);
++        d = reinterpret_cast<void **>(ptr);
+         return *this;
+     }
+ 
+@@ -350,12 +366,14 @@
+ 
+     void setPointer(T *ptr)
+     {
+-        *d = reinterpret_cast<quintptr>(ptr) | (*d & QTaggedPointer<T, Tag>::tagMask());
++        *d = zretagptr(ptr, *d,
++                       static_cast<unsigned long>(QTaggedPointer<T, Tag>::pointerMask()));
+     }
+ 
+     T *get() const
+     {
+-        return reinterpret_cast<T*>(*d & QTaggedPointer<T, Tag>::pointerMask());
++        return static_cast<T *>(
++            zandptr(*d, static_cast<unsigned long>(QTaggedPointer<T, Tag>::pointerMask())));
+     }
+ 
+     explicit operator bool() const
+@@ -364,7 +382,7 @@
+     }
+ 
+ private:
+-    quintptr *d = nullptr;
++    void **d = nullptr;
+ };
+ 
+ namespace detail {
+--- a/src/corelib/kernel/qproperty.h
++++ b/src/corelib/kernel/qproperty.h
+@@ -13,6 +13,7 @@
+ #include <type_traits>
+ 
+ #include <QtCore/qpropertyprivate.h>
++#include <stdfil.h>
+ 
+ #if __has_include(<source_location>) && __cplusplus >= 202002L && !defined(Q_QDOC)
+ #include <source_location>
+@@ -851,7 +852,8 @@
+         // function to retrieve the metatype from data
+         Q_ASSERT(iface->getter);
+         QMetaType result;
+-        iface->getter(data, reinterpret_cast<void *>(quintptr(&result) | QtPrivate::QBindableInterface::MetaTypeAccessorFlag));
++        iface->getter(data, zorptr(&result, static_cast<unsigned long>(
++            QtPrivate::QBindableInterface::MetaTypeAccessorFlag)));
+         return result;
+     }
+ 
+--- a/src/corelib/kernel/qproperty_p.h
++++ b/src/corelib/kernel/qproperty_p.h
+@@ -77,8 +77,8 @@
+     void setObservers(QPropertyObserver *observer)
+     {
+         auto &d = ptr->d_ref();
+-        observer->prev = reinterpret_cast<QPropertyObserver**>(&d);
+-        d = reinterpret_cast<quintptr>(observer);
++        observer->prev = &d;
++        d = observer;
+     }
+     static void fixupAfterMove(QtPrivate::QPropertyBindingData *ptr);
+     Q_ALWAYS_INLINE void addObserver(QPropertyObserver *observer);
+@@ -445,7 +445,7 @@
+         return;
+     }
+     auto &d = ptr->d_ref();
+-    d = reinterpret_cast<quintptr>(observer);
++    d = observer;
+ }
+ 
+ inline void QPropertyBindingDataPointer::fixupAfterMove(QtPrivate::QPropertyBindingData *ptr)
+@@ -459,17 +459,17 @@
+     // If QPropertyBindingData has been moved, and it has an observer
+     // we have to adjust the firstObserver's prev pointer to point to
+     // the moved to QPropertyBindingData's d_ptr
+-    if (d & QtPrivate::QPropertyBindingData::BindingBit)
++    if (reinterpret_cast<quintptr>(d) & QtPrivate::QPropertyBindingData::BindingBit)
+         return; // nothing to do if the observer is stored in the binding
+-    if (auto observer = reinterpret_cast<QPropertyObserver *>(d))
+-        observer->prev = reinterpret_cast<QPropertyObserver **>(&d);
++    if (auto observer = static_cast<QPropertyObserver *>(d))
++        observer->prev = &d;
+ }
+ 
+ inline QPropertyObserverPointer QPropertyBindingDataPointer::firstObserver() const
+ {
+     if (auto *b = binding())
+         return b->firstObserver;
+-    return { reinterpret_cast<QPropertyObserver *>(ptr->d()) };
++    return { static_cast<QPropertyObserver *>(ptr->d()) };
+ }
+ 
+ /*!
+--- a/src/corelib/kernel/qproperty.cpp
++++ b/src/corelib/kernel/qproperty.cpp
+@@ -11,6 +11,7 @@
+ #include <QtCore/private/qthread_p.h>
+ #include <QtCore/qmetaobject.h>
+ #include <QtCore/qmutex.h>
++#include <stdfil.h>
+ 
+ #include "qobject_p.h"
+ 
+@@ -47,13 +48,13 @@
+         b->firstObserver.ptr = observer;
+     } else {
+         auto &d = ptr->d_ref();
+-        Q_ASSERT(!(d & QPropertyBindingData::BindingBit));
+-        auto firstObserver = reinterpret_cast<QPropertyObserver*>(d);
+-        observer->prev = reinterpret_cast<QPropertyObserver**>(&d);
++        Q_ASSERT(!(reinterpret_cast<quintptr>(d) & QPropertyBindingData::BindingBit));
++        auto firstObserver = static_cast<QPropertyObserver*>(d);
++        observer->prev = &d;
+         observer->next = firstObserver;
+         if (observer->next)
+             observer->next->prev = &observer->next;
+-        d = reinterpret_cast<quintptr>(observer);
++        d = observer;
+     }
+ }
+ 
+@@ -102,12 +103,14 @@
+         *delayed = QPropertyProxyBindingData { bindingData->d_ptr, bindingData, propertyData };
+         ++data->used;
+         // preserve the binding bit for faster access
+-        quintptr bindingBit = bindingData->d_ptr & QPropertyBindingData::BindingBit;
+-        bindingData->d_ptr = reinterpret_cast<quintptr>(delayed) | QPropertyBindingData::DelayedNotificationBit | bindingBit;
+-        Q_ASSERT(bindingData->d_ptr > 3);
++        quintptr bindingBit = reinterpret_cast<quintptr>(bindingData->d_ptr)
++                              & QPropertyBindingData::BindingBit;
++        bindingData->d_ptr = zorptr(delayed,
++            static_cast<unsigned long>(QPropertyBindingData::DelayedNotificationBit | bindingBit));
++        Q_ASSERT(reinterpret_cast<quintptr>(bindingData->d_ptr) > 3);
+         if (!bindingBit) {
+-            if (auto observer = reinterpret_cast<QPropertyObserver *>(delayed->d_ptr))
+-                observer->prev = reinterpret_cast<QPropertyObserver **>(&delayed->d_ptr);
++            if (auto observer = static_cast<QPropertyObserver *>(delayed->d_ptr))
++                observer->prev = &delayed->d_ptr;
+         }
+     }
+ 
+@@ -130,10 +133,11 @@
+             return;
+ 
+         bindingData->d_ptr = delayed->d_ptr;
+-        Q_ASSERT(!(bindingData->d_ptr & QPropertyBindingData::DelayedNotificationBit));
++        Q_ASSERT(!(reinterpret_cast<quintptr>(bindingData->d_ptr)
++                   & QPropertyBindingData::DelayedNotificationBit));
+         if (!bindingData->hasBinding()) {
+-            if (auto observer = reinterpret_cast<QPropertyObserver *>(bindingData->d_ptr))
+-                observer->prev = reinterpret_cast<QPropertyObserver **>(&bindingData->d_ptr);
++            if (auto observer = static_cast<QPropertyObserver *>(bindingData->d_ptr))
++                observer->prev = &bindingData->d_ptr;
+         }
+ 
+         QPropertyBindingDataPointer bindingDataPointer{bindingData};
+@@ -153,14 +157,16 @@
+      */
+     void notify(qsizetype index) {
+         auto *delayed = delayedProperties + index;
+-        if (delayed->d_ptr  & QPropertyBindingData::BindingBit)
++        if (reinterpret_cast<quintptr>(delayed->d_ptr) & QPropertyBindingData::BindingBit)
+             return; // already handled
+         if (!delayed->originalBindingData)
+             return;
+         delayed->originalBindingData = nullptr;
+ 
+-        QPropertyObserverPointer observer  { reinterpret_cast<QPropertyObserver *>(delayed->d_ptr & ~QPropertyBindingData::DelayedNotificationBit) };
+-        delayed->d_ptr = 0;
++        QPropertyObserverPointer observer  { static_cast<QPropertyObserver *>(
++            zandptr(delayed->d_ptr,
++                    static_cast<unsigned long>(~QPropertyBindingData::DelayedNotificationBit))) };
++        delayed->d_ptr = nullptr;
+ 
+         if (observer)
+             observer.notify(delayed->propertyData);
+@@ -555,16 +561,15 @@
+         oldBinding = QPropertyBindingPrivatePtr(existingBinding);
+         observer = static_cast<QPropertyBindingPrivate *>(oldBinding.data())->takeObservers();
+         static_cast<QPropertyBindingPrivate *>(oldBinding.data())->unlinkAndDeref();
+-        data = 0;
++        data = nullptr;
+     } else {
+         observer = d.firstObserver();
+     }
+ 
+     if (newBinding) {
+         newBinding.data()->addRef();
+-        data = reinterpret_cast<quintptr>(newBinding.data());
+-        data |= BindingBit;
+         auto newBindingRaw = static_cast<QPropertyBindingPrivate *>(newBinding.data());
++        data = zorptr(newBindingRaw, static_cast<unsigned long>(BindingBit));
+         newBindingRaw->setProperty(propertyDataPtr);
+         if (observer)
+             newBindingRaw->prependObserver(observer);
+@@ -576,7 +581,7 @@
+     } else if (observer) {
+         d.setObservers(observer.ptr);
+     } else {
+-        data = 0;
++        data = nullptr;
+     }
+ 
+     if (oldBinding)
+@@ -585,7 +590,7 @@
+     return QUntypedPropertyBinding(static_cast<QPropertyBindingPrivate *>(oldBinding.data()));
+ }
+ 
+-QPropertyBindingData::QPropertyBindingData(QPropertyBindingData &&other) : d_ptr(std::exchange(other.d_ptr, 0))
++QPropertyBindingData::QPropertyBindingData(QPropertyBindingData &&other) : d_ptr(std::exchange(other.d_ptr, nullptr))
+ {
+     QPropertyBindingDataPointer::fixupAfterMove(this);
+ }
+@@ -639,7 +644,7 @@
+     }
+ 
+     auto observer = existingBinding->takeObservers();
+-    d_ref() = 0;
++    d_ref() = nullptr;
+     if (observer)
+         d.setObservers(observer.ptr);
+     existingBinding->unlinkAndDeref();
+--- a/src/corelib/thread/qreadwritelock.h
++++ b/src/corelib/thread/qreadwritelock.h
+@@ -7,6 +7,7 @@
+ 
+ #include <QtCore/qglobal.h>
+ #include <QtCore/qdeadlinetimer.h>
++#include <stdfil.h>
+ 
+ QT_BEGIN_NAMESPACE
+ 
+@@ -102,8 +103,8 @@
+     inline void unlock()
+     {
+         if (q_val) {
+-            if ((q_val & quintptr(1u)) == quintptr(1u)) {
+-                q_val &= ~quintptr(1u);
++            if ((reinterpret_cast<quintptr>(q_val) & quintptr(1u)) == quintptr(1u)) {
++                q_val = zandptr(q_val, static_cast<unsigned long>(~quintptr(1u)));
+                 readWriteLock()->unlock();
+             }
+         }
+@@ -112,25 +113,28 @@
+     inline void relock()
+     {
+         if (q_val) {
+-            if ((q_val & quintptr(1u)) == quintptr(0u)) {
++            if ((reinterpret_cast<quintptr>(q_val) & quintptr(1u)) == quintptr(0u)) {
+                 readWriteLock()->lockForRead();
+-                q_val |= quintptr(1u);
++                q_val = zorptr(q_val, static_cast<unsigned long>(quintptr(1u)));
+             }
+         }
+     }
+ 
+     inline QReadWriteLock *readWriteLock() const
+-    { return reinterpret_cast<QReadWriteLock *>(q_val & ~quintptr(1u)); }
++    {
++        return static_cast<QReadWriteLock *>(
++            zandptr(q_val, static_cast<unsigned long>(~quintptr(1u))));
++    }
+ 
+ private:
+     Q_DISABLE_COPY(QReadLocker)
+-    quintptr q_val;
++    void *q_val = nullptr;
+ };
+ 
+ inline QReadLocker::QReadLocker(QReadWriteLock *areadWriteLock)
+-    : q_val(reinterpret_cast<quintptr>(areadWriteLock))
++    : q_val(static_cast<void *>(areadWriteLock))
+ {
+-    Q_ASSERT_X((q_val & quintptr(1u)) == quintptr(0),
++    Q_ASSERT_X((reinterpret_cast<quintptr>(q_val) & quintptr(1u)) == quintptr(0),
+                "QReadLocker", "QReadWriteLock pointer is misaligned");
+     relock();
+ }
+@@ -147,8 +151,8 @@
+     inline void unlock()
+     {
+         if (q_val) {
+-            if ((q_val & quintptr(1u)) == quintptr(1u)) {
+-                q_val &= ~quintptr(1u);
++            if ((reinterpret_cast<quintptr>(q_val) & quintptr(1u)) == quintptr(1u)) {
++                q_val = zandptr(q_val, static_cast<unsigned long>(~quintptr(1u)));
+                 readWriteLock()->unlock();
+             }
+         }
+@@ -157,26 +161,29 @@
+     inline void relock()
+     {
+         if (q_val) {
+-            if ((q_val & quintptr(1u)) == quintptr(0u)) {
++            if ((reinterpret_cast<quintptr>(q_val) & quintptr(1u)) == quintptr(0u)) {
+                 readWriteLock()->lockForWrite();
+-                q_val |= quintptr(1u);
++                q_val = zorptr(q_val, static_cast<unsigned long>(quintptr(1u)));
+             }
+         }
+     }
+ 
+     inline QReadWriteLock *readWriteLock() const
+-    { return reinterpret_cast<QReadWriteLock *>(q_val & ~quintptr(1u)); }
++    {
++        return static_cast<QReadWriteLock *>(
++            zandptr(q_val, static_cast<unsigned long>(~quintptr(1u))));
++    }
+ 
+ 
+ private:
+     Q_DISABLE_COPY(QWriteLocker)
+-    quintptr q_val;
++    void *q_val = nullptr;
+ };
+ 
+ inline QWriteLocker::QWriteLocker(QReadWriteLock *areadWriteLock)
+-    : q_val(reinterpret_cast<quintptr>(areadWriteLock))
++    : q_val(static_cast<void *>(areadWriteLock))
+ {
+-    Q_ASSERT_X((q_val & quintptr(1u)) == quintptr(0),
++    Q_ASSERT_X((reinterpret_cast<quintptr>(q_val) & quintptr(1u)) == quintptr(0),
+                "QWriteLocker", "QReadWriteLock pointer is misaligned");
+     relock();
+ }
+--- a/src/corelib/thread/qreadwritelock.cpp
++++ b/src/corelib/thread/qreadwritelock.cpp
+@@ -13,6 +13,7 @@
+ #include "private/qlocking_p.h"
+ 
+ #include <algorithm>
++#include <stdfil.h>
+ 
+ QT_BEGIN_NAMESPACE
+ 
+@@ -211,7 +212,8 @@
+ 
+         if ((quintptr(d) & StateMask) == StateLockedForRead) {
+             // locked for read, increase the counter
+-            const auto val = reinterpret_cast<QReadWriteLockPrivate *>(quintptr(d) + (1U<<4));
++            const auto val = static_cast<QReadWriteLockPrivate *>(
++                zmkptr(d, reinterpret_cast<quintptr>(d) + (1U<<4)));
+             Q_ASSERT_X(quintptr(val) > (1U<<4), "QReadWriteLock::tryLockForRead()",
+                        "Overflow in lock counter");
+             if (!d_ptr.testAndSetAcquire(d, val, d))
+@@ -389,7 +391,8 @@
+         if ((quintptr(d) & StateMask) == StateLockedForRead) {
+             Q_ASSERT(quintptr(d) > (1U<<4)); //otherwise that would be the fast case
+             // Just decrease the reader's count.
+-            auto val = reinterpret_cast<QReadWriteLockPrivate *>(quintptr(d) - (1U<<4));
++            auto val = static_cast<QReadWriteLockPrivate *>(
++                zmkptr(d, reinterpret_cast<quintptr>(d) - (1U<<4)));
+             if (!d_ptr.testAndSetOrdered(d, val, d))
+                 continue;
+             return;

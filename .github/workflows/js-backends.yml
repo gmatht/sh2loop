@@ -1,0 +1,29 @@
+name: JS backend shared source
+
+on: [push, pull_request]
+
+jobs:
+  js-backends:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Use HTTPS for submodule (no SSH key needed in CI)
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+      - name: Checkout submodule
+        run: git submodule update --init -- sh2perl
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Run perf-track regression checks
+        run: python3 harness/test_perf_track.py
+      - name: Fetch backend branches
+        run: |
+          cd sh2perl
+          git fetch --no-tags origin 'refs/heads/backend/*:refs/heads/backend/*' || true
+      - name: Populate backend worktrees
+        run: |
+          ./setup_backends.sh perl js c python zig go rust sh java fish core estree goto-dev zsh zsh-sh-go
+      - name: Run JS backend gate
+        run: ./fail-js-backends

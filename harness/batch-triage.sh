@@ -56,7 +56,7 @@ fe_emit() {  # fe example -> A1 json on stdout
     fish-sh-go) bin="$ROOT/sh2perl/frontends/fish-sh-go/fish-sh-go";;
     go-sh) bin="$ROOT/sh2perl/frontends/go-sh/go-sh";;
     powershell-sh-go) bin="$ROOT/sh2perl/frontends/powershell-sh-go/powershell-sh-go";;
-    rust-frontend) bin="$ROOT/sh2perl/frontends/rust-frontend/target/debug/rust-frontend";;
+    rust-frontend) bin="$ROOT/sh2perl/frontends/rust-frontend/target/release/rust-frontend"; [ -x "$bin" ] || bin="$ROOT/sh2perl/frontends/rust-frontend/target/debug/rust-frontend";;
     zig-sh-go) bin="$ROOT/sh2perl/frontends/zig-sh-go/zig-sh-go";;
   esac
   if [ -n "${bin:-}" ]; then

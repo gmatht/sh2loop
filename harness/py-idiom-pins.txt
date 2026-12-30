@@ -996,20 +996,51 @@
 # was 1,177 calls + 919 definitions on that tree — the target was never as far
 # away as the counter said.
 #
-programs 551
-lines 25218
-bytes 825572
-rcZero 303
-rcOther 303
-rcStores 598
+#
+# M6c re-pin (2026-12-18): M6c added `2>>` append support to run_spec and the
+# capture helpers (`__sh_cap_fd`/`__sh_cap_file` `__err_append`), plus the
+# file-stdin + stderr (file/merge) capture shapes from the prior turn. No body
+# `__sh_bash(` site moved (all 12 remaining are compound/pipeline/heredoc/
+# builtin-default, deferred to M6d/M6f/M6g), so bashReentry stays 12. Counters
+# drifted only because the corpus grew to 552 programs and helperDefs 832->842
+# (the `__sh_here` defs added in M6a); this re-pin records that movement.
+# Gates: fail-py 552/0/7, py-static --strict 0 findings, determinism 0/0;
+# run_spec 22 tests, w7 43 tests.
+#
+# M6 verification re-pin (2026-12-29): the M6 verification work is committed
+# locally (sh2perl e34b725c, workspace 3a4f56721; no push/PR/merge). It adds
+# the Output-arm `__sh_arith_dollar` guard, fixes `dollar-positional-arithmetic`
+# (the mathfunc positional-arith path routes through `__sh_arith_dollar`; the
+# Assign and Output guards cover it), and adds the witness program
+# `printf-positional-arithmetic.sh`. Measured deltas from the M6c block:
+# programs 552->553 (+1 witness; 7 bashRejected examples are not rendered),
+# lines 25673->25785, bytes 842621->845525, rcStores 604->610 (all body:
+# rcZero +3, rcOther +3), helperDefs 842->848 (+2 dollar fix, +4 witness
+# example), helperSites 981->983 (body -1 dollar fix, +3 witness example;
+# helperSitesHelper 184->185), preambleCost.helperLines 13154->13233,
+# fstrings 857->861, idiomDebt 1084->1090 (+6 body; helper unchanged at 256),
+# body lines +33 / bytes +749. Body bashReentry stays 12 (the 12 remaining
+# body sites did not move); helper bashReentry 4->5 and preamble 26->27 from
+# the witness example's `__sh_bash` helper, bashSeams 37->38 (helper 15->16),
+# bashTextPreamble 21->22 (bashText 10 and bashTextHelper 11 unchanged),
+# helperShareBps 5123->5132, helperMajority 199->200. todo 56/todoFiles 40
+# unchanged. Gates recorded in m6-done-checklist.md: fail-py 553/0/7,
+# py-static --strict 0 findings with shape pins 150/0/0, determinism 0/0.
+#
+programs 553
+lines 25785
+bytes 845525
+rcZero 307
+rcOther 311
+rcStores 610
 ranFlags 22
-helperDefs 832
-helperSites 960
-helperSitesHelper 184
-helperSitesPreamble 832
+helperDefs 848
+helperSites 983
+helperSitesHelper 185
+helperSitesPreamble 848
 unusedHelpers 3
-preambleCost.helperDefs 832
-preambleCost.helperLines 12820
+preambleCost.helperDefs 848
+preambleCost.helperLines 13233
 scalar 0
 atoi 184
 atoiInt 0
@@ -1017,18 +1048,18 @@ predecl 275
 predeclScaffold 104
 predeclBinding 171
 strNumInit 9
-whileLoops 102
+whileLoops 103
 rangeLoops 41
-sysExit 133
-fstrings 850
+sysExit 129
+fstrings 861
 concatStr 0
 lineComments 0
-chrCalls 300
+chrCalls 304
 chrPrintable 0
 dupImports 0
-todo 51
-todoFiles 39
-todoRedirect 18
+todo 56
+todoFiles 40
+todoRedirect 23
 todoShopt 14
 todoInt 0
 todoSplit 3
@@ -1045,29 +1076,29 @@ todoLc 1
 todoCapture 1
 fnValue 0
 bashReentry 12
-bashReentryHelper 4
-bashReentryPreamble 26
+bashReentryHelper 5
+bashReentryPreamble 27
 shellTextArgv 10
 bashText 10
 bashTextHelper 11
-bashTextPreamble 21
-bashSeams 37
-wordSplitSites 85
-wordSplitWords 108
-body.wordSplitSites 85
-body.wordSplitWords 108
-helperShareBps 5083
+bashTextPreamble 22
+bashSeams 38
+wordSplitSites 88
+wordSplitWords 115
+body.wordSplitSites 88
+body.wordSplitWords 115
+helperShareBps 5132
 helperShareMaxBps 9022
-helperMajority 197
-helperLinesMax 381
-idiomDebt 1078
-body.lines 12398
-body.bytes 385445
-body.rcZero 255
-body.rcOther 200
-body.rcStores 447
+helperMajority 200
+helperLinesMax 393
+idiomDebt 1090
+body.lines 12552
+body.bytes 391874
+body.rcZero 258
+body.rcOther 206
+body.rcStores 456
 body.helperDefs 0
-body.helperSites 960
+body.helperSites 983
 body.scalar 0
 body.atoi 82
 body.atoiInt 0
@@ -1077,13 +1108,13 @@ body.predeclBinding 171
 body.strNumInit 9
 body.whileLoops 26
 body.rangeLoops 18
-body.sysExit 110
-body.fstrings 788
+body.sysExit 105
+body.fstrings 798
 body.concatStr 0
 body.lineComments 0
-body.chrCalls 144
-body.todo 51
-body.todoRedirect 18
+body.chrCalls 148
+body.todo 56
+body.todoRedirect 23
 body.todoShopt 14
 body.todoInt 0
 body.todoSplit 3
@@ -1103,14 +1134,14 @@ body.bashReentry 12
 body.shellTextArgv 10
 body.bashText 10
 body.bashSeams 22
-body.idiomDebt 825
-helper.lines 12820
-helper.bytes 440127
-helper.rcZero 48
-helper.rcOther 103
-helper.rcStores 151
-helper.helperDefs 832
-helper.helperSites 184
+body.idiomDebt 834
+helper.lines 13233
+helper.bytes 453651
+helper.rcZero 49
+helper.rcOther 105
+helper.rcStores 154
+helper.helperDefs 848
+helper.helperSites 185
 helper.scalar 0
 helper.atoi 102
 helper.atoiInt 0
@@ -1118,10 +1149,10 @@ helper.predecl 0
 helper.predeclScaffold 0
 helper.predeclBinding 0
 helper.strNumInit 0
-helper.whileLoops 76
+helper.whileLoops 77
 helper.rangeLoops 23
-helper.sysExit 23
-helper.fstrings 62
+helper.sysExit 24
+helper.fstrings 63
 helper.concatStr 0
 helper.lineComments 0
 helper.chrCalls 156
@@ -1142,8 +1173,8 @@ helper.todoParam 0
 helper.todoLc 0
 helper.todoCapture 0
 helper.fnValue 0
-helper.bashReentry 4
+helper.bashReentry 5
 helper.shellTextArgv 0
 helper.bashText 11
-helper.bashSeams 15
-helper.idiomDebt 253
+helper.bashSeams 16
+helper.idiomDebt 256

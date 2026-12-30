@@ -4,6 +4,42 @@ Dev workspace for the sh2perl transpiler ecosystem. **The plan is the
 authority: read PLAN.md first** (architecture, milestones, decisions,
 revision history).
 
+## C++ / Fil-C port rule (Qt/KDE) — binding
+
+- **Do NOT lower C++ to C.** No C++→C lowering for the Fil-C port: keep
+  classes, templates, and STL as C++.
+- **Transform C++ source to Fil-C-compatible C++, then compile with
+  `fil++`.** The transform changes only the unsafe idioms. This replaces the
+  earlier C++→C lowering idea.
+- Base: vanilla Qt 6.10.2 x86_64 source at `../qt32/stock-qt` (read-only;
+  tarball at `../kde-build/dl/qt-everywhere-src-6.10.2.tar.xz`). Do not
+  modify `../qt32` or `../v32`.
+- First transform targets (in this order):
+  - Tagged pointer classes (`QReadLocker`/`QWriteLocker`, `QTaggedPointer`,
+    `TaggedSignalVector`, `QPropertyObserver`): store the tagged pointer in a
+    pointer-typed field (for example `void *`, not `quintptr`), and replace
+    integer tag math with `<stdfil.h>` helpers (`zmkptr`, `zandptr`, `zorptr`,
+    `zxorptr`, `zretagptr`).
+  - Tagged values in atomics: use pointer atomics.
+  - `QModelIndex`: its field holds a pointer or an integer id — handle the
+    two cases separately.
+  - `qmalloc.cpp` / `qcontiguouscache.cpp`: fix pointer→integer→pointer
+    alignment paths.
+- Fil-C rule for tagged pointers: a pointer keeps its capability only while
+  it stays in a pointer type. Pointer→integer→pointer through a named
+  integer local or integer field loses the capability and panics (at `-O0`;
+  it may seem to work at `-O2` when the optimizer removes the round trip —
+  never rely on that).
+- Not fixed by this transform (separate fixes): pointer-returning inline
+  asm, PCRE2 JIT executable memory (`mmap` with `PROT_EXEC` returns
+  `MAP_FAILED` under Fil-C), and `dlopen` plugin loading.
+- `sh2perl/frontends/cpp-sh-go` parses full C++ (`--parse`,
+  `--preprocess`) and emits C++ source (`--emit-cpp`, `emit.go`). The
+  emitter rewrites only safe local pointer→integer→pointer round trips to
+  pointer-typed locals; tagged pointer fields and tag math are still manual.
+  It also has the tree-sitter Fil-C scanner (`--filc-scan`, `filc_scan.go`).
+  Do not add a C++→C lowering path there for this port.
+
 ## Layout & dependency rule (one-way)
 
 - `sh2perl/` — **submodule** (`git@github.com:gmatht/sh2perl.git`). The
@@ -46,6 +82,26 @@ revision history).
   like `echo x $$` vs `echo x$$` distinguishability). KNOWN AST GAP cases
   COUNT AS FAILURES (exit 1) — never blessed; the count drops only when a
   parser/transform fix lands (case prints RESOLVED, then leaves the list).
+
+## Merge coordination (worktree agents)
+
+The backend worktrees (`backends/<lang>` on `backend/<lang>`), the
+`frontends` checkout and the main `sh2perl` checkout share ONE `.git`.
+Merges are therefore serialized, never concurrent:
+
+- **One merge coordinator.** A single subagent (or person) owns merges into
+  the integration line (`master` for the workspace, `m6-seams` for sh2perl,
+  `master` for frontends). It holds the workspace `.gate.lock` (or
+  `.build-lock/` when a build is involved) and takes ONE merge at a time.
+  Its ready-to-use role prompt is `harness/merge-coordinator.md`.
+- **Worktree subagents never merge.** At the start of their work, and again
+  before the final gate, they bring their branch up to date with the
+  integration line (merge or rebase it) and resolve their own conflicts.
+  They then run their gate and hand the green result to the coordinator.
+- **The coordinator merges only green branches**, in a fixed order, and
+  re-runs the affected gate after each merge (a later merge can invalidate
+  an earlier green).
+- Java and Zig backend work stays deferred until their toolchains exist.
 
 ## Box-health guards (the WSL page-cache/writeback wedge)
 

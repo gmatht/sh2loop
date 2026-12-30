@@ -39,6 +39,14 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 # are used by invoke_ai_with_backoff below.
 SUB="$ROOT/sh2perl"
 BT="$SUB/backends"   # worktrees live INSIDE the sh2perl submodule
+# Install the shared pre-commit hook (blocks private copies of js-backends)
+# into the submodule's common hooks dir so every backend worktree inherits it.
+HOOKS_DIR="$SUB/.git/hooks"
+[ -d "$HOOKS_DIR" ] || HOOKS_DIR="$(git -C "$SUB" rev-parse --git-common-dir)/hooks"
+if [ -f "$ROOT/harness/js-backends-pre-commit.sh" ] && [ -d "$HOOKS_DIR" ]; then
+  cp "$ROOT/harness/js-backends-pre-commit.sh" "$HOOKS_DIR/pre-commit"
+  chmod +x "$HOOKS_DIR/pre-commit"
+fi
                      # (they share the submodule's core); $ROOT/backends
                      # was a path inconsistency — the worktrees are here.
 FT="$ROOT/frontends"
@@ -330,11 +338,32 @@ ensure_worktree () {
   else
     if git -C "$SUB" show-ref --verify --quiet "refs/heads/$branch"; then
       git -C "$SUB" worktree add "$dir" "$branch" >/dev/null
+    elif git -C "$SUB" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+      git -C "$SUB" worktree add -b "$branch" "$dir" "origin/$branch" >/dev/null
     else
       git -C "$SUB" worktree add -b "$branch" "$dir" >/dev/null
     fi
     echo "  [$lang] created worktree $dir on $branch"
   fi
+}
+
+# ensure_js_backends_symlink <lang>: make sure backends/<lang>/js-backends is
+# a symlink to ../../js-backends (the shared source), so a backend never
+# keeps a private copy. Every backend is symlinked now (including go); no
+# backend keeps a real copy. A real directory is never deleted silently; the
+# operator must remove it first (the drift guard reports it).
+ensure_js_backends_symlink () {
+  local lang="$1"
+  local dir="$BT/$lang" link="$BT/$lang/js-backends"
+  [ -d "$dir" ] || return 0
+  if [ -e "$link" ] && [ ! -L "$link" ]; then
+    echo "  [$lang] js-backends is a real dir, not a symlink — leave it or remove it" >&2
+    return 0
+  fi
+  [ -L "$link" ] && [ "$(readlink "$link")" = "../../js-backends" ] && return 0
+  rm -f "$link"
+  ln -s ../../js-backends "$link"
+  echo "  [$lang] js-backends -> ../../js-backends"
 }
 
 sync_worktree () {
@@ -587,6 +616,7 @@ MODE=setup
 SCOPE=all
 case "${1:-}" in
   --sync)         MODE=sync; shift ;;
+  --check)        MODE=check; shift ;;
   --remove)       MODE=remove; shift ;;
   --frontends)    MODE=frontends; shift ;;
   --build)        MODE=build; shift; SCOPE="${1:-all}"; shift || true ;;
@@ -2465,14 +2495,24 @@ case "$MODE" in
     if [ "$MODE" = setup ]; then
       LANGS="${*:-$DEFAULT_BACKEND_LANGS}"
       echo "=== setup: backends=$LANGS ==="
-      for l in $LANGS; do ensure_worktree "$l"; scaffold "$l"; done
+      for l in $LANGS; do ensure_worktree "$l"; ensure_js_backends_symlink "$l"; scaffold "$l"; done
     else
       LANGS="${*:-$DEFAULT_FRONTEND_LANGS}"
       echo "=== setup: frontends=$LANGS ==="
       for l in $LANGS; do scaffold_frontend "$l"; done
     fi
     ;;
-  sync)   LANGS="${*:-$DEFAULT_BACKEND_LANGS}"; for l in $LANGS; do sync_worktree "$l"; done ;;
+  sync)   LANGS="${*:-$DEFAULT_BACKEND_LANGS}"; for l in $LANGS; do sync_worktree "$l"; ensure_js_backends_symlink "$l"; done ;;
+  check)  LANGS="${*:-}"; if [ -z "$LANGS" ]; then LANGS="$(ls -d "$BT"/*/ 2>/dev/null | xargs -n1 basename | tr '\n' ' ')"; fi; bad=0; for l in $LANGS; do
+            [ "$l" = "--gate" ] && continue
+          dir="$BT/$l"; link="$BT/$l/js-backends"
+            if [ ! -d "$dir" ]; then echo "  [$l] MISSING worktree"; bad=$((bad+1)); continue; fi
+            if [ ! -L "$link" ]; then echo "  [$l] NOT A SYMLINK: $link"; bad=$((bad+1)); continue; fi
+            if [ "$(readlink "$link")" != "../../js-backends" ]; then echo "  [$l] WRONG TARGET: $(readlink "$link")"; bad=$((bad+1)); continue; fi
+            if [ ! -d "$link/" ]; then echo "  [$l] BROKEN SYMLINK"; bad=$((bad+1)); continue; fi
+            echo "  [$l] OK (symlink -> ../../js-backends)"
+          done
+          [ "$bad" -eq 0 ] || exit 1 ;;
   remove) LANGS="${*:-$DEFAULT_BACKEND_LANGS}"; for l in $LANGS; do remove_worktree "$l"; done ;;
   build)        do_build "$SCOPE" ;;
   start-workers) do_start_workers ;;

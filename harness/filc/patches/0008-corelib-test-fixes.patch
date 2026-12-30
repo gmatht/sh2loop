@@ -1,0 +1,341 @@
+--- a/src/corelib/global/qhooks_p.h
++++ b/src/corelib/global/qhooks_p.h
+@@ -41,7 +41,12 @@
+ 
+ }
+ 
++#ifdef __FILC__
++// Keep hook pointers in pointer-typed storage so Fil-C preserves capabilities.
++extern void * Q_CORE_EXPORT qtHookData[];
++#else
+ extern quintptr Q_CORE_EXPORT qtHookData[];
++#endif
+ 
+ QT_END_NAMESPACE
+ 
+--- a/src/corelib/global/qhooks.cpp
++++ b/src/corelib/global/qhooks.cpp
+@@ -6,6 +6,35 @@
+ QT_BEGIN_NAMESPACE
+ 
+ // Only add to the end, and bump version if you do.
++#ifdef __FILC__
++void * Q_CORE_EXPORT qtHookData[] = {
++    reinterpret_cast<void *>(quintptr(3)), // hook data version
++    reinterpret_cast<void *>(quintptr(QHooks::LastHookIndex)), // size of qtHookData
++    reinterpret_cast<void *>(quintptr(QT_VERSION)),
++
++    // AddQObject, void(*)(QObject*), called for every constructed QObject
++    // Note: this is called from the QObject constructor, ie. the sub-class
++    // constructors haven't run yet.
++    0,
++
++    // RemoveQObject, void(*)(QObject*), called for every destructed QObject
++    // Note: this is called from the QObject destructor, ie. the object
++    // you get as an argument is already largely invalid.
++    0,
++
++    // Startup, void(*)(), called once QCoreApplication is operational
++    0,
++
++    // TypeInformationVersion, an integral value, bumped whenever private
++    // object sizes or member offsets that are used in Qt Creator's
++    // data structure "pretty printing" change.
++    //
++    // The required sizes and offsets are tested in tests/auto/other/toolsupport.
++    // When this fails and the change was intentional, adjust the test and
++    // adjust this value here.
++    reinterpret_cast<void *>(quintptr(22)),
++};
++#else
+ quintptr Q_CORE_EXPORT qtHookData[] = {
+     3, // hook data version
+     QHooks::LastHookIndex, // size of qtHookData
+@@ -33,6 +62,7 @@
+     // adjust this value here.
+     22,
+ };
++#endif
+ 
+ static_assert(QHooks::LastHookIndex == sizeof(qtHookData) / sizeof(qtHookData[0]));
+ 
+--- a/src/corelib/global/qnumeric_p.h
++++ b/src/corelib/global/qnumeric_p.h
+@@ -301,7 +301,7 @@
+         return true;
+     }
+ 
+-#if defined(__SSE2__) && (defined(Q_CC_GNU) || __has_extension(gnu_asm))
++#if defined(__SSE2__) && (defined(Q_CC_GNU) || __has_extension(gnu_asm)) && !defined(__FILC__)
+     // The x86 CVTSD2SH instruction from SSE2 does what we want:
+     // - converts out-of-range doubles to ±infinity and sets #O
+     // - converts underflows to zero and sets #U
+--- a/src/corelib/tools/qcontainertools_impl.h
++++ b/src/corelib/tools/qcontainertools_impl.h
+@@ -100,12 +100,17 @@
+ template <typename T>
+ void q_rotate(T *first, T *mid, T *last)
+ {
++#ifdef __FILC__
++    // Byte-wise rotation loses pointer capabilities under Fil-C.
++    std::rotate(first, mid, last);
++#else
+     if constexpr (QTypeInfo<T>::isRelocatable) {
+         const auto cast = [](T *p) { return reinterpret_cast<uchar*>(p); };
+         std::rotate(cast(first), cast(mid), cast(last));
+     } else {
+         std::rotate(first, mid, last);
+     }
++#endif
+ }
+ 
+ /*!
+--- a/src/corelib/tools/qhash.cpp
++++ b/src/corelib/tools/qhash.cpp
+@@ -346,7 +346,7 @@
+ // out-of-range bits. To allow building the code with sanitizer,
+ // QHASH_AES_SANITIZER_BUILD is used to disable aeshash() usage.
+ #if QT_COMPILER_SUPPORTS_HERE(AES) && QT_COMPILER_SUPPORTS_HERE(SSE4_2) && \
+-    !defined(QHASH_AES_SANITIZER_BUILD)
++    !defined(QHASH_AES_SANITIZER_BUILD) && !defined(__FILC__)
+ #  define AESHASH
+ #  define QT_FUNCTION_TARGET_STRING_AES_AVX2    "avx2,aes"
+ #  define QT_FUNCTION_TARGET_STRING_AES_AVX512          \
+--- a/src/corelib/time/qdatetime.h
++++ b/src/corelib/time/qdatetime.h
+@@ -328,7 +328,25 @@
+         ~Data();
+ 
+         void swap(Data &other) noexcept
+-        { std::swap(data, other.data); }
++        {
++#ifdef __FILC__
++            if (isShort() && other.isShort()) {
++                std::swap(data, other.data);
++            } else if (!isShort() && !other.isShort()) {
++                std::swap(d, other.d);
++            } else if (isShort()) {
++                ShortData sd = data;
++                d = other.d;
++                other.data = sd;
++            } else {
++                ShortData sd = other.data;
++                other.d = d;
++                data = sd;
++            }
++#else
++            std::swap(data, other.data);
++#endif
++        }
+ 
+         bool isShort() const;
+         inline void invalidate();
+--- a/src/corelib/time/qdatetime.cpp
++++ b/src/corelib/time/qdatetime.cpp
+@@ -3431,9 +3431,11 @@
+ }
+ 
+ inline QDateTime::Data::Data(const Data &other) noexcept
+-    : data(other.data)
+ {
+-    if (!isShort()) {
++    if (other.isShort()) {
++        data = other.data;
++    } else {
++        d = other.d;
+         // check if we could shrink
+         if (specCanBeSmall(extractSpec(d->m_status)) && msecsCanBeSmall(d->m_msecs)) {
+             ShortData sd;
+@@ -3448,8 +3450,11 @@
+ }
+ 
+ inline QDateTime::Data::Data(Data &&other) noexcept
+-    : data(other.data)
+ {
++    if (other.isShort())
++        data = other.data;
++    else
++        d = other.d;
+     // reset the other to a short state
+     Data dummy;
+     Q_ASSERT(dummy.isShort());
+@@ -3461,9 +3466,11 @@
+     if (isShort() ? data == other.data : d == other.d)
+         return *this;
+ 
+-    auto x = d;
+-    d = other.d;
+-    if (!other.isShort()) {
++    QDateTimePrivate *x = isShort() ? nullptr : d;
++    if (other.isShort()) {
++        data = other.data;
++    } else {
++        d = other.d;
+         // check if we could shrink
+         if (specCanBeSmall(extractSpec(other.d->m_status)) && msecsCanBeSmall(other.d->m_msecs)) {
+             ShortData sd;
+@@ -3476,7 +3483,7 @@
+         }
+     }
+ 
+-    if (!(quintptr(x) & QDateTimePrivate::ShortData) && !x->ref.deref())
++    if (x && !x->ref.deref())
+         delete x;
+     return *this;
+ }
+@@ -3487,7 +3494,7 @@
+         delete d;
+ }
+ 
+-inline bool QDateTime::Data::isShort() const
++bool QDateTime::Data::isShort() const
+ {
+     bool b = quintptr(d) & QDateTimePrivate::ShortData;
+ 
+--- a/tests/auto/corelib/global/qhooks/tst_qhooks.cpp
++++ b/tests/auto/corelib/global/qhooks/tst_qhooks.cpp
+@@ -16,17 +16,31 @@
+     void testChaining();
+ };
+ 
++#ifdef __FILC__
++static constexpr void *nullHook = nullptr;
++template <typename F> static void setHook(int index, F hook)
++{
++    qtHookData[index] = reinterpret_cast<void *>(hook);
++}
++#else
++static constexpr quintptr nullHook = 0;
++template <typename F> static void setHook(int index, F hook)
++{
++    qtHookData[index] = reinterpret_cast<quintptr>(hook);
++}
++#endif
++
+ void tst_QHooks::cleanup()
+ {
+-    qtHookData[QHooks::AddQObject] = 0;
+-    qtHookData[QHooks::RemoveQObject] = 0;
++    qtHookData[QHooks::AddQObject] = nullHook;
++    qtHookData[QHooks::RemoveQObject] = nullHook;
+ }
+ 
+ void tst_QHooks::testVersion()
+ {
+-    QVERIFY(qtHookData[QHooks::HookDataVersion] >= 3);
+-    QCOMPARE(qtHookData[QHooks::HookDataSize], (quintptr)QHooks::LastHookIndex);
+-    QCOMPARE(qtHookData[QHooks::QtVersion], (quintptr)QT_VERSION);
++    QVERIFY(reinterpret_cast<quintptr>(qtHookData[QHooks::HookDataVersion]) >= 3);
++    QCOMPARE(reinterpret_cast<quintptr>(qtHookData[QHooks::HookDataSize]), quintptr(QHooks::LastHookIndex));
++    QCOMPARE(reinterpret_cast<quintptr>(qtHookData[QHooks::QtVersion]), quintptr(QT_VERSION));
+ }
+ 
+ static int objectCount = 0;
+@@ -43,11 +57,11 @@
+ 
+ void tst_QHooks::testAddRemoveObject()
+ {
+-    QCOMPARE(qtHookData[QHooks::AddQObject], (quintptr)0);
+-    QCOMPARE(qtHookData[QHooks::RemoveQObject], (quintptr)0);
++    QCOMPARE(qtHookData[QHooks::AddQObject], nullHook);
++    QCOMPARE(qtHookData[QHooks::RemoveQObject], nullHook);
+ 
+-    qtHookData[QHooks::AddQObject] = (quintptr)&objectAddHook;
+-    qtHookData[QHooks::RemoveQObject] = (quintptr)&objectRemoveHook;
++    setHook(QHooks::AddQObject, &objectAddHook);
++    setHook(QHooks::RemoveQObject, &objectRemoveHook);
+ 
+     QCOMPARE(objectCount, 0);
+     QObject *obj = new QObject;
+@@ -90,21 +104,21 @@
+ // Tests that it's possible to "chain" hooks together (i.e. have multiple hooks)
+ void tst_QHooks::testChaining()
+ {
+-    QCOMPARE(qtHookData[QHooks::AddQObject], (quintptr)0);
+-    QCOMPARE(qtHookData[QHooks::RemoveQObject], (quintptr)0);
++    QCOMPARE(qtHookData[QHooks::AddQObject], nullHook);
++    QCOMPARE(qtHookData[QHooks::RemoveQObject], nullHook);
+ 
+     // Set the add and remove hooks (could just skip this and go straight to the next step,
+     // but it's for illustrative purposes).
+-    qtHookData[QHooks::AddQObject] = (quintptr)&firstAddHook;
+-    qtHookData[QHooks::RemoveQObject] = (quintptr)&firstRemoveHook;
++    setHook(QHooks::AddQObject, &firstAddHook);
++    setHook(QHooks::RemoveQObject, &firstRemoveHook);
+ 
+     // Store them so that we can call them later.
+     existingAddHook = reinterpret_cast<QHooks::AddQObjectCallback>(qtHookData[QHooks::AddQObject]);
+     existingRemoveHook = reinterpret_cast<QHooks::RemoveQObjectCallback>(qtHookData[QHooks::RemoveQObject]);
+ 
+     // Overide them with hooks that call them first.
+-    qtHookData[QHooks::AddQObject] = (quintptr)&secondAddHook;
+-    qtHookData[QHooks::RemoveQObject] = (quintptr)&secondRemoveHook;
++    setHook(QHooks::AddQObject, &secondAddHook);
++    setHook(QHooks::RemoveQObject, &secondRemoveHook);
+ 
+     QObject *obj = new QObject;
+     QCOMPARE(hookOrder.size(), 2);
+--- a/tests/auto/corelib/global/qlogging/tst_qlogging.cpp
++++ b/tests/auto/corelib/global/qlogging/tst_qlogging.cpp
+@@ -980,7 +980,9 @@
+     process.waitForFinished();
+ 
+     QCOMPARE(process.exitStatus(), QProcess::CrashExit);
+-#  ifdef Q_OS_UNIX
++#  if defined(__FILC__)
++    QCOMPARE(process.exitCode(), SIGTRAP);
++#  elif defined(Q_OS_UNIX)
+     QCOMPARE(process.exitCode(), SIGABRT);
+ #  elif defined(Q_CC_MSVC)
+     // __fastfail produces STATUS_STACK_BUFFER_OVERRUN
+@@ -1025,8 +1027,12 @@
+     process.waitForFinished();
+ 
+     QCOMPARE(process.exitStatus(), QProcess::CrashExit);
++#ifdef __FILC__
++    QCOMPARE(process.exitCode(), SIGTRAP);
++#else
+     QCOMPARE(process.exitCode(), SIGABRT);
+ #endif
++#endif
+ }
+ 
+ Q_DECLARE_METATYPE(QtMsgType)
+--- a/tests/auto/corelib/io/qprocess/tst_qprocess.cpp
++++ b/tests/auto/corelib/io/qprocess/tst_qprocess.cpp
+@@ -1769,6 +1769,8 @@
+ 
+ #if defined(Q_OS_QNX)
+     return;
++#elif defined(__FILC__)
++    return; // Fil-C writes its panic message to stderr
+ #elif defined(Q_OS_MACOS)
+     if (QOperatingSystemVersion::current() >= QOperatingSystemVersion::MacOSSequoia) {
+         if (qEnvironmentVariableIsSet("SWIFT_BACKTRACE"))
+--- a/tests/auto/corelib/kernel/qcoreapplication/tst_static_qcoreapplication.cpp
++++ b/tests/auto/corelib/kernel/qcoreapplication/tst_static_qcoreapplication.cpp
+@@ -54,14 +54,24 @@
+ 
+     HookManager()
+     {
++#ifdef __FILC__
++        qtHookData[QHooks::AddQObject] = reinterpret_cast<void *>(&addObject);
++        qtHookData[QHooks::RemoveQObject] = reinterpret_cast<void *>(&removeObject);
++#else
+         qtHookData[QHooks::AddQObject] = reinterpret_cast<quintptr>(&addObject);
+         qtHookData[QHooks::RemoveQObject] = reinterpret_cast<quintptr>(&removeObject);
++#endif
+     }
+ 
+     ~HookManager()
+     {
++#ifdef __FILC__
++        qtHookData[QHooks::AddQObject] = nullptr;
++        qtHookData[QHooks::RemoveQObject] = nullptr;
++#else
+         qtHookData[QHooks::AddQObject] = 0;
+         qtHookData[QHooks::RemoveQObject] = 0;
++#endif
+ 
+         auto app = qApp;
+         if (app)

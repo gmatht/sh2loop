@@ -1,0 +1,24 @@
+name: helper-sites-top-level-vs-indented
+expected-out: 2 1
+expect-rc: 0
+name: bash-text-top-level-vs-indented
+expected-out: 2 1 1
+expect-rc: 0
+name: helper-sites-def-line-double-count-guard
+expected-out: 1 1
+expect-rc: 0
+name: bash-text-comment-exclusion
+expected-out: 1 0 1
+expect-rc: 0
+name: helper-sites-preamble-vs-helperdefs-fails
+expected-out: (assertion only — output on stderr)
+expect-rc: 5
+name: helper-sites-body-defs-nonzero-fails
+expected-out: (assertion only — output on stderr)
+expect-rc: 5
+name: helper-sites-sum-mismatch-fails
+expected-out: (assertion only — output on stderr)
+expect-rc: 5
+name: bash-text-sum-mismatch-fails
+expected-out: (assertion only — output on stderr)
+expect-rc: 5

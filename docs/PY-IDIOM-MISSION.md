@@ -5,8 +5,9 @@ gate), M5c (literal-glob lowering), M5d (emission spelling), M5e (static
 gate), M5f (declared globals), M5g (latent-name arms), M5h (W6
 containers), M5i (W0 census view), M5j (W5 3.12 floor), M5k (golden
 shape pins), M6a (W7 herestrings), M6b (W7 file predicates), M6c-M6i
-(W7 residue) and M6j (census correction: the seam counters count call
-sites) landed; M7 open** (2026-12-07) —
+(W7 residue), M6j (census correction: the seam counters count call
+sites) and the M6 verification baseline (2026-12-29; §6 M6 verification
+log) landed; M7 open** (2026-12-07) —
 `rcStores` 897 → 555 against a ≤150 target (helper-side 201 → 113, and the
 rest is W7's register; the 509 of M5e was the store counter missing the
 helper spelling, not 46 fewer stores — §2 census v6); `predecl` 777 →
@@ -45,9 +46,13 @@ argv with `<<<` is one `__sh_here` run, not a deparsed line handed to `bash
 -c` — and M6b spells the six file predicates python had no arm for
 (`-nt/-ot/-ef/-O/-G/-N`). Measured: `bashReentry` 116 → **109**, `__sh_bash_in`
 call sites 16 → **11**, combined re-entry surface 85 → **74** call sites.
-M6's stated ≤90 target is **not** reached, and the reason is the counter:
-`bashReentry` matches `__sh_bash(` only, so the whole `__sh_bash_in` class it
-was meant to measure was never in the number (§6 M6 log).
+At the M6a/M6b checkpoint the stated ≤90 target was **not** reached, and the
+reason is the counter: `bashReentry` matches `__sh_bash(` only, so the whole
+`__sh_bash_in` class it was meant to measure was never in the number (§6 M6
+log). M6c–M6i then cut the corrected statement-level `bashReentry` to **12**
+and retired `__sh_bash_in` (call sites **0**), so the ≤90 target is met on
+the corrected counter; the current verified baseline is in the §6 M6
+verification log.
 
 The renderer's job is to print; the *decision* (is this name an int, is this
 status dead, is this a list) belongs in `sh2perl/src/{shir_passes,transforms}`
@@ -573,14 +578,20 @@ Each is a shared technique first, then a renderer consumer.
      when a exists and b does not), spelled by the renderer as guarded
      `os.path`/`os.stat` expressions. Measured: the six `__sh_bash("[ a -nt
      b ]")` seams are gone; two new pins hold the shape.
-  What still stands, by class (measured, §6 M6): 11 `__sh_bash_in` call
-  sites, all pipeline-stage redirects (`sort | tail 1>file`, `gzip 1>"$d"/f`)
-  except one refused builtin (`readarray`); a `__sh_pipe_in` stage can carry
-  no fd target, so that class needs the per-stage `RunSpec`; the capture path
-  still shells a grouped herestring (`( grep … ) <<<'test'`, 4 sites) and
-  `$(echo …)`-inside-`${var:-…}` (7); `wc -l < file` (6) rides an `arith`
-  STRING, not a capture, so no node-level fix reaches it. `FsPredicate` is
-  complete for the six flags the corpus uses.
+  The M6a/M6b checkpoint class list below is kept for history; **the M6
+  verification baseline (2026-12-29, §6) supersedes its numbers:**
+  `__sh_bash_in` call sites are **0**, body `bashReentry` is **12** (helper
+  5, preamble 27), `bashSeams` 38, and `__sh_bash(` call sites are 16 (12
+  statements + 4 inside helpers).
+  What stood at the M6a/M6b checkpoint (measured, §6 M6 log): 11
+  `__sh_bash_in` call sites, all pipeline-stage redirects (`sort | tail
+  1>file`, `gzip 1>"$d"/f`) except one refused builtin (`readarray`); a
+  `__sh_pipe_in` stage can carry no fd target, so that class needs the
+  per-stage `RunSpec`; the capture path still shells a grouped herestring
+  (`( grep … ) <<<'test'`, 4 sites) and `$(echo …)`-inside-`${var:-…}` (7);
+  `wc -l < file` (6) rides an `arith` STRING, not a capture, so no
+  node-level fix reaches it. `FsPredicate` is complete for the six flags
+  the corpus uses.
 - **W8 naming/format** — shared rename verdicts (`MEANINGFUL_NAMES.md`) for
   `len_`-style collision names; PEP8 emission.
 
@@ -770,6 +781,7 @@ renders, runs bash AND python3, compares stdout/exit, then asserts the shape).
 | M6c | W7 residue: pipeline-stage fds, grouped-herestring captures | **done** (with M6d–M6i): the `||` status branch, a pipeline stage reading fd 0 from a file, `${VAR:-$(cmd)}` defaults, `echo … > file` operands, `$(pwd)`/`$(basename …)` captures and a value argv are runs now — statement-level `bashReentry` 27 → **12**, `bashText` 57 → 43, `bashSeams` 123 → **59**, `__sh_bash(` call sites 21 → **16** (12 statements + 4 inside helpers), `__sh_bash_in(` call sites 26 → **1**, `idiomDebt` 1,223 → 1,220; the ≤90 target is met on either reading (the totals the M6 logs quote, 66 → 42, also counted the helper's own definition and pass-through — see the census correction in the pins), and the counter it was said to miss now sees the one remaining text site |
 | M6i | W7: the last three helper-free seam classes | **done**: `echo … 2>file` as an Output statement, `wait`/`unset -n` with a single `2>/dev/null` through their builtin arms (`unset -n NAME` unsets the nameref target), and a heredoc whose head word is a value on `__sh_here`; `run_spec` gained the builtin-head verdict that prints the same bytes for a literal argv and lost the duplicate `branch` flag. `bashReentry` 17 → **12** statement-level call sites (42 on the pre-correction counter, which also counted the definition and the pass-through), helperDefs 846 → 842, helperLines −64, lines −66, idiomDebt 1,228 → 1,220, three programs stop emitting `__sh_bash`; `expansion-text` stays blocked because the IR erases bare-vs-quoted tilde (needs a frontend marker, not a renderer fold) |
 | M6j | W7 census correction: the seam counters count call sites | **done** (2026-12-07, same re-basing as the M6i one): `helperSites` 2,005 → 1,163 call sites (preamble 842 = `helperDefs`); now three classes that still partition it: `helperSites` 979 (body scope, the metric) + `helperSitesHelper` 184 + `helperSitesPreamble` 842 = 2,005; `bashText` 43 → 22 call sites (preamble 21 = the `def __sh_bash` implementation line); now three classes that still partition it: `bashText` 10 (body scope, the metric) + `bashTextHelper` 12 + `bashTextPreamble` 21 = 43; `bashSeams` 59 → **38** (12 + 4 + 10 + 12); the three reentry classes and the three class partitions each still partition their old pattern (12+4+26 = 42, 979+184+842 = 2,005, 10+12+21 = 43) and the census asserts each partition (exit 5), so no render changed |
+| M6 verify | M6 verification: Output-arm guard, fresh full gates, census re-pin | **done** (2026-12-29): `IrStmt::Output` guards `__sh_arith_dollar` like Assign/Expr, with witness `printf-positional-arithmetic.sh` + w7 test and 5 shape pins (150 shape checks total); fresh fail-py on 560 examples **553 / 0 / 7** (resumed=0; 3 old reds pass — `063_04`/`063_hard_to_parse` via bad-substitution fix, `057_case` via `SH2_ARGV0`; +3 external corpus programs +1 witness example); py-static `--strict` rendered=560, 0 findings / 0 syntax / 150-0-0; determinism 553 programs, A≠B 0 / A≠C 0; run_spec 22, fs_predicate 3, w7 43/1 originally then 44/0 after the stale heredoc test was updated to the native print shape (follow-up, uncommitted at time of writing); census 553 rendered + 7 bashRejected = 560, body `bashReentry` **12** (helper 5, preamble 27), `bashSeams` **38**, helperDefs **848**, body helperSites **983**, idiomDebt **1,090**, todo 56/40, helperLines 13,233, `__sh_bash_in` call sites **0**; pins re-pinned deliberately (`py-census-bless.sh --write`), `py-idiom-census.sh --check` exits 0 (151 counters); committed locally only (sh2perl `e34b725c`, workspace `3a4f56721`), no push/PR/merge |
 | M7 | preamble template (`include_str!`), per-helper python unit tests; final table | open |
 
 † `rcStores` in the M5b–M5e rows is pre-census-v6: the counter matched only `__sh_rc = ` and so misses the 46 helper stores written `globals()["__sh_rc"] = …`; add 46 to compare with M5f's 555 (M5b's 506 reads 552, M5e's 509 reads 555).
@@ -1442,3 +1454,58 @@ That deviation is recorded here rather than hidden.
    `fs_predicate` 3, `w7_tests` 4, `python_backend` unchanged elsewhere. No
    shared transform or IR node changed, so `--target c`/`rs` output is
    untouched by construction.
+
+**M6 verification log (2026-12-29).** The M6 verification turn closed the last
+open correctness gap and re-ran every M6 gate fresh. Its work is committed
+locally in sh2perl `e34b725c` and workspace `3a4f56721`; no push, PR, or merge
+was made. `m6-done-checklist.md` holds the detailed evidence.
+
+1. **Output-arm `__sh_arith_dollar` guard.** `IrStmt::Output` now applies the
+   same `guarded = … __sh_strict( … || __sh_arith_dollar( …` try/`except
+   __ShExpandError:`/`__sh_rc = 1` wrapper as the `Assign` and `Expr` arms
+   (`Assign` now matches `__sh_arith_dollar(` too). The `dollar-positional-
+   arithmetic` mathfunc positional-arith path routes through
+   `__sh_arith_dollar`. New witness example
+   `printf-positional-arithmetic.sh` and w7 test
+   `output_statement_positional_arithmetic_is_guarded` PASS; bash and python3
+   both print `[0]`, `rc=0`, `rc=1`, `<7>`, `<3>` and exit 0. Five shape pins
+   were added for the witness; shape checks total **150 / 0 failed / 0
+   skipped**.
+2. **Corpus and formerly-red programs.** The corpus is **560 examples**
+   (553 rendered + 7 `bash -n` rejects): the old 556 plus three external
+   examples (`n_walrus.sh` from `38c74d67`, `063_18_redirect_here_string.sh`
+   and `test_redirect_here_string.sh` from `93d2924f`) and the new witness
+   example. Fresh `harness/fail-py` (fresh output dir, **resumed=0**):
+   **PASS=553 FAIL=0 SKIP=7**, exit 0. The plan's three reds now PASS for
+   in-scope reasons: `063_04_complex_parameter_expansion` and
+   `063_hard_to_parse` via the `bad_substitution` fix (`7c3b8ddd`, rc=1 and
+   `lazy_rc` cleared), and `057_case` via `SH2_ARGV0=prog.sh` in
+   `harness/fail-py` (`09698727d`).
+3. **Fresh gates.** `harness/py-static.sh --strict`: rendered=560,
+   emit-failed=0, syntax-errors=0, findings=0, shape checks 150/0/0, exit 0.
+   `harness/py-determinism.sh`: 553 programs, A≠B 0, A≠C 0, exit 0.
+   `cargo test --lib`: `shir_passes::run_spec` 22 passed,
+   `shir_passes::fs_predicate` 3 passed, `python_backend::w7_tests` 43 passed
+   / 1 failed at the checkpoint. The one failure,
+   `an_interpolating_heredoc_is_a_value_not_shell_text`, predates M6a (proved
+   on pre-M6a tree `1775443f`): the render is
+   `print("hello more world text\n", end="")` because literal heredocs fold
+   to a native `Output` print, while the test still expected the obsolete
+   `__sh_here(["cat"],` shape. The stale shape pin
+   `parse-heredoc-eof-unexpected` was corrected for the same reason. In a
+   follow-up commit the test was updated to pin the honest native print shape
+   while keeping its bash-vs-python3 compare; `python_backend::w7_tests` is
+   now **44 passed / 0 failed**.
+4. **Census and pins.** Current census: 553 rendered + 7 `bashRejected` =
+   560 examples; body `bashReentry` **12** (helper 5, preamble 27), raw
+   total 44; `bashSeams` **38**; `helperDefs` **848**; body `helperSites`
+   **983** (helper 185, preamble 848); `idiomDebt` **1,090** (body 834,
+   helper 256); `todo` 56 in 40 files; `helperLines` 13,233; `lines` 25,785;
+   `bytes` 845,525; `rcStores` 610; `__sh_bash_in` call sites **0**;
+   `bashReentryIn` 0. The +6 `helperDefs`, −1/+3 `helperSites`, +6
+   `idiomDebt`, +1 helper/preamble `bashReentry` each and 37→38 `bashSeams`
+   come from the `dollar-positional-arithmetic` fix and the witness example.
+   The pins were regenerated deliberately with `py-census-bless.sh --write`
+   from a fresh census (new M6 verification re-pin note, 2026-12-29), and
+   both `py-census-bless.sh --check` and `harness/py-idiom-census.sh --check`
+   exit 0 (`pins match (151 counters)`).

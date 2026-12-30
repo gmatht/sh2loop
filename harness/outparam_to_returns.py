@@ -163,10 +163,38 @@ def rewrite_value(n, load_rewrites):
                 else ([rewrite_value(x, load_rewrites) for x in v] if isinstance(v, list) else v))
             for k, v in n.items()}
 
+def complex_addr_arg(a):
+    """An addrOf that names a complex lvalue: address-only handle arg
+    (two args) or a member/array-element name. Keep the runtime handle
+    path instead of folding the out-param into a return value."""
+    if not is_call(a, 'addrOf'):
+        return False
+    args = a.get('args', [])
+    if len(args) > 1:
+        return True
+    n = args[0] if args else {}
+    v = n.get('value') if isinstance(n, dict) else None
+    return isinstance(v, str) and ('[' in v or '.' in v)
+
+
 def transform(prog):
     plan = {}  # fn name -> {'write_pos': N, 'read_poss': [..]}
+    complex_call_funcs = set()
+    for s in prog.get('stmts', []):
+        if s.get('type') != 'Expr':
+            continue
+        e = s.get('expr', {})
+        if not is_call(e, 'fnCall'):
+            continue
+        args = e.get('args', [])
+        name = args[0].get('value') if args and isinstance(args[0], dict) else None
+        elems = args[1].get('elements', []) if len(args) > 1 and isinstance(args[1], dict) else []
+        if name and any(complex_addr_arg(a) for a in elems):
+            complex_call_funcs.add(name)
     for s in prog.get('stmts', []):
         if s.get('type') != 'Function':
+            continue
+        if s.get('name') in complex_call_funcs:
             continue
         uses = classify(s)
         if not uses:
@@ -303,6 +331,8 @@ def transform(prog):
             continue
         p = plan[name]
         elems = args[1].get('elements', []) if len(args) > 1 else []
+        if any(complex_addr_arg(a) for a in elems):
+            continue
         wps = p['write_pos']
         write_vars = {}    # pos -> out-var name (from the addrOf arg)
         call_args = []

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# fail-js-backends — gate for the JS backend shared-source setup.
+#
+# Runs:
+#   1. harness/check-js-backends-symlink.sh   (no backend may have replaced the
+#      shared-source symlink with a private copy)
+#   2. harness/js-backends-matrix.sh         (all 13 backends pass 13/13 probes
+#      and 13/13 cross-checks)
+#
+# Exit 0 = all pass; non-zero = at least one failure (details printed).
+# Usage:  ./fail-js-backends [backend]   (optional single-backend filter)
+set -u
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT" || exit 2
+
+echo "=== JS backend symlink drift check ==="
+if ! "$ROOT/harness/check-js-backends-symlink.sh"; then
+  echo "fail-js-backends: symlink drift detected — aborting" >&2
+  exit 1
+fi
+
+echo
+echo "=== JS backend probe matrix ==="
+if ! "$ROOT/harness/js-backends-matrix.sh" "${1:-}"; then
+  echo "fail-js-backends: probe matrix failed — aborting" >&2
+  exit 1
+fi
+
+echo
+echo "fail-js-backends: OK"
+exit 0

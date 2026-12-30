@@ -13,7 +13,7 @@
 000__07_find_path_commands.sh	0	1	0	0	0	
 001_simple.sh	0	1	0	0	0	
 002_control_flow.sh	0	1	0	0	0	
-003_pipeline.sh	1	0	1	1	35	ls
+003_pipeline.sh	1	0	1	1	37	ls
 004_test_quoted.sh	0	1	0	0	0	
 005_args.sh	0	1	0	0	0	
 006_misc.sh	0	1	0	0	0	
@@ -106,6 +106,7 @@
 063_16_complex_test_expressions.sh	0	1	0	0	0	
 063_17_nested_brace_expansion.sh	0	1	0	0	0	
 063_18_complex_here_string.sh	0	1	0	0	0	
+063_18_redirect_here_string.sh	0	1	0	0	0	
 063_19_complex_function_call.sh	0	1	0	0	0	
 063_20_final_complex_construct.sh	0	1	0	0	0	
 063_hard_to_parse.sh	0	1	0	0	0	
@@ -268,7 +269,7 @@ dq-hashbang-multiline-assign.sh	0	1	0	0	0
 dqs-nested-awk-sed.sh	0	1	0	0	0	
 dqs-nested-dollar.sh	0	1	0	0	0	
 echo-complex-pipeline.sh	0	1	0	0	0	
-echo-hashbang-continuation.sh	0	1	0	0	0	
+echo-hashbang-continuation.sh	1	0	0	0	106	echo
 echo-hashbang-in-function.sh	0	1	0	0	0	
 echo-in-qx.sh	0	1	0	0	0	
 echo-with-escaped-backtick-and-quotes.sh	0	1	0	0	0	
@@ -324,6 +325,8 @@ multiline-assign.sh	0	1	0	0	0
 multiline-dq-hashbang.sh	0	1	0	0	0	
 multiline-dq-string.sh	0	1	0	0	0	
 multiple-awk-in-dqs.sh	0	1	0	0	0	
+n_walrus.sh	0	1	0	0	0	
+native_capture.sh	0	1	0	0	0	
 nested-case-esac.sh	0	1	0	0	0	
 nested-heredoc-in-function.sh	0	1	0	0	0	
 nested-subshell-paren.sh	0	1	0	0	0	
@@ -535,6 +538,7 @@ test-string-arith-in-brackets.sh	0	1	0	0	0
 test_find.sh	0	1	0	0	0	
 test_grep.sh	0	1	0	0	0	
 test_perl_critic.sh	0	1	0	0	0	
+test_redirect_here_string.sh	0	1	0	0	0	
 test_simple_function.sh	0	1	0	0	0	
 test_system_builtin.sh	0	1	0	0	0	
 tsv-string-accumulate-loop.sh	0	1	0	0	0	

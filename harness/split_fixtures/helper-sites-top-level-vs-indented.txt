@@ -1,0 +1,3 @@
+x = __sh_baz(1)
+def __sh_foo(x):
+    y = __sh_bar(x)
