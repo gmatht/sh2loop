@@ -1075,7 +1075,7 @@ MODELS=(
   # The assignment-shaped guard is proved dead (trim removes `=`), so any
   # valid shape accepts iff the parser accepts. 15 verified.
   # gen_try_normalize_let_cond_spec.py re-extracts both functions and
-  # emits the registered sync baseline `try_normalize_let_cond_sync.txt`.
+  # emits the registered sync baseline `try_normalize_let_cond_spec_sync.txt`.
   "try_normalize_let_cond_spec.rs:15:40"
   # NORMALIZE_FRONTEND_CONSTRUCTS — the real `normalize_read`, `cond_let`
   # and `wrap_unquoted_vars` helpers inside `normalize_frontend_constructs`:
@@ -1833,7 +1833,7 @@ SYNCS=(
   # try_normalize_let_cond: the guard emits a canonical manifest (anchors and
   # proof fragments) for the two live functions it extracts; the
   # provenance line is stripped, so only fact drift fails.
-  "sh2perl/proofs/verus/gen_try_normalize_let_cond_spec.py:sh2perl/proofs/verus/try_normalize_let_cond_sync.txt"
+  "sh2perl/proofs/verus/gen_try_normalize_let_cond_spec.py:sh2perl/proofs/verus/try_normalize_let_cond_spec_sync.txt"
 )
 
 LIST_ONLY=0

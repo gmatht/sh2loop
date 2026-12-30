@@ -22,7 +22,6 @@ first=1
 for dir in "$BACKENDS"/*/; do
   [ -d "$dir" ] || continue
   name="$(basename "$dir")"
-  [ "$name" = "go" ] && continue
   [ "$name" = "--gate" ] && continue
   [ -n "$FILTER" ] && [ "$name" != "$FILTER" ] && continue
 

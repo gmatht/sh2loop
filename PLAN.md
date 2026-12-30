@@ -11736,9 +11736,7 @@ that lives at `sh2perl/js-backends`.
   backends. Run `harness/js-backends-matrix.sh` (or `./harness/check-js-backends-symlink.sh`
   first) to confirm the symlink is intact and every backend still passes 13/13
   probes and 13/13 cross-checks.
-- **Exceptions:** `go` keeps a real copy (`sh2perl/backends/go/js-backends`)
-  as the template; `c` and the `--gate` directory are not symlinked. Those are
-  not part of the 13.
+- **Exceptions:** only the `--gate` directory is not symlinked. It is not part of the backends.
 - **Setup:** `setup_backends.sh` creates the symlink automatically when it
   creates or syncs a worktree (see `ensure_js_backends_symlink`); `--remove`
   removes it with the worktree.

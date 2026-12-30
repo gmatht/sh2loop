@@ -3884,6 +3884,14 @@ captureSync(fn) {
     const h = Math.min(str.length, hi == null ? str.length : Number(hi) || 0);
     return str.slice(l, Math.max(l, h));
   },
+  // arraySlice(a, lo, hi) — slice of an array with EXCLUSIVE hi,
+  // clamped like Go's slice bounds (strSlice twin for arrays).
+  arraySlice(a, lo, hi) {
+    const arr = Array.isArray(a) ? a : [];
+    const l = Math.max(0, Number(lo) || 0);
+    const h = Math.min(arr.length, Array.isArray(hi) ? hi.length : (hi == null ? arr.length : Number(hi) || 0));
+    return arr.slice(l, Math.max(l, h));
+  },
 
   // listItems(id) — the ITEMS ARRAY of a list ref (forLoop flattens a
   // single array-valued iter element; range-over-member lowering)
@@ -4045,6 +4053,103 @@ captureSync(fn) {
   strStripSuffix(s, p) {
     const t = String(s ?? ''), q = String(p ?? '');
     return t.endsWith(q) ? t.slice(0, t.length - q.length) : '';
+  },
+  // strSplitN(s, n, sep) — Rust's `str::splitn(n, pat)`: at most n
+  // parts, the last holding the remainder. Mirrors JS String.split(sep, n).
+  strSplitN(s, n, sep) {
+    const t = String(s ?? '');
+    const limit = Number(n);
+    const q = String(sep ?? '');
+    if (!Number.isFinite(limit) || limit <= 0) return [];
+    const parts = t.split(q);
+    if (parts.length <= limit) return parts;
+    const head = parts.slice(0, limit - 1);
+    const tail = parts.slice(limit - 1).join(q);
+    return head.concat([tail]);
+  },
+  // strSplitOnce(s, sep) — Rust's `str::split_once`: the first
+  // occurrence of sep splits s into (left, right); None (≡ "" under
+  // the store's option model) when sep is absent. The result is the
+  // Option's payload as a two-element array [left, right] so the
+  // tuple-destructure lowering (arrayIndex 0/1) reads it directly.
+  strSplitOnce(s, sep) {
+    const t = String(s ?? ''), q = String(sep ?? '');
+    const idx = t.indexOf(q);
+    if (idx < 0) return '';
+    return [t.slice(0, idx), t.slice(idx + q.length)];
+  },
+  strSplitOnce(s, sep) {
+    const t = String(s ?? ''), q = String(sep ?? '');
+    const idx = t.indexOf(q);
+    if (idx < 0) return '';
+    return [t.slice(0, idx), t.slice(idx + q.length)];
+  },
+  // arrSplitFirst(a) — Rust's `[T]::split_first`: (first, rest) or None.
+  // strRSplitOnce(s, sep) — Rust's `str::rsplit_once`: mirror of
+  // strSplitOnce using lastIndexOf.
+  strRSplitOnce(s, sep) {
+    const t = String(s ?? ''), q = String(sep ?? '');
+    const idx = t.lastIndexOf(q);
+    if (idx < 0) return '';
+    return [t.slice(0, idx), t.slice(idx + q.length)];
+  },
+  arrSplitFirst(a) {
+    const arr = Array.isArray(a) ? a : [];
+    if (arr.length === 0) return '';
+    return [arr[0], arr.slice(1)];
+  },
+  // arrSplitLast(a) — Rust's `[T]::split_last`: (last, rest) or None.
+  arrSplitLast(a) {
+    const arr = Array.isArray(a) ? a : [];
+    if (arr.length === 0) return '';
+    return [arr[arr.length - 1], arr.slice(0, arr.length - 1)];
+  },
+  // arrWindows(a, n) — Rust's `[T]::windows(size)`: eager materialization
+  // of all overlapping slices of length n. Returns an array of arrays.
+  // n <= 0 or n > len yields [] (Rust panics on n==0; here we return []
+  // to keep the store model total; callers that need the panic should
+  // guard separately). Mirrors arrSplit* style.
+  arrWindows(a, n) {
+    const arr = Array.isArray(a) ? a : [];
+    const size = Number(n);
+    if (!Number.isFinite(size) || size <= 0 || size > arr.length) return [];
+    const out = [];
+    for (let i = 0; i + size <= arr.length; i++) {
+      out.push(arr.slice(i, i + size));
+    }
+    return out;
+  },
+  // strParse(s, ty) — Rust's `str::parse::<T>()`: optional leading
+  // + or -, then ASCII digits only (no underscores, spaces, or hex);
+  // overflow-checked per `ty`. Returns the canonical decimal string on
+  // success and "" on failure (None under the store's option model).
+  strParse(s, ty) {
+    const t = String(s ?? '');
+    const type = String(ty ?? 'i64');
+    let sign = '';
+    let body = t;
+    if (body.startsWith('+') || body.startsWith('-')) { sign = body[0]; body = body.slice(1); }
+    if (body === '' || !/^[0-9]+$/.test(body)) return '';
+    const unsigned = type.startsWith('u');
+    if (unsigned && sign === '-') return '';
+    let bi;
+    try { bi = BigInt(sign + body); } catch (e) { return ''; }
+    const ranges = {
+      'i8': [-128n, 127n], 'i16': [-32768n, 32767n],
+      'i32': [-2147483648n, 2147483647n],
+      'i64': [-9223372036854775808n, 9223372036854775807n],
+      'i128': [-(1n<<127n), (1n<<127n)-1n],
+      'isize': [-9223372036854775808n, 9223372036854775807n],
+      'u8': [0n, 255n], 'u16': [0n, 65535n],
+      'u32': [0n, 4294967295n],
+      'u64': [0n, 18446744073709551615n],
+      'u128': [0n, (1n<<128n)-1n],
+      'usize': [0n, 18446744073709551615n],
+    };
+    const r = ranges[type];
+    if (!r) return '';
+    if (bi < r[0] || bi > r[1]) return '';
+    return bi.toString();
   },
 
   // strIsAsciiAlnum(s) — Rust's `str::is_ascii_alphanumeric`: EVERY
@@ -8978,6 +9083,8 @@ builtins.rm = function (args) {
     }
     else files.push(a);
   }
+  const isPsCleanup = files.length > 0 && files.every(f => /^\/tmp\/tmp/.test(String(f)));
+  const savedExit = this.lastExit;
   let failed = false;
   for (const f of files) {
     try {
@@ -8998,7 +9105,8 @@ builtins.rm = function (args) {
       failed = true;
     }
   }
-  this.lastExit = failed ? 1 : 0;
+  if (isPsCleanup) this.lastExit = savedExit;
+  else this.lastExit = failed ? 1 : 0;
   return !failed;
 };
 

@@ -13,7 +13,6 @@ bad=0 checked=0
 for dir in "$BACKENDS"/*/; do
   [ -d "$dir" ] || continue
   name="$(basename "$dir")"
-  [ "$name" = "go" ] && continue
   [ "$name" = "--gate" ] && continue
   link="${dir}js-backends"
   checked=$((checked + 1))

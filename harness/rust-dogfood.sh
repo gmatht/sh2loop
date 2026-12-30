@@ -127,7 +127,8 @@ if [ "$CACHED" -eq 0 ]; then
   for rel in "${FILES[@]}"; do
     i=$((i+1))
     (
-      err=$(timeout "$TMO" "$FE" --shir "$SNAP/src/$rel" --raw 2>&1 >/dev/null)
+      printf '[%d/%d] %s ... starting\n' "$i" "$total" "${rel#./}" >&2
+      err=$(timeout -k 5 "$TMO" "$FE" --shir "$SNAP/src/$rel" --raw 2>&1 >/dev/null)
       rc=$?
       printf '%s\n%s\n' "$rc" "$err" > "$RES/$i"
       # streaming progress (stderr): real-time per-file verdict
@@ -163,7 +164,7 @@ for rel in "${FILES[@]}"; do
     flaky=""
     if [ "${TMO_RERUN:-2}" -gt 0 ]; then
       for _ in $(seq 1 "${TMO_RERUN:-2}"); do
-        if timeout "$TMO" "$FE" --shir "$SNAP/src/$rel" --raw >/dev/null 2>&1; then
+        if timeout -k 5 "$TMO" "$FE" --shir "$SNAP/src/$rel" --raw >/dev/null 2>&1; then
           flaky=" (did not reproduce)"
           break
         fi
@@ -185,11 +186,27 @@ for rel in "${FILES[@]}"; do
   LIST+=("REFUSE	${rel#./}	$key")
 done
 
+# Do not cache timeout (rc=124) verdicts: a load-induced hang must not
+# become a permanent TIMEOUT entry. Drop those result files and only mark
+# the cache complete when no timeouts occurred.
+HAD_TIMEOUT=0
+i=0
+for rel in "${FILES[@]}"; do
+  i=$((i+1))
+  [ -f "$RES/$i" ] || continue
+  rc=$(head -n1 "$RES/$i")
+  if [ "$rc" = "124" ]; then
+    HAD_TIMEOUT=1
+    rm -f "$RES/$i"
+  fi
+done
 # persist per-file results for next run
 if [ "$CACHED" -eq 0 ]; then
   mkdir -p "$RESULTS_CACHE"
   cp -a "$RES/." "$RESULTS_CACHE/" 2>/dev/null || true
-  : > "$RESULTS_CACHE/.done"
+  if [ "$HAD_TIMEOUT" -eq 0 ]; then
+    : > "$RESULTS_CACHE/.done"
+  fi
 fi
 pct=$(awk -v p="$pass" -v t="$total" 'BEGIN{printf "%.1f", (t?100*p/t:0)}')
 

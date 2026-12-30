@@ -349,13 +349,12 @@ ensure_worktree () {
 
 # ensure_js_backends_symlink <lang>: make sure backends/<lang>/js-backends is
 # a symlink to ../../js-backends (the shared source), so a backend never
-# keeps a private copy. Backends that legitimately keep a real copy (go, the
-# template) are skipped. A real directory is never deleted silently; the
+# keeps a private copy. Every backend is symlinked now (including go); no
+# backend keeps a real copy. A real directory is never deleted silently; the
 # operator must remove it first (the drift guard reports it).
 ensure_js_backends_symlink () {
   local lang="$1"
   local dir="$BT/$lang" link="$BT/$lang/js-backends"
-  [ "$lang" = "go" ] && return 0   # go keeps a real copy (template)
   [ -d "$dir" ] || return 0
   if [ -e "$link" ] && [ ! -L "$link" ]; then
     echo "  [$lang] js-backends is a real dir, not a symlink — leave it or remove it" >&2
@@ -2508,7 +2507,6 @@ case "$MODE" in
             [ "$l" = "--gate" ] && continue
           dir="$BT/$l"; link="$BT/$l/js-backends"
             if [ ! -d "$dir" ]; then echo "  [$l] MISSING worktree"; bad=$((bad+1)); continue; fi
-            if [ "$l" = "go" ]; then echo "  [$l] OK (real copy, template)"; continue; fi
             if [ ! -L "$link" ]; then echo "  [$l] NOT A SYMLINK: $link"; bad=$((bad+1)); continue; fi
             if [ "$(readlink "$link")" != "../../js-backends" ]; then echo "  [$l] WRONG TARGET: $(readlink "$link")"; bad=$((bad+1)); continue; fi
             if [ ! -d "$link/" ]; then echo "  [$l] BROKEN SYMLINK"; bad=$((bad+1)); continue; fi

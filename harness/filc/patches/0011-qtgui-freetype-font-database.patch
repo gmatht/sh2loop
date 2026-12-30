@@ -1,0 +1,21 @@
+--- a/src/gui/text/unix/qgenericunixfontdatabase_p.h
++++ b/src/gui/text/unix/qgenericunixfontdatabase_p.h
+@@ -17,12 +17,14 @@
+ 
+ #include <QtGui/private/qtguiglobal_p.h>
+ 
+-#if QT_CONFIG(fontconfig)
+-#include <QtGui/private/qfontconfigdatabase_p.h>
+-using QGenericUnixFontDatabase = QFontconfigDatabase;
+-#elif QT_CONFIG(freetype)
++// Fil-C: Fontconfig stores pointers as integer offsets, which Fil-C rejects
++// at runtime. Prefer the FreeType database there when FreeType is available.
++#if QT_CONFIG(freetype) && (defined(__FILC__) || !QT_CONFIG(fontconfig))
+ #include <QtGui/private/qfreetypefontdatabase_p.h>
+ using QGenericUnixFontDatabase = QFreeTypeFontDatabase;
++#elif QT_CONFIG(fontconfig)
++#include <QtGui/private/qfontconfigdatabase_p.h>
++using QGenericUnixFontDatabase = QFontconfigDatabase;
+ #else
+ #include <qpa/qplatformfontdatabase.h>
+ using QGenericUnixFontDatabase = QPlatformFontDatabase;

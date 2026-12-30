@@ -15,7 +15,6 @@ bad=0 checked=0
 for dir in "$BACKENDS"/*/; do
   [ -d "$dir" ] || continue
   name="$(basename "$dir")"
-  [ "$name" = "go" ] && continue   # go keeps a real copy (template)
   [ "$name" = "--gate" ] && continue
   checked=$((checked + 1))
   link="${dir}js-backends"
