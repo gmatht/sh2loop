@@ -1,0 +1,113 @@
+{
+  "default_mode": null,
+  "format": "sh2shader/v0",
+  "kernel": {
+    "body": [
+      {
+        "kind": "local",
+        "name": "p",
+        "type": "ivec2"
+      },
+      {
+        "kind": "assign",
+        "target": "p",
+        "value": {
+          "args": [
+            {
+              "args": [
+                {
+                  "field": "x",
+                  "kind": "field",
+                  "object": {
+                    "kind": "var",
+                    "name": "gl_FragCoord"
+                  }
+                }
+              ],
+              "kind": "call",
+              "name": "int"
+            },
+            {
+              "args": [
+                {
+                  "field": "y",
+                  "kind": "field",
+                  "object": {
+                    "kind": "var",
+                    "name": "gl_FragCoord"
+                  }
+                }
+              ],
+              "kind": "call",
+              "name": "int"
+            }
+          ],
+          "kind": "call",
+          "name": "ivec2"
+        }
+      },
+      {
+        "kind": "assign",
+        "target": "o",
+        "value": {
+          "args": [
+            {
+              "kind": "var",
+              "name": "src"
+            },
+            {
+              "kind": "var",
+              "name": "p"
+            },
+            {
+              "kind": "lit",
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "kind": "call",
+          "name": "texelFetch"
+        }
+      }
+    ],
+    "glsl_preamble": [],
+    "inputs": [
+      {
+        "builtin": "gl_FragCoord",
+        "name": "gl_FragCoord",
+        "type": "vec4"
+      }
+    ],
+    "locals": [
+      {
+        "name": "p",
+        "type": "ivec2"
+      }
+    ],
+    "mode": {
+      "fallback": null,
+      "kind": "approx",
+      "precision": "f32"
+    },
+    "name": "shader_composite",
+    "outputs": [
+      {
+        "location": 0,
+        "name": "o",
+        "type": "vec4"
+      }
+    ],
+    "params": [],
+    "push_constants": [],
+    "stage": "fragment",
+    "uniforms": [
+      {
+        "binding": 1,
+        "name": "src",
+        "set": 0,
+        "type": "sampler2D"
+      }
+    ]
+  },
+  "source": "composite_stub.sh"
+}
