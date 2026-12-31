@@ -562,6 +562,7 @@ map_ver=0
 mimes_ver=0
 prev_view_key=""
 cached_blk_p=""
+cached_blk_bin=0
 render_reuse_world=0
 
 # cell access — the flat index (y*CELLS + z*MAP_W + x) is computed by
@@ -2800,8 +2801,7 @@ rb_cube() {
     if [ "$rbc_tex" != "" ]; then rbd_tx=$rbc_tex; fi
     rbd_dm=0
     if [ "$rbc_dam" != "" ]; then rbd_dm=$rbc_dam; fi
-    blk_p="${blk_p}$1 $2 $3 $4 $5 $6 $7 $8 $9 $rbd_tx $rbd_dm
-"
+    fb_world_bin_append "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "$rbd_tx" "$rbd_dm"
     return 0
   fi
   rbv_s=$1
@@ -5274,9 +5274,11 @@ render_frame() {
   # HUD-only refresh with an unchanged view: reuse the last world payload
   # (camera/scene identical; only the HUD overlay changed). This skips the
   # 768-cell bucket/cull/string-build work which dominates render_frame CPU.
-  if [ "$render_reuse_world" -eq 1 ] && [ "$cached_blk_p" != "" ] && [ "$RBD_BLOCKS" -eq 1 ]; then
-    blk_p=$cached_blk_p
+  world_reused=0
+  if [ "$render_reuse_world" -eq 1 ] && [ "$cached_blk_bin" -eq 1 ] && [ "$RBD_BLOCKS" -eq 1 ]; then
+    world_reused=1
   else
+  fb_world_bin_clear
   # floor + ceiling planes — the background. They span the whole maze
   # and cross the camera, so their clipped depths are garbage; draw
   # them FIRST with depth WRITES OFF (gl.depthMask 0) — they fill the
@@ -5585,6 +5587,8 @@ render_frame() {
   fi
     rf_bucket=$((rf_bucket - 1))
   done
+  fb_world_bin_save
+  cached_blk_bin=1
   cached_blk_p=$blk_p
   fi
   # painter's algorithm, no depth buffer: the background planes first
@@ -5601,7 +5605,12 @@ render_frame() {
   # The world is finished; hand it to the device NOW, because the HUD
   # draws directly into the same surface afterwards (blocks mode only).
   if [ "$RBD_BLOCKS" -eq 1 ]; then
-    if [ "$blk_p" != "" ]; then fb_world "$blk_p"; blk_p=""; fi
+    if [ "$world_reused" -eq 1 ]; then
+      fb_world_bin_flush_saved
+    else
+      fb_world_bin_flush
+    fi
+    blk_p=""
   fi
   # tris mode: one rasterizer call for the whole frame's clipped triangles
   if [ "$RBD_TRI" -eq 1 ]; then
