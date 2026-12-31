@@ -1,9 +1,11 @@
 # Shader subset (slice A — foundations)
 
-Status: **draft / slice A** (2026-12-31). Defines the minimal contract for
-extracting a `#@shader` kernel from bash source. This slice defines the
-subset and a deterministic extractor; it does **not** emit SPIR-V and does
-**not** change the checked-in `fb_spv/*.spv` artifacts.
+Status: **draft / slice A+B** (2027-01-01). Slice A defines the minimal contract
+for extracting a `#@shader` kernel from bash source. Slice B adds a GLSL
+lowering for the supported subset, proven for the `finalize` kernel
+(`tools/shader_glsl.py`); it does **not** emit SPIR-V and does **not** change
+the checked-in `fb_spv/*.spv` artifacts.
+
 
 See also: `PHASE2_GPU.md` ("Declaring exactness in the `.sh` — `#@shader`",
 exactness/diagnostic contract) and `TRANSPILATION_BOUNDARY.md` (shaders are a
@@ -134,17 +136,52 @@ The extractor emits JSON with:
 normalized JSON to a committed/expected reference (or to its own canonical
 form) and exits non-zero on drift. This is the slice-A determinism gate.
 
+## Slice B — bash → GLSL lowering (one kernel: `finalize`)
+
+`bash-o4/tools/shader_glsl.py` lowers an extracted kernel (the `.sh` itself, or
+its `sh2shader/v0` JSON) to GLSL fragment source:
+
+```bash
+tools/shader_glsl.py shaders/finalize_stub.sh              # GLSL to stdout
+tools/shader_glsl.py --check shaders/finalize_stub.sh      # deterministic + re-parses
+tools/shader_glsl.py --compare src/fb_spv/finalize.frag.glsl \
+                            shaders/finalize_stub.sh      # semantic equivalence
+```
+
+`--compare` is not a text diff. Both sources are parsed into a small AST and
+compared after canonicalisation: comments/whitespace/`#version` placement are
+ignored; locals assigned exactly once at top level are inlined (so
+`ivec2 size = textureSize(src, 0);` and `ivec2 size; size = textureSize(src, 0);`
+are the same); multi-component swizzles passed to a constructor are expanded
+(`vec4(c.rgb, 1.0)` == `vec4(c.r, c.g, c.b, 1.0)`); and declarations are compared
+as a sorted set of `(qualifier, type, name, set, binding, location, builtin)`.
+Builtin inputs (`gl_FragCoord`) are implicit in GLSL and are never redeclared.
+
+Wiring: `tools/gen_cube_tables.py --check` runs that comparison, so the
+bash-authored kernel and the hand GLSL that compiles to the committed
+`finalize.frag.spv` cannot drift apart. The lowered GLSL is **not** the input to
+SPIR-V generation (it is check-only): it keeps the bash locals as named
+variables, so it compiles to the same behaviour but not the same bytes
+(438 words / id bound 76 vs the hand file's 360 / 64), and `fb_spv_regen`
+requires byte equality. Byte-equal emission would have to reproduce the hand
+statement structure exactly; that is a later slice.
+
 ## Reference example
 
 `bash-o4/shaders/finalize_stub.sh` — a `#@shader`-annotated bash function
 corresponding to the `finalize` kernel (`fb_spv/finalize.frag.glsl`): sample
 the source texture at the mirrored device pixel and force alpha to 1.0. It
 uses the supported subset only (sampler2D uniform, ivec2 locals, texelFetch,
-vec4 constructor, component access).
+vec4 constructor, component access). `tools/shader_glsl.py --compare` proves
+the bash form lowers to the same GLSL as the hand reference.
 
 ## Out of scope (later slices)
 
-- SPIR-V / GLSL code generation from the extracted form.
+- SPIR-V code generation from the lowered GLSL (the `.spv` files stay
+  hand-compiled from `fb_spv/*.glsl`).
+- GLSL lowering for kernels beyond `finalize` (only scalar/vector/`if`/bounded
+  `for` forms are emitted today; push-constant packing is annotated, not laid
+  out).
 - Type checking / exactness verification beyond structural extraction.
 - Lowering `rb_frag`/blocks/overlay full kernels (needs SSBO/array/loop
   support beyond this minimal slice).

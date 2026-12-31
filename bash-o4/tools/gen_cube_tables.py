@@ -12,14 +12,18 @@ copies them into the four generated artifacts:
                                         (the GPU blocks VS's cube tables)
 
 `--check` re-reads the script and diffs all of them (and the FB_PROG_*
-parameter mapping), exiting non-zero when anything is stale. This is what
-tools/fb_wide_pin.sh runs; it also checks the FB_WIDE_X threshold block.
+parameter mapping), exiting non-zero when anything is stale. It also runs
+`tools/shader_glsl.py --compare` over the bash-authored `finalize` kernel
+(`shaders/finalize_stub.sh`) — the lowered GLSL must stay semantically equal to
+`src/fb_spv/finalize.frag.glsl`. This is what tools/fb_wide_pin.sh runs; it also
+checks the FB_WIDE_X threshold block.
 
 Usage:
   tools/gen_cube_tables.py [--check]
 """
 import argparse
 import re
+import subprocess
 import sys
 
 ROOT = None  # resolved in main (bash-o4 dir)
@@ -221,13 +225,33 @@ def bash_cube_glsl():
     from MIMEcroft_fb.sh, so bash owns the table formatting; this tool only
     consumes/assembles it.
     """
-    import subprocess
     script = f"{ROOT}/../MIMEcroft_fb.sh"
     emitter = f"{ROOT}/emit_cube_glsl.sh"
     r = subprocess.run(["bash", emitter, script], capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit(f"gen_cube_tables: emit_cube_glsl.sh failed: {r.stderr.strip()}")
     return r.stdout
+
+
+def finalize_lowering_check():
+    """Bash-authored finalize kernel must lower to the hand GLSL, semantically.
+
+    `shaders/finalize_stub.sh` is the `#@shader` source of truth for the
+    finalize kernel; `tools/shader_glsl.py` lowers it to GLSL. The hand file
+    `src/fb_spv/finalize.frag.glsl` still produces the committed
+    `finalize.frag.spv` (the .spv bytes are NOT regenerated from the lowered
+    source), so this check is the gate that keeps the two in step. It is a
+    CHECK, not a generator: wiring the lowered GLSL into the .spv would have to
+    reproduce this file byte-for-byte first (the check compares normalised
+    ASTs, not text).
+    """
+    kernel = f"{ROOT}/../shaders/finalize_stub.sh"
+    ref = f"{ROOT}/../src/fb_spv/finalize.frag.glsl"
+    r = subprocess.run(
+        [sys.executable, f"{ROOT}/shader_glsl.py", "--compare", ref, kernel],
+        capture_output=True, text=True,
+    )
+    return r.returncode, (r.stdout + r.stderr).strip()
 
 
 def emit_glsl(glsl, arrays):
@@ -294,6 +318,13 @@ def check(arrays, params):
         print("STALE GLSL cube-table fragment in oracleblocks.vert.glsl "
               "(does not match bash-emitted fragment from emit_cube_glsl.sh)",
               file=sys.stderr)
+    # The bash-authored finalize kernel must still lower to the hand GLSL that
+    # compiles to the committed finalize.frag.spv (slice B of SHADER_SUBSET.md).
+    rc, msg = finalize_lowering_check()
+    if rc != 0:
+        bad += 1
+        print(f"STALE finalize lowering: shaders/finalize_stub.sh no longer "
+              f"matches src/fb_spv/finalize.frag.glsl\n{msg}", file=sys.stderr)
     gp = header_params(read(f"{ROOT}/../../sh2perl/runtime/fbdev_program_gen.h"))
     rp = rs_params(read(f"{ROOT}/../src/fb_program_gen.rs"))
     for rb, val in params.items():
