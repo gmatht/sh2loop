@@ -1892,6 +1892,62 @@ impl RasterRunner {
         Ok(())
     }
 
+    /// Conservative whole-block frustum test (parity-safe). Returns true only
+    /// when the block AABB is provably outside the view: fully behind the
+    /// near plane, or fully outside left/right/bottom/top clip planes.
+    /// Behind-camera corners are treated as "may be inside" for side-plane
+    /// tests so straddling blocks are never wrongly culled.
+    #[inline]
+    fn block_culled_by_frustum(
+        ox: f64, oy: f64, oz: f64, sx: f64, sy: f64, sz: f64,
+        cam_x: f64, cam_y: f64, cam_z: f64,
+        cos_yaw: f64, sin_yaw: f64, shift: f64,
+        proj_x: f64, proj_y: f64,
+    ) -> bool {
+        const W_NEAR: f64 = 0.0001;
+        let hx = sx * 0.5;
+        let hy = sy * 0.5;
+        let hz = sz * 0.5;
+        const CORNERS: [(f64, f64, f64); 8] = [
+            (-1.0, -1.0, -1.0), (1.0, -1.0, -1.0),
+            (-1.0,  1.0, -1.0), (1.0,  1.0, -1.0),
+            (-1.0, -1.0,  1.0), (1.0, -1.0,  1.0),
+            (-1.0,  1.0,  1.0), (1.0,  1.0,  1.0),
+        ];
+        let mut all_behind = true;
+        let mut all_left = true;
+        let mut all_right = true;
+        let mut all_bottom = true;
+        let mut all_top = true;
+        for (sx_s, sy_s, sz_s) in CORNERS {
+            let wx = ox + sx_s * hx;
+            let wy = oy + sy_s * hy;
+            let wz = oz + sz_s * hz;
+            let dx = wx - cam_x;
+            let dy = wy - (cam_y + 0.5);
+            let dz = wz - cam_z;
+            let vx = dx * cos_yaw + dz * sin_yaw;
+            let vy = dy;
+            let vw_ = dx * sin_yaw - dz * cos_yaw;
+            if vw_ >= W_NEAR {
+                all_behind = false;
+                let wc = vw_;
+                let cxv = vx * proj_x + shift * wc;
+                let cyv = vy * proj_y;
+                if cxv + wc >= 0.0 { all_left = false; }
+                if wc - cxv >= 0.0 { all_right = false; }
+                if cyv + wc >= 0.0 { all_bottom = false; }
+                if wc - cyv >= 0.0 { all_top = false; }
+            } else {
+                all_left = false;
+                all_right = false;
+                all_bottom = false;
+                all_top = false;
+            }
+        }
+        all_behind || all_left || all_right || all_bottom || all_top
+    }
+
     /// Build tris records (28*i64 each) from fb_blocks cube records.
     /// This mirrors fbdev.c draw_cube: cull, sort far-to-near, near-plane clip,
     /// guard-band clip, fan-triangulate, perspective-correct UV/iw.
@@ -1909,6 +1965,10 @@ impl RasterRunner {
         let sw = vw as f64; let shh = vh as f64;
         let _gx0 = -1.0f64; let _gy0 = -1.0f64; let _gx1 = sw + 1.0; let _gy1 = shh + 1.0;
         let nrec = records.len()/12;
+        let prof = std::env::var("FB_PROF").is_ok();
+        let no_cull = std::env::var_os("SH2_FB_NO_CULL").is_some();
+        let t0 = if prof { Some(std::time::Instant::now()) } else { None };
+        let mut culled_blocks: u32 = 0;
         for ri in 0..nrec {
             let o = ri*12;
             let (ox,oy,oz) = (records[o] as f64, records[o+1] as f64, records[o+2] as f64);
@@ -1929,6 +1989,17 @@ impl RasterRunner {
             let ug = (((tg as f32) * 1000.0f32) as i64).clamp(0,1000);
             let ub = (((tb as f32) * 1000.0f32) as i64).clamp(0,1000);
             let zwrite_flag: i64 = if wide_box { 0x10000 } else { 0 };
+            // Conservative whole-block frustum rejection (parity-safe).
+            // Skip only when the whole AABB is provably outside the view.
+            // Faces of passing blocks remain in original order (no cull mask).
+            if !no_cull && Self::block_culled_by_frustum(
+                ox, oy, oz, sx, sy, sz,
+                cam_x, cam_y, cam_z, cos_yaw, sin_yaw, shift,
+                proj_x, proj_y,
+            ) {
+                culled_blocks += 1;
+                continue;
+            }
             // JS oracle order: plain index order, every face, no cull
             // mask, no thin-box skip. Clip in CLIP SPACE exactly like
             // the oracle's hardware: per-vertex w clamp (0.0001), clip
@@ -2078,6 +2149,18 @@ impl RasterRunner {
                     ]);
                 }
             }
+        }
+        if let Some(t0) = t0 {
+            let dt = t0.elapsed().as_secs_f64() * 1e3;
+            let tris = out_norm.len() / 28;
+            eprintln!(
+                "fbprof-build_tris blocks={} culled={} kept={} tris={} time={:.2}ms",
+                nrec,
+                culled_blocks,
+                (nrec as u32).saturating_sub(culled_blocks),
+                tris,
+                dt,
+            );
         }
         out_norm
     }
@@ -4104,12 +4187,15 @@ impl RasterRunner {
         // mangled the legacy hardware path's left edge and ceiling.
         // Records and camera are in CPU world space (FFI does not
         // reflect them for this route).
+        let prof = std::env::var("FB_PROF").is_ok();
+        let t_build0 = std::time::Instant::now();
         let tris_i64 = Self::build_tris_from_blocks(
             records,
             push.cam0[0] as f64, push.cam0[1] as f64, push.cam0[2] as f64,
             push.cam0[3] as f64, push.cam1[0] as f64, push.cam1[1] as f64,
             push.cam1[2] as i32, push.cam1[3] as i32,
         );
+        let t_build = t_build0.elapsed();
         if tris_i64.is_empty() { return Ok(()); }
         let tris_bytes: &[u8] = unsafe { std::slice::from_raw_parts(tris_i64.as_ptr() as *const u8, tris_i64.len() * 8) };
         let w = self.width; let h = self.height;
@@ -4119,7 +4205,18 @@ impl RasterRunner {
         let clear = !self.frame_live;
         const TRIS_VERT: &[u8] = include_bytes!("fb_spv/tris.vert.spv");
         const TRIS_FRAG: &[u8] = include_bytes!("fb_spv/tris.frag.spv");
+        let t_draw0 = std::time::Instant::now();
         self.draw_tris_pass(tris_bytes, w, h, flags, vw, vh, crack, clear, TRIS_VERT, TRIS_FRAG, atlas_view)?;
+        let t_draw = t_draw0.elapsed();
+        if prof {
+            eprintln!(
+                "fbprof-sw build_tris={:.2}ms tris={} upload+draw={:.2}ms records={}",
+                t_build.as_secs_f64() * 1e3,
+                tris_i64.len() / 28,
+                t_draw.as_secs_f64() * 1e3,
+                records.len() / 12,
+            );
+        }
         self.frame_live = true;
         Ok(())
     }
@@ -4787,9 +4884,31 @@ impl RasterRunner {
             self.hw_pipe_wide = Some(wp);
         }
         let wide_x = crate::devices::fb_wide_x_milli().unwrap_or(1100) as f32;
+        let prof = std::env::var("FB_PROF").is_ok();
+        let no_cull = std::env::var_os("SH2_FB_NO_CULL").is_some();
+        let t_build0 = std::time::Instant::now();
+        let proj_x = FB_PROG_PROJ_XNUM as f64 / FB_PROG_PROJ_XDEN as f64;
+        let proj_y = FB_PROG_PROJ_YNUM as f64 / FB_PROG_PROJ_YDEN as f64;
+        let cam_x = push.cam0[0] as f64;
+        let cam_y = push.cam0[1] as f64;
+        let cam_z = push.cam0[2] as f64;
+        let cos_yaw = push.cam0[3] as f64;
+        let sin_yaw = push.cam1[0] as f64;
+        let shift = push.cam1[1] as f64;
         let mut wide: Vec<f32> = Vec::new();
         let mut norm: Vec<f32> = Vec::new();
+        let mut culled_blocks: u32 = 0;
         for rec in records.chunks_exact(CUBE_REC_WORDS) {
+            let (ox, oy, oz) = (rec[0] as f64, rec[1] as f64, rec[2] as f64);
+            let (sx, sy, sz) = (rec[3] as f64, rec[4] as f64, rec[5] as f64);
+            if !no_cull && Self::block_culled_by_frustum(
+                ox, oy, oz, sx, sy, sz,
+                cam_x, cam_y, cam_z, cos_yaw, sin_yaw, shift,
+                proj_x, proj_y,
+            ) {
+                culled_blocks += 1;
+                continue;
+            }
             if rec[3] > wide_x { wide.extend_from_slice(rec); } else { norm.extend_from_slice(rec); }
         }
         let wide_n = (wide.len() / CUBE_REC_WORDS) as u32;
@@ -4802,6 +4921,7 @@ impl RasterRunner {
             rec[4] = (rec[4] as f64 / 1000.0) as f32;
             rec[5] = (rec[5] as f64 / 1000.0) as f32;
         }
+        let t_build = t_build0.elapsed();
         if std::env::var("SH2_HW_DEBUG").is_ok() {
             use std::io::Write;
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/hwdraw.log") {
@@ -4811,6 +4931,7 @@ impl RasterRunner {
         let bytes = all.len() * 4;
         let (ssbo, cap) = self.ensure_blocks_buf(bytes as u64)?;
         if self.blocks_map.is_null() { return Err("hw: record buffer is not mapped".to_string()); }
+        let t_upload0 = std::time::Instant::now();
         unsafe { std::ptr::copy_nonoverlapping(all.as_ptr() as *const u8, self.blocks_map as *mut u8, bytes); }
         let pc = build_hw_push(push);
         let clear = !self.frame_live;
@@ -4825,7 +4946,23 @@ impl RasterRunner {
             self.bind_pipe_descriptors(set, 0, ssbo, cap, atlas_view)?;
             groups.push((pipe, layout, set, norm_n, wide_n));
         }
+        let t_upload = t_upload0.elapsed();
+        let t_draw0 = std::time::Instant::now();
         self.record_hw_groups(&groups, &pc, clear)?;
+        let t_draw = t_draw0.elapsed();
+        if prof {
+            eprintln!(
+                "fbprof-hw build+cull={:.2}ms upload+bind={:.2}ms record={:.2}ms records={} culled={} kept={} wide={} norm={}",
+                t_build.as_secs_f64() * 1e3,
+                t_upload.as_secs_f64() * 1e3,
+                t_draw.as_secs_f64() * 1e3,
+                n_total,
+                culled_blocks,
+                wide_n + norm_n,
+                wide_n,
+                norm_n,
+            );
+        }
         self.frame_live = true;
         Ok(())
     }

@@ -561,6 +561,8 @@ abs() { ab_v=$1; if [ "$ab_v" -lt 0 ]; then ab_v=$((0 - ab_v)); fi; av=$ab_v; }
 map_ver=0
 mimes_ver=0
 prev_view_key=""
+cached_blk_p=""
+render_reuse_world=0
 
 # cell access — the flat index (y*CELLS + z*MAP_W + x) is computed by
 # the caller and passed as an ARG to the store helpers. `$1` arg copies
@@ -5269,6 +5271,12 @@ render_frame() {
     fb_cshift=$fv
   fi
   rb_camera $cxs $cys $czs $yws $fb_cshift
+  # HUD-only refresh with an unchanged view: reuse the last world payload
+  # (camera/scene identical; only the HUD overlay changed). This skips the
+  # 768-cell bucket/cull/string-build work which dominates render_frame CPU.
+  if [ "$render_reuse_world" -eq 1 ] && [ "$cached_blk_p" != "" ] && [ "$RBD_BLOCKS" -eq 1 ]; then
+    blk_p=$cached_blk_p
+  else
   # floor + ceiling planes — the background. They span the whole maze
   # and cross the camera, so their clipped depths are garbage; draw
   # them FIRST with depth WRITES OFF (gl.depthMask 0) — they fill the
@@ -5435,6 +5443,8 @@ render_frame() {
   # frame (2 multiplies, 2 divides each) to find the ~200 cells that draw.
   # One pass fills rf_bkt[] and the bucket loops below read it: same
   # arithmetic, same buckets, same order, ~1/20th of the work.
+  rf_bk_min=11
+  rf_bk_max=-11
   rf_x=0
   while [ "$rf_x" -lt "$MAP_W" ]; do
     rf_z=0
@@ -5451,6 +5461,10 @@ render_frame() {
       # Outside -11..11 no bucket matches: the cell does not draw, exactly
       # as before.
       if [ "$rf_bk" -lt -11 ] || [ "$rf_bk" -gt 11 ]; then rf_bk=999; fi
+      if [ "$rf_bk" -ne 999 ]; then
+        if [ "$rf_bk" -lt "$rf_bk_min" ]; then rf_bk_min=$rf_bk; fi
+        if [ "$rf_bk" -gt "$rf_bk_max" ]; then rf_bk_max=$rf_bk; fi
+      fi
       rf_bkt[$(( rf_x * MAP_D + rf_z ))]=$rf_bk
       rf_z=$((rf_z + 1))
     done
@@ -5469,9 +5483,11 @@ render_frame() {
   # old code was exact), and a 2-cell error is sub-cube. The four dyaw
   # sweeps stay as the within-bucket order. Range -11..11 covers the
   # worst case (corner camera, 45 deg: |w| <= ~21 cells); empty buckets
-  # cost one 256-cell filter pass each.
-  rf_bucket=11
-  while [ "$rf_bucket" -ge -11 ]; do
+  # cost one 256-cell filter pass each. Iterate only the bucket span
+  # actually present (saves full 256-cell scans for empty leading/trailing
+  # buckets).
+  rf_bucket=$rf_bk_max
+  while [ "$rf_bucket" -ge "$rf_bk_min" ]; do
     rf_b0=$((rf_bucket * 2))
     rf_b1=$((rf_b0 + 1))
   if [ "$dyaw" -eq 0 ]; then
@@ -5489,7 +5505,8 @@ render_frame() {
         # almost every one, which was the largest single item in the
         # frame's shell-side cost.
         if [ "${rf_bkt[$(( rf_x * MAP_D + rf_z ))]}" -eq "$rf_bucket" ]; then
-        try_draw $rf_x 0 $rf_z
+        # y=0 is the static dirt floor (one plane quad above) — skip the
+        # per-cell call; try_draw would return immediately anyway.
         try_draw $rf_x 1 $rf_z
         try_draw $rf_x 2 $rf_z
         fi
@@ -5510,7 +5527,8 @@ render_frame() {
         # almost every one, which was the largest single item in the
         # frame's shell-side cost.
         if [ "${rf_bkt[$(( rf_x * MAP_D + rf_z ))]}" -eq "$rf_bucket" ]; then
-        try_draw $rf_x 0 $rf_z
+        # y=0 is the static dirt floor (one plane quad above) — skip the
+        # per-cell call; try_draw would return immediately anyway.
         try_draw $rf_x 1 $rf_z
         try_draw $rf_x 2 $rf_z
         fi
@@ -5533,7 +5551,8 @@ render_frame() {
         # almost every one, which was the largest single item in the
         # frame's shell-side cost.
         if [ "${rf_bkt[$(( rf_x * MAP_D + rf_z ))]}" -eq "$rf_bucket" ]; then
-        try_draw $rf_x 0 $rf_z
+        # y=0 is the static dirt floor (one plane quad above) — skip the
+        # per-cell call; try_draw would return immediately anyway.
         try_draw $rf_x 1 $rf_z
         try_draw $rf_x 2 $rf_z
         fi
@@ -5554,7 +5573,8 @@ render_frame() {
         # almost every one, which was the largest single item in the
         # frame's shell-side cost.
         if [ "${rf_bkt[$(( rf_x * MAP_D + rf_z ))]}" -eq "$rf_bucket" ]; then
-        try_draw $rf_x 0 $rf_z
+        # y=0 is the static dirt floor (one plane quad above) — skip the
+        # per-cell call; try_draw would return immediately anyway.
         try_draw $rf_x 1 $rf_z
         try_draw $rf_x 2 $rf_z
         fi
@@ -5565,6 +5585,8 @@ render_frame() {
   fi
     rf_bucket=$((rf_bucket - 1))
   done
+  cached_blk_p=$blk_p
+  fi
   # painter's algorithm, no depth buffer: the background planes first
   # (they fill the void), then the cubes paint over them. The device
   # draws payload order as draw order, exactly as the painter drew
@@ -8416,6 +8438,7 @@ main() {
     # view cache).
     if [ "${MIMECROFT_FORCE_ANIM:-}" != "" ]; then view_key="$view_key $frame"; fi
     hud_swap=0
+    render_reuse_world=0
     if [ "$view_key" != "$prev_view_key" ]; then
       render_frame
       prev_view_key=$view_key
@@ -8429,7 +8452,12 @@ main() {
       # HUD baked in, and the HUD layer erases can't reach it — re-render
       # the world so the floor/ceiling planes cover the stale pixels
       # (ghost triangle / mimes / FPS / muzzle) before the new HUD draws.
+      # The world geometry is identical to the last render (view_key
+      # unchanged) — reuse the cached block payload to skip the 768-cell
+      # scene rebuild/string build (the dominant CPU cost of this path).
+      render_reuse_world=1
       render_frame
+      render_reuse_world=0
       prev_view_key=$view_key
       gspan "render"
       hud_swap=1
