@@ -1,0 +1,339 @@
+{
+  "default_mode": null,
+  "format": "sh2shader/v0",
+  "kernel": {
+    "body": [
+      {
+        "kind": "local",
+        "name": "size",
+        "type": "ivec2"
+      },
+      {
+        "kind": "local",
+        "name": "p",
+        "type": "ivec2"
+      },
+      {
+        "kind": "local",
+        "name": "mirrored",
+        "type": "ivec2"
+      },
+      {
+        "kind": "local",
+        "name": "c",
+        "type": "vec4"
+      },
+      {
+        "kind": "local",
+        "name": "size_x",
+        "type": "i32"
+      },
+      {
+        "kind": "local",
+        "name": "size_y",
+        "type": "i32"
+      },
+      {
+        "kind": "local",
+        "name": "p_x",
+        "type": "i32"
+      },
+      {
+        "kind": "local",
+        "name": "p_y",
+        "type": "i32"
+      },
+      {
+        "kind": "assign",
+        "target": "size",
+        "value": {
+          "args": [
+            {
+              "kind": "var",
+              "name": "src"
+            },
+            {
+              "kind": "lit",
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "kind": "call",
+          "name": "textureSize"
+        }
+      },
+      {
+        "kind": "assign",
+        "target": "size_x",
+        "value": {
+          "field": "x",
+          "kind": "field",
+          "object": {
+            "kind": "var",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "kind": "assign",
+        "target": "size_y",
+        "value": {
+          "field": "y",
+          "kind": "field",
+          "object": {
+            "kind": "var",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "kind": "assign",
+        "target": "p",
+        "value": {
+          "args": [
+            {
+              "args": [
+                {
+                  "field": "x",
+                  "kind": "field",
+                  "object": {
+                    "kind": "var",
+                    "name": "gl_FragCoord"
+                  }
+                }
+              ],
+              "kind": "call",
+              "name": "int"
+            },
+            {
+              "args": [
+                {
+                  "field": "y",
+                  "kind": "field",
+                  "object": {
+                    "kind": "var",
+                    "name": "gl_FragCoord"
+                  }
+                }
+              ],
+              "kind": "call",
+              "name": "int"
+            }
+          ],
+          "kind": "call",
+          "name": "ivec2"
+        }
+      },
+      {
+        "kind": "assign",
+        "target": "p_x",
+        "value": {
+          "field": "x",
+          "kind": "field",
+          "object": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      },
+      {
+        "kind": "assign",
+        "target": "p_y",
+        "value": {
+          "field": "y",
+          "kind": "field",
+          "object": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      },
+      {
+        "kind": "assign",
+        "target": "mirrored",
+        "value": {
+          "args": [
+            {
+              "expr": {
+                "kind": "binop",
+                "left": {
+                  "kind": "binop",
+                  "left": {
+                    "kind": "var",
+                    "name": "size_x"
+                  },
+                  "op": "-",
+                  "right": {
+                    "kind": "lit",
+                    "type": "i32",
+                    "value": 1
+                  }
+                },
+                "op": "-",
+                "right": {
+                  "kind": "var",
+                  "name": "p_x"
+                }
+              },
+              "kind": "arith"
+            },
+            {
+              "expr": {
+                "kind": "binop",
+                "left": {
+                  "kind": "binop",
+                  "left": {
+                    "kind": "var",
+                    "name": "size_y"
+                  },
+                  "op": "-",
+                  "right": {
+                    "kind": "lit",
+                    "type": "i32",
+                    "value": 1
+                  }
+                },
+                "op": "-",
+                "right": {
+                  "kind": "var",
+                  "name": "p_y"
+                }
+              },
+              "kind": "arith"
+            }
+          ],
+          "kind": "call",
+          "name": "ivec2"
+        }
+      },
+      {
+        "kind": "assign",
+        "target": "c",
+        "value": {
+          "args": [
+            {
+              "kind": "var",
+              "name": "src"
+            },
+            {
+              "kind": "var",
+              "name": "mirrored"
+            },
+            {
+              "kind": "lit",
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "kind": "call",
+          "name": "texelFetch"
+        }
+      },
+      {
+        "kind": "assign",
+        "target": "o",
+        "value": {
+          "args": [
+            {
+              "field": "r",
+              "kind": "field",
+              "object": {
+                "kind": "var",
+                "name": "c"
+              }
+            },
+            {
+              "field": "g",
+              "kind": "field",
+              "object": {
+                "kind": "var",
+                "name": "c"
+              }
+            },
+            {
+              "field": "b",
+              "kind": "field",
+              "object": {
+                "kind": "var",
+                "name": "c"
+              }
+            },
+            {
+              "kind": "lit",
+              "type": "f32",
+              "value": 1.0
+            }
+          ],
+          "kind": "call",
+          "name": "vec4"
+        }
+      }
+    ],
+    "inputs": [
+      {
+        "builtin": "gl_FragCoord",
+        "name": "gl_FragCoord",
+        "type": "vec4"
+      }
+    ],
+    "locals": [
+      {
+        "name": "size",
+        "type": "ivec2"
+      },
+      {
+        "name": "p",
+        "type": "ivec2"
+      },
+      {
+        "name": "mirrored",
+        "type": "ivec2"
+      },
+      {
+        "name": "c",
+        "type": "vec4"
+      },
+      {
+        "name": "size_x",
+        "type": "i32"
+      },
+      {
+        "name": "size_y",
+        "type": "i32"
+      },
+      {
+        "name": "p_x",
+        "type": "i32"
+      },
+      {
+        "name": "p_y",
+        "type": "i32"
+      }
+    ],
+    "mode": {
+      "fallback": null,
+      "kind": "approx",
+      "precision": "f32"
+    },
+    "name": "shader_finalize",
+    "outputs": [
+      {
+        "location": 0,
+        "name": "o",
+        "type": "vec4"
+      }
+    ],
+    "params": [],
+    "push_constants": [],
+    "stage": "fragment",
+    "uniforms": [
+      {
+        "binding": 1,
+        "name": "src",
+        "set": 0,
+        "type": "sampler2D"
+      }
+    ]
+  },
+  "source": "finalize_stub.sh"
+}
