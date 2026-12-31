@@ -679,12 +679,12 @@ fi
 # FAST MODE IS THE DEFAULT for an interactive run: GPU-HUD records + WSI
 # swapchain present (validated byte-identical to the CPU HUD, conformance
 # 230/230). Override with SH2_FB_GPU_HUD=0 / SH2_FB_WSI=0 for the old path.
-# Music is on by default too; --no-music / MIMECROFT_MUSIC=0 disables it.
+# Music is off by default; --music / MIMECROFT_MUSIC=1 enables it.
 # Benchmarks (--fps / --fps-live) never start the music engine.
 if [ "${FPS_N:-}" = "" ]; then
   if [ "${SH2_FB_GPU_HUD:-}" = "" ]; then SH2_FB_GPU_HUD=1; export SH2_FB_GPU_HUD; fi
   if [ "${SH2_FB_WSI:-}" = "" ]; then SH2_FB_WSI=1; export SH2_FB_WSI; fi
-  if [ "${MIMECROFT_MUSIC:-}" = "" ]; then MIMECROFT_MUSIC=1; export MIMECROFT_MUSIC; fi
+  if [ "${MIMECROFT_MUSIC:-}" = "" ]; then MIMECROFT_MUSIC=0; export MIMECROFT_MUSIC; fi
 fi
 
 # The frame sink. Native mode has NO frame file at all: the surface stays
