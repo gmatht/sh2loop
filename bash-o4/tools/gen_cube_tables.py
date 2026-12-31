@@ -40,6 +40,15 @@ def finalize_glsl_path():
     """The generated GLSL (compile input for the committed finalize .spv)."""
     return f"{ROOT}/../src/fb_spv/finalize.frag.glsl"
 
+
+def composite_kernel_path():
+    """The bash `#@shader` source of truth for the composite pass."""
+    return f"{ROOT}/../shaders/composite_stub.sh"
+
+
+def composite_glsl_path():
+    """The generated GLSL (compile input for the committed composite .spv)."""
+    return f"{ROOT}/../src/fb_spv/composite.frag.glsl"
 ARRAYS = ["CUBE_P", "CUBE_SHADE", "CUBE_I", "CUBE_UV", "FACE_N"]
 # oracleblocks.vert.glsl uses the cube geometry + UVs but has no back-face
 # cull, so FACE_N is not in it.
@@ -282,6 +291,33 @@ def finalize_glsl():
     return r.stdout
 
 
+def composite_lowering_check():
+    """Composite kernel GLSL must equal the exact lowering of composite_stub.sh."""
+    want = composite_glsl()
+    got = read(composite_glsl_path())
+    if got == want:
+        return 0, ""
+    want_lines, got_lines = want.splitlines(), got.splitlines()
+    detail = [f"  composite.frag.glsl has {len(got_lines)} lines, "
+              f"lowering has {len(want_lines)}"]
+    for i, (a, b) in enumerate(zip(got_lines, want_lines), 1):
+        if a != b:
+            detail.append(f"  first diff line {i}:\n    file:    {a}\n    lowered: {b}")
+            break
+    return 1, "\n".join(detail)
+
+
+def composite_glsl():
+    """The byte-exact lowering of the bash composite kernel."""
+    r = subprocess.run(
+        [sys.executable, f"{ROOT}/shader_glsl.py", "--exact", composite_kernel_path()],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        raise SystemExit(f"gen_cube_tables: shader_glsl.py --exact failed for the "
+                         f"composite kernel: {(r.stderr or r.stdout).strip()}")
+    return r.stdout
+
 def emit_glsl(glsl, arrays):
     """Rewrite the CUBE_* literals in oracleblocks.vert.glsl.
 
@@ -353,6 +389,12 @@ def check(arrays, params):
         bad += 1
         print(f"STALE src/fb_spv/finalize.frag.glsl: not the byte-exact lowering of "
               f"shaders/finalize_stub.sh (re-run without --check)\n{msg}",
+              file=sys.stderr)
+    rc, msg = composite_lowering_check()
+    if rc != 0:
+        bad += 1
+        print(f"STALE src/fb_spv/composite.frag.glsl: not the byte-exact lowering of "
+              f"shaders/composite_stub.sh (re-run without --check)\n{msg}",
               file=sys.stderr)
     gp = header_params(read(f"{ROOT}/../../sh2perl/runtime/fbdev_program_gen.h"))
     rp = rs_params(read(f"{ROOT}/../src/fb_program_gen.rs"))
