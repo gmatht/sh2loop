@@ -492,6 +492,23 @@ if [ "$fbv_arg" != "" ]; then
     *)    disp_size=6 ;;
   esac
 fi
+# ── opt-in render-scale cap (MIMECROFT_CANVAS_MAX=WxH) ────────────────
+# play.sh --max-render WxH (or the env var set directly) asks for the
+# RENDER surface (S_w/S_h, the GPU runner extent, the WSI swapchain
+# extent) to be min(requested/window, cap). The fbwin WINDOW request
+# stays at the requested size; the runtime caps the surface, and the
+# presenter scales the smaller surface up to the window.
+_cmax=${MIMECROFT_CANVAS_MAX:-}
+cmax_w=0
+cmax_h=0
+case $_cmax in
+  *x*)
+    cmax_w=${_cmax%x*}
+    cmax_h=${_cmax#*x}
+    case $cmax_w in ''|*[!0-9]*) cmax_w=0 ;; esac
+    case $cmax_h in ''|*[!0-9]*) cmax_h=0 ;; esac
+    ;;
+esac
 anim=0              # 1 while an action glides the camera
 precache_done=0     # the background sound pre-cache spawns once per session
 anim_t0=0           # wall-clock ms when the current glide started
@@ -2226,13 +2243,19 @@ rb_open() {
   rbo_p=$1
   if [ "$rbo_p" = "" ]; then rbo_p=${FB0_DEV:-/dev/fb0}; fi
   RFB_PATH=$rbo_p
+  # With the render cap in effect the window request (FB_WIN_W/FB_WIN_H,
+  # the requested/window size) is LARGER than the capped surface
+  # (RFBW/RFBH), and the runtime caps the surface while keeping the
+  # window at the requested size.
+  fbo_w=${FB_WIN_W:-$RFBW}
+  fbo_h=${FB_WIN_H:-$RFBH}
   if [ "$RBD_BLOCKS" -eq 1 ] || [ "$RBD_TRI" -eq 1 ]; then
-    fb_open $RFBW $RFBH
+    fb_open $fbo_w $fbo_h
     return 0
   fi
   # Open the C surface too (no-op on size match). Pixels mode draws the world
   # into RFB_ROWS but HUD C primitives need an allocated S_px/overlay.
-  fb_open $RFBW $RFBH
+  fb_open $fbo_w $fbo_h
   # NO row-reset loop here. It only pre-freed the old row strings, and
   # rb_clear (next line) overwrites every row 0..RFBH-1 anyway — while the
   # counter itself was a trap: a loop variable that only ever holds 0 and
@@ -2257,6 +2280,13 @@ rb_resize() {
   if [ "$rbrs_h" -lt 8 ]; then rbrs_h=8; fi
   if [ "$rbrs_w" -gt 4096 ]; then rbrs_w=4096; fi
   if [ "$rbrs_h" -gt $fb_maxh ]; then rbrs_h=$fb_maxh; fi
+  # OPT-IN RENDER-SCALE CAP (MIMECROFT_CANVAS_MAX, exported by
+  # play.sh --max-render WxH): the RENDER surface (S_w/S_h, the GPU
+  # runner extent, the WSI swapchain extent) is min(requested/window,
+  # cap). The fbwin WINDOW request stays at the requested size (FB_WIN_W
+  # / FB_WIN_H, set by set_display_size / win_resize).
+  if [ "$cmax_w" -gt 0 ] && [ "$rbrs_w" -gt "$cmax_w" ]; then rbrs_w=$cmax_w; fi
+  if [ "$cmax_h" -gt 0 ] && [ "$rbrs_h" -gt "$cmax_h" ]; then rbrs_h=$cmax_h; fi
   # arithmetic, not a plain copy: RFBW/RFBH are INT scalars and they sit
   # in the rasterizer's inner loop bounds — assigning the string arguments
   # straight in makes them char* (measured: `atoll(RFBH)` in every row
@@ -5676,6 +5706,7 @@ hud_keep_rect() { hk_cx=$1; hk_cy=$2; hk_w=$3; hk_h=$4
 # composited over the old game HUD, and force a full rebuild when the
 # game resumes (hud_static_dirty -> fb_hud_invalidate -> full redraw).
 hud_release() {
+  fb_hud_layer 0
   fb_hud_invalidate
   hud_static_dirty=1
   hud_dyn_full=1
@@ -6735,8 +6766,20 @@ set_display_size() {
     disp_w=320
     disp_h=240
   fi
+  # THE WINDOW REQUEST STAYS AT THE REQUESTED SIZE: FB_WIN_W/FB_WIN_H
+  # carry the pre-cap numbers, used by rb_open's fb_open call, so the
+  # fbwin window is opened at the requested size while the surface
+  # (RFBW/RFBH, capped by rb_resize) is min(requested, cap).
+  FB_WIN_W=$disp_w
+  FB_WIN_H=$disp_h
   rb_resize $disp_w $disp_h
   rb_frag_view $disp_w $disp_h
+  # With the opt-in render-scale cap the display follows the capped
+  # surface: the HUD is laid out in the surface's coordinate space.
+  if [ "$cmax_w" -gt 0 ] || [ "$cmax_h" -gt 0 ]; then
+    disp_w=$RFBW
+    disp_h=$RFBH
+  fi
 }
 
 # win_resize W H — THE USER RESIZED THE WINDOW, so the display follows it.
@@ -6760,6 +6803,11 @@ win_resize() {
   wrw=$1
   wrh=$2
   if [ "$wrw" -lt 8 ] || [ "$wrh" -lt 8 ]; then return 0; fi
+  # THE WINDOW REQUEST STAYS AT THE WINDOW'S SIZE (the requested/window
+  # size); the surface (RFBW/RFBH) is capped by rb_resize to
+  # min(requested, cap).
+  FB_WIN_W=$wrw
+  FB_WIN_H=$wrh
   rb_resize $wrw $wrh
   # rb_resize clamps; keep disp_w/disp_h consistent with the actual surface.
   disp_w=$RFBW
@@ -8062,6 +8110,12 @@ main() {
   # "other" measure ONLY the game loop (the loading above is excluded)
   gtick
   g_t0=$g_now
+  # Time-based MIME stepping (real-time), not loop-iteration based: the
+  # loop is a yield-not-refresh-pace loop so `frame` advances at loop
+  # rate, which made `frame % mime_speed` run mimes far faster than the
+  # JS original (~60fps). Keep mime_speed's meaning (frames/step at the
+  # 60Hz reference) => one step every abs(mime_speed)*16667 us.
+  last_mime_step_us=$g_now
   # R on the game-over screen re-runs the whole game loop with a fresh
   # run state (the outer restart loop; the inner loops are the game)
   restart=0
@@ -8299,17 +8353,30 @@ main() {
     fi
     gspan "disp"
     # mime step cadence — mime_speed is SIGNED: positive = hunt,
-    # negative = flee, 0 = frozen. The modulus uses the magnitude
-    # (frame % |speed|); the sign only steers update_mimes' direction.
+    # negative = flee, 0 = frozen. The magnitude sets the real-time
+    # cadence (mime_speed's original meaning: frames/step at 60Hz), NOT a
+    # loop-iteration modulus (the loop is yield-not-refresh-pace so frame
+    # advances at loop rate). Step when >= abs(mime_speed)*16667 us have
+    # elapsed; advance by whole intervals to stay phase-accurate without
+    # bursting after a stall.
     mspeed_abs=$mime_speed
     if [ "$mspeed_abs" -lt 0 ]; then mspeed_abs=$((0 - mspeed_abs)); fi
-    mstep=1
-    if [ "$mspeed_abs" -ne 0 ]; then mstep=$((frame % mspeed_abs)); fi
-    if [ "$MIMES_ON" -eq 1 ]; then
-      if [ "$mstep" -eq 0 ]; then
+    if [ "$MIMES_ON" -eq 1 ] && [ "$mspeed_abs" -ne 0 ]; then
+      mime_step_us=$((mspeed_abs * 16667))
+      mime_step_due=$((last_mime_step_us + mime_step_us))
+      if [ "$g_now" -ge "$mime_step_due" ]; then
         update_mimes
         if [ "$mimes_moved" -eq 1 ]; then dirty=1; fi
+        # advance by whole intervals (catch up without burst); anchor to
+        # now if we fell very far behind (e.g. long pause/menu)
+        last_mime_step_us=$((last_mime_step_us + mime_step_us))
+        mime_step_due2=$((last_mime_step_us + mime_step_us))
+        if [ "$g_now" -ge "$mime_step_due2" ]; then
+          last_mime_step_us=$g_now
+        fi
       fi
+    elif [ "$MIMES_ON" -eq 1 ]; then
+      : # frozen (mime_speed == 0)
     fi
     # mood music: at most one FIFO write on a mood/injured transition
     music_tick

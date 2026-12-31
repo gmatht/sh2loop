@@ -86,6 +86,7 @@ FPS_N=""
 FPS_LIVE=0
 REPORT_FPS=0
 MUSIC_ENV=""
+MAX_RENDER=""
 
 FORWARD_ARGS=""
 while [ $# -gt 0 ]; do
@@ -114,6 +115,8 @@ while [ $# -gt 0 ]; do
     --cpu-only) CPU_ONLY=1; shift ;;
     --gpu) GPU_OVERRIDE=$2; shift 2 ;;
     --gpu=*) GPU_OVERRIDE=${1#--gpu=}; shift ;;
+    --max-render) MAX_RENDER=$2; shift 2 ;;
+    --max-render=*) MAX_RENDER=${1#--max-render=}; shift ;;
     --fps) FPS_N=900; shift ;;
     --fps=*) FPS_N=${1#--fps=}; FPS_N=${FPS_N:-900}; shift ;;
     --fps-live) FPS_N=120; FPS_LIVE=1; shift ;;
@@ -127,7 +130,7 @@ while [ $# -gt 0 ]; do
     --no-music) MUSIC_ENV=0; FORWARD_ARGS="$FORWARD_ARGS --no-music"; shift ;;
     --) shift; break ;;
     -h|--help)
-      echo "usage: $0 [--scale N] [--mem MB] [--size|--view WxH] [--native|--no-viewer] [--fps[=N]] [--fps-live[=N]] [--cpu-only] [--gpu NAME] [--build|--no-build] [--music] [-- <game args...>]"
+      echo "usage: $0 [--scale N] [--mem MB] [--size|--view WxH] [--native|--no-viewer] [--fps[=N]] [--fps-live[=N]] [--cpu-only] [--gpu NAME] [--max-render WxH] [--build|--no-build] [--music] [-- <game args...>]"
       exit 0 ;;
     *) break ;;
   esac
@@ -140,6 +143,25 @@ fi
 case $GAME_MEM_MIB in
   ''|*[!0-9]*) echo "play.sh: --mem wants a whole number of MiB" 1>&2; exit 2 ;;
 esac
+
+# --max-render WxH: the opt-in render-scale cap. It is exported into
+# the game env as MIMECROFT_CANVAS_MAX; the game reads it (the shell
+# game via ${MIMECROFT_CANVAS_MAX:-}) and caps the RENDER surface
+# (S_w/S_h, the GPU runner extent, the WSI swapchain extent) at
+# min(requested/window, cap), while the fbwin window request stays
+# at the requested/window size (the runtime keeps the window and
+# scales the smaller surface up on present).
+case $MAX_RENDER in
+  "") ;;
+  *x*)
+    case ${MAX_RENDER%x*} in ''|*[!0-9]*) echo "play.sh: --max-render wants WxH (e.g. 1920x1080)" 1>&2; exit 2 ;; esac
+    case ${MAX_RENDER#*x} in ''|*[!0-9]*) echo "play.sh: --max-render wants WxH (e.g. 1920x1080)" 1>&2; exit 2 ;; esac
+    ;;
+  *) echo "play.sh: --max-render wants WxH (e.g. 1920x1080)" 1>&2; exit 2 ;;
+esac
+if [ -n "$MAX_RENDER" ]; then
+  export MIMECROFT_CANVAS_MAX="$MAX_RENDER"
+fi
 
 if [ "$MUSIC_ENV" != "" ]; then export MIMECROFT_MUSIC="$MUSIC_ENV"; fi
 # the surface geometry: the same ceiling the game/rasterizer enforce
