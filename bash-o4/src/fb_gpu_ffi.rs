@@ -154,21 +154,55 @@ pub(crate) const STAGE_QUAD_UNIFORM_SCALE: f64 = 1.0;
 pub(crate) const STAGE_QUAD_UNIFORM_BLOCK_COLOR: f64 = 1.0;
 
 pub(crate) fn grey_atlas() -> (Vec<u8>, u32, u32) {
-    // Deterministic default atlas (matches --fb-proof): 10 layers, 4x4,
-    // grey 128 identity + crack layer 9. Real texture upload can be added
-    // once slot-mapping parity is proven.
-    let mut atlas = Vec::with_capacity(10 * 4 * 4 * 4);
-    for layer in 0..10u32 {
-        for _ in 0..16 {
-            if layer == 9 {
-                atlas.extend_from_slice(&[200, 100, 50, 0]);
+    // Deterministic default atlas: white (JS unknown-tex fallback) + crack layer.
+    // Pixel values/metadata are GENERATED from MIMEcroft_fb.sh (fb_program_gen).
+    use crate::fb_program_gen as p;
+    let nlayers = p::FB_PROG_ATLAS_LAYERS as u32;
+    let size = p::FB_PROG_ATLAS_SIZE as u32;
+    let crack = p::FB_PROG_CRACK_SLOT as u32;
+    let mut atlas = Vec::with_capacity((nlayers * size * size * 4) as usize);
+    for layer in 0..nlayers {
+        for _ in 0..(size * size) {
+            if layer == crack {
+                atlas.extend_from_slice(&[
+                    p::FB_PROG_ATLAS_CRACK_R as u8, p::FB_PROG_ATLAS_CRACK_G as u8,
+                    p::FB_PROG_ATLAS_CRACK_B as u8, p::FB_PROG_ATLAS_CRACK_A as u8,
+                ]);
             } else {
-                // White matches JS fallback texture for unknown tex index.
-                atlas.extend_from_slice(&[255, 255, 255, 255]);
+                atlas.extend_from_slice(&[
+                    p::FB_PROG_ATLAS_WHITE_R as u8, p::FB_PROG_ATLAS_WHITE_G as u8,
+                    p::FB_PROG_ATLAS_WHITE_B as u8, p::FB_PROG_ATLAS_WHITE_A as u8,
+                ]);
             }
         }
     }
-    (atlas, 10, 4)
+    (atlas, nlayers, size)
+}
+
+/// Deterministic proof atlas: grey (tint identity) + crack layer.
+/// Pixel values/metadata are GENERATED from MIMEcroft_fb.sh (fb_program_gen).
+pub(crate) fn proof_atlas_grey() -> (Vec<u8>, u32, u32) {
+    use crate::fb_program_gen as p;
+    let nlayers = p::FB_PROG_ATLAS_LAYERS as u32;
+    let size = p::FB_PROG_ATLAS_SIZE as u32;
+    let crack = p::FB_PROG_CRACK_SLOT as u32;
+    let mut atlas = Vec::with_capacity((nlayers * size * size * 4) as usize);
+    for layer in 0..nlayers {
+        for _ in 0..(size * size) {
+            if layer == crack {
+                atlas.extend_from_slice(&[
+                    p::FB_PROG_ATLAS_CRACK_R as u8, p::FB_PROG_ATLAS_CRACK_G as u8,
+                    p::FB_PROG_ATLAS_CRACK_B as u8, p::FB_PROG_ATLAS_CRACK_A as u8,
+                ]);
+            } else {
+                atlas.extend_from_slice(&[
+                    p::FB_PROG_ATLAS_GREY_R as u8, p::FB_PROG_ATLAS_GREY_G as u8,
+                    p::FB_PROG_ATLAS_GREY_B as u8, p::FB_PROG_ATLAS_GREY_A as u8,
+                ]);
+            }
+        }
+    }
+    (atlas, nlayers, size)
 }
 
 /// Open a GPU raster runner for `w`×`h`. Returns an opaque handle or null on

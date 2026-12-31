@@ -711,18 +711,9 @@ pub fn fb_proof_fps(frames: u32, w: u32, h: u32) -> Result<f64, String> {
     // the measurement needs no glslangValidator and no compile step.
     let (bv, bf, ov, of_) = crate::fb_gpu_ffi::fb_proof_builtin_spv();
     let mut runner = crate::fb_draw::RasterRunner::new(w, h)?;
-    // Grey identity atlas (128) + crack layer 9, as the proof/test path uses.
-    let mut atlas = Vec::with_capacity(10 * 16 * 4);
-    for layer in 0..10u32 {
-        for _ in 0..16 {
-            if layer == 9 {
-                atlas.extend_from_slice(&[200, 100, 50, 0]);
-            } else {
-                atlas.extend_from_slice(&[128, 128, 128, 255]);
-            }
-        }
-    }
-    let (_img, _mem, view) = runner.upload_atlas(&atlas, 10, 4)?;
+    // Grey identity atlas (tint identity) + crack layer, generated from MIMEcroft_fb.sh.
+    let (atlas, nlayers, size) = crate::fb_gpu_ffi::proof_atlas_grey();
+    let (_img, _mem, view) = runner.upload_atlas(&atlas, nlayers, size)?;
     let push = crate::fb_draw::PushConstants {
         cam0: [0.0, 0.0, 0.0, 1.0],
         cam1: [0.0, 0.0, w as f32, h as f32],
@@ -856,18 +847,9 @@ pub fn fb_proof_ppm(w: u32, h: u32) -> Result<Vec<u8>, String> {
     let of_ =
         crate::fb_frag::compile_stage(&cc, &crate::fb_frag::overlay_fragment(), &dir, "frag")?;
     let mut runner = crate::fb_draw::RasterRunner::new(w, h)?;
-    // Grey atlas (128 — tint identity) + crack layer 9, same as the test.
-    let mut atlas = Vec::new();
-    for layer in 0..10u32 {
-        for _ in 0..16 {
-            if layer == 9 {
-                atlas.extend_from_slice(&[200, 100, 50, 0]);
-            } else {
-                atlas.extend_from_slice(&[128, 128, 128, 255]);
-            }
-        }
-    }
-    let (_img, _mem, view) = runner.upload_atlas(&atlas, 10, 4)?;
+    // Grey atlas (tint identity) + crack layer, generated from MIMEcroft_fb.sh.
+    let (atlas, nlayers, size) = crate::fb_gpu_ffi::proof_atlas_grey();
+    let (_img, _mem, view) = runner.upload_atlas(&atlas, nlayers, size)?;
     let push = crate::fb_draw::PushConstants {
         cam0: [0.0, 0.0, 0.0, 1.0],
         cam1: [0.0, 0.0, w as f32, h as f32],
