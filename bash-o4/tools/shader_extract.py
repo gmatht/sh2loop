@@ -91,6 +91,7 @@ class ShaderKernel:
     params: list[dict[str, Any]] = field(default_factory=list)
     locals: list[dict[str, Any]] = field(default_factory=list)
     body: list[dict[str, Any]] = field(default_factory=list)
+    glsl_preamble: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -104,6 +105,7 @@ class ShaderKernel:
             "params": self.params,
             "locals": self.locals,
             "body": self.body,
+            "glsl_preamble": self.glsl_preamble,
         }
 
 
@@ -730,6 +732,10 @@ def extract_shader_text(text: str, source: str = "<input>") -> dict[str, Any]:
     pending_outputs: list[dict[str, Any]] = []
     pending_uniforms: list[dict[str, Any]] = []
     pending_push: list[dict[str, Any]] = []
+    # `#@glsl <text>` is a verbatim GLSL line the exact emitter copies out after
+    # `#version 450` (slice C). It keeps the shader's comment banner in the bash
+    # source of truth instead of in the generated .glsl.
+    pending_glsl: list[str] = []
 
     func_name: str | None = None
     func_start: int | None = None
@@ -758,6 +764,12 @@ def extract_shader_text(text: str, source: str = "<input>") -> dict[str, Any]:
                 }
             else:
                 pending_mode = mode
+            i += 1
+            continue
+        if stripped.startswith("#@glsl "):
+            # Keep everything after exactly one separating space: the rest of the
+            # line is GLSL bytes, copied verbatim by the exact emitter.
+            pending_glsl.append(line.rstrip()[len("#@glsl "):])
             i += 1
             continue
         if stripped.startswith("#@in "):
@@ -799,6 +811,7 @@ def extract_shader_text(text: str, source: str = "<input>") -> dict[str, Any]:
                 pending_outputs = []
                 pending_uniforms = []
                 pending_push = []
+                pending_glsl = []
                 continue
             func_name = m.group(1)
             # find matching closing brace
@@ -872,6 +885,7 @@ def extract_shader_text(text: str, source: str = "<input>") -> dict[str, Any]:
         push_constants=pending_push,
         locals=locals_list,
         body=body,
+        glsl_preamble=pending_glsl,
     )
     result = {
         "format": "sh2shader/v0",

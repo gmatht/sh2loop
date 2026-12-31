@@ -23,9 +23,23 @@ silently accepted.
 
 Usage:
   shader_glsl.py <file.sh|file.json>                 # emit GLSL to stdout
+  shader_glsl.py --exact <file.sh|file.json>         # byte-exact GLSL (slice C)
   shader_glsl.py --emit <out.glsl> <file.sh|json>   # write GLSL to a file
-  shader_glsl.py --check <file.sh|file.json>        # determinism + parses
+  shader_glsl.py --exact --emit <out> <file.sh|json># write the exact GLSL
+  shader_glsl.py --check <file.sh|file.json>        # determinism + parses (both emitters)
   shader_glsl.py --compare <ref.glsl> <file.sh|json>  # semantic equivalence
+
+Two emitters:
+
+  * the default (slice B) keeps the bash locals as named variables and emits a
+    `// Generated from ...` banner — good for reading, semantically equal to the
+    hand GLSL, but NOT byte-equal (SPIR-V differs);
+  * `--exact` (slice C) is the generator for `src/fb_spv/finalize.frag.glsl`: no
+    banner, the kernel's `#@glsl` preamble lines verbatim, one
+    `type name = value;` per local in source order (every local assigned once at
+    top level), and expressions printed with GLSL precedence so no redundant
+    parentheses appear. Its output is byte-identical to the hand file that
+    compiles to the committed `finalize.frag.spv`.
 """
 
 from __future__ import annotations
@@ -194,6 +208,21 @@ def lower_kernel(obj: dict) -> str:
     for push in k["push_constants"]:
         note = f" offset={push['offset']}" if "offset" in push else ""
         lines.append(f"// push constant field: {push['name']} ({push['type']}){note}")
+    _emit_decls(k, lines)
+    lines.append("void main() {")
+    declared: set[str] = set()
+    for loc in k["locals"]:
+        if loc["name"] in out_names:
+            continue
+        declared.add(loc["name"])
+        lines.append(f"    {glsl_type(loc['type'])} {loc['name']};")
+    _emit_body(k["body"], "    ", lines, declared)
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def _emit_decls(k: dict, lines: list[str]) -> None:
+    """Interface declarations (push constants, uniforms, inputs, outputs)."""
     if k["push_constants"]:
         lines.append("layout(push_constant) uniform Push {")
         for push in k["push_constants"]:
@@ -222,19 +251,154 @@ def lower_kernel(obj: dict) -> str:
             f"layout(location = {outp['location']}) out {glsl_type(outp['type'])} "
             f"{outp['name']};"
         )
-    lines.append("void main() {")
-    declared: set[str] = set()
-    for loc in k["locals"]:
-        if loc["name"] in out_names:
+
+
+# ------------------------------------------------- byte-exact emission (slice C)
+
+# GLSL operator precedence for the exact printer. The lowering is emitted with
+# the minimum parentheses: a child is parenthesised only when its own operator
+# binds looser than the position it fills (left child takes the same level,
+# right child one level tighter, i.e. left-associative).
+_EXACT_PREC = {
+    "||": 2, "&&": 3,
+    "==": 4, "!=": 4, "<": 5, "<=": 5, ">": 5, ">=": 5,
+    "+": 6, "-": 6, "*": 7, "/": 7, "%": 7,
+}
+_UNARY_PREC = 8
+_ATOM_PREC = 9
+
+
+def emit_exact_expr(node: dict, min_prec: int = 0) -> str:
+    kind = node["kind"]
+    if kind == "lit":
+        return _fmt_lit(node)
+    if kind == "var":
+        return node["name"]
+    if kind == "field":
+        return f"{emit_exact_expr(node['object'], _ATOM_PREC)}.{node['field']}"
+    if kind == "call":
+        return f"{node['name']}({', '.join(emit_exact_expr(a) for a in node['args'])})"
+    if kind == "arith":
+        return emit_exact_expr(node["expr"], min_prec)
+    if kind == "unary":
+        s = f"{node['op']}{emit_exact_expr(node['arg'], _UNARY_PREC)}"
+        return f"({s})" if _UNARY_PREC < min_prec else s
+    if kind == "binop":
+        prec = _EXACT_PREC.get(node["op"])
+        if prec is None:
+            raise _err(f"expr: operator {node['op']!r} has no exact GLSL lowering")
+        s = (f"{emit_exact_expr(node['left'], prec)} {node['op']} "
+             f"{emit_exact_expr(node['right'], prec + 1)}")
+        return f"({s})" if prec < min_prec else s
+    raise _err(f"expr: node kind {kind!r} has no exact GLSL lowering")
+
+
+def _emit_exact_body(stmts: list, ind: str, lines: list[str], local_types: dict,
+                     out_names: set, assigned: set, nested: bool = False) -> None:
+    for st in stmts:
+        kind = st["kind"]
+        if kind == "local":
+            if "init" in st:
+                raise _err(f"stmt: exact mode needs `{st['name']}=value`, not a "
+                           f"local initialiser")
             continue
-        declared.add(loc["name"])
-        lines.append(f"    {glsl_type(loc['type'])} {loc['name']};")
-    _emit_body(k["body"], "    ", lines, declared)
+        if kind == "assign":
+            target = st["target"]
+            value = emit_exact_expr(st["value"])
+            base, _, comp = target.partition(".")
+            if base in out_names:
+                lines.append(f"{ind}{target} = {value};")
+                continue
+            if base not in local_types:
+                raise _err(f"stmt: exact mode: assignment to undeclared {base!r}")
+            if comp:
+                # Component write: the containing local must already hold a value.
+                if base not in assigned:
+                    raise _err(f"stmt: exact mode: component write to {base!r} "
+                               f"before it is assigned")
+                lines.append(f"{ind}{target} = {value};")
+                continue
+            if nested:
+                raise _err(f"stmt: exact mode supports single-assignment locals only "
+                           f"at top level, found {target!r} inside a block")
+            if target in assigned:
+                raise _err(f"stmt: exact mode cannot emit a second assignment to "
+                           f"{target!r} (it would need a forward declaration)")
+            lines.append(f"{ind}{local_types[target]} {target} = {value};")
+            assigned.add(target)
+            continue
+        if kind == "return":
+            if "value" in st:
+                lines.append(f"{ind}return {emit_exact_expr(st['value'])};")
+            else:
+                lines.append(f"{ind}return;")
+            continue
+        if kind == "if":
+            for i, br in enumerate(st["branches"]):
+                kw = "if" if i == 0 else "} else if"
+                lines.append(f"{ind}{kw} ({emit_exact_expr(br['cond'])}) {{")
+                _emit_exact_body(br["body"], ind + "    ", lines, local_types,
+                                 out_names, assigned, nested=True)
+            if st.get("else"):
+                lines.append(f"{ind}}} else {{")
+                _emit_exact_body(st["else"], ind + "    ", lines, local_types,
+                                 out_names, assigned, nested=True)
+            lines.append(f"{ind}}}")
+            continue
+        if kind == "for":
+            var = st["var"]
+            if var in local_types or var in out_names:
+                raise _err(f"stmt: exact mode: loop variable {var!r} shadows a local")
+            lines.append(
+                f"{ind}for (int {var} = {st['init']}; {var} {st['cmp']} "
+                f"{st['limit']}; {var} += {st['step']}) {{"
+            )
+            _emit_exact_body(st["body"], ind + "    ", lines, local_types,
+                             out_names, assigned, nested=True)
+            lines.append(f"{ind}}}")
+            continue
+        raise _err(f"stmt: {kind!r} has no exact GLSL lowering")
+
+
+def lower_kernel_exact(obj: dict) -> str:
+    """Byte-exact lowering (slice C).
+
+    Reproduces the checked-in `src/fb_spv/finalize.frag.glsl` byte for byte from
+    the bash kernel: `#version 450`, the `#@glsl` preamble lines verbatim, the
+    interface declarations, and a body where every declared local is assigned
+    exactly once at top level and is emitted as `type name = value;` in source
+    order. No generated banner and no forward declarations, because both would
+    change the bytes (and therefore the SPIR-V).
+    """
+    k = obj["kernel"]
+    stage = k.get("stage")
+    if stage not in (None, "fragment"):
+        raise _err(f"stage: exact emission lowers fragment kernels only, got {stage!r}")
+    out_names = {o["name"] for o in k["outputs"]}
+    local_types: dict[str, str] = {}
+    for loc in k["locals"]:
+        if loc["name"] in local_types:
+            raise _err(f"decl: duplicate local {loc['name']!r}")
+        if loc["name"] in out_names:
+            raise _err(f"decl: {loc['name']!r} is both a local and an output")
+        if "init" in loc:
+            raise _err(f"decl: exact mode needs `{loc['name']}=value`, not a "
+                       f"local initialiser")
+        local_types[loc["name"]] = glsl_type(loc["type"])
+    lines = ["#version 450"]
+    lines.extend(k.get("glsl_preamble") or [])
+    _emit_decls(k, lines)
+    lines.append("void main() {")
+    assigned: set[str] = set()
+    _emit_exact_body(k["body"], "    ", lines, local_types, out_names, assigned)
+    missing = [n for n in local_types if n not in assigned]
+    if missing:
+        raise _err(f"decl: exact mode: local(s) declared but never assigned: "
+                   f"{', '.join(sorted(missing))}")
     lines.append("}")
     return "\n".join(lines) + "\n"
 
 
-# ------------------------------------------------------- GLSL -> AST (compare)
 
 TYPE_WORDS = set(GLSL_TYPE.values()) | {
     "void", "mat2", "mat3", "double", "dvec2", "dvec3", "dvec4", "sampler3D",
@@ -786,12 +950,15 @@ def main(argv: list[str]) -> int:
     mode = "emit"
     out_path = None
     ref_path = None
+    exact = False
     files: list[str] = []
     i = 0
     while i < len(args):
         a = args[i]
         if a == "--check":
             mode = "check"
+        elif a == "--exact":
+            exact = True
         elif a == "--compare":
             mode = "compare"
             if i + 1 >= len(args):
@@ -821,7 +988,7 @@ def main(argv: list[str]) -> int:
 
     try:
         obj = load_kernel(path)
-        glsl = lower_kernel(obj)
+        glsl = lower_kernel_exact(obj) if exact else lower_kernel(obj)
     except Exception as e:  # noqa: BLE001 - report any lowering failure verbatim
         print(f"shader_glsl: {e}", file=sys.stderr)
         return 1
@@ -836,7 +1003,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     if mode == "check":
-        again = lower_kernel(load_kernel(path))
+        again = lower_kernel_exact(load_kernel(path)) if exact else lower_kernel(load_kernel(path))
         if again != glsl:
             print("shader_glsl: NON-DETERMINISTIC lowering (two runs differed)", file=sys.stderr)
             return 1
@@ -845,7 +1012,22 @@ def main(argv: list[str]) -> int:
         except Exception as e:  # noqa: BLE001
             print(f"shader_glsl: lowered GLSL does not parse: {e}", file=sys.stderr)
             return 1
-        print(f"shader_glsl: OK ({obj['kernel']['name']}, deterministic, re-parses)")
+        if not exact:
+            # --check covers BOTH emitters: the named-locals lowering (slice B)
+            # and the byte-exact one (slice C) that generates finalize.frag.glsl.
+            try:
+                ex = lower_kernel_exact(obj)
+                again = lower_kernel_exact(load_kernel(path))
+                if ex != again:
+                    raise LowerError("byte-exact lowering is non-deterministic")
+                parse_glsl(ex, "<lowered exact>")
+            except Exception as e:  # noqa: BLE001
+                print(f"shader_glsl: byte-exact lowering failed: {e}", file=sys.stderr)
+                return 1
+            print(f"shader_glsl: OK ({obj['kernel']['name']}, deterministic, re-parses; "
+                  f"exact emitter also OK)")
+            return 0
+        print(f"shader_glsl: OK ({obj['kernel']['name']}, exact, deterministic, re-parses)")
         return 0
 
     # compare
