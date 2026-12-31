@@ -2185,12 +2185,12 @@ snapshot_sync_tree() { # $1=destination tree
 sync_root=""
 sync_snap_ok=0
 if [ "${#SYNCS[@]}" -gt 0 ]; then
-  sync_work=$(mktemp -d) || { echo "FAIL  sync preflight — cannot create temp dir" >&2; fail=$((fail+1)); }
-  if [ -n "$sync_work" ]; then
+  sync_work=$(mktemp -d)
+  if [ -z "$sync_work" ]; then
+    echo "FAIL  sync preflight — cannot create temp dir" >&2
+    fail=$((fail+1))
+  else
     sync_root="$sync_work/tree"
-    prev_cargo_target_dir="${CARGO_TARGET_DIR:-}"
-    has_prev_cargo_target_dir=0
-    [ -n "${CARGO_TARGET_DIR:-}" ] && has_prev_cargo_target_dir=1
     # Private target dir: it never touches the live sh2perl/target, and it is
     # kept between gate runs so the dependency build is cached (only the
     # snapshot crate rebuilds).
@@ -2263,17 +2263,5 @@ if [ "${#SYNCS[@]}" -gt 0 ] && [ "$sync_snap_ok" -eq 1 ]; then
   rm -rf "$sync_dir"
   sync_dir=""
 fi
-if [ -n "$sync_work" ]; then
-  rm -rf "$sync_work"
-  sync_work=""
-  if [ "$has_prev_cargo_target_dir" -eq 1 ]; then
-    export CARGO_TARGET_DIR="$prev_cargo_target_dir"
-  else
-    unset CARGO_TARGET_DIR
-  fi
-fi
 print_summary
-if [ "$fail" -ne 0 ]; then
-  exit 1
-fi
-exit 0
+[ "$fail" -eq 0 ]
