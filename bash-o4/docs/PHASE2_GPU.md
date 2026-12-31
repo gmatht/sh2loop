@@ -1,5 +1,7 @@
 # Phase 2 — GPU raster + `rb_frag` shading (offscreen render + readback; no swapchain)
 
+> **Shader source status:** the GPU shaders are **not transpiled from bash (yet)**. The checked-in SPIR-V (`bash-o4/src/fb_spv/*.spv`) is built from hand-authored GLSL templates (`*.glsl.in`/`*.glsl`) rendered by `bash-o4/tools/gen_cube_tables.py` from `MIMEcroft_fb.sh` values and verified by `cargo test --test fb_spv_regen` (`SH2_FB_SPV_UPDATE=1` rewrites). `emit_fragment_shader` in `MIMEcroft_fb.sh` sets device flags/view only; it does not compile/emit SPIR-V. Shader logic remains GLSL, not a bash->shader product.
+
 > **PARTLY SUPERSEDED (2026-12-01).** This document's codegen story is stale:
 > the `fbdev-gpu`, `fbdev-gpu-batch`, `fbdev-gpu-elim` and `fbdev-gpu-calls`
 > transforms and the device-verb shIR node they produced are deleted. There is no
