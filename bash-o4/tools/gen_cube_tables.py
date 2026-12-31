@@ -214,41 +214,35 @@ def emit_bash(sh, arrays):
     return sh
 
 
+def bash_cube_glsl():
+    """The bash-owned GLSL cube-table fragment (emitted by bash).
+
+    The shader-source fragment is produced by bash-o4/tools/emit_cube_glsl.sh
+    from MIMEcroft_fb.sh, so bash owns the table formatting; this tool only
+    consumes/assembles it.
+    """
+    import subprocess
+    script = f"{ROOT}/../MIMEcroft_fb.sh"
+    emitter = f"{ROOT}/emit_cube_glsl.sh"
+    r = subprocess.run(["bash", emitter, script], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"gen_cube_tables: emit_cube_glsl.sh failed: {r.stderr.strip()}")
+    return r.stdout
+
+
 def emit_glsl(glsl, arrays):
-    """Rewrite the CUBE_* literals in oracleblocks.vert.glsl from the script."""
-    per_line = {"CUBE_I": 12, "CUBE_P": 9, "CUBE_SHADE": 8}
-    for name in ("CUBE_I", "CUBE_P", "CUBE_SHADE"):
-        vals = arrays[name]
-        per = per_line[name]
-        pat = re.compile(
-            rf"(^const int {name}\[\d+\] = int\[\d+\]\()(.*?)(\);)", re.S | re.M
-        )
-        def rep_int(m, vals=vals, per=per):
-            lines = [
-                "  " + ", ".join(str(x) for x in vals[i : i + per])
-                for i in range(0, len(vals), per)
-            ]
-            body = "\n" + ",\n".join(lines) + ");"
-            return m.group(1) + body
-        glsl, n = pat.subn(rep_int, glsl, count=1)
-        if not n:
-            raise SystemExit(f"gen_cube_tables: cannot rewrite oracleblocks.vert.glsl {name}")
-    uv = arrays["CUBE_UV"]
-    pairs = [f"vec2({uv[i]}, {uv[i+1]})" for i in range(0, len(uv), 2)]
-    pat = re.compile(
-        r"(^const vec2 CUBE_UV\[24\] = vec2\[24\]\()(.*?)(\);)", re.S | re.M
-    )
-    def rep_uv(m):
-        lines = [
-            "  " + ", ".join(pairs[i : i + 4])
-            for i in range(0, len(pairs), 4)
-        ]
-        body = "\n" + ",\n".join(lines) + ");"
-        return m.group(1) + body
-    glsl, n = pat.subn(rep_uv, glsl, count=1)
-    if not n:
-        raise SystemExit("gen_cube_tables: cannot rewrite oracleblocks.vert.glsl CUBE_UV")
-    return glsl
+    """Rewrite the CUBE_* literals in oracleblocks.vert.glsl.
+
+    The GLSL cube-table fragment is bash-emitted (emit_cube_glsl.sh reads
+    MIMEcroft_fb.sh); we splice that fragment in, keeping Python as the
+    assembler/checker rather than the source of the GLSL text.
+    """
+    frag = bash_cube_glsl()
+    start = glsl.find("const int CUBE_I[")
+    end = glsl.find("\nlayout(location = 0) out vec4 vColor;")
+    if start < 0 or end < 0:
+        raise SystemExit("gen_cube_tables: cannot locate CUBE block in oracleblocks.vert.glsl")
+    return glsl[:start] + frag + glsl[end:]
 
 
 def emit_params_header(hdr, params):
@@ -289,6 +283,17 @@ def check(arrays, params):
             bad += 1
             print(f"STALE {name} in glsl: script has {arrays[name][:6]}... "
                   f"generated has {got[:6]}...", file=sys.stderr)
+    # The GLSL cube-table fragment itself must match the bash emitter's output
+    # (bash owns this shader-source fragment; gen_cube_tables.py assembles it).
+    frag = bash_cube_glsl()
+    glsl_src = read(f"{ROOT}/../src/fb_spv/oracleblocks.vert.glsl")
+    start = glsl_src.find("const int CUBE_I[")
+    end = glsl_src.find("\nlayout(location = 0) out vec4 vColor;")
+    if start < 0 or end < 0 or glsl_src[start:end] != frag:
+        bad += 1
+        print("STALE GLSL cube-table fragment in oracleblocks.vert.glsl "
+              "(does not match bash-emitted fragment from emit_cube_glsl.sh)",
+              file=sys.stderr)
     gp = header_params(read(f"{ROOT}/../../sh2perl/runtime/fbdev_program_gen.h"))
     rp = rs_params(read(f"{ROOT}/../src/fb_program_gen.rs"))
     for rb, val in params.items():
