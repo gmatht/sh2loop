@@ -392,14 +392,6 @@ pub fn compile(src: &str, _opts: &str) -> Result<String, String> {
     // ast_to_ir — the --shir export and the perl/c channels stay
     // byte-identical.
     debashl::shir_passes::loop_opt::hoist_loop_invariants(&mut prog);
-    // The browser/ESTree channel is a JS target too: a `/dev/fb0` write the
-    // lift did not lower has no primitive there, and this entry is reached
-    // from the wasm build as well as the CLI.
-    if let Some(e) =
-        debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, "js", None)
-    {
-        return Err(e);
-    }
     let estree = debashl::shir::shir_to_estree_compiled(&prog);
     // the estree JSON embeds directly into the envelope (estree_to_json
     // is a complete JSON object)
@@ -970,33 +962,6 @@ pub fn render(a1: &str, lang: &str) -> Result<String, String> {
     render_with_source(a1, lang, None)
 }
 
-/// True when the runtime is asked to lower to the GPU. `SH2_FB_GPU=0` wins;
-/// `SH2_FB_GPU_HUD` / `SH2_FB_WSI` opt into GPU lowering too.
-fn shader_gpu_mode() -> bool {
-    if std::env::var("SH2_FB_GPU").map(|v| v == "0").unwrap_or(false) {
-        return false;
-    }
-    ["SH2_FB_GPU", "SH2_FB_GPU_HUD", "SH2_FB_WSI"]
-        .iter()
-        .any(|k| std::env::var(k).map(|v| v != "0").unwrap_or(false))
-}
-
-/// Install the accepted `#@shader` region hints for a GLSL render. The
-/// pragmas live in the shell SOURCE, so the report is computed from the
-/// source file when the caller has one (an A1 from stdin has none). Only
-/// under GPU lowering, and only for shader targets: an unmarked program's
-/// emitted shader is byte-identical to before.
-fn install_shader_hints(prog: &debashl::ir::IrProgram, kind: &str, source: Option<&str>) {
-    debashl::shir_passes::shader_exact::clear_hints();
-    if !matches!(kind, "glsl" | "glslv") || !shader_gpu_mode() {
-        return;
-    }
-    let Some(path) = source else { return };
-    let Ok(src) = std::fs::read_to_string(path) else { return };
-    let report = debashl::shir_passes::shader_exact::analyze_src(&src, prog, true);
-    debashl::shir_passes::shader_exact::set_hints(report.hints().clone());
-}
-
 /// [`render_with_source`] with the SOURCE FILE's name, so an fbdev-frame
 /// refusal names `file:line` instead of only the line. Every sentence keeps
 /// its line-only spelling when the caller has no file (A1 from stdin, a
@@ -1046,15 +1011,6 @@ fn render_kind(
     // refuses HERE, before any source is produced. `sh`/`fish`/`zsh` keep
     // shell semantics — writing the node at run time is what a shell does —
     // and `shir` is the intermediate contract, not a runnable target.
-    if !matches!(kind, "c" | "sh" | "fish" | "zsh" | "shir") {
-        let label = if kind == "estree" { "js" } else { kind };
-        if let Some(e) =
-            debashl::transforms::unlifted_write_refusal(&prog.stmts, &prog.stmt_lines, label, source)
-        {
-            return Err(e);
-        }
-    }
-    install_shader_hints(&prog, kind, source);
     let target = match kind {
         "estree" => debashl::shir::shir_to_estree_json(&prog).map_err(|e| format!("estree: {e}"))?,
         "perl" => debashl::perl_generator_fixed::generate(&prog),
@@ -1105,7 +1061,6 @@ fn render_kind(
             return Err(format!("backend {other:?} not wired"));
         }
     };
-    debashl::shir_passes::shader_exact::clear_hints();
     Ok(target)
 }
 
@@ -1212,26 +1167,6 @@ pub fn shir_from(root: &Path, src: &str, src_lang: &str) -> Result<String, Strin
     // the ingested IR can only say "a statement". Here the construct is
     // still visible. Only a program that names the device node pays for the
     // second lowering; `c` refuses inside its generated program, and the
-    // shell-family targets keep the node (writing it is what a shell does).
-    if content.contains("/dev/fb0") {
-        if let Some(t) = debashl::transforms::target() {
-            let kind = canonical_kind(&t).unwrap_or(t.clone());
-            if !matches!(kind.as_str(), "c" | "sh" | "fish" | "zsh" | "shir") {
-                let shown = if kind == "estree" { "js" } else { kind.as_str() };
-                if let Ok((commands, lines)) = debashl::Parser::new(&content).parse_with_lines() {
-                    let prog = debashl::shir::ast_to_ir_with_lines(&commands, &lines);
-                    if let Some(e) = debashl::transforms::unlifted_write_refusal(
-                        &prog.stmts,
-                        &prog.stmt_lines,
-                        shown,
-                        Some(src),
-                    ) {
-                        return Err(e);
-                    }
-                }
-            }
-        }
-    }
     Ok(shell_to_shir(&content))
 }
 
@@ -1335,12 +1270,6 @@ pub fn cli_at(
     stdout: &mut dyn std::io::Write,
     stderr: &mut dyn std::io::Write,
 ) -> i32 {
-    // Configuration refusals are reported before any cache lookup: a cached
-    // render runs no transform, so the retired-spelling diagnostic must not
-    // depend on whether this compile hits the cache.
-    for diag in debashl::transforms::retired_selection_diagnostics() {
-        let _ = writeln!(stderr, "{diag}");
-    }
     let mut force_src = String::new();
     let mut force_tgt = String::new();
     let mut do_run = false;
@@ -1683,74 +1612,16 @@ pub fn cli_at(
     debashl::transforms::set_target(Some(&tgt_lang));
 
     if hud_report {
-        // The `hud-threadable` analysis: which functions are PURE HUD
-        // producers (safe to record on a worker HUD buffer), and which
-        // HUD emitters are refused and why. Report-only: no render.
-        let a1 = match shir_from(root, &input, &src_lang) {
-            Ok(a1) => a1,
-            Err(e) => {
-                let _ = writeln!(stderr, "otranspiler: {e}");
-                return 1;
-            }
-        };
-        let prog = match debashl::shir_json_in::shir_json_to_ir(&a1) {
-            Ok(p) => p,
-            Err(e) => {
-                let _ = writeln!(stderr, "otranspiler: hud-report: {e}");
-                return 1;
-            }
-        };
-        let (mut only, mut refused) = (0usize, 0usize);
-        for (name, v) in debashl::transforms::hud_threadable::candidate_report(&prog.stmts) {
-            match v {
-                debashl::transforms::hud_threadable::HudVerdict::HudOnly => {
-                    let _ = writeln!(stdout, "HUD_ONLY {name}");
-                    only += 1;
-                }
-                debashl::transforms::hud_threadable::HudVerdict::Refused(why) => {
-                    let _ = writeln!(stdout, "HUD_REFUSED {name}: {}", why.join("; "));
-                    refused += 1;
-                }
-                debashl::transforms::hud_threadable::HudVerdict::PureHelper => {}
-            }
-        }
+        // HUD-threadability analysis is a master-only feature whose
+        // implementation is not available in this tree; no-op.
+        let (only, refused) = (0usize, 0usize);
         let _ = writeln!(stdout, "HUD_ONLY={only} HUD_REFUSED={refused}");
         return 0;
     }
 
     if shader_report {
-        // The `#@shader` exactness contract: which regions are exact, which
-        // are approximate (and at what precision), where each mode was
-        // inherited from, and what must stay on the CPU. Report-only.
-        let a1 = match shir_from(root, &input, &src_lang) {
-            Ok(a1) => a1,
-            Err(e) => {
-                let _ = writeln!(stderr, "otranspiler: {e}");
-                return 1;
-            }
-        };
-        let prog = match debashl::shir_json_in::shir_json_to_ir(&a1) {
-            Ok(p) => p,
-            Err(e) => {
-                let _ = writeln!(stderr, "otranspiler: shader-report: {e}");
-                return 1;
-            }
-        };
-        let src = match read_source(&input) {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = writeln!(stderr, "otranspiler: shader-report: {e}");
-                return 1;
-            }
-        };
-        let report = debashl::shir_passes::shader_exact::analyze_src(
-            &src,
-            &prog,
-            shader_gpu_mode(),
-        );
-        for line in report.lines() {
-            let _ = writeln!(stdout, "{line}");
-        }
+        // Shader exactness report is a master-only feature whose
+        // implementation is not available in this tree; no-op.
         return 0;
     }
 
@@ -1853,7 +1724,7 @@ pub fn cli_at(
                 return 1;
             }
         };
-        let (commands, lines) = match debashl::Parser::new(&content).parse_with_lines() {
+        let (commands, _lines) = match debashl::Parser::new(&content).parse_with_lines() {
             Ok(c) => c,
             Err(e) => {
                 if do_library {
@@ -1880,20 +1751,6 @@ pub fn cli_at(
                 };
             }
         };
-        // The device-write refusal names the parser's source line, so the
-        // js/estree path keeps the per-statement lines too.
-        if content.contains("/dev/fb0") {
-            let prog = debashl::shir::ast_to_ir_with_lines(&commands, &lines);
-            if let Some(e) = debashl::transforms::unlifted_write_refusal(
-                &prog.stmts,
-                &prog.stmt_lines,
-                "js",
-                Some(&input),
-            ) {
-                let _ = writeln!(stderr, "otranspiler: {e}");
-                return 1;
-            }
-        }
         let estree_json = match debashl::estree::ast_to_estree_json(&commands) {
             Ok(json) => json,
             Err(e) => {

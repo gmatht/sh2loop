@@ -1175,14 +1175,14 @@ names must not also be classified away. It exits non-zero otherwise.
 
 ```
 $ perl harness/verus-audit.pl
-verus-audit: 134 files (92 transforms + 42 shIR, mod.rs excluded)
-  modelled        98
+verus-audit: 140 files (93 transforms + 47 shIR, mod.rs excluded)
+  modelled        99
   isabelle         0  ()
-  non-transform   35  (affix_pin_tests bc_float_pin_tests cnn_pin_tests copy_propagation_pin_tests cp_pin_tests cv_pin_tests grep_pin_tests loop_int_lift_pin_tests native_pin_tests planner shir_native_oracle shir_native_pin_extra shir_native_stmt sub text_capture_pin_tests uae_terminators_pin_tests arith_text bad_substitution char_lit child_env context dead_predecl decl_defaults fs_predicate glob_match interval loop_range metric param_default py_globals status_reads_liveness_pin_tests status_reads_pin_tests status_register status_site transform)
+  non-transform   40  (affix_pin_tests bc_float_pin_tests cnn_pin_tests copy_propagation_pin_tests cp_pin_tests cv_pin_tests grep_pin_tests loop_int_lift_pin_tests native_pin_tests planner process_subst_pin_tests shir_native_oracle shir_native_pin_extra sub text_capture_pin_tests uae_terminators_pin_tests arith_text bad_substitution char_lit child_env context dead_predecl decl_defaults filc_handles filc_ints filc_specials filc_stubs fs_predicate glob_match interval loop_range metric param_default py_globals status_reads_liveness_pin_tests status_reads_pin_tests status_register status_site transform trap_exit)
   non-law          1  (frontend_types)
   gap              0  ()
-  [transforms] modelled 76, gap 0, isabelle 0, non-transform 16, non-law 0
-  [shir] modelled 22, gap 0, isabelle 0, non-transform 19, non-law 1
+  [transforms] modelled 77, gap 0, isabelle 0, non-transform 16, non-law 0
+  [shir] modelled 22, gap 0, isabelle 0, non-transform 24, non-law 1
   classified (non-modelled), reasons audited above:
   classified, reasons audited above (non-modelled classes and renderer-local models):
     … one line per file, each with the source fact the class rests on …
@@ -1192,13 +1192,13 @@ verus-audit: 134 files (92 transforms + 42 shIR, mod.rs excluded)
   contradictions   0
 OK: every file classified, every named file exists
 ```
-So: **76 of the 92 transforms** and **22 of the 42 shIR passes** have a model
-(98 of 134 files); the gap set is **empty**, with the 35 non-transform files
+So: **77 of the 93 transforms** and **22 of the 47 shIR passes** have a model
+(99 of 140 files); the gap set is **empty**, with the 40 non-transform files
 and the one non-law counted explicitly, and **no Isabelle theory counted as
 coverage any more** (`isabelle 0`): `bigint_range`, the last one, is a gated
 Verus model since P21.
 
-Ledger: 792 MAPPED pin(s), 80 covered by a mutation row, 712 without one (cap 733).
+Ledger: 746 MAPPED pin(s), 81 covered by a mutation row, 665 without one (cap 733).
 
 **No transform is left without a Verus model (P20).** `for_recovery` was the
 last one, carried by an Isabelle theory the audit could only name. It now has

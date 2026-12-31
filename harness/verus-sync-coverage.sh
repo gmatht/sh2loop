@@ -2,6 +2,11 @@
 # verus-sync-coverage.sh — correspondence check for the P3/P4/P5 Verus models.
 #
 #   ./harness/verus-sync-coverage.sh <model>   # emit manifest to stdout (or $OUT_TMP)
+#   ./harness/verus-sync-coverage.sh --selftest # negative controls on a temp fixture
+#
+# Env: VERUS_SYNC_BASELINE=<file> fails when the emitted manifest does not
+# reproduce that baseline (stale source hash or changed pin mapping).
+# VERUS_SYNC_SKIP_EXEC=1 skips the cargo test phase (used by --selftest).
 #
 # The P3/P4/P5 models are deliberate reductions (shrunken calculi), not
 # transcriptions — no mechanical extractor can regenerate them. So "sync"
@@ -41,6 +46,91 @@ MODEL="${1:-}"
 OUT="${OUT_TMP:-/dev/stdout}"
 
 fail() { echo "verus-sync-coverage($MODEL): FATAL: $*" >&2; exit 1; }
+
+if [ "${1:-}" = "--selftest" ]; then
+  # Negative controls: the checker must reject a stale recorded source hash,
+  # a pin whose mapped test is gone, and a pin remapped to another live test.
+  st_tmp=$(mktemp -d) || exit 2
+  trap 'rm -rf "$st_tmp"' EXIT
+  mkdir -p "$st_tmp/harness" "$st_tmp/sh2perl/src/transforms" "$st_tmp/sh2perl/proofs/verus"
+  cp "$root/harness/verus-sync-coverage.sh" "$st_tmp/harness/verus-sync-coverage.sh"
+  chmod +x "$st_tmp/harness/verus-sync-coverage.sh"
+  st_src="$st_tmp/sh2perl/src/transforms/array_len_fold.rs"
+  cat > "$st_src" <<'EOF'
+pub fn fold(x: u32) -> u32 { x }
+pub fn is_plain_ident(s: &str) -> bool { !s.is_empty() }
+pub fn transform() {}
+#[test] fn hash_name_list_count_folds_to_array_len() {}
+#[test] fn hash_name_three_arg_form_folds() {}
+#[test] fn plain_name_is_a_list_read_not_a_length() {}
+#[test] fn numeric_offset_is_a_substring_of_the_count() {}
+#[test] fn non_empty_length_is_kept() {}
+#[test] fn bare_hash_and_non_plain_bases_are_kept() {}
+#[test] fn annotation_arity_is_kept() {}
+EOF
+  st_prf="$st_tmp/sh2perl/proofs/verus/array_len_fold.rs"
+  cat > "$st_prf" <<'EOF'
+proof fn fold_sound()
+proof fn pin_four_arg_folds()
+proof fn pin_folded_counts_elements()
+proof fn pin_three_arg_folds()
+proof fn pin_plain_name_kept()
+proof fn pin_numeric_offset_kept()
+proof fn pin_non_empty_length_kept()
+proof fn pin_non_ident_base_kept()
+proof fn pin_bad_arity_kept()
+EOF
+  st_script="$st_tmp/harness/verus-sync-coverage.sh"
+  st_base="$st_tmp/base_manifest.txt"
+  st_fails=0
+  st_rc=0
+  OUT_TMP="$st_base" VERUS_SYNC_SKIP_EXEC=1 bash "$st_script" array_len_fold >/dev/null 2>"$st_tmp/clean.err" || st_rc=$?
+  if [ "$st_rc" -ne 0 ]; then
+    echo "FAIL  positive control — clean fixture rejected (rc=$st_rc):" >&2
+    sed -n '1,4p' "$st_tmp/clean.err" >&2
+    st_fails=$((st_fails+1))
+  else
+    echo "OK    positive control — clean fixture accepted"
+  fi
+  # st_check <name> <expected message substring> <script> [baseline]
+  st_check() {
+    local name="$1" want="$2" script="$3" base="${4:-}"
+    local out="$st_tmp/$name.out" err="$st_tmp/$name.err" rc=0
+    OUT_TMP="$out" VERUS_SYNC_SKIP_EXEC=1 VERUS_SYNC_BASELINE="$base" \
+      bash "$script" array_len_fold >/dev/null 2>"$err" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "FAIL  $name — accepted the mutation" >&2
+      st_fails=$((st_fails+1))
+    elif ! command grep -qF -- "$want" "$err"; then
+      echo "FAIL  $name — exit $rc but no message containing: $want" >&2
+      sed -n '1,4p' "$err" >&2
+      st_fails=$((st_fails+1))
+    else
+      echo "OK    $name — rejected (exit $rc)"
+    fi
+  }
+  cp "$st_src" "$st_tmp/src.orig"
+  # 1. stale source hash: a source edit moves the sha away from the recorded one.
+  printf '\n// selftest: unrelated source edit\n' >> "$st_src"
+  st_check stale-source-hash "stale source hash" "$st_script" "$st_base"
+  cp "$st_tmp/src.orig" "$st_src"
+  # 2. missing mapped test: a pin still names a test the source no longer defines.
+  command grep -v 'fn hash_name_list_count_folds_to_array_len' "$st_tmp/src.orig" > "$st_src"
+  st_check missing-mapped-test "which no longer exists in source" "$st_script"
+  cp "$st_tmp/src.orig" "$st_src"
+  # 3. pin mapped to the wrong test: the mapping names another live test.
+  cp "$st_script" "$st_tmp/harness/remap.sh"
+  sed -i 's/array_len_fold:pin_plain_name_kept) echo array_len_fold:plain_name_is_a_list_read_not_a_length/array_len_fold:pin_plain_name_kept) echo array_len_fold:numeric_offset_is_a_substring_of_the_count/' "$st_tmp/harness/remap.sh"
+  st_check pin-mapped-to-wrong-test "mapped to the wrong test" "$st_tmp/harness/remap.sh" "$st_base"
+  rm -rf "$st_tmp"
+  trap - EXIT
+  if [ "$st_fails" -ne 0 ]; then
+    echo "verus-sync-coverage selftest: $st_fails control(s) failed" >&2
+    exit 1
+  fi
+  echo "verus-sync-coverage selftest: 3/3 negative controls rejected"
+  exit 0
+fi
 
 [ -n "$MODEL" ] || fail "usage: $0 <model>   # model: copy_propagation|function_purity|test_lowering|string_folds|arith_folds|test_folds|capture_folds|list_folds|textop_folds|not_folds|const_cmp_folds|elim_trio|slice_identity|case_lowering|elseif_flatten|seq_range|ternary_desugar|escape_classes|f32_narrow|append_store|split_set|echo_return|arith_forms|counted_while_forinit|scc|used_before_decl|maskable|process_subst|lifetime|numstr|numeric_observed|str_splice_fold|str_chop_cursor|hoist_loop_invariants|direct_calls|cat_read|grep_o|c_decl_coverage|exec_call_fold|interp_lit_merge|strip|loop_int_lift|status_reads|counted_arith_forinit|arr_load_fwd|isolate_accumulate|method_lowerings|lane_private|analysis|loop_opt|restructure|optimize|shir_native_perl_emit|shir_native_chain|shir_native_echo|shir_native_cond|shir_native_status_folds|shir_native_redirect|shir_native_quoting|shir_native_herestring|shir_native_files_invariant|shir_native_test_render|shir_native_while_multi|shir_native_find_ls|shir_native_constant_pipeline|shir_native_command_v|shir_native_command_noop_cond|shir_native_f1|echo_fold_output|i32_bounds_sync|c_process_subst|arith_cmdsub|run_spec|const_status_cond|array_len_fold|type_query|fbdev_gpu_elim|capture_node_fold|typeset_attrs|cat_heredoc|stray_reserved_word|fs_lift|frontend_int_lift|dead_store_elim|redundant_store_elim|direct_calls|text_filter_lift|frontend_capture_fold|fs_cmd_lift|inline_pure_fns|glob_match_real"
 # A model may span several source files (the P6 sweep groups folds by
@@ -284,31 +374,11 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     # ties are the live-status refusal test and the leaf lowering it
     # guards; the bash branch/status rules and the blindness premise are
     # model-internal by design.
-    test_lowering_stmt:pin_dead_status_lowers_the_test) echo test_lowering:nonempty_tests_lower_to_string_ne ;;
-    test_lowering_stmt:pin_live_status_keeps_the_test) echo test_lowering:live_status_keeps_the_test ;;
-    test_lowering_stmt:pin_test_cond_rewrites_to_the_same_value) echo test_lowering:numeric_compare_tests_lower_to_binop ;;
-    test_lowering_stmt:pin_other_cond_untouched) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_branch_status_is_the_body_status) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_no_branch_taken_reports_zero) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_while_never_runs_reports_zero) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_while_lowered_agrees) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_guard_is_load_bearing) echo test_lowering:live_status_keeps_the_test ;;
-    test_lowering_stmt:pin_clean_run_list_is_blind) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_else_arm_is_unconditional) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_read_after_writer_is_covered) echo test_lowering:read_after_writer_in_the_arm_still_lowers ;;
-    test_lowering_stmt:pin_elif_chain_agrees) echo UNMIRRORED ;;
     # The three remaining rewrite sites (DoWhile / ForInit / statement
     # chains). The bash status rules and the chain's value-status write
     # are model-internal (they describe the renderers, not a source test),
     # so these are UNMIRRORED by design; the site itself is tied by the
     # guard extraction below.
-    test_lowering_stmt:pin_dowhile_runs_the_body_before_the_test) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_dowhile_lowered_agrees) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_forinit_no_iteration_reports_zero) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_forinit_lowered_agrees) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_chain_short_circuit_reports_the_value_status) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_chain_lowered_agrees) echo UNMIRRORED ;;
-    test_lowering_stmt:pin_chain_seed_status_both_faces) echo UNMIRRORED ;;
     string_folds:pin_single_literal_folds) echo interp_fold:single_literal_interpolate_folds_to_str ;;
     string_folds:pin_single_expr_refuses) echo interp_fold:single_expr_interpolate_is_refused ;;
     string_folds:pin_multi_part_stays) echo interp_fold:multi_part_interpolate_is_left_alone ;;
@@ -544,7 +614,6 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     hoist_loop_invariants:pin_fn_cond_write_refused) echo hoist_loop_invariants:refuses_when_a_called_fn_in_the_condition_writes_the_read_var ;;
     hoist_loop_invariants:pin_hoist_preserves_run) echo hoist_loop_invariants:hoists_invariant_from_body ;;
     hoist_loop_invariants:pin_zero_trip_diverges) echo UNMIRRORED ;;
-    hoist_loop_invariants:pin_guarded_zero_trip_agrees) echo hoist_loop_invariants:zero_trip_loop_never_runs_the_prologue ;;
     # the trip guard (BUGS_FOUND #7): the two new source tests, plus the
     # two firing shapes the old tests already cover.
     hoist_loop_invariants:pin_zero_trip_refused) echo hoist_loop_invariants:refuses_zero_trip_while ;;
@@ -552,24 +621,6 @@ pin_map() { # $1=model $2=pin -> file:test, UNMIRRORED, or empty
     hoist_loop_invariants:pin_const_true_hoists) echo hoist_loop_invariants:hoists_invariant_from_body ;;
     hoist_loop_invariants:pin_range_hoists) echo hoist_loop_invariants:hoists_counter_independent_write ;;
     hoist_loop_invariants:pin_words_nonempty_hoists) echo hoist_loop_invariants:hoists_counter_independent_write ;;
-    direct_calls:pin_pure_output_collapses) echo direct_calls:pure_output_fn_capture_collapses ;;
-    direct_calls:pin_impure_refuses) echo direct_calls:impure_fn_capture_refuses ;;
-    direct_calls:pin_undefined_refuses) echo direct_calls:undefined_fn_capture_refuses ;;
-    direct_calls:pin_external_refuses) echo direct_calls:non_call_capture_refuses ;;
-    direct_calls:pin_value_preserved) echo UNMIRRORED ;;
-    cat_read:pin_plain_lifts) echo cat_read:plain_cat_lifts_to_foreach_line ;;
-    cat_read:pin_numbered_lifts) echo cat_read:numbered_cat_lifts_with_counter ;;
-    cat_read:pin_multi_file_chains) echo cat_read:multi_file_chains_in_order ;;
-    cat_read:pin_dynamic_refuses) echo cat_read:dynamic_source_keeps_exec ;;
-    cat_read:pin_bare_stdin_refuses) echo cat_read:bare_cat_reads_stdin_keeps_exec ;;
-    cat_read:pin_bad_flag_refuses) echo cat_read:unsupported_flag_keeps_exec ;;
-    grep_o:pin_pipe_lifts) echo grep_o:echo_pipe_grep_o_lifts ;;
-    grep_o:pin_herestring_lifts) echo grep_o:herestring_grep_o_lifts ;;
-    grep_o:pin_flags_route) echo grep_o:flags_route_through ;;
-    grep_o:pin_dynamic_refuses) echo grep_o:dynamic_pattern_keeps_exec ;;
-    grep_o:pin_bad_flag_refuses) echo grep_o:unsupported_flag_keeps_exec ;;
-    grep_o:pin_no_o_refuses) echo grep_o:no_o_flag_keeps_exec ;;
-    grep_o:pin_match_output_shape) echo UNMIRRORED ;;
     exec_call_fold:pin_arrow_body_folds) echo exec_call_fold:arrow_body_exec_folds_to_the_call_form ;;
     exec_call_fold:pin_statement_position_kept) echo exec_call_fold:statement_position_exec_is_left_alone ;;
     exec_call_fold:pin_capture_kept) echo exec_call_fold:payload_bearing_exec_refuses ;;
@@ -2133,7 +2184,9 @@ case "$MODEL" in
     sgrep -q "fn observes_status" \
       || fail "observes_status veto not found in source"
     echo "guard status veto: PRESENT"
-    sgrep -q "group_ends >= body.len()" \
+    sgrep -q "fn hoist_group_bounds_ok" \
+      || fail "strict-subset bound helper not found in source"
+    sgrep -q "hoist_group_bounds_ok(group_ends, body.len())" \
       || fail "strict-subset bound not found in source"
     echo "guard strict-subset bound: PRESENT"
     ;;
@@ -2209,7 +2262,9 @@ case "$MODEL" in
       || fail "arith_needs walker not found in source"
     echo "guard arith walker: PRESENT"
     # The pure-call table (the PureCall oracle).
-    sgrep -qF '"builtin" | "exec"' \
+    sgrep -qF 'func == "builtin"' \
+      || fail "pure-call table not found in source"
+    sgrep -qF 'func == "exec"' \
       || fail "pure-call table not found in source"
     echo "guard pure-call table: PRESENT"
     # The Output-target rule (fd target forces runtime).
@@ -2415,7 +2470,7 @@ case "$MODEL" in
     sgrep -qF "if is_bash_builtin(&cmd)" \
       || fail "builtin-head gate not found in source"
     echo "guard builtin-head gate: PRESENT"
-    sgrep -qF "matches!(r.mode.as_str(), \"r\" | \"herestring\" | \"heredoc\")" \
+    sgrep -qF 'str_eq(mode, "r") || str_eq(mode, "herestring") || str_eq(mode, "heredoc")' \
       || fail "input-redirect default-fd gate not found in source"
     echo "guard input-redirect default-fd gate: PRESENT"
     # The laws by name: a model that renames or drops them is drift.
@@ -2835,7 +2890,9 @@ echo "# module-suite run per model; per-test verdicts grepped from output)."
 echo "# A mapped test that fails or vanishes from the run is drift — FATAL."
 echo "# The checker RUNS each mapped test (one module-suite cargo test per"
 echo "# source file) and records the per-test PASS/FAIL verdict below."
-if [ -z "$model_pins" ]; then
+if [ "${VERUS_SYNC_SKIP_EXEC:-0}" = "1" ]; then
+  echo "# execution skipped by VERUS_SYNC_SKIP_EXEC=1"
+elif [ -z "$model_pins" ]; then
   echo "# no fidelity pins in this proof (zero-pin real-code model); no mapped tests to execute"
 else
 {
@@ -2947,3 +3004,17 @@ done <<< "$model_pins"
 } >> "$OUT"
 fi
 } > "$OUT"
+
+if [ -n "${VERUS_SYNC_BASELINE:-}" ]; then
+  [ -f "$VERUS_SYNC_BASELINE" ] || fail "baseline not found: $VERUS_SYNC_BASELINE"
+  [ -f "$OUT" ] || fail "VERUS_SYNC_BASELINE needs OUT_TMP to name a file"
+  base_sha=$(command grep -m1 '^# source sha:' "$VERUS_SYNC_BASELINE" || true)
+  live_sha=$(command grep -m1 '^# source sha:' "$OUT" || true)
+  if [ "$base_sha" != "$live_sha" ]; then
+    fail "stale source hash: baseline records '${base_sha#*: }' but live source is '${live_sha#*: }'"
+  fi
+  if ! diff <(command grep -v '^# source sha:' "$VERUS_SYNC_BASELINE") \
+           <(command grep -v '^# source sha:' "$OUT") >/dev/null 2>&1; then
+    fail "pin mapping drift: manifest facts differ from the baseline — a pin may be mapped to the wrong test"
+  fi
+fi

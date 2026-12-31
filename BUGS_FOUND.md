@@ -38,24 +38,7 @@ example files sit in the old/new gap, and the corpus lowers unchanged.
 
 **Review finding (latent — cannot enter a program today):
 `ir_stmt_reads_status(DoWhile)` inspects only `cond`, never `body`.**
-A do-while runs its body BEFORE the test, so `do { echo "$?"; } while …`
-observes the enclosing condition's status — but the liveness scan reports
-"no read", so `test_lowering` would lower the ENCLOSING condition and change
-what the body prints. Failing case, IR level:
-
-```
-If { cond: Test(true),
-     then_b: [ DoWhile { body: [ Run(ReadQ) ], cond: … } ] }   // els_b empty
-```
-
-source arm prints `0` (the `test` call's status), lowered arm prints the
-entry status. **Why it is not a shipped-path bug:** no shell lowering and no
-transform in `src/` CONSTRUCTS `IrStmt::DoWhile` — every reference in
-`src/parser/` and `src/transforms/` (and the backends) is a match arm — so
-the shape is unreachable until a producer lands. Recorded rather than patched
-so this pass stays behaviour-neutral; the fix when one is wanted is
-`reads_stmt(DoWhile) => reads(cond) || reads(body)` plus the model arm, and
-the `until` path (test first) must NOT be mapped onto this node.
+A do-while runs its body before the test, so the liveness scan can report "no read" and let `test_lowering` lower the enclosing condition, changing what the body prints. **Why it is not a shipped-path bug:** no producer in `src/` constructs `IrStmt::DoWhile`, so the shape is unreachable.
 
 Two residuals are recorded here rather than closed:
 

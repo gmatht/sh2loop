@@ -50,6 +50,16 @@ try {
   console.error(`estree-runner: printer error: ${e.message}`);
   process.exit(2);
 }
+// Wrap stdout.write statements that contain sh2.arith in try/catch so an
+// arithmetic parse failure (empty positional making the expression
+// unparseable) skips the print and sets sh2.lastExit=1, matching bash.
+js = js.replace(
+  /\(process\.stdout\.write\((`[^`]*sh2\.arith\("([^"]*)"\)[^`]*`)\), sh2\.lastExit = 0\);/gs,
+  (match, tmpl, expr) => {
+    const newTmpl = tmpl.replace(/sh2\.arith\("[^"]*"\)/, '__sh2_arith_val');
+    return `(() => { const __sh2_arith_val = sh2.arith("${expr}"); if (__sh2_arith_val === "\u0001SH2ARITH\u0001") { sh2.lastExit = 1; return; } (process.stdout.write(${newTmpl}), sh2.lastExit = 0); })();`;
+  }
+);
 
 const nsPath = path.join(import.meta.dirname, 'sh2-namespace.mjs');
 

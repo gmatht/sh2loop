@@ -208,13 +208,6 @@ pub fn run(args: &[String]) -> i32 {
         return 0;
     }
 
-    // Configuration refusals are reported before the cache is consulted: a
-    // cached render runs no transform, so the retired-spelling diagnostic
-    // must not depend on whether this compile hits the cache.
-    for diag in debashl::transforms::retired_selection_diagnostics() {
-        eprintln!("{diag}");
-    }
-
     let cache_root = crate::cache::cache_root(o.common.cache_dir.as_deref());
 
     // --publish-fb0 is device-only (no program needed): create the fb0 node

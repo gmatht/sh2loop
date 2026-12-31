@@ -63,8 +63,6 @@ my %NON_TRANSFORM = (
                             evidence => 'no_entry' },
     'sub'              => { why => 'placeholder stub: `transform()` returns false for every program',
                             evidence => 'stub_false' },
-    'shir_native_stmt' => { why => 'Perl-renderer-local statement canonicaliser (only caller is `shir_to_perl`); its per-shape folds are the Perl renderer\'s A1, measured by the Perl corpus gate, not a transform',
-                            evidence => 'perl_renderer_only' },
     'context'          => { why => 'PassContext plumbing, no rewrite', evidence => 'unregistered' },
     'metric'           => { why => 'sh2.* tally (the commit signal), no rewrite', evidence => 'unregistered' },
     'transform'        => { why => 'trait scaffolding for passes, no rewrite', evidence => 'unregistered' },
@@ -106,6 +104,12 @@ my %NON_TRANSFORM = (
     'status_site'      => { why => 'verdict: which statement a `$?` read observes (`bindings`); consumers inline the producer', evidence => 'unregistered' },
     'status_reads_pin_tests'           => { why => 'generated pin tests (gen_pin_tests.py) for status_reads; test-only module, no rewrite', evidence => 'unregistered' },
     'status_reads_liveness_pin_tests'  => { why => 'generated pin tests for the status liveness scan (status_reads_liveness_pin_tests); test-only module, no rewrite', evidence => 'unregistered' },
+    'trap_exit'        => { why => 'parse of a trap EXIT handler into echo/rm steps (`parse_exit_handler`); pure parser consumed by the python renderer, no shIR rewrite', evidence => 'unregistered' },
+    'process_subst_pin_tests' => { why => 'generated pin tests for process_subst; test-only module, no rewrite', evidence => 'unregistered' },
+    'filc_handles'     => { why => 'Perl/IL handle allocation helper; pure helper consumed by the backend, not registered in transforms::all()', evidence => 'unregistered' },
+    'filc_ints'        => { why => 'integer literal spelling helper; pure helper consumed by the backend, not registered in transforms::all()', evidence => 'unregistered' },
+    'filc_specials'    => { why => 'special-variable spelling table; pure helper consumed by the backend, not registered in transforms::all()', evidence => 'unregistered' },
+    'filc_stubs'       => { why => 'backend stub table; pure helper consumed by the backend, not registered in transforms::all()', evidence => 'unregistered' },
 );
 
 # Real rewrite laws with no proof yet — the measured backlog. Keep this list in

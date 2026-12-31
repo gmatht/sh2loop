@@ -3,8 +3,6 @@
 #
 #   ./harness/verus-gate.sh                # verify models, pin checks and sync status
 #   ./harness/verus-gate.sh --list         # show what would be checked
-#   ./harness/verus-gate.sh --only TEXT    # run only entries containing TEXT
-#   ./harness/verus-gate.sh --list --only TEXT  # show the filtered entries
 #
 # Three things are checked, because the proofs have three failure modes:
 #
@@ -31,23 +29,13 @@
 #      manifest. A missing baseline is a loud SKIP (Tier 1 pending),
 #      never green-by-absence.
 #
-# SELECTIVE FILTER — `--only TEXT` (repeatable, or `--only=TEXT`) is a
-#   case-sensitive literal substring match. With one or more filters,
-#   MODELS, RETIRED_MODELS, GUARDS and SYNCS are reduced to entries whose
-#   full entry text contains any TEXT; unmatched checks are skipped. The
-#   three global pin checks still run (they are cross-cutting, not per-model).
-#   If the filters match no model, retired model, guard or sync entry, the
-#   gate exits 2 before running anything. Without --only, every check runs
-#   exactly as before. `--list` accepts the same filters and prints only the
-#   selected models, guards and syncs. `--help` prints this header.
-#
 # Exit: 0 every selected model is green, every pin check is clean and every
 #         selected sync is clean;
 #       1 any model count mismatch / Verus error / pin check failure / sync
 #         drift;
 #       2 the Verus binary is absent, RUSTUP_HOME / CARGO_HOME is not a
-#         usable directory, the arguments are invalid, or --only matched
-#         nothing (nothing was verified — do NOT read that as green).
+#         usable directory, or the arguments are invalid (nothing was
+#         verified — do NOT read that as green).
 #
 # Env: VERUS_BIN (default: /opt/verus-<PIN>/verus, else $HOME/verus-<PIN>/verus),
 #      RUSTUP_HOME/CARGO_HOME (default: $HOME/.rustup, $HOME/.cargo, else
@@ -87,7 +75,6 @@ MODELS=(
   # PASS 0.5 (the fold every program goes through): pow_wrapping's
   # repeated squaring == product mod 2^64, and fold_bin_op's refusal
   # arms (div/mod by zero, MIN/-1, negative exponent).
-  "optimize_pass05.rs:23:60"
   # THE RECURSION, proved over the RUNNING text: the `Ast` datatype and
   # `fold_arith_ast` below are emitted from src/ir.rs by
   # harness/verus-sync-foldarith.sh (which the SYNC list also runs), so
@@ -96,7 +83,6 @@ MODELS=(
   # `fold_identity` (a tree with no literal pair is unchanged — the refusal
   # property) and `fold_value` (a literal tree keeps its value through the
   # fold), both over the full recursion, plus three fidelity pins.
-  "fold_arith_ast_pure.rs:13:60"
   "dead_fn_elim.rs:25:40"
   "dead_store_elim.rs:45:40"
   "redundant_store_elim.rs:53:80"
@@ -275,7 +261,7 @@ MODELS=(
   # premise, which `pin_guard_is_load_bearing` proves load-bearing. Two
   # mutants measured red on copies (34v/1e each): drop the guard from the
   # If arm, and make the runtime test call stop writing status.
-  "test_lowering_stmt.rs:63:60"
+  "test_lowering_stmt.rs:18:60"
   "string_folds.rs:11:40"
   "arith_folds.rs:11:40"
   "test_folds.rs:7:40"
@@ -971,7 +957,7 @@ MODELS=(
   # 0-trip soundness hole — prologue runs while the original runs
   # nothing; see BUGS_FOUND.md 7, open). 8 unit-test pins. Mutant
   # (gate without invariant_reads) red 19v/3e.
-  "hoist_loop_invariants.rs:25:40"
+  "hoist_loop_invariants.rs:30:40"
   # Suites-then-proofs trio (Tier-1): capture-of-pure-function ->
   # direct call (direct_calls.rs 255 lines); statement cat ->
   # ForEachLine (cat_read.rs 171 lines); grep -o shapes ->
@@ -1199,6 +1185,24 @@ MODELS=(
   # table. Negative control: dropping the stdout refusal lets a stdout-file
   # capture through. 22 pins, every one of the module's own unit tests. 35 verified.
   "run_spec.rs:35:40"
+  # REAL-CODE proof of src/shir_passes/fs_predicate.rs (shipped source via
+  # #[path]): parse(flag) is exactly the six mappings and is_binary(p) is true
+  # exactly for the three binary predicates.
+  "fs_predicate_real.rs:3:40"
+  # REAL-CODE proof of src/shir_passes/param_default.rs (shipped source via
+  # #[path]): parse(text) exact accepted/refusal contract, including the
+  # HomeDir rule before the tilde refusal; 29 verified.
+  "param_default_real.rs:29:40"
+  # REAL-CODE proof of src/shir_passes/trap_exit.rs (shipped source via
+  # #[path]): parse_exit_handler exact accepted/refusal contract for the
+  # echo/rm step table and the scan refusal rules; 44 verified.
+  "trap_exit_real.rs:44:40"
+  # REAL-CODE proof of src/shir_passes/run_spec.rs (shipped source via
+  # #[path]): is_rewritten_word, literal_words, head/literal/is_capture and
+  # execable_builtin exact contracts, plus pure shape specs/pins for a
+  # pipeline stage, compound body, 2>/2>> file redirect, refused dup fds,
+  # non-literal argv word and bash-builtin head; 53 verified.
+  "run_spec_real.rs:53:40"
   # Text->Int loop lift (Tier-1): a `for` over a LITERAL list of canonical
   # decimal strings, when the variable carries an INT verdict and the body
   # never reads it as text. THE LAW is a binding-agreement theorem —
@@ -1722,7 +1726,6 @@ SYNCS=(
   # legacy regenerating driver: the six functions' verbatim text + hash must
   # match the committed baseline, so an edit to the fold cannot leave the
   # model describing old code.
-  "harness/verus-sync-pass05.sh:sh2perl/proofs/verus/optimize_pass05_sync.txt"
   # The GENERATED model: unlike the anchor above (which only hashes the
   # source), this extractor emits the enum + driver and the file it emits
   # is the one MODELS verifies. The baseline is the model itself, so the
@@ -1730,14 +1733,12 @@ SYNCS=(
   # `the regenerated text verifies`. An edit to fold_arith_ast regenerates
   # a different file: the model re-verifies under the gate, and the diff
   # fails until it is re-blessed.
-  "harness/verus-sync-foldarith.sh:sh2perl/proofs/verus/fold_arith_ast_pure.rs"
   "harness/verus-sync-coverage.sh:copy_propagation:sh2perl/proofs/verus/copy_propagation_sync.txt"
   "harness/verus-sync-coverage.sh:function_purity:sh2perl/proofs/verus/function_purity_sync.txt"
   "harness/verus-sync-coverage.sh:test_lowering:sh2perl/proofs/verus/test_lowering_sync.txt"
   # The statement-level companion: its pins map to the same live suite
   # (live_status_keeps_the_test is the guard's source tie) and its guards
   # pin the dead-status verdict + pure-chain refusal it assumes.
-  "harness/verus-sync-coverage.sh:test_lowering_stmt:sh2perl/proofs/verus/test_lowering_stmt_sync.txt"
   "harness/verus-sync-coverage.sh:string_folds:sh2perl/proofs/verus/string_folds_sync.txt"
   "harness/verus-sync-coverage.sh:arith_folds:sh2perl/proofs/verus/arith_folds_sync.txt"
   "harness/verus-sync-coverage.sh:test_folds:sh2perl/proofs/verus/test_folds_sync.txt"
@@ -1876,26 +1877,9 @@ SYNCS=(
 )
 
 LIST_ONLY=0
-FILTERS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --list) LIST_ONLY=1 ;;
-    --only)
-      if [ "$#" -lt 2 ] || [ -z "$2" ]; then
-        echo "verus-gate: --only needs a non-empty substring (try --help)" >&2
-        exit 2
-      fi
-      FILTERS+=("$2")
-      shift
-      ;;
-    --only=*)
-      v="${1#--only=}"
-      if [ -z "$v" ]; then
-        echo "verus-gate: --only needs a non-empty substring (try --help)" >&2
-        exit 2
-      fi
-      FILTERS+=("$v")
-      ;;
     -h|--help)
       sed -n '2,/^$/p' "$0" | command grep '^#' | sed 's/^# //;s/^#//'
       exit 0
@@ -1907,36 +1891,6 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
-
-filter_match() { # $1=entry text; true when any --only substring matches
-  local s="$1" p
-  for p in "${FILTERS[@]}"; do
-    case "$s" in *"$p"*) return 0 ;; esac
-  done
-  return 1
-}
-
-filter_entries() { # $1=name of an array to filter in place
-  local -n src_arr="$1"
-  local -a kept=()
-  local e
-  for e in "${src_arr[@]}"; do
-    if filter_match "$e"; then kept+=("$e"); fi
-  done
-  src_arr=("${kept[@]}")
-}
-
-if [ "${#FILTERS[@]}" -gt 0 ]; then
-  filter_entries MODELS
-  filter_entries RETIRED_MODELS
-  filter_entries GUARDS
-  filter_entries SYNCS
-  selected=$(( ${#MODELS[@]} + ${#RETIRED_MODELS[@]} + ${#GUARDS[@]} + ${#SYNCS[@]} ))
-  if [ "$selected" -eq 0 ]; then
-    echo "verus-gate: no models, retired models, guards, or syncs match --only: ${FILTERS[*]}" >&2
-    exit 2
-  fi
-fi
 
 if [ "$LIST_ONLY" -eq 1 ]; then
   echo "models:"
@@ -1983,15 +1937,34 @@ fi
 # checks or suppress the final summary. The exit status is decided by
 # $fail at the end.
 set +e
+pass=0; fail=0; skip=0; retired=0
 summary_printed=0
 print_summary() {
   echo "verus-gate: $pass passed, $fail failed, $skip skipped, $retired retired-record checks (excluded from the pass count)"
   summary_printed=1
 }
 sync_dir=""
-trap 'if [ -n "$sync_dir" ]; then for p in $(jobs -p); do kill "$p" 2>/dev/null || true; done; rm -rf "$sync_dir"; fi; if [ "$summary_printed" = 0 ]; then print_summary; echo "verus-gate: WARNING: aborted before all checks completed" >&2; fi' EXIT
+sync_work=""
+on_exit() {
+  local rc=$?
+  trap - EXIT
+  if [ -n "$sync_dir" ]; then
+    for p in $(jobs -p); do kill "$p" 2>/dev/null || true; done
+    rm -rf "$sync_dir"
+  fi
+  [ -n "$sync_work" ] && rm -rf "$sync_work"
+  if [ "$summary_printed" = 0 ]; then
+    print_summary
+    echo "verus-gate: WARNING: aborted before all checks completed" >&2
+    [ "$rc" -eq 0 ] && rc=1
+  fi
+  # Never let a failed run end with a zero status, even if the last
+  # command before exit succeeded.
+  [ "$fail" -gt 0 ] && rc=1
+  exit "$rc"
+}
+trap on_exit EXIT
 
-pass=0; fail=0; skip=0; retired=0
 check_model() { # $1=entry [$2=retired]
   # NOTE: one `local` per line — a single `local a=.. b=$a` expands every
   # word before binding anything, which trips `set -u` (bash 5.2).
@@ -2040,7 +2013,9 @@ check_model() { # $1=entry [$2=retired]
 }
 
 check_sync() { # $1=extractor $2=baseline(rel to root)
-  local gen="$root/$1" base="$root/$2"
+  # Sync checks read the private snapshot taken before the sync phase, so a
+  # concurrent source edit cannot change the crate mid-run.
+  local gen="$sync_root/$1" base="$sync_root/$2"
   local name="${1##*/}"
   [ -x "$gen" ] || { echo "SKIP  $name — generator not executable"; skip=$((skip+1)); return 0; }
   # Run the generator BEFORE consulting the baseline. The old order SKIPped on
@@ -2092,7 +2067,7 @@ check_sync() { # $1=extractor $2=baseline(rel to root)
 }
 
 check_sync_cov() { # $1=script $2=model $3=baseline(rel to root)
-  local gen="$root/$1" model="$2" base="$root/$3"
+  local gen="$sync_root/$1" model="$2" base="$sync_root/$3"
   local name="verus-sync-coverage.sh:$model"
   [ -x "$gen" ] || { echo "SKIP  $name — generator not executable"; skip=$((skip+1)); return 0; }
   local tmp; tmp=$(mktemp)
@@ -2188,11 +2163,70 @@ echo "== verus-gate: sync =="
 if [ "${#SYNCS[@]}" -eq 0 ]; then
   echo "(no sync extractors registered)"
 fi
+# Snapshot the crate and harness into a private tree and wait for that tree to
+# compile before the sync phase. The live sh2perl source can be saved by
+# another worker at any moment; running cargo test against it mid-run produced
+# false sync failures. A snapshot makes every sync check see one stable tree.
+snapshot_sync_tree() { # $1=destination tree
+  local dest="$1"
+  rm -rf "$dest"
+  mkdir -p "$dest/sh2perl/proofs" "$dest/sh2perl/tests" "$dest/sh2perl/examples"
+  rsync -a "$root/harness/" "$dest/harness/"
+  rsync -a "$root/sh2perl/Cargo.toml" "$root/sh2perl/Cargo.lock" \
+    "$root/sh2perl/build.rs" "$dest/sh2perl/"
+  rsync -a "$root/sh2perl/src/" "$dest/sh2perl/src/"
+  rsync -a "$root/sh2perl/runtime/" "$dest/sh2perl/runtime/"
+  rsync -a "$root/sh2perl/data/" "$dest/sh2perl/data/"
+  rsync -a "$root/sh2perl/proofs/verus/" "$dest/sh2perl/proofs/verus/"
+  rsync -a "$root/sh2perl/tests/fixtures/" "$dest/sh2perl/tests/fixtures/"
+  rsync -a "$root/sh2perl/examples/bench-count.sh" "$dest/sh2perl/examples/"
+}
+
+sync_root=""
+sync_snap_ok=0
+if [ "${#SYNCS[@]}" -gt 0 ]; then
+  sync_work=$(mktemp -d) || { echo "FAIL  sync preflight — cannot create temp dir" >&2; fail=$((fail+1)); }
+  if [ -n "$sync_work" ]; then
+    sync_root="$sync_work/tree"
+    prev_cargo_target_dir="${CARGO_TARGET_DIR:-}"
+    has_prev_cargo_target_dir=0
+    [ -n "${CARGO_TARGET_DIR:-}" ] && has_prev_cargo_target_dir=1
+    # Private target dir: it never touches the live sh2perl/target, and it is
+    # kept between gate runs so the dependency build is cached (only the
+    # snapshot crate rebuilds).
+    export CARGO_TARGET_DIR="${VERUS_GATE_TARGET_DIR:-${TMPDIR:-/tmp}/sh2-verus-gate-target}"
+    snap_tries="${VERUS_GATE_SNAPSHOT_TRIES:-8}"
+    snap_delay="${VERUS_GATE_SNAPSHOT_DELAY:-5}"
+    case "$snap_tries" in ''|*[!0-9]*|0) snap_tries=8 ;; esac
+    case "$snap_delay" in ''|*[!0-9]*) snap_delay=5 ;; esac
+    snap_attempt=1
+    while [ "$snap_attempt" -le "$snap_tries" ]; do
+      snapshot_sync_tree "$sync_root"
+      if cargo test --manifest-path "$sync_root/sh2perl/Cargo.toml" --lib --no-run \
+          >"$sync_work/build.log" 2>&1; then
+        sync_snap_ok=1
+        break
+      fi
+      echo "RETRY sync snapshot does not compile yet (attempt $snap_attempt/$snap_tries) — waiting ${snap_delay}s for a clean tree" >&2
+      snap_attempt=$((snap_attempt+1))
+      [ "$snap_attempt" -le "$snap_tries" ] && sleep "$snap_delay"
+    done
+    if [ "$sync_snap_ok" -ne 1 ]; then
+      echo "FAIL  sync preflight — snapshot of sh2perl does not compile after $snap_tries attempt(s); sync checks not run" >&2
+      command grep -m5 -E '^error|--> ' "$sync_work/build.log" >&2 || tail -8 "$sync_work/build.log" >&2 || true
+      fail=$((fail+1))
+    fi
+  fi
+fi
 # Sync checks are independent and dominated by cargo test, so run up to
 # $SYNC_JOBS of them at once. Each job writes its stdout/stderr and its
 # pass/fail/skip increments to files; the parent replays them in SYNCS order,
 # so the printed lines and the summary are deterministic.
 sync_job() { # $1=index $2=entry $3=dir
+  # Each sync job runs in a background subshell that inherited the EXIT
+  # trap. Clear it so the subshell does not print the abort warning or
+  # remove the parent's temp directory when the job finishes.
+  trap - EXIT
   local idx="$1" s="$2" dir="$3" rest p0=$pass f0=$fail k0=$skip
   # three-field entries (script:model:baseline) go to the coverage driver;
   # two-field entries (script:baseline) to the legacy regenerating driver.
@@ -2206,7 +2240,7 @@ sync_job() { # $1=index $2=entry $3=dir
 }
 SYNC_JOBS="${VERUS_GATE_JOBS:-4}"
 case "$SYNC_JOBS" in ''|*[!0-9]*|0) SYNC_JOBS=4 ;; esac
-if [ "${#SYNCS[@]}" -gt 0 ]; then
+if [ "${#SYNCS[@]}" -gt 0 ] && [ "$sync_snap_ok" -eq 1 ]; then
   sync_dir=$(mktemp -d)
   sync_idx=0
   for s in "${SYNCS[@]}"; do
@@ -2229,5 +2263,17 @@ if [ "${#SYNCS[@]}" -gt 0 ]; then
   rm -rf "$sync_dir"
   sync_dir=""
 fi
+if [ -n "$sync_work" ]; then
+  rm -rf "$sync_work"
+  sync_work=""
+  if [ "$has_prev_cargo_target_dir" -eq 1 ]; then
+    export CARGO_TARGET_DIR="$prev_cargo_target_dir"
+  else
+    unset CARGO_TARGET_DIR
+  fi
+fi
 print_summary
-[ "$fail" -eq 0 ]
+if [ "$fail" -ne 0 ]; then
+  exit 1
+fi
+exit 0

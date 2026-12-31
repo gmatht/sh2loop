@@ -11838,6 +11838,16 @@ export function evalArith(src, sh) {
   // what every baked subscript — `args[i]`, `matrix[$r]` — pays through
   // arrayIndex/getVar/setVar).
   const raw = String(src);
+  // bash expands positionals BEFORE parsing, so an empty/unset positional
+  // can make the whole expression unparseable (e.g. `$1 * 2` with no arg
+  // becomes ` * 2`). Mirror that: expand positionals to their (possibly
+  // empty) values and try to parse; if the result is non-empty and fails to
+  // parse, throw so the caller can skip the print (perl's AE flag).
+  const bashForm = raw.replace(/\$(\d+)/g, (_, n) => sh.getVar(n) ?? '');
+  const trimmed = bashForm.trim();
+  if (trimmed !== '' && trimmed !== raw.trim()) {
+    evalArithGeneral(trimmed, sh);
+  }
   const fast = arithFast(raw, sh);
   if (fast !== undefined) return fast;
   return evalArithGeneral(raw, sh);
