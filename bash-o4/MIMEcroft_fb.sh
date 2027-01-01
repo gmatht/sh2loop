@@ -3299,8 +3299,7 @@ rb_tri() {
   # per-pixel loop below is the only thing that moves, and it is the same
   # arithmetic (fb_tris is a transcription of this loop and rb_frag).
   if [ "$RBD_TRI" -eq 1 ]; then
-    tri_p="${tri_p}$rbt_x0 $rbt_y0 $rbt_s0 $rbt_u0 $rbt_v0 $rbt_w0 $rbt_x1 $rbt_y1 $rbt_s1 $rbt_u1 $rbt_v1 $rbt_w1 $rbt_x2 $rbt_y2 $rbt_s2 $rbt_u2 $rbt_v2 $rbt_w2 $rbt_area $rbt_minx $rbt_miny $rbt_maxx $rbt_maxy $rbc_ur $rbc_ug $rbc_ub $rbc_tex $rbc_dam
-"
+     fb_tris_bin_append $rbt_x0 $rbt_y0 $rbt_s0 $rbt_u0 $rbt_v0 $rbt_w0 $rbt_x1 $rbt_y1 $rbt_s1 $rbt_u1 $rbt_v1 $rbt_w1 $rbt_x2 $rbt_y2 $rbt_s2 $rbt_u2 $rbt_v2 $rbt_w2 $rbt_area $rbt_minx $rbt_miny $rbt_maxx $rbt_maxy $rbc_ur $rbc_ug $rbc_ub $rbc_tex $rbc_dam
     return 0
   fi
   rbt_texd=0
@@ -5243,6 +5242,7 @@ render_frame() {
   # renders milli as a decimal, e.g. 2500 milli → "2.500").
   rb_clear 4278190080
   blk_p=""
+  if [ "$RBD_TRI" -eq 1 ]; then fb_tris_bin_clear; fi
   fmt_pos $dpcx_ms
   cxs=$fv
   fmt_pos $dpcz_ms
@@ -5630,7 +5630,7 @@ render_frame() {
   fi
   # tris mode: one rasterizer call for the whole frame's clipped triangles
   if [ "$RBD_TRI" -eq 1 ]; then
-    if [ "$tri_p" != "" ]; then fb_tris "$tri_p"; tri_p=""; fi
+    if [ "$world_reused" -eq 1 ]; then fb_tris_bin_flush_saved; else fb_tris_bin_flush; fi
   fi
 }
 
