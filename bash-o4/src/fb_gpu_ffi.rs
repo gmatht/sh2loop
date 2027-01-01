@@ -153,30 +153,39 @@ pub(crate) const STAGE_QUAD_UNIFORM_OBJ_POS: f64 = 0.0;
 pub(crate) const STAGE_QUAD_UNIFORM_SCALE: f64 = 1.0;
 pub(crate) const STAGE_QUAD_UNIFORM_BLOCK_COLOR: f64 = 1.0;
 
+pub(crate) const GREY_ATLAS_BLOB: &[u8] = &{
+    // const-folded at compile time from generated FB_PROG_* params.
+    use crate::fb_program_gen as p;
+    const N: usize = (p::FB_PROG_ATLAS_LAYERS as usize)
+        * (p::FB_PROG_ATLAS_SIZE as usize)
+        * (p::FB_PROG_ATLAS_SIZE as usize)
+        * 4;
+    let mut out = [0u8; N];
+    let mut i = 0usize;
+    while i < N {
+        let layer = i / ((p::FB_PROG_ATLAS_SIZE as usize) * (p::FB_PROG_ATLAS_SIZE as usize) * 4);
+        let crack = p::FB_PROG_CRACK_SLOT as usize;
+        let (r, g, b, a) = if layer == crack {
+            (p::FB_PROG_ATLAS_CRACK_R, p::FB_PROG_ATLAS_CRACK_G,
+             p::FB_PROG_ATLAS_CRACK_B, p::FB_PROG_ATLAS_CRACK_A)
+        } else {
+            (p::FB_PROG_ATLAS_WHITE_R, p::FB_PROG_ATLAS_WHITE_G,
+             p::FB_PROG_ATLAS_WHITE_B, p::FB_PROG_ATLAS_WHITE_A)
+        };
+        out[i] = r as u8;
+        out[i + 1] = g as u8;
+        out[i + 2] = b as u8;
+        out[i + 3] = a as u8;
+        i += 4;
+    }
+    out
+};
+
 pub(crate) fn grey_atlas() -> (Vec<u8>, u32, u32) {
-    // Deterministic default atlas: white (JS unknown-tex fallback) + crack layer.
-    // Pixel values/metadata are GENERATED from MIMEcroft_fb.sh (fb_program_gen).
     use crate::fb_program_gen as p;
     let nlayers = p::FB_PROG_ATLAS_LAYERS as u32;
     let size = p::FB_PROG_ATLAS_SIZE as u32;
-    let crack = p::FB_PROG_CRACK_SLOT as u32;
-    let mut atlas = Vec::with_capacity((nlayers * size * size * 4) as usize);
-    for layer in 0..nlayers {
-        for _ in 0..(size * size) {
-            if layer == crack {
-                atlas.extend_from_slice(&[
-                    p::FB_PROG_ATLAS_CRACK_R as u8, p::FB_PROG_ATLAS_CRACK_G as u8,
-                    p::FB_PROG_ATLAS_CRACK_B as u8, p::FB_PROG_ATLAS_CRACK_A as u8,
-                ]);
-            } else {
-                atlas.extend_from_slice(&[
-                    p::FB_PROG_ATLAS_WHITE_R as u8, p::FB_PROG_ATLAS_WHITE_G as u8,
-                    p::FB_PROG_ATLAS_WHITE_B as u8, p::FB_PROG_ATLAS_WHITE_A as u8,
-                ]);
-            }
-        }
-    }
-    (atlas, nlayers, size)
+    (GREY_ATLAS_BLOB.to_vec(), nlayers, size)
 }
 
 /// Deterministic proof atlas: grey (tint identity) + crack layer.
