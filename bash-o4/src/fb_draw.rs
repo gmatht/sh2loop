@@ -78,11 +78,11 @@ use crate::vkffi::QUEUE_GRAPHICS_BIT;
 const FORMAT_RGBA8: u32 = 37; // VK_FORMAT_R8G8B8A8_UNORM
 const FORMAT_D32: u32 = 126; // VK_FORMAT_D32_SFLOAT
 const FORMAT_BGRA8: u32 = 44;
-const FINALIZE_VERT: &[u8] = include_bytes!("fb_spv/composite.vert.spv");
-const FINALIZE_FRAG: &[u8] = include_bytes!("fb_spv/finalize.frag.spv"); // VK_FORMAT_B8G8R8A8_UNORM (memory B,G,R,X)
+const FINALIZE_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/composite.vert.spv"));
+const FINALIZE_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/finalize.frag.spv")); // VK_FORMAT_B8G8R8A8_UNORM (memory B,G,R,X)
 /// Straight blit (no 180 flip). Used for WSI present when color_img already
 /// contains fb0-oriented CPU-composited BGRX (upload_bgrx_to_color path).
-const FINALIZE_NOFLIP_FRAG: &[u8] = include_bytes!("fb_spv/composite.frag.spv");
+const FINALIZE_NOFLIP_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/composite.frag.spv"));
 const IMAGE_TYPE_2D: u32 = 1;
 const VIEW_TYPE_2D: u32 = 1;
 const VIEW_TYPE_2D_ARRAY: u32 = 5;
@@ -2885,8 +2885,8 @@ impl RasterRunner {
             (f.create_framebuffer)(dev, &flip_fbci, ptr::null(), &mut flip_fb)
         })?;
         self.flip_fb = flip_fb;
-        const FLIP_VERT: &[u8] = include_bytes!("fb_spv/flip.vert.spv");
-        const FLIP_FRAG: &[u8] = include_bytes!("fb_spv/flip.frag.spv");
+        const FLIP_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/flip.vert.spv"));
+        const FLIP_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/flip.frag.spv"));
         let fp = self.compile_pipe_rp_geom(FLIP_VERT, None, FLIP_FRAG, 2, false, flip_rp)?;
         let flip_img_info = VkDescriptorImageInfo {
             sampler: self.sampler,
@@ -4166,9 +4166,9 @@ impl RasterRunner {
         // stays inside the 59 fps budget. `SH2_FB_HW=0` keeps the software
         // tris-in-fragment path for exact-pixel experiments.
         if std::env::var("SH2_FB_HW").map(|v| v != "0").unwrap_or(true) {
-            const ORACLE_VERT: &[u8] = include_bytes!("fb_spv/oracleblocks.vert.spv");
-            const ORACLE_GEOM: &[u8] = include_bytes!("fb_spv/oracleclip.geom.spv");
-            const ORACLE_FRAG: &[u8] = include_bytes!("fb_spv/oracleblocks.frag.spv");
+            const ORACLE_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/oracleblocks.vert.spv"));
+            const ORACLE_GEOM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/oracleclip.geom.spv"));
+            const ORACLE_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/oracleblocks.frag.spv"));
             return self.draw_blocks_hw(
                 ORACLE_VERT,
                 ORACLE_GEOM,
@@ -4203,8 +4203,8 @@ impl RasterRunner {
         let vw = push.cam1[2] as u32; let vh = push.cam1[3] as u32;
         let crack: i32 = 9;
         let clear = !self.frame_live;
-        const TRIS_VERT: &[u8] = include_bytes!("fb_spv/tris.vert.spv");
-        const TRIS_FRAG: &[u8] = include_bytes!("fb_spv/tris.frag.spv");
+        const TRIS_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tris.vert.spv"));
+        const TRIS_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tris.frag.spv"));
         let t_draw0 = std::time::Instant::now();
         self.draw_tris_pass(tris_bytes, w, h, flags, vw, vh, crack, clear, TRIS_VERT, TRIS_FRAG, atlas_view)?;
         let t_draw = t_draw0.elapsed();
@@ -7038,8 +7038,8 @@ mod tests {
         )
         .unwrap();
         r.composite_hud(
-            include_bytes!("fb_spv/composite.vert.spv"),
-            include_bytes!("fb_spv/composite.frag.spv"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/composite.vert.spv")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/composite.frag.spv")),
         )
         .unwrap();
         // Second payload in the same frame (the game emits several): a small
@@ -7056,8 +7056,8 @@ mod tests {
         )
         .unwrap();
         r.composite_hud(
-            include_bytes!("fb_spv/composite.vert.spv"),
-            include_bytes!("fb_spv/composite.frag.spv"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/composite.vert.spv")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/composite.frag.spv")),
         )
         .unwrap();
         // Erase (kind 3) the second rect before the (deferred) composite: it
@@ -7074,8 +7074,8 @@ mod tests {
         )
         .unwrap();
         r.composite_hud(
-            include_bytes!("fb_spv/composite.vert.spv"),
-            include_bytes!("fb_spv/composite.frag.spv"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/composite.vert.spv")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/composite.frag.spv")),
         )
         .unwrap();
         let px = r.end_frame_readback().unwrap();
@@ -7133,8 +7133,8 @@ mod tests {
         )
         .unwrap();
         r.composite_hud(
-            include_bytes!("fb_spv/composite.vert.spv"),
-            include_bytes!("fb_spv/composite.frag.spv"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/composite.vert.spv")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/composite.frag.spv")),
         )
         .unwrap();
         let px2 = r.end_frame_readback().unwrap();

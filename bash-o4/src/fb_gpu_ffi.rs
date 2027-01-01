@@ -27,17 +27,17 @@ mod fb_spv {
     pub const BLOCKS_FRAG: &[u8] = include_bytes!("fb_spv/blocks.frag.spv");
     pub const OVERLAY_VERT: &[u8] = include_bytes!("fb_spv/overlay.vert.spv");
     pub const OVERLAY_FRAG: &[u8] = include_bytes!("fb_spv/overlay.frag.spv");
-    pub const COMPOSITE_VERT: &[u8] = include_bytes!("fb_spv/composite.vert.spv");
-    pub const COMPOSITE_FRAG: &[u8] = include_bytes!("fb_spv/composite.frag.spv");
-    pub const TRIS_VERT: &[u8] = include_bytes!("fb_spv/tris.vert.spv");
-    pub const TRIS_FRAG: &[u8] = include_bytes!("fb_spv/tris.frag.spv");
+    pub const COMPOSITE_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/composite.vert.spv"));
+    pub const COMPOSITE_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/composite.frag.spv"));
+    pub const TRIS_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tris.vert.spv"));
+    pub const TRIS_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tris.frag.spv"));
     /// Full-oracle vertex program as hardware triangles (parity path).
     #[allow(dead_code)]
-    pub const ORACLEBLOCKS_VERT: &[u8] = include_bytes!("fb_spv/oracleblocks.vert.spv");
+    pub const ORACLEBLOCKS_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/oracleblocks.vert.spv"));
     #[allow(dead_code)]
-    pub const ORACLEBLOCKS_GEOM: &[u8] = include_bytes!("fb_spv/oracleclip.geom.spv");
+    pub const ORACLEBLOCKS_GEOM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/oracleclip.geom.spv"));
     #[allow(dead_code)]
-    pub const ORACLEBLOCKS_FRAG: &[u8] = include_bytes!("fb_spv/oracleblocks.frag.spv");
+    pub const ORACLEBLOCKS_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/oracleblocks.frag.spv"));
 }
 
 struct GpuState {
