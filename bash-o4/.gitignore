@@ -16,4 +16,5 @@ cargo_*.txt
 live-*.png
 *.keys
 share/
+src/fb_spv/*.spv
 VP_VULKANINFO_*.json
