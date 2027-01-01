@@ -111,4 +111,40 @@ fn main() {
     println!("cargo:rerun-if-changed=../otranspilerl/src/");
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../sh2perl/.git");
+
+    // Build-time GLSL -> SPIR-V compilation (step 1 of pipeline).
+    // Compile each src/fb_spv/*.glsl into OUT_DIR/*.spv. include_bytes!
+    // sites still load committed .spv; this step only validates/produces
+    // artifacts for future migration.
+    let glsl_dir = std::path::PathBuf::from(&root).join("src/fb_spv");
+    let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    if let Ok(entries) = std::fs::read_dir(&glsl_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("glsl") {
+                continue;
+            }
+            let stem = path.file_stem().unwrap().to_string_lossy();
+            let spv = out_dir.join(format!("{stem}.spv"));
+            let validator = if Command::new("glslang").arg("--version").output().is_ok() {
+                "glslang"
+            } else if Command::new("glslangValidator").arg("--version").output().is_ok() {
+                "glslangValidator"
+            } else {
+                panic!("no glsl compiler found (glslang/glslangValidator)");
+            };
+            let status = Command::new(validator)
+                .arg("-V")
+                .arg(&path)
+                .arg("-o")
+                .arg(&spv)
+                .status();
+            match status {
+                Ok(s) if s.success() => {}
+                Ok(s) => panic!("glsl compile failed for {}: exit {:?}", path.display(), s.code()),
+                Err(e) => panic!("failed to run {validator}: {e}"),
+            }
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
 }
