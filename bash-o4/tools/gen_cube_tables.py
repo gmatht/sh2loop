@@ -49,6 +49,16 @@ def composite_kernel_path():
 def composite_glsl_path():
     """The generated GLSL (compile input for the committed composite .spv)."""
     return f"{ROOT}/../src/fb_spv/composite.frag.glsl"
+
+
+def flip_kernel_path():
+    """The bash `#@shader` source of truth for the flip pass."""
+    return f"{ROOT}/../shaders/flip_frag_stub.sh"
+
+
+def flip_glsl_path():
+    """The generated GLSL (compile input for the committed flip .spv)."""
+    return f"{ROOT}/../src/fb_spv/flip.frag.glsl"
 ARRAYS = ["CUBE_P", "CUBE_SHADE", "CUBE_I", "CUBE_UV", "FACE_N"]
 # oracleblocks.vert.glsl uses the cube geometry + UVs but has no back-face
 # cull, so FACE_N is not in it.
@@ -318,6 +328,34 @@ def composite_glsl():
                          f"composite kernel: {(r.stderr or r.stdout).strip()}")
     return r.stdout
 
+
+def flip_lowering_check():
+    """The bash-authored flip kernel is the SOURCE of flip.frag.glsl."""
+    want = flip_glsl()
+    got = read(flip_glsl_path())
+    if got == want:
+        return 0, ""
+    want_lines, got_lines = want.splitlines(), got.splitlines()
+    detail = [f"  flip.frag.glsl has {len(got_lines)} lines, "
+              f"lowering has {len(want_lines)}"]
+    for i, (a, b) in enumerate(zip(got_lines, want_lines), 1):
+        if a != b:
+            detail.append(f"  first diff line {i}:\n    file:    {a}\n    lowered: {b}")
+            break
+    return 1, "\n".join(detail)
+
+
+def flip_glsl():
+    """The byte-exact lowering of the bash flip kernel."""
+    r = subprocess.run(
+        [sys.executable, f"{ROOT}/shader_glsl.py", "--exact", flip_kernel_path()],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        raise SystemExit(f"gen_cube_tables: shader_glsl.py --exact failed for the "
+                         f"flip kernel: {(r.stderr or r.stdout).strip()}")
+    return r.stdout
+
 def emit_glsl(glsl, arrays):
     """Rewrite the CUBE_* literals in oracleblocks.vert.glsl.
 
@@ -395,6 +433,12 @@ def check(arrays, params):
         bad += 1
         print(f"STALE src/fb_spv/composite.frag.glsl: not the byte-exact lowering of "
               f"shaders/composite_stub.sh (re-run without --check)\n{msg}",
+              file=sys.stderr)
+    rc, msg = flip_lowering_check()
+    if rc != 0:
+        bad += 1
+        print(f"STALE src/fb_spv/flip.frag.glsl: not the byte-exact lowering of "
+              f"shaders/flip_frag_stub.sh (re-run without --check)\n{msg}",
               file=sys.stderr)
     gp = header_params(read(f"{ROOT}/../../sh2perl/runtime/fbdev_program_gen.h"))
     rp = rs_params(read(f"{ROOT}/../src/fb_program_gen.rs"))
