@@ -186,3 +186,25 @@ the bash form lowers to the same GLSL as the hand reference.
 - Lowering `rb_frag`/blocks/overlay full kernels (needs SSBO/array/loop
   support beyond this minimal slice).
 - Integration with `otr transpile` / `fb_frag.rs` codegen.
+
+## Slice E extension — arrays + SSBO record access (for overlay_vertex)
+
+### New types
+- `float[N]` / `int[N]` / `uint[N]` — fixed-size array locals (N a compile-time const).
+- `OvRec` / `BlkRec` — struct types backed by a `layout(std430, ...) readonly buffer` (SSBO).
+
+### New annotations
+- `#@ssbo <name>: <struct> binding=N set=M readonly` — declares a storage buffer.
+- `#@builtin <name>: <type>` — declares a builtin input (e.g. `gl_InstanceIndex: uint`, `gl_VertexIndex: uint`).
+
+### New statements
+- Array constructor: `local float[3] vx = float[3](0.0, -0.5, 0.5)` (init-list).
+- Indexed assignment: `vx[i] = expr` (i must be a const or simple local).
+- SSBO read: `local OvRec R = rec[gl_InstanceIndex]` (index must be a builtin or const).
+
+### New expressions
+- Array indexing in expressions: `vx[t]`, `rec[i].g.x`.
+- Builtin references: `gl_InstanceIndex`, `gl_VertexIndex` (as uint).
+
+### Still out of scope
+- Dynamic (non-const) array sizes, `while`/`case`/`break`/`continue`, arrays of arrays, user function calls, string/IO/subshell side effects.

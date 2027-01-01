@@ -20,11 +20,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 ALLOWED_TYPES = {
-    "i32", "u32", "f32", "bool",
+    "i32", "u32", "f32", "bool", "int", "uint",
     "vec2", "vec3", "vec4",
     "ivec2", "ivec3", "ivec4", "uvec4",
     "mat4",
     "sampler2D", "sampler2DArray",
+    "OvRec", "BlkRec",
 }
 
 ALLOWED_BUILTINS = {
@@ -88,6 +89,8 @@ class ShaderKernel:
     outputs: list[dict[str, Any]] = field(default_factory=list)
     uniforms: list[dict[str, Any]] = field(default_factory=list)
     push_constants: list[dict[str, Any]] = field(default_factory=list)
+    ssbos: list[dict[str, Any]] = field(default_factory=list)
+    builtins: list[dict[str, Any]] = field(default_factory=list)
     params: list[dict[str, Any]] = field(default_factory=list)
     locals: list[dict[str, Any]] = field(default_factory=list)
     body: list[dict[str, Any]] = field(default_factory=list)
@@ -102,6 +105,8 @@ class ShaderKernel:
             "outputs": self.outputs,
             "uniforms": self.uniforms,
             "push_constants": self.push_constants,
+            "ssbos": self.ssbos,
+            "builtins": self.builtins,
             "params": self.params,
             "locals": self.locals,
             "body": self.body,
@@ -188,7 +193,15 @@ def _parse_io_pragma(prefix: str, line: str, line_no: int) -> dict[str, Any]:
     name, typ, tail = m.group(1), m.group(2), (m.group(3) or "").strip()
     if typ not in ALLOWED_TYPES:
         raise _err("type", f"unknown type {typ!r} for {name}", line_no)
-    kv = _parse_kv_tokens(tail.split()) if tail else {}
+    toks = tail.split()
+    bare: list[str] = []
+    kv_tokens: list[str] = []
+    for t in toks:
+        if "=" in t:
+            kv_tokens.append(t)
+        else:
+            bare.append(t)
+    kv = _parse_kv_tokens(kv_tokens) if kv_tokens else {}
     out: dict[str, Any] = {"name": name, "type": typ}
     # normalize known keys
     for k in ("builtin", "location", "set", "binding", "offset"):
@@ -200,6 +213,8 @@ def _parse_io_pragma(prefix: str, line: str, line_no: int) -> dict[str, Any]:
                 out[k] = int(v)
             else:
                 out[k] = v
+    if bare:
+        out["qualifiers"] = bare
     if kv:
         raise _err("pragma", f"unknown keys {sorted(kv)!r} in {line!r}", line_no)
     return out
@@ -277,8 +292,7 @@ def _tokenize_expr(s: str, line_no: int) -> list[str]:
             toks.append(')')
             i += 1
             continue
-        if ch in '(),':
-            # commas/parens inside $(...) arg lists
+        if ch in '(),[]':
             toks.append(ch)
             i += 1
             continue
@@ -412,6 +426,14 @@ def _parse_arith(expr: str, line_no: int) -> dict[str, Any]:
         return parse_bin(parse_and, {'||'})
 
     node = parse_or()
+    if peek() == '?':
+        pop()
+        a = parse_or()
+        if peek() != ':':
+            raise _err("expr", "missing : in ternary", line_no)
+        pop()
+        b = parse_or()
+        node = {"kind": "ternary", "cond": node, "then": a, "else": b}
     if pos != len(toks):
         raise _err("expr", f"trailing tokens in arithmetic: {toks[pos:]!r}", line_no)
     return {"kind": "arith", "expr": node}
@@ -448,9 +470,58 @@ def _parse_expr_node(stream: _TokStream) -> dict[str, Any]:
     if tok.startswith('$(('):
         stream.pop()
         return _parse_arith(tok, stream.line_no)
-    # bare atom token
-    stream.pop()
-    return _parse_atom(tok, stream.line_no)
+    if tok == '(':
+        stream.pop()
+        # parse inner as expr via collecting? fallback: parse atom-ish
+        # We'll treat parenthesized expression by recursion on token stream not supported; use arith-ish via _parse_expr on joined remaining impossible. Keep simple: not supported.
+        raise _err("expr", "parenthesized expression not supported here", stream.line_no)
+    # constructor call: ident[...] ( ... )
+    if stream.i + 1 < len(stream.toks) and stream.toks[stream.i + 1] == '(' and (tok is not None):
+        name = stream.pop()
+        stream.pop()  # '('
+        args: list[dict[str, Any]] = []
+        while not stream.at_end() and stream.peek() != ')':
+            if stream.peek() == ',':
+                stream.pop()
+                continue
+            args.append(_parse_expr_node(stream))
+        if stream.peek() != ')':
+            raise _err("expr", f"unterminated constructor {name}", stream.line_no)
+        stream.pop()
+        base = {"kind": "ctor", "type": name, "args": args}
+    else:
+        stream.pop()
+        base = _parse_atom(tok, stream.line_no)
+    # postfix .field and [index]
+    while True:
+        if stream.peek() == '.':
+            stream.pop()
+            f = stream.pop()
+            base = {"kind": "field", "object": base, "field": f}
+        elif stream.peek() == '[':
+            stream.pop()
+            # collect tokens until matching ]
+            depth = 1
+            inner_toks: list[str] = []
+            while not stream.at_end() and depth > 0:
+                t = stream.peek()
+                if t == '[':
+                    depth += 1
+                    inner_toks.append(stream.pop())
+                elif t == ']':
+                    depth -= 1
+                    if depth == 0:
+                        stream.pop()
+                        break
+                    inner_toks.append(stream.pop())
+                else:
+                    inner_toks.append(stream.pop())
+            inner = " ".join(inner_toks)
+            idx = _parse_expr(inner, stream.line_no) if inner.strip() else None
+            base = {"kind": "index", "object": base, "index": idx}
+        else:
+            break
+    return base
 
 
 def _parse_expr(s: str, line_no: int) -> dict[str, Any]:
@@ -474,7 +545,10 @@ def _parse_local(line: str, line_no: int) -> dict[str, Any]:
     if len(parts) < 2:
         raise _err("stmt", f"bad local declaration: {line!r}", line_no)
     typ, name = parts[0], parts[1]
-    if typ not in ALLOWED_TYPES:
+    # array type: float[3]
+    if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*\[\d+\]', typ):
+        pass
+    elif typ not in ALLOWED_TYPES:
         raise _err("type", f"unknown local type {typ!r}", line_no)
     if not _is_ident(name):
         raise _err("stmt", f"bad local name {name!r}", line_no)
@@ -732,6 +806,8 @@ def extract_shader_text(text: str, source: str = "<input>") -> dict[str, Any]:
     pending_outputs: list[dict[str, Any]] = []
     pending_uniforms: list[dict[str, Any]] = []
     pending_push: list[dict[str, Any]] = []
+    pending_ssbo: list[dict[str, Any]] = []
+    pending_builtin: list[dict[str, Any]] = []
     # `#@glsl <text>` is a verbatim GLSL line the exact emitter copies out after
     # `#version 450` (slice C). It keeps the shader's comment banner in the bash
     # source of truth instead of in the generated .glsl.
@@ -786,6 +862,36 @@ def extract_shader_text(text: str, source: str = "<input>") -> dict[str, Any]:
             continue
         if stripped.startswith("#@push "):
             pending_push.append(_parse_io_pragma("#@push ", stripped, line_no))
+            i += 1
+            continue
+        if stripped.startswith("#@ssbo "):
+            rest = stripped[len("#@ssbo "):].strip()
+            m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*(.*)$', rest)
+            if not m:
+                raise _err("pragma", f"bad ssbo: {stripped!r}", line_no)
+            name, typ, tail = m.group(1), m.group(2), m.group(3).strip()
+            toks = tail.split()
+            readonly = "readonly" in toks
+            toks = [t for t in toks if t != "readonly"]
+            kv = _parse_kv_tokens(toks) if toks else {}
+            entry = {"name": name, "type": typ}
+            for k in ("binding", "set"):
+                if k in kv:
+                    v = kv.pop(k)
+                    entry[k] = int(v)
+            if readonly:
+                entry["readonly"] = True
+            if kv:
+                raise _err("pragma", f"unknown keys {sorted(kv)!r}", line_no)
+            pending_ssbo.append(entry)
+            i += 1
+            continue
+        if stripped.startswith("#@builtin "):
+            rest = stripped[len("#@builtin "):].strip()
+            m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)$', rest)
+            if not m:
+                raise _err("pragma", f"bad builtin: {stripped!r}", line_no)
+            pending_builtin.append({"name": m.group(1), "type": m.group(2)})
             i += 1
             continue
 
