@@ -118,6 +118,27 @@ fn main() {
     // artifacts for future migration.
     let glsl_dir = std::path::PathBuf::from(&root).join("src/fb_spv");
     let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    // Generate GLSL from bash shader sources via shader_glsl.py --exact.
+    for (stub, outname) in [
+        ("finalize_stub.sh", "finalize.frag.glsl"),
+        ("composite_stub.sh", "composite.frag.glsl"),
+    ] {
+        let stub_path = std::path::PathBuf::from(&root).join("shaders").join(stub);
+        let out_path = glsl_dir.join(outname);
+        let status = Command::new("python3")
+            .arg(std::path::PathBuf::from(&root).join("tools/shader_glsl.py"))
+            .arg("--exact")
+            .arg("--emit")
+            .arg(&out_path)
+            .arg(&stub_path)
+            .status();
+        match status {
+            Ok(s) if s.success() => {}
+            Ok(s) => panic!("shader_glsl failed for {}: exit {:?}", stub, s.code()),
+            Err(e) => panic!("failed to run shader_glsl.py: {e}"),
+        }
+        println!("cargo:rerun-if-changed={}", stub_path.display());
+    }
     if let Ok(entries) = std::fs::read_dir(&glsl_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
