@@ -4456,6 +4456,7 @@ setup_webgl() {
   fi
   rb_frag_flags $CRT_ON $CORRUPT_ON
   rb_frag_view $disp_w $disp_h
+  fb_clear_policy 0
   rb_clear 4278190080
   rb_present
 }
@@ -4889,6 +4890,7 @@ load_textures() {
   # wipe the GL back buffer first so the loading grid builds on black
   # instead of accumulating over the menu card (the HUD composite blends
   # the layer over the preserved drawing buffer)
+  fb_clear_policy 1
   rb_clear 4278190080
   echo "    stone…"
   load_tex stone 1
@@ -7577,6 +7579,7 @@ settings_menu() {
         preview_frame
       fi
     else
+      fb_clear_policy 1
       rb_clear 4278190080
     fi
     draw_settings_card
