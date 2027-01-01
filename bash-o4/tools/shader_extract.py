@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 ALLOWED_TYPES = {
-    "i32", "u32", "f32", "bool", "int", "uint",
+    "i32", "u32", "f32", "bool", "int", "uint", "float",
     "vec2", "vec3", "vec4",
     "ivec2", "ivec3", "ivec4", "uvec4",
     "mat4",
@@ -234,6 +234,9 @@ def _parse_number(tok: str) -> dict[str, Any] | None:
 
 
 def _parse_atom(tok: str, line_no: int) -> dict[str, Any]:
+    # strip a leading shell-style $ from variable references (e.g. $t, $k)
+    if tok.startswith("$"):
+        tok = tok[1:]
     if tok in ("true", "false"):
         return {"kind": "lit", "type": "bool", "value": tok == "true"}
     num = _parse_number(tok)
@@ -298,7 +301,7 @@ def _tokenize_expr(s: str, line_no: int) -> list[str]:
             continue
         # read a bare token (ident/number/field/ operator chars)
         j = i
-        while j < len(s) and (not s[j].isspace()) and s[j] not in '(),':
+        while j < len(s) and (not s[j].isspace()) and s[j] not in '(),[]':
             # don't consume start of $(
             if j != i and s.startswith('$(', j):
                 break
@@ -344,7 +347,14 @@ def _parse_arith(expr: str, line_no: int) -> dict[str, Any]:
         if ch.isspace():
             i += 1
             continue
+        if ch == '$':
+            i += 1
+            continue
         if ch in '()+-*/%':
+            toks.append(ch)
+            i += 1
+            continue
+        if ch in '[]':
             toks.append(ch)
             i += 1
             continue
@@ -386,21 +396,39 @@ def _parse_arith(expr: str, line_no: int) -> dict[str, Any]:
         t = peek()
         if t is None:
             raise _err("expr", "unexpected end of arithmetic", line_no)
-        if t == '(':
-            pop()
-            e = parse_or()
-            if peek() != ')':
-                raise _err("expr", "missing ) in arithmetic", line_no)
-            pop()
-            return e
         if t == '-':
             pop()
             return {"kind": "unary", "op": "-", "arg": parse_primary()}
         if t == '!':
             pop()
             return {"kind": "unary", "op": "!", "arg": parse_primary()}
-        pop()
-        return _parse_atom(t, line_no)
+        if t == '(':
+            pop()
+            e = parse_or()
+            if peek() != ')':
+                raise _err("expr", "missing ) in arithmetic", line_no)
+            pop()
+            node = e
+        else:
+            pop()
+            node = _parse_atom(t, line_no)
+        # postfix indexing / field access
+        while True:
+            if peek() == '[':
+                pop()
+                e = parse_or()
+                if peek() != ']':
+                    raise _err("expr", "missing ] in arithmetic", line_no)
+                pop()
+                node = {"kind": "index", "object": node,
+                        "index": {"kind": "arith", "expr": e}}
+            elif peek() == '.':
+                pop()
+                f = pop()
+                node = {"kind": "field", "object": node, "field": f}
+            else:
+                break
+        return node
 
     def parse_bin(next_fn, ops):
         left = next_fn()
@@ -475,8 +503,31 @@ def _parse_expr_node(stream: _TokStream) -> dict[str, Any]:
         # parse inner as expr via collecting? fallback: parse atom-ish
         # We'll treat parenthesized expression by recursion on token stream not supported; use arith-ish via _parse_expr on joined remaining impossible. Keep simple: not supported.
         raise _err("expr", "parenthesized expression not supported here", stream.line_no)
-    # constructor call: ident[...] ( ... )
-    if stream.i + 1 < len(stream.toks) and stream.toks[stream.i + 1] == '(' and (tok is not None):
+    # array constructor: float[3](0.0, -0.5, 0.5) -> array_ctor
+    if (tok is not None and _is_ident(tok)
+            and stream.i + 4 < len(stream.toks)
+            and stream.toks[stream.i + 1] == '['
+            and re.fullmatch(r'-?\d+', stream.toks[stream.i + 2])
+            and stream.toks[stream.i + 3] == ']'
+            and stream.toks[stream.i + 4] == '('):
+        elem_type = tok
+        stream.pop()  # ident
+        stream.pop()  # [
+        stream.pop()  # N
+        stream.pop()  # ]
+        stream.pop()  # (
+        args: list[dict[str, Any]] = []
+        while not stream.at_end() and stream.peek() != ')':
+            if stream.peek() == ',':
+                stream.pop()
+                continue
+            args.append(_parse_expr_node(stream))
+        if stream.peek() != ')':
+            raise _err("expr", f"unterminated array constructor {elem_type}", stream.line_no)
+        stream.pop()  # )
+        base = {"kind": "array_ctor", "elem_type": elem_type, "elements": args}
+    # constructor call: ident ( ... )
+    elif stream.i + 1 < len(stream.toks) and stream.toks[stream.i + 1] == '(' and (tok is not None):
         name = stream.pop()
         stream.pop()  # '('
         args: list[dict[str, Any]] = []
@@ -494,10 +545,16 @@ def _parse_expr_node(stream: _TokStream) -> dict[str, Any]:
         base = _parse_atom(tok, stream.line_no)
     # postfix .field and [index]
     while True:
-        if stream.peek() == '.':
+        p = stream.peek()
+        if p == '.':
             stream.pop()
             f = stream.pop()
             base = {"kind": "field", "object": base, "field": f}
+        elif p is not None and isinstance(p, str) and p.startswith('.'):
+            stream.pop()
+            for part in p[1:].split('.'):
+                if part:
+                    base = {"kind": "field", "object": base, "field": part}
         elif stream.peek() == '[':
             stream.pop()
             # collect tokens until matching ]
@@ -507,7 +564,10 @@ def _parse_expr_node(stream: _TokStream) -> dict[str, Any]:
                 t = stream.peek()
                 if t == '[':
                     depth += 1
-                    inner_toks.append(stream.pop())
+                    if depth > 1:
+                        inner_toks.append(stream.pop())
+                    else:
+                        stream.pop()
                 elif t == ']':
                     depth -= 1
                     if depth == 0:
@@ -545,8 +605,9 @@ def _parse_local(line: str, line_no: int) -> dict[str, Any]:
     if len(parts) < 2:
         raise _err("stmt", f"bad local declaration: {line!r}", line_no)
     typ, name = parts[0], parts[1]
-    # array type: float[3]
-    if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*\[\d+\]', typ):
+    # array type: float[3], int[3], uint[3] (N compile-time const int)
+    m_arr = re.fullmatch(r'(float|int|uint)\[(\d+)\]', typ)
+    if m_arr:
         pass
     elif typ not in ALLOWED_TYPES:
         raise _err("type", f"unknown local type {typ!r}", line_no)
@@ -562,8 +623,8 @@ def _parse_local(line: str, line_no: int) -> dict[str, Any]:
 
 
 def _parse_assign(line: str, line_no: int) -> dict[str, Any]:
-    # name = expr  OR name.comp = expr
-    m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*=\s*(.*)$', line)
+    # name = expr  OR name.comp = expr  OR name[idx] = expr  OR name[idx].comp = expr
+    m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]*\])*)\s*=\s*(.*)$', line)
     if not m:
         raise _err("stmt", f"unsupported statement: {line!r}", line_no)
     lhs, rhs = m.group(1), m.group(2)
@@ -989,6 +1050,8 @@ def extract_shader_text(text: str, source: str = "<input>") -> dict[str, Any]:
         outputs=pending_outputs,
         uniforms=pending_uniforms,
         push_constants=pending_push,
+        ssbos=pending_ssbo,
+        builtins=pending_builtin,
         locals=locals_list,
         body=body,
         glsl_preamble=pending_glsl,

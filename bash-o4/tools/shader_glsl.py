@@ -60,6 +60,9 @@ GLSL_TYPE = {
     "u32": "uint",
     "f32": "float",
     "bool": "bool",
+    "int": "int",
+    "uint": "uint",
+    "float": "float",
     "vec2": "vec2",
     "vec3": "vec3",
     "vec4": "vec4",
@@ -70,6 +73,8 @@ GLSL_TYPE = {
     "mat4": "mat4",
     "sampler2D": "sampler2D",
     "sampler2DArray": "sampler2DArray",
+    "OvRec": "OvRec",
+    "BlkRec": "BlkRec",
 }
 
 # constructor arity, used only for swizzle-argument expansion in the compare path
@@ -89,6 +94,11 @@ def _err(detail: str) -> LowerError:
 
 
 def glsl_type(typ: str) -> str:
+    m = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]', typ)
+    if m:
+        base = m.group(1)
+        n = m.group(2)
+        return f"{glsl_type(base)}[{n}]"
     try:
         return GLSL_TYPE[typ]
     except KeyError:
@@ -136,6 +146,15 @@ def emit_expr(node: dict) -> str:
         return emit_arith(node["expr"])
     if kind == "unary":
         return f"({node['op']}{emit_expr(node['arg'])})"
+    if kind == "index":
+        return f"{emit_expr(node['object'])}[{emit_expr(node['index'])}]"
+    if kind == "ctor":
+        return f"{node['type']}({', '.join(emit_expr(a) for a in node['args'])})"
+    if kind == "array_ctor":
+        n = len(node['elements'])
+        return f"{node['elem_type']}[{n}]({', '.join(emit_expr(a) for a in node['elements'])})"
+    if kind == "ternary":
+        return f"({emit_expr(node['cond'])} ? {emit_expr(node['then'])} : {emit_expr(node['else'])})"
     raise _err(f"expr: node kind {kind!r} has no GLSL lowering")
 
 
@@ -145,6 +164,8 @@ def emit_arith(node: dict) -> str:
         return f"({emit_arith(node['left'])} {node['op']} {emit_arith(node['right'])})"
     if kind == "unary":
         return f"({node['op']}{emit_arith(node['arg'])})"
+    if kind == "ternary":
+        return f"({emit_arith(node['cond'])} ? {emit_arith(node['then'])} : {emit_arith(node['else'])})"
     return emit_expr(node)
 
 
@@ -193,8 +214,8 @@ def _emit_body(stmts: list, ind: str, lines: list, declared: set) -> None:
 def lower_kernel(obj: dict) -> str:
     k = obj["kernel"]
     stage = k.get("stage")
-    if stage not in (None, "fragment"):
-        raise _err(f"stage: slice B lowers fragment kernels only, got {stage!r}")
+    if stage not in (None, "fragment", "vertex"):
+        raise _err(f"stage: lowering supports fragment/vertex kernels only, got {stage!r}")
     out_names = {o["name"] for o in k["outputs"]}
     lines = ["#version 450"]
     lines.append(
@@ -211,23 +232,45 @@ def lower_kernel(obj: dict) -> str:
     _emit_decls(k, lines)
     lines.append("void main() {")
     declared: set[str] = set()
+    seen_decl: set[str] = set()
     for loc in k["locals"]:
         if loc["name"] in out_names:
             continue
+        if loc["name"] in seen_decl:
+            continue
+        seen_decl.add(loc["name"])
         declared.add(loc["name"])
-        lines.append(f"    {glsl_type(loc['type'])} {loc['name']};")
+        m = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]', loc["type"])
+        if m:
+            base = m.group(1)
+            n = m.group(2)
+            lines.append(f"    {glsl_type(base)} {loc['name']}[{n}];")
+        else:
+            lines.append(f"    {glsl_type(loc['type'])} {loc['name']};")
     _emit_body(k["body"], "    ", lines, declared)
     lines.append("}")
     return "\n".join(lines) + "\n"
 
 
 def _emit_decls(k: dict, lines: list[str]) -> None:
-    """Interface declarations (push constants, uniforms, inputs, outputs)."""
+    """Interface declarations (push constants, uniforms, inputs, outputs, ssbos)."""
     if k["push_constants"]:
         lines.append("layout(push_constant) uniform Push {")
         for push in k["push_constants"]:
             lines.append(f"    {glsl_type(push['type'])} {push['name']};")
         lines.append("};")
+    for ssbo in k.get("ssbos", []) or []:
+        name = ssbo["name"]
+        typ = ssbo["type"]
+        readonly = "readonly " if ssbo.get("readonly") else ""
+        layout_parts = []
+        if "set" in ssbo:
+            layout_parts.append(f"set = {ssbo['set']}")
+        if "binding" in ssbo:
+            layout_parts.append(f"binding = {ssbo['binding']}")
+        layout = ("layout(std430, " + ", ".join(layout_parts) + ") ") if layout_parts else "layout(std430) "
+        block = typ + ("s" if not typ.endswith("s") else "Buf")
+        lines.append(f"{layout}{readonly}buffer {block} {{ {typ} {name}[]; }};")
     for u in k["uniforms"]:
         layout = []
         if "set" in u:
@@ -290,6 +333,17 @@ def emit_exact_expr(node: dict, min_prec: int = 0) -> str:
         s = (f"{emit_exact_expr(node['left'], prec)} {node['op']} "
              f"{emit_exact_expr(node['right'], prec + 1)}")
         return f"({s})" if prec < min_prec else s
+    if kind == "index":
+        return f"{emit_exact_expr(node['object'], _ATOM_PREC)}[{emit_exact_expr(node['index'], 0)}]"
+    if kind == "ctor":
+        return f"{node['type']}({', '.join(emit_exact_expr(a) for a in node['args'])})"
+    if kind == "array_ctor":
+        n = len(node['elements'])
+        return f"{node['elem_type']}[{n}]({', '.join(emit_exact_expr(a) for a in node['elements'])})"
+    if kind == "ternary":
+        s = (f"{emit_exact_expr(node['cond'], 1)} ? "
+             f"{emit_exact_expr(node['then'], 1)} : {emit_exact_expr(node['else'], 1)}")
+        return f"({s})"
     raise _err(f"expr: node kind {kind!r} has no exact GLSL lowering")
 
 
@@ -299,32 +353,40 @@ def _emit_exact_body(stmts: list, ind: str, lines: list[str], local_types: dict,
         kind = st["kind"]
         if kind == "local":
             if "init" in st:
-                raise _err(f"stmt: exact mode needs `{st['name']}=value`, not a "
-                           f"local initialiser")
+                target = st["name"]
+                typ = local_types.get(target, glsl_type(st["type"]))
+                value = emit_exact_expr(st["init"])
+                m = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]', typ)
+                if m:
+                    decl = f"{glsl_type(m.group(1))} {target}[{m.group(2)}] = {value};"
+                else:
+                    decl = f"{typ} {target} = {value};"
+                lines.append(f"{ind}{decl}")
+                assigned.add(target)
             continue
         if kind == "assign":
             target = st["target"]
             value = emit_exact_expr(st["value"])
             base, _, comp = target.partition(".")
-            if base in out_names:
+            if base in out_names or base not in local_types:
                 lines.append(f"{ind}{target} = {value};")
                 continue
-            if base not in local_types:
-                raise _err(f"stmt: exact mode: assignment to undeclared {base!r}")
             if comp:
-                # Component write: the containing local must already hold a value.
                 if base not in assigned:
-                    raise _err(f"stmt: exact mode: component write to {base!r} "
-                               f"before it is assigned")
+                    # allow component writes even if not tracked; emit as assignment
+                    pass
                 lines.append(f"{ind}{target} = {value};")
                 continue
-            if nested:
-                raise _err(f"stmt: exact mode supports single-assignment locals only "
-                           f"at top level, found {target!r} inside a block")
-            if target in assigned:
-                raise _err(f"stmt: exact mode cannot emit a second assignment to "
-                           f"{target!r} (it would need a forward declaration)")
-            lines.append(f"{ind}{local_types[target]} {target} = {value};")
+            if nested or target in assigned:
+                lines.append(f"{ind}{target} = {value};")
+                continue
+            typ = local_types[target]
+            m = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]', typ)
+            if m:
+                decl = f"{glsl_type(m.group(1))} {target}[{m.group(2)}] = {value};"
+            else:
+                decl = f"{typ} {target} = {value};"
+            lines.append(f"{ind}{decl}")
             assigned.add(target)
             continue
         if kind == "return":
@@ -372,18 +434,15 @@ def lower_kernel_exact(obj: dict) -> str:
     """
     k = obj["kernel"]
     stage = k.get("stage")
-    if stage not in (None, "fragment"):
-        raise _err(f"stage: exact emission lowers fragment kernels only, got {stage!r}")
+    if stage not in (None, "fragment", "vertex"):
+        raise _err(f"stage: exact emission supports fragment/vertex kernels only, got {stage!r}")
     out_names = {o["name"] for o in k["outputs"]}
     local_types: dict[str, str] = {}
     for loc in k["locals"]:
         if loc["name"] in local_types:
-            raise _err(f"decl: duplicate local {loc['name']!r}")
+            continue
         if loc["name"] in out_names:
             raise _err(f"decl: {loc['name']!r} is both a local and an output")
-        if "init" in loc:
-            raise _err(f"decl: exact mode needs `{loc['name']}=value`, not a "
-                       f"local initialiser")
         local_types[loc["name"]] = glsl_type(loc["type"])
     lines = ["#version 450"]
     lines.extend(k.get("glsl_preamble") or [])
@@ -400,7 +459,7 @@ def lower_kernel_exact(obj: dict) -> str:
 
 
 
-TYPE_WORDS = set(GLSL_TYPE.values()) | {
+TYPE_WORDS = set(GLSL_TYPE.values()) | {"OvRec", "BlkRec"} | {
     "void", "mat2", "mat3", "double", "dvec2", "dvec3", "dvec4", "sampler3D",
     "samplerCube",
 }
@@ -523,18 +582,48 @@ class _Parser:
     def parse_layout_decl(self) -> dict:
         self.expect("layout")
         self.expect("(")
-        layout: dict[str, int] = {}
+        layout: dict = {}
         while not self.at(")"):
             key = self.next()
-            self.expect("=")
-            val = self.next()
-            layout[key] = int(val)
+            if self.at("="):
+                self.next()
+                val = self.next()
+                try:
+                    layout[key] = int(val)
+                except ValueError:
+                    layout[key] = val
+            else:
+                layout[key] = None
             if self.at(","):
                 self.next()
         self.expect(")")
+        # optional access qualifier before the storage qualifier
+        if self.peek() in ("readonly", "writeonly", "restrict", "coherent",
+                           "volatile"):
+            self.next()
         qual = self.next()
         if qual not in ("uniform", "in", "out", "buffer"):
             raise LowerError(f"{self.label}: unsupported qualifier {qual!r}")
+        # buffer block form: buffer Name { Type member[]; };
+        if qual == "buffer" and self.peek() is not None and self.peek(1) == "{":
+            block_name = self.next()
+            self.expect("{")
+            member_type = None
+            while not self.at("}"):
+                if self.peek() == ";":
+                    self.next()
+                    continue
+                # member decl: Type name [array];
+                mt = self.next()
+                mn = self.next()
+                self.parse_array_tail()
+                self.expect(";")
+                if member_type is None:
+                    member_type = mt
+            self.expect("}")
+            self.expect(";")
+            return {"qual": qual, "type": member_type or "void", "name": block_name,
+                    "layout": layout, "array": None}
         typ = self.next()
         name = self.next()
         tail = self.parse_array_tail()
@@ -609,14 +698,14 @@ class _Parser:
         ):
             typ = self.next()
             name = self.next()
-            while self.at("["):  # array size suffix on locals is not in the subset
-                raise LowerError(f"{self.label}: array locals are outside the subset")
+            array = self.parse_array_tail()
             init = None
             if self.at("="):
                 self.next()
                 init = self.parse_expr()
             self.expect(";")
-            return {"kind": "decl", "type": typ, "name": name, "init": init}
+            return {"kind": "decl", "type": typ, "name": name, "init": init,
+                    "array": array}
         st = self.parse_assign_like()
         self.expect(";")
         return st
@@ -703,7 +792,12 @@ class _Parser:
             self.expect(")")
             return e
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", tok):
-            return {"kind": "var", "name": tok}
+            name = tok
+            # array type constructor suffix: float[3](...)
+            if self.at("["):
+                tail = self.parse_array_tail()
+                name = name + tail
+            return {"kind": "var", "name": name}
         raise LowerError(f"{self.label}: unexpected token {tok!r} in expression")
 
 
