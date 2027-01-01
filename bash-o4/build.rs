@@ -127,13 +127,15 @@ fn main() {
             let stem = path.file_stem().unwrap().to_string_lossy();
             let spv = out_dir.join(format!("{stem}.spv"));
             let validator = if Command::new("glslang").arg("--version").output().is_ok() {
-                "glslang"
+                "glslang".to_string()
             } else if Command::new("glslangValidator").arg("--version").output().is_ok() {
-                "glslangValidator"
+                "glslangValidator".to_string()
+            } else if std::path::Path::new("/home/john/.cache/bash-o4-fetch/glslang/bin/glslang").exists() {
+                "/home/john/.cache/bash-o4-fetch/glslang/bin/glslang".to_string()
             } else {
                 panic!("no glsl compiler found (glslang/glslangValidator)");
             };
-            let status = Command::new(validator)
+            let status = Command::new(&validator)
                 .arg("-V")
                 .arg(&path)
                 .arg("-o")
