@@ -350,11 +350,11 @@ def _parse_arith(expr: str, line_no: int) -> dict[str, Any]:
         if ch == '$':
             i += 1
             continue
-        if ch in '()+-*/%':
+        if ch in '()+-*/%?':
             toks.append(ch)
             i += 1
             continue
-        if ch in '[]':
+        if ch in '[]:':
             toks.append(ch)
             i += 1
             continue
@@ -404,7 +404,7 @@ def _parse_arith(expr: str, line_no: int) -> dict[str, Any]:
             return {"kind": "unary", "op": "!", "arg": parse_primary()}
         if t == '(':
             pop()
-            e = parse_or()
+            e = parse_ternary()
             if peek() != ')':
                 raise _err("expr", "missing ) in arithmetic", line_no)
             pop()
@@ -416,7 +416,7 @@ def _parse_arith(expr: str, line_no: int) -> dict[str, Any]:
         while True:
             if peek() == '[':
                 pop()
-                e = parse_or()
+                e = parse_ternary()
                 if peek() != ']':
                     raise _err("expr", "missing ] in arithmetic", line_no)
                 pop()
@@ -453,15 +453,19 @@ def _parse_arith(expr: str, line_no: int) -> dict[str, Any]:
     def parse_or():
         return parse_bin(parse_and, {'||'})
 
-    node = parse_or()
-    if peek() == '?':
-        pop()
-        a = parse_or()
-        if peek() != ':':
-            raise _err("expr", "missing : in ternary", line_no)
-        pop()
-        b = parse_or()
-        node = {"kind": "ternary", "cond": node, "then": a, "else": b}
+    def parse_ternary():
+        cond = parse_or()
+        if peek() == '?':
+            pop()
+            a = parse_ternary()
+            if peek() != ':':
+                raise _err("expr", "missing : in ternary", line_no)
+            pop()
+            b = parse_ternary()
+            return {"kind": "ternary", "cond": cond, "then": a, "else": b}
+        return cond
+
+    node = parse_ternary()
     if pos != len(toks):
         raise _err("expr", f"trailing tokens in arithmetic: {toks[pos:]!r}", line_no)
     return {"kind": "arith", "expr": node}
