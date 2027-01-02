@@ -1410,73 +1410,6 @@ impl RasterRunner {
         Ok(())
     }
 
-    /// Upload RGBA/BGRA CPU overlay pixels into the HUD image, then transition
-    /// it to SHADER_READ_ONLY for composite_hud(). No 180-flip (fb0 orientation).
-    pub fn upload_rgba_to_hud(&mut self, src: &[u8]) -> Result<(), String> {
-        self.close_world_rp();
-        let nbytes = (self.width as u64) * (self.height as u64) * 4;
-        if src.len() != nbytes as usize {
-            return Err(format!("upload_rgba_to_hud: bad size {} expected {}", src.len(), nbytes));
-        }
-        let (buf, _mem) = self.ensure_frame_stage(nbytes)?;
-        unsafe {
-            let dst = self.map_frame_stage(nbytes)?;
-            // Same aliasing rule as upload_bgrx_to_color: the source may be
-            // the staging mapping itself (S_px), so never declare it
-            // non-overlapping.
-            if src.as_ptr() != dst {
-                std::ptr::copy(src.as_ptr(), dst, nbytes as usize);
-            }
-            // This buffer was the raw colour-image read-back target; it now
-            // holds HUD pixels, so it is no longer a valid world source for
-            // the stale-source upload fallback.
-            self.raw_stage_valid = false;
-        }
-        let f = self.gf;
-        let cmd = self.cmd;
-        let mut opened = false;
-        if !self.frame_open {
-            vk_ok("upload-hud-reset", unsafe { (f.reset_command_buffer)(cmd, 0) })?;
-            let bi = vkffi::VkCmdBeginInfo { s_type: 42, p_next: ptr::null(), flags: CMD_ONE_TIME, p_inheritance_info: ptr::null() };
-            vk_ok("upload-hud-begin", unsafe { (f.begin_command_buffer)(cmd, &bi) })?;
-            self.frame_open = true;
-            opened = true;
-        }
-        let range = VkImageSubRange { aspect_mask: ASPECT_COLOR, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
-        let to_dst = VkImageBarrier {
-            s_type: STYPE_IMAGE_BARRIER, p_next: ptr::null(),
-            src_access_mask: 0, dst_access_mask: ACCESS_TRANSFER_WRITE,
-            old_layout: self.hud_layout, new_layout: LAYOUT_TRANSFER_DST,
-            src_queue_family_index: u32::MAX, dst_queue_family_index: u32::MAX,
-            image: self.hud_img, subresource_range: range,
-        };
-        unsafe { (f.cmd_pipeline_barrier)(cmd, STAGE_TOP, STAGE_TRANSFER, 0, 0, ptr::null(), 0, ptr::null(), 1, &to_dst); }
-        let region = VkBufferImageCopy {
-            buffer_offset: 0, buffer_row_length: 0, buffer_image_height: 0,
-            image_subresource: VkImageSubLayers { aspect_mask: ASPECT_COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 },
-            image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
-            image_extent: VkExtent3D { width: self.width, height: self.height, depth: 1 },
-        };
-        unsafe { (f.cmd_copy_buffer_to_image)(cmd, buf, self.hud_img, LAYOUT_TRANSFER_DST, 1, &region); }
-        let to_read = VkImageBarrier {
-            s_type: STYPE_IMAGE_BARRIER, p_next: ptr::null(),
-            src_access_mask: ACCESS_TRANSFER_WRITE, dst_access_mask: ACCESS_SHADER_READ,
-            old_layout: LAYOUT_TRANSFER_DST, new_layout: LAYOUT_READ_ONLY,
-            src_queue_family_index: u32::MAX, dst_queue_family_index: u32::MAX,
-            image: self.hud_img, subresource_range: range,
-        };
-        unsafe { (f.cmd_pipeline_barrier)(cmd, STAGE_TRANSFER, STAGE_FRAG_SHADER, 0, 0, ptr::null(), 0, ptr::null(), 1, &to_read); }
-        self.hud_inited = true;
-        self.hud_layout = LAYOUT_READ_ONLY;
-        if opened {
-            vk_ok("upload-hud-end", unsafe { (f.end_command_buffer)(cmd) })?;
-            self.frame_open = false;
-            self.submit_cmd()?;
-            self.free_frame_bufs();
-        }
-        Ok(())
-    }
-
     /// Record the final present pass: mirror the colour image into the
     /// host-visible linear BGRA target. No copy to a staging buffer.
     fn record_finalize_pass(&mut self) -> Result<(), String> {
@@ -1859,10 +1792,6 @@ impl RasterRunner {
     /// frame reports 2 (one submit, one readback) for any number of passes.
     pub fn frame_op_count(&self) -> u32 {
         (self.frame_submits + self.frame_readbacks) as u32
-    }
-
-    pub fn reuse_readback_staging(&mut self) {
-        // readback() reuses frame_stage when present; nothing to do.
     }
 
     pub fn upload_texstore(&mut self, words: u32, data: &[u32]) -> Result<(), String> {
@@ -3650,14 +3579,6 @@ impl RasterRunner {
         kind: u32,
         with_attrs: bool,
     ) -> Result<CompiledPipe, String> { self.compile_pipe_rp(vert_spv, frag_spv, kind, with_attrs, self.render_pass) }
-    #[allow(dead_code)]
-    fn compile_pipe_wide_load(&mut self, vert_spv: &[u8], frag_spv: &[u8]) -> Result<CompiledPipe, String> {
-        // Wide pipe for the CLEAR pass (same pass as normals) so it can be
-        // drawn first in the same render pass. Drawing wide second (either
-        // same pass or a LOAD second pass) produced no pixels on this
-        // driver; wide-first then normal works.
-        self.compile_pipe_rp(vert_spv, frag_spv, 3, false, self.render_pass)
-    }
     fn compile_pipe_rp(
         &self,
         vert_spv: &[u8],
@@ -5011,47 +4932,6 @@ impl RasterRunner {
         } else {
             unsafe { (f.cmd_end_render_pass)(self.cmd) };
         }
-        if !self.frame_open {
-            vk_ok("end-cmd", unsafe { (f.end_command_buffer)(self.cmd) })?;
-            self.submit_cmd()?;
-        }
-        Ok(())
-    }
-
-    #[allow(dead_code)]
-    fn record_hw_pass(
-        &mut self,
-        pipe: VkPipeline,
-        pipe_layout: VkPipelineLayout,
-        pipe_set: VkDescriptorSet,
-        pc: &[f32; 8],
-        n_instances: u32,
-        first_instance: u32,
-        clear: bool,
-    ) -> Result<(), String> {
-        self.close_world_rp();
-        let f = self.gf;
-        let (render_pass, framebuffer) = if clear { (self.render_pass, self.framebuffer) } else { self.ensure_load_pass()? };
-        if !self.frame_open {
-            vk_ok("reset-cmd", unsafe { (f.reset_command_buffer)(self.cmd, 0) })?;
-            let bi = vkffi::VkCmdBeginInfo { s_type: 42, p_next: ptr::null(), flags: CMD_ONE_TIME, p_inheritance_info: ptr::null() };
-            vk_ok("begin-cmd", unsafe { (f.begin_command_buffer)(self.cmd, &bi) })?;
-        }
-        let clears = [VkClearValue { color: [0.0, 0.0, 0.0, 1.0] }, VkClearValue { color: [1.0, 0.0, 0.0, 0.0] }];
-        let rpbi = VkRenderPassBeginInfo {
-            s_type: STYPE_RENDER_PASS_BEGIN_INFO, p_next: ptr::null(), render_pass, framebuffer,
-            render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width, height: self.height } },
-            clear_value_count: if clear { 2 } else { 0 },
-            p_clear_values: if clear { clears.as_ptr() } else { ptr::null() },
-        };
-        // LOAD-pass begin: no clears, attachments keep prior contents.
-        unsafe { (f.cmd_begin_render_pass)(self.cmd, &rpbi, CONTENTS_INLINE) };
-        unsafe { (f.cmd_bind_pipeline)(self.cmd, BIND_GRAPHICS, pipe) };
-        unsafe { (f.cmd_bind_descriptor_sets)(self.cmd, BIND_GRAPHICS, pipe_layout, 0, 1, &pipe_set, 0, ptr::null()); }
-        let push_bytes: &[u8] = unsafe { std::slice::from_raw_parts(pc.as_ptr() as *const u8, 32) };
-        unsafe { (f.cmd_push_constants)(self.cmd, pipe_layout, STAGE_VERTEX | STAGE_GEOMETRY | STAGE_FRAGMENT, 0, 32, push_bytes.as_ptr() as *const c_void); }
-        unsafe { (f.cmd_draw)(self.cmd, 36, n_instances, 0, first_instance) };
-        unsafe { (f.cmd_end_render_pass)(self.cmd) };
         if !self.frame_open {
             vk_ok("end-cmd", unsafe { (f.end_command_buffer)(self.cmd) })?;
             self.submit_cmd()?;
