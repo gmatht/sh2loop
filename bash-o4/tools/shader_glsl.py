@@ -169,12 +169,26 @@ def emit_arith(node: dict) -> str:
     return emit_expr(node)
 
 
-def _emit_body(stmts: list, ind: str, lines: list, declared: set) -> None:
+def _emit_body(stmts: list, ind: str, lines: list, declared: set, local_types: dict | None = None) -> None:
+    local_types = local_types or {}
     for st in stmts:
         kind = st["kind"]
         if kind == "local":
             if "init" in st:
-                lines.append(f"{ind}{st['name']} = {emit_expr(st['init'])};")
+                name = st["name"]
+                typ = st.get("type") or local_types.get(name)
+                if typ is None:
+                    lines.append(f"{ind}{name} = {emit_expr(st['init'])};")
+                else:
+                    m = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]', typ)
+                    if m:
+                        base = m.group(1)
+                        n = m.group(2)
+                        lines.append(f"{ind}{glsl_type(base)} {name}[{n}] = {emit_expr(st['init'])};")
+                    else:
+                        lines.append(f"{ind}{glsl_type(typ)} {name} = {emit_expr(st['init'])};")
+                declared.add(name)
+            # no-init locals were predeclared
             continue
         if kind == "assign":
             lines.append(f"{ind}{st['target']} = {emit_expr(st['value'])};")
@@ -189,10 +203,10 @@ def _emit_body(stmts: list, ind: str, lines: list, declared: set) -> None:
             for i, br in enumerate(st["branches"]):
                 kw = "if" if i == 0 else "} else if"
                 lines.append(f"{ind}{kw} ({emit_expr(br['cond'])}) {{")
-                _emit_body(br["body"], ind + "    ", lines, set(declared))
+                _emit_body(br["body"], ind + "    ", lines, set(declared), local_types)
             if st.get("else"):
                 lines.append(f"{ind}}} else {{")
-                _emit_body(st["else"], ind + "    ", lines, set(declared))
+                _emit_body(st["else"], ind + "    ", lines, set(declared), local_types)
             lines.append(f"{ind}}}")
             continue
         if kind == "for":
@@ -205,7 +219,7 @@ def _emit_body(stmts: list, ind: str, lines: list, declared: set) -> None:
                 f"{st['limit']}; {var} += {st['step']}) {{"
             )
             inner = set(declared) | {var}
-            _emit_body(st["body"], ind + "    ", lines, inner)
+            _emit_body(st["body"], ind + "    ", lines, inner, local_types)
             lines.append(f"{ind}}}")
             continue
         raise _err(f"stmt: {kind!r} has no GLSL lowering")
@@ -233,12 +247,18 @@ def lower_kernel(obj: dict) -> str:
     lines.append("void main() {")
     declared: set[str] = set()
     seen_decl: set[str] = set()
+    local_types: dict[str, str] = {}
     for loc in k["locals"]:
         if loc["name"] in out_names:
             continue
         if loc["name"] in seen_decl:
             continue
         seen_decl.add(loc["name"])
+        local_types[loc["name"]] = loc["type"]
+        # Locals with an init are emitted at the local stmt in the body so
+        # arrays (which cannot be assigned after declaration) are initialized.
+        if "init" in loc:
+            continue
         declared.add(loc["name"])
         m = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]', loc["type"])
         if m:
@@ -247,7 +267,7 @@ def lower_kernel(obj: dict) -> str:
             lines.append(f"    {glsl_type(base)} {loc['name']}[{n}];")
         else:
             lines.append(f"    {glsl_type(loc['type'])} {loc['name']};")
-    _emit_body(k["body"], "    ", lines, declared)
+    _emit_body(k["body"], "    ", lines, declared, local_types)
     lines.append("}")
     return "\n".join(lines) + "\n"
 
@@ -283,15 +303,19 @@ def _emit_decls(k: dict, lines: list[str]) -> None:
         # A builtin (gl_FragCoord, ...) is implicit in GLSL: never redeclare it.
         if "builtin" in inp:
             continue
+        quals = " ".join(inp.get("qualifiers") or [])
+        qprefix = (quals + " ") if quals else ""
         prefix = f"layout(location = {inp['location']}) " if "location" in inp else ""
-        lines.append(f"{prefix}in {glsl_type(inp['type'])} {inp['name']};")
+        lines.append(f"{prefix}{qprefix}in {glsl_type(inp['type'])} {inp['name']};")
     for outp in k["outputs"]:
         if "builtin" in outp:
             continue
         if "location" not in outp:
             raise _err(f"decl: output {outp['name']!r} needs location=...")
+        quals = " ".join(outp.get("qualifiers") or [])
+        qprefix = (quals + " ") if quals else ""
         lines.append(
-            f"layout(location = {outp['location']}) out {glsl_type(outp['type'])} "
+            f"layout(location = {outp['location']}) {qprefix}out {glsl_type(outp['type'])} "
             f"{outp['name']};"
         )
 
@@ -354,9 +378,10 @@ def _emit_exact_body(stmts: list, ind: str, lines: list[str], local_types: dict,
         if kind == "local":
             if "init" in st:
                 target = st["name"]
-                typ = local_types.get(target, glsl_type(st["type"]))
+                raw = st.get("type") or local_types.get(target)
+                typ = glsl_type(raw) if raw else local_types.get(target, "float")
                 value = emit_exact_expr(st["init"])
-                m = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]', typ)
+                m = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]', raw or "")
                 if m:
                     decl = f"{glsl_type(m.group(1))} {target}[{m.group(2)}] = {value};"
                 else:
@@ -597,11 +622,17 @@ class _Parser:
             if self.at(","):
                 self.next()
         self.expect(")")
-        # optional access qualifier before the storage qualifier
-        if self.peek() in ("readonly", "writeonly", "restrict", "coherent",
-                           "volatile"):
-            self.next()
+        # optional qualifiers before the storage qualifier
+        extra = []
+        while self.peek() in ("readonly", "writeonly", "restrict", "coherent",
+                              "volatile", "flat", "smooth", "noperspective",
+                              "centroid", "sample"):
+            extra.append(self.next())
         qual = self.next()
+        # allow 'flat out ...' order where flat was consumed but qual is still in/out
+        if qual in ("flat", "smooth", "noperspective", "centroid", "sample"):
+            extra.append(qual)
+            qual = self.next()
         if qual not in ("uniform", "in", "out", "buffer"):
             raise LowerError(f"{self.label}: unsupported qualifier {qual!r}")
         # buffer block form: buffer Name { Type member[]; };
