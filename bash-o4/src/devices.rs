@@ -38,6 +38,8 @@ const FBDEV_PROGRAM_GEN_H: &str =
     include_str!("../../sh2perl/runtime/fbdev_program_gen.h");
 const STONE_TEX_GEN_H: &str =
     include_str!("../../sh2perl/runtime/stone_tex_gen.h");
+const DIRT_TEX_GEN_H: &str =
+    include_str!("../../sh2perl/runtime/dirt_tex_gen.h");
 
 /// `FB_WIDE_X` (milli world units) read out of the embedded device header.
 ///
@@ -71,11 +73,12 @@ const FB_GPU_H: &str = include_str!("../../sh2perl/runtime/fb_gpu.h");
 /// too: the render does `#include <fbdev.h>` and the sources do
 /// `#include "fbdev.h"`, and both need a real header on disk for the C
 /// compiler to find.
-const ALL: [(&str, &str); 12] = [
+const ALL: [(&str, &str); 13] = [
     ("fbdev.c", FBDEV_C),
     ("fbdev.h", FBDEV_H),
     ("fbdev_program_gen.h", FBDEV_PROGRAM_GEN_H),
     ("stone_tex_gen.h", STONE_TEX_GEN_H),
+    ("dirt_tex_gen.h", DIRT_TEX_GEN_H),
     ("fbinput.c", FBINPUT_C),
     ("fbinput.h", FBINPUT_H),
     ("fbwin.c", FBWIN_C),
