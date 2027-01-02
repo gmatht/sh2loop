@@ -17,7 +17,7 @@
 # Scope: only rendered programs are checked, so a `py-static.sh <prefix>` run
 # skips the goldens outside the prefix and reports them as skipped.
 
-010_substring_loop	+	^for i in range\(0, 10\):$
+010_substring_loop	+	^for ch in s:$
 010_substring_loop	+	print\(ch, end=""\)
 010_substring_loop	-	__sh_atoi\(
 010_substring_loop	-	__sh_scalar\(
@@ -25,7 +25,7 @@
 010_substring_loop	-	sys\.exit\(
 010_substring_loop	-	^i = "0"$
 
-055_factorize	+	^def factorize\(\*_sh_args\):$
+055_factorize	+	^def factorize\([A-Za-z_][A-Za-z0-9_]*\):$
 055_factorize	+	print\(f"Factors of \{n\}: ", end=""\)
 055_factorize	+	factors = f"\{factors\} \* \{divisor\}"
 055_factorize	-	chr\(34\)
@@ -83,7 +83,7 @@ test-operator-missing	-	"bash"
 # keeps it (the verdict's handoff veto), and its argv capture still passes it.
 016_grep_basic	-	def __sh_env\(
 016_grep_basic	-	__sh_names
-016_grep_basic	+	, __in=f"test" \+ chr\(10\)\)
+016_grep_basic	+	, __in="test" \+ chr\(10\)\)
 096_head_procsub	+	def __sh_env\(
 096_head_procsub	+	__sh_cap\(\["mktemp"\], __sh_env\(\)\)
 
@@ -139,7 +139,7 @@ parse-heredoc-eof-unexpected	-	__HEREDOC__
 parse-heredoc-eof-unexpected	-	__sh_here\(
 parse-heredoc-paren	+	__sh_here\(\["cat"\], f"\{\(sys\.argv\[1\]
 parse-heredoc-paren	-	__HEREDOC__
-parse-unterminated-heredoc	+	__sh_here\(\["cat"\], f"hello world
+parse-unterminated-heredoc	+	__sh_here\(\["cat"\], "hello world
 parse-unterminated-heredoc	-	__sh_bash\(|__HEREDOC__
 # M6 `command -v`: a PATH lookup is a VALUE (`__sh_which`), not a
 # `["bash", "-c", …]` argv word — the `if !` reads the helper's rc.
@@ -181,13 +181,16 @@ interactive-test-minus-t	+	os\.isatty\(int\(
 interactive-test-minus-t	-	\["test",
 parse-samefile-operator	+	os\.path\.samefile\(
 parse-samefile-operator	-	\["test",
+parse-ef-test-operator	+	os\.path\.samefile\(
+parse-ef-test-operator	-	\["test",
+parse-ef-test-operator	-	__sh_bash\(
 samefile-operator	+	os\.path\.samefile\(
 samefile-operator	-	\["test",
 test-operator-S	+	0o140000
 test-operator-S	-	\["test",
 # a native `test`/`[` verdict is a python bool: the `&&`/`||` truthy wrapper
 # must not turn a false comparison into `(False or 1)`.
-dollar-positional-arithmetic	+	\(str\(n\) == str\(
+dollar-positional-arithmetic	+	\(str\(str\(n\)\) == str\(
 dollar-positional-arithmetic	-	str\(n\) == str\(.*or 1
 # M6h: a simple command's argv may carry VALUES, the same one-word spelling a
 # plain capture already uses, so `2>` and `||` no longer fall back to shell
@@ -233,6 +236,11 @@ test-operator-missing	-	__sh_bash\(\.\.\. -O \.\.
 test-operator-missing	-	__sh_bash\(\.\.\. -N \.\.
 test-operator-missing	-	__sh_bash\(\.\.\. -G \.\.
 
+# shopt: unsupported options keep the runtime stub and its TODO marker;
+# extglob/nocasematch state is native.
+074_shopt	+	sh2_shopt\("nullglob", True\)
+074_shopt	+	# TODO\(unsupported\): shopt
+
 # Output-statement positional arithmetic: `printf` carrying `$(( $1 … ))` is
 # the `IrStmt::Output` arm, and it applies the same `__sh_arith_dollar` guard
 # as Assign/Expr — a failed expansion stores rc 1 and prints nothing, a valid
@@ -242,3 +250,68 @@ printf-positional-arithmetic	+	__sh_arith_dollar\("\$1 \* 2"
 printf-positional-arithmetic	+	except __ShExpandError:
 printf-positional-arithmetic	+	__sh_rc = 1
 printf-positional-arithmetic	-	__sh_bash_in\(
+
+# W7 next cut: discard-only `/dev/null` redirects are native runs with the
+# discarded stream wired to null (or `__sh_which` for `command -v`), not a
+# `sh2_redirect` runtime helper call with a TODO redirect marker.
+000__03_file_manipulation_commands	+	__sh_run_status\(\["ls", "test_file.txt", "test_file_copy.txt", "test_file_moved.txt"\], __err=open\("/dev/null", "w"\)\)
+000__03_file_manipulation_commands	-	sh2_redirect\(
+000__03_file_manipulation_commands	-	TODO\(unsupported\): redirect
+000__04e_file_manipulation	+	__sh_run_status\(\["ls", "test_file.txt", "test_file_copy.txt", "test_file_moved.txt"\], __err=open\("/dev/null", "w"\)\)
+000__04e_file_manipulation	-	sh2_redirect\(
+000__04e_file_manipulation	-	TODO\(unsupported\): redirect
+check-qx-aa-exec	+	__sh_exec\(\["aa-exec", "--help"\], __out=open\("/dev/null", "w"\), __err=open\("/dev/null", "w"\)\)
+check-qx-aa-exec	-	sh2_redirect\(
+check-qx-aa-exec	-	TODO\(unsupported\): redirect
+ps-system-call	+	__sh_exec\(\["ps", "-C", "apt-get,apt,dpkg"\], __out=open\("/dev/null", "w"\), __err=open\("/dev/null", "w"\)\)
+ps-system-call	-	sh2_redirect\(
+ps-system-call	-	TODO\(unsupported\): redirect
+parse-redirect-in-case-body	+	__sh_run_status\(\["cmd"\], __out=open\("/dev/null", "w"\)\)
+parse-redirect-in-case-body	-	sh2_redirect\(
+parse-redirect-in-case-body	-	TODO\(unsupported\): redirect
+redirect-all	+	if not __sh_which\(\["nonexistent"\]\):
+redirect-all	-	sh2_redirect\(
+redirect-all	-	TODO\(unsupported\): redirect
+double-bracket-and-chain	+	__sh2_tc0\) and __sh_which\(\["ls"\]\)
+double-bracket-and-chain	-	sh2_redirect\(
+double-bracket-and-chain	-	TODO\(unsupported\): redirect
+dollar-positional-arithmetic	+	n = __sh_arith_dollar\("\$1 \+ 0", list\(sys\.argv\[1:\]\)\)
+dollar-positional-arithmetic	-	sh2_redirect\(
+dollar-positional-arithmetic	-	TODO\(unsupported\): redirect
+parse-error-block-in-pipeline	+	__sh_redirect_run\(\[\], \[\(1, "a", "/tmp/parse_error_block_test"\)\]\) == 0
+parse-error-block-in-pipeline	-	sh2_redirect\(
+parse-error-block-in-pipeline	-	TODO\(unsupported\): redirect
+
+# W7 next cut: the scalar `split(...)` marker is the identity in the runtime,
+# so it lowers to its inner expression with no `sh2_split` helper or TODO.
+parameter-expansion-nested	+	print\(__sh_param_or\(
+parameter-expansion-nested	-	sh2_split\(
+parameter-expansion-nested	-	TODO\(unsupported\): split
+parse-dollar-keyword-var	+	os\.path\.isfile\(str\("/usr/sbin/dkms"\)\)
+parse-dollar-keyword-var	-	sh2_split\(
+parse-dollar-keyword-var	-	TODO\(unsupported\): split
+parse-heredoc-dollar-paren	+	__sh_cap\(\["echo", str\(p\)\.removeprefix
+parse-heredoc-dollar-paren	-	sh2_split\(
+parse-heredoc-dollar-paren	-	TODO\(unsupported\): split
+
+# W7 next cut: the parser's `${!prefix@}` / `${!prefix*}` arrayItems shape
+# lowers to __sh_names_matching (prefix names, sorted), not sh2_arrayItems.
+brace-expansion-fail	+	print\(__sh_names_matching\("var"\)\)
+brace-expansion-fail	-	sh2_arrayItems\(
+brace-expansion-fail	-	TODO\(unsupported\): arrayItems
+063_02_complex_array_assignments	+	matrix\["2,2"\] = __sh_names_matching\("prefix"\)
+063_02_complex_array_assignments	-	sh2_arrayItems\(
+063_02_complex_array_assignments	-	TODO\(unsupported\): arrayItems
+063_hard_to_parse	+	matrix\["2,2"\] = __sh_names_matching\("prefix"\)
+063_hard_to_parse	-	sh2_arrayItems\(
+063_hard_to_parse	-	TODO\(unsupported\): arrayItems
+
+# W7 next cut: `$!` (getVar("!")) is the real last background PID, empty
+# before any background job; Background forks and wait reaps tracked PIDs.
+dollar-bang	+	__sh_last_bg
+dollar-bang	-	TODO\(unsupported\): getVar
+dollar-bang	-	sh2_getVar\(
+grep_p	+	BGPID = __sh_last_bg
+grep_p	+	__sh_wait_bg\(BGPID\)
+grep_p	-	TODO\(unsupported\): getVar
+grep_p	-	sh2_getVar\(

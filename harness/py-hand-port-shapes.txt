@@ -1,0 +1,91 @@
+# Shape pins for the hand-port comparison gate (harness/py-hand-port-gate.sh).
+#
+# Format: <example-basename> TAB <+|-> TAB <Python regex, searched with re.M>
+#   +  the rendered python must contain this shape
+#   -  the rendered python must NOT contain this shape
+#
+# These pins cover all hand ports. Every hand port also gets the
+# render-and-run comparison in harness/py-hand-port-gate.sh.
+
+# 003_pipeline: pipeline stages stay in one call; output is written directly.
+003_pipeline	+	__sh_pipe_in\(None, \[\["find", "\.",
+003_pipeline	+	sys\.stdout\.write\(__sh_pr\.stdout\.decode\(\)\)
+003_pipeline	-	__sh_pipe1\(
+003_pipeline	-	__sh_arith_operand\(
+
+# 001_simple: brace range is a range loop; no empty else.
+001_simple	+	for i in range\(1, 6\):
+001_simple	-	\["1", "2", "3", "4", "5"\]
+001_simple	-	else:[ \t]*\n[ \t]*pass
+
+# 004_test_quoted: a constant status folds into the printed string.
+004_test_quoted	+	print\("exit: 0"\)
+004_test_quoted	-	f"exit: \{"0"\}"
+
+# 005_args: argv slices are iterated directly and len() is printed directly.
+005_args	+	print\(len\(sys\.argv\) - 1\)
+005_args	+	for a in sys\.argv\[1:\]:
+005_args	-	str\(len\(
+005_args	-	\[\*sys\.argv
+
+# 006_misc: subshell depth counter and one-stage pipe helper.
+006_misc	+	print\("inside-subshell"\)
+006_misc	+	__sh_pipe1\(\["grep", "beta"\],
+006_misc	-	__sh_cap\(
+006_misc	-	__sh_arith_operand\(
+
+# 008_simple_backup: direct printing and a two-stage pipe call.
+008_simple_backup	+	print\("Hello, World!"\)
+008_simple_backup	+	__sh_pipe_in\(None, \[\["ls", "-1"\], \["grep", "-v", "a\.txt"\]\]\)
+008_simple_backup	-	__sh_pipe1\(
+008_simple_backup	-	__sh_arith_operand\(
+
+# 009_arrays: native list/dict reads, sorted keys, no empty prologue or helper.
+009_arrays	+	print\(arr\[1\]\)
+009_arrays	+	for [A-Za-z_][A-Za-z0-9_]* in sorted\(
+009_arrays	-	__sh_elem\(
+009_arrays	-	__sh_pipe_in\(
+009_arrays	-	^arr = ""$
+009_arrays	-	^map_ = ""$
+009_arrays	-	^None$
+
+# 010_substring_loop: iterate the string directly (or use s[i]); no dead ch.
+010_substring_loop	+	(for ch in s:|for i in range\(len\(s\)\):)
+010_substring_loop	-	^ch = ""$
+010_substring_loop	-	s\[i:i\+1\]
+
+# 030_control_flow_if: no status register for a provably-zero status.
+030_control_flow_if	+	print\("exit: 0"\)
+030_control_flow_if	-	__sh_rc
+
+# 031_control_flow_loops: integer range loops, augmented assignment, no register.
+031_control_flow_loops	+	for i in range\(1, 6\):
+031_control_flow_loops	+	for i in range\(10\):
+031_control_flow_loops	+	j \+= 1
+031_control_flow_loops	-	\["1", "2", "3", "4", "5"\]
+031_control_flow_loops	-	int\(i\)
+031_control_flow_loops	-	__sh_rc
+031_control_flow_loops	-	sys\.exit\(
+
+# 032_control_flow_function: typed named parameter and direct printing.
+032_control_flow_function	+	def greet\([A-Za-z_][A-Za-z0-9_]*\):
+032_control_flow_function	+	print\(f"Hello, \{[A-Za-z_][A-Za-z0-9_]*\}!"\)
+032_control_flow_function	-	_sh_args
+032_control_flow_function	-	return f"Hello
+
+# 051_primes: named function and list primes, no pipe helpers.
+051_primes	+	def is_prime\(n\):
+051_primes	+	primes = \["2"\]$
+051_primes	-	__sh_pipe_in\(
+051_primes	-	__sh_ok\(
+
+# 055_factorize: local parameters, numeric homes, idiomatic div/not, no stubs.
+055_factorize	+	def factorize\(n\):
+055_factorize	+	if not factors:
+055_factorize	+	n //= divisor
+055_factorize	-	global divisor, factors, n
+055_factorize	-	^\s*None\s*$
+055_factorize	-	__sh_atoi\(
+055_factorize	-	__sh_arith_operand\(
+055_factorize	-	not \(factors != ""\)
+
