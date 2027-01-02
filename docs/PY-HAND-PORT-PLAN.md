@@ -1,9 +1,11 @@
 # PY-HAND-PORT-PLAN — close the gap between rendered and hand-written Python
 
-The hand-port references are in `sh2perl/ideom/python/`. They cover nine small
-examples: `001_simple`, `004_test_quoted`, `005_args`, `009_arrays`,
-`010_substring_loop`, `030_control_flow_if`, `031_control_flow_loops`,
-`032_control_flow_function`, and `055_factorize`.
+The hand-port references are in `sh2perl/ideom/python/`. They cover thirteen
+small examples: `001_simple`, `003_pipeline`, `004_test_quoted`, `005_args`,
+`006_misc`, `008_simple_backup`, `009_arrays`, `010_substring_loop`,
+`030_control_flow_if`, `031_control_flow_loops`, `032_control_flow_function`,
+`051_primes`, and `055_factorize`. The nine baseline ports are listed in
+`README.md`; the four additions from C3 are listed in `CATALOG.md`.
 
 The goal is not byte equality with the hand ports. The goal is the same
 reader-level shape: Python loops, numbers, locals, calls, containers, and
@@ -75,11 +77,13 @@ Acceptance:
 ### C2 — Hand-port comparison gate
 
 Owns:
-- `harness/py-hand-port-gate.sh` (new)
-- `harness/py-hand-port-shapes.txt` (new)
+- `harness/py-hand-port-gate.sh`
+- `harness/py-hand-port-shapes.txt` (56 shape pins over the thirteen ports)
 
 Tasks:
-1. Render the nine hand-port examples through `otranspilerl-cli --target py`.
+1. Render the hand-port examples through `otranspilerl-cli --target py`.
+   (The gaps table above covers the nine baseline ports; the four C3 ports
+   use the same comparison.)
 2. Run the rendered programs and the hand ports in a scratch directory when the
    program is deterministic, and compare stdout and exit status.
 3. Check the shape pins from the table above: the rendered text must contain
@@ -98,11 +102,10 @@ Acceptance:
 
 ### C3 — Hand-port corpus expansion
 
-Owns new files only:
-- additional `sh2perl/ideom/python/*.py` files for a few more examples, such
-  as `003_pipeline.py`, `006_misc.py`, `008_simple_backup.py`, and
-  `051_primes.py`
-- a new `sh2perl/ideom/python/CATALOG.md` that lists the expanded set
+Owns:
+- the four added `sh2perl/ideom/python/*.py` files: `003_pipeline.py`,
+  `006_misc.py`, `008_simple_backup.py`, and `051_primes.py`
+- `sh2perl/ideom/python/CATALOG.md`, which lists the expanded set
 
 Tasks:
 1. Port each chosen shell example to idiomatic Python. Use the same basename
@@ -110,7 +113,7 @@ Tasks:
 2. Run each hand port and the matching shell example in a private temp
    directory (with the same setup) and compare output.
 3. Do not edit the nine baseline hand ports or `sh2perl/ideom/python/README.md`.
-4. List the new files and any gaps their comparisons reveal in `CATALOG.md`.
+4. List the added files and any gaps their comparisons reveal in `CATALOG.md`.
 
 Acceptance:
 - Each new hand port runs under `python3` without errors.
@@ -129,4 +132,14 @@ bash harness/py-idiom-census.sh --check
 bash harness/py-hand-port-gate.sh --report
 ```
 
-Then re-run `--check` and report which gaps remain. Leave all work uncommitted.
+Then re-run `bash harness/py-hand-port-gate.sh --check` and report which gaps
+remain. The gate exists now: `--check` exits 1 on a mismatch, and `--report`
+prints each unmet shape and exits 0.
+
+## Status
+
+All components are done and the gate passes: 13/13 hand ports, 56/56 shape
+pins. The work is committed on branch `docs/sibling-cli-rust-render` of
+`sh2perl` (`d0cb14fa` for the hand ports and renderer, `1754991f` for the
+`expr_as_num` fix), and in the workspace commit `b6cc3f98a` (gate, shape pins,
+refreshed golden and census pins, and this plan).

@@ -17989,4 +17989,30 @@ pass): `has_bare_var_ref` and `is_name_char` are gone, neither `format!` call
 survives, and no pass rescans text it has already substituted. Re-measured
 after the cut: 59 module tests, and the pin answers `== placed 10/10 ==`
 against a compiler rebuilt from the simplified source.
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      
+
+### 2027-01-02 — the Python renderer closes the hand-port gap: 13 ports, a 56-shape gate, and one `is_num` read
+
+`sh2perl/ideom/python/` now holds 13 hand ports — the nine baseline ports
+(`001_simple`, `004_test_quoted`, `005_args`, `009_arrays`,
+`010_substring_loop`, `030_control_flow_if`, `031_control_flow_loops`,
+`032_control_flow_function`, `055_factorize`) plus `003_pipeline`, `006_misc`,
+`008_simple_backup` and `051_primes` — with `CATALOG.md` and `README.md`.
+`harness/py-hand-port-gate.sh` compares each rendered program against its port
+through 56 shape pins in `harness/py-hand-port-shapes.txt`: `--report` names
+each unmet shape and exits 0, `--check` exits 1 on a gap. The plan is
+`docs/PY-HAND-PORT-PLAN.md`, and `harness/py-golden-shapes.txt` and
+`harness/py-idiom-pins.txt` carry the refreshed pins.
+
+One renderer fix came out of the comparison: `expr_as_num` in
+`sh2perl/src/python_backend.rs` now reads a number-typed `$var` through
+`self.is_num(&name)` as well as `homed`, so the value does not go back through
+the store first.
+
+Evidence: the gate answers 13/13 ports and 56/56 shapes; `py-static.sh
+--strict` reports 0 findings (207/207 shapes); `py-determinism.sh --quiet`
+reports 553/0/0; `py-idiom-census.sh --check` passes; `fail-py` reports 553
+pass / 0 fail / 7 skip; `cargo test --lib python_backend` reports 120 passed.
+Files: `sh2perl` `d0cb14fa` and `1754991f` on branch
+`docs/sibling-cli-rust-render`, workspace `b6cc3f98a`. Open: the branch is not
+yet merged into `m6-seams`, and CI has not run on it (the workflow triggers on
+`main` only).
