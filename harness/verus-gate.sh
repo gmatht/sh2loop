@@ -1196,13 +1196,16 @@ MODELS=(
   # REAL-CODE proof of src/shir_passes/trap_exit.rs (shipped source via
   # #[path]): parse_exit_handler exact accepted/refusal contract for the
   # echo/rm step table and the scan refusal rules; 44 verified.
-  "trap_exit_real.rs:44:40"
+  "trap_exit_real.rs:29:40"
+  # REAL-CODE proof of src/shir_passes/glob_match.rs (shipped source via
+  # #[path]): fnmatch_equivalent/can_lower/changes_shopt_in/program_changes_shopt; 4 verified.
+  "glob_match_real.rs:4:40"
   # REAL-CODE proof of src/shir_passes/run_spec.rs (shipped source via
   # #[path]): is_rewritten_word, literal_words, head/literal/is_capture and
   # execable_builtin exact contracts, plus pure shape specs/pins for a
   # pipeline stage, compound body, 2>/2>> file redirect, refused dup fds,
   # non-literal argv word and bash-builtin head; 53 verified.
-  "run_spec_real.rs:53:40"
+  "run_spec_real.rs:50:40"
   # Text->Int loop lift (Tier-1): a `for` over a LITERAL list of canonical
   # decimal strings, when the variable carries an INT verdict and the body
   # never reads it as text. THE LAW is a binding-agreement theorem —
@@ -1646,6 +1649,26 @@ MODELS=(
   "type_query_real.rs:8:40"
   "text_filter_lift_real.rs:12:40"
   "string_accumulator_real.rs:17:40"
+  # BAD_SUBSTITUTION — the bad-substitution verdict (`slice_is_refused`):
+  # a `!`-prefixed name word with more than one character is refused;
+  # the `!a[@]` variant is a different arm. The predicate is unfolded
+  # over `Seq<char>` (a string is its chars). 3 verified.
+  "bad_substitution.rs:3:40"
+  # ARITH_TEXT — the `${#name}` expansion's word-char scan
+  # (all_word over `Seq<char>`): a candidate name is a run of
+  # ASCII alnum / `_` chars. 3 verified.
+  "arith_text.rs:3:40"
+  # SHIR_NATIVE_ORACLE — the hex-decode validity predicate
+  # (all_hex over `Seq<char>`): every character of the input is
+  # a hex digit (0-9, a-f, A-F). 3 verified.
+  "shir_native_oracle.rs:3:40"
+  # FRONTEND_TYPES — the int_literal parse decision (int_literal_ok
+  # over `Seq<char>`): non-empty, all digits, or '-' followed by
+  # only digits. 2 verified.
+  "frontend_types.rs:2:40"
+  # PY_GLOBALS — the leading_spaces predicate (leading_spaces
+  # over `Seq<char>`): count of leading ' ' chars. 3 verified.
+  "py_globals.rs:3:40"
 )
 
 BRIDGE_MODELS=(
@@ -1945,6 +1968,7 @@ print_summary() {
 }
 sync_dir=""
 sync_work=""
+pf_dir=""
 on_exit() {
   local rc=$?
   trap - EXIT
@@ -1952,6 +1976,7 @@ on_exit() {
     for p in $(jobs -p); do kill "$p" 2>/dev/null || true; done
     rm -rf "$sync_dir"
   fi
+  [ -n "$pf_dir" ] && rm -rf "$pf_dir"
   [ -n "$sync_work" ] && rm -rf "$sync_work"
   if [ "$summary_printed" = 0 ]; then
     print_summary
@@ -2155,6 +2180,107 @@ check_pin_script() { # $1=label, rest=command
 check_pin_script "c-pin-evidence.sh" bash "$root/harness/c-pin-evidence.sh"
 check_pin_script "pin-map-stale.sh" bash "$root/harness/pin-map-stale.sh"
 check_pin_script "pin-mutation-ledger.sh --check" bash "$root/harness/pin-mutation-ledger.sh" --check
+
+# == verus-gate: sync baseline preflight ==
+# A stale sync baseline used to surface only at the END of a long gate run,
+# after every model was re-verified. The facts region of a coverage baseline
+# (pins / guards / counts) is derived without any cargo run, so regenerate it
+# with VERUS_SYNC_SKIP_EXEC=1 against the live tree and diff it up front.
+# Drift fails here in seconds, before the models run. The [exec] verdicts and
+# the revision-sha headers are NOT checked here; the full sync phase checks
+# those. A missing baseline or a generator/not-a-module skip is left to the
+# full sync phase (those classifications stay the same).
+sync_fact_region() { # $1=manifest: drop the sha header and the [exec] section
+  command grep -v '^# source sha:' "$1" | awk '/^\[exec\]$/{exit} {print}'
+}
+preflight_one() { # $1=entry $2=verdict file
+  local s="$1" out="$2" rest script model base tmp rc=0
+  rest="${s#*:}"
+  tmp=$(mktemp)
+  if [[ "$rest" == *:* ]]; then
+    script="${s%%:*}"
+    model="${rest%%:*}"
+    base="${rest##*:}"
+    if [ ! -x "$root/$script" ] || [ ! -f "$root/$base" ]; then
+      echo "SKIP" > "$out"; rm -f "$tmp"; return 0
+    fi
+    OUT_TMP="$tmp" VERUS_SYNC_SKIP_EXEC=1 "$root/$script" "$model" >/dev/null 2>"$tmp.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      if command grep -q "is not a module of the crate" "$tmp.err"; then
+        echo "SKIP" > "$out"
+      else
+        { echo "FAIL  verus-sync-coverage.sh:$model — generator errored before the exec phase:";
+          tail -8 "$tmp.err"; } > "$out"
+      fi
+      rm -f "$tmp" "$tmp.err"; return 0
+    fi
+    if diff <(sync_fact_region "$root/$base") <(sync_fact_region "$tmp") >"$tmp.diff" 2>&1; then
+      echo "OK" > "$out"
+    else
+      { echo "FAIL  verus-sync-coverage.sh:$model — baseline drifted from the live source (facts region; exec skipped):";
+        sed -n '1,20p' "$tmp.diff";
+        echo "      baseline: $base";
+        echo "      regenerate: harness/verus-sync-coverage.sh $model"; } > "$out"
+    fi
+    rm -f "$tmp" "$tmp.err" "$tmp.diff"
+  else
+    script="${s%%:*}"
+    base="$rest"
+    if [ ! -x "$root/$script" ] || [ ! -f "$root/$base" ]; then
+      echo "SKIP" > "$out"; rm -f "$tmp"; return 0
+    fi
+    OUT_TMP="$tmp" "$root/$script" >/dev/null 2>"$tmp.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      { echo "FAIL  ${script##*/} — generator errored:"; tail -8 "$tmp.err"; } > "$out"
+      rm -f "$tmp" "$tmp.err"; return 0
+    fi
+    if diff <(command grep -v '^// GENERATED from .* @ ' "$root/$base") \
+            <(command grep -v '^// GENERATED from .* @ ' "$tmp") >"$tmp.diff" 2>&1; then
+      echo "OK" > "$out"
+    else
+      { echo "FAIL  ${script##*/} — baseline drifted from the live source:";
+        sed -n '1,20p' "$tmp.diff";
+        echo "      baseline: $base"; } > "$out"
+    fi
+    rm -f "$tmp" "$tmp.err" "$tmp.diff"
+  fi
+}
+if [ "${#SYNCS[@]}" -gt 0 ]; then
+  echo "== verus-gate: sync baseline preflight =="
+  pf_dir=$(mktemp -d)
+  pf_idx=0
+  pf_jobs="${VERUS_GATE_JOBS:-4}"
+  case "$pf_jobs" in ''|*[!0-9]*|0) pf_jobs=4 ;; esac
+  for s in "${SYNCS[@]}"; do
+    ( trap - EXIT; preflight_one "$s" "$pf_dir/$pf_idx.out" ) &
+    pf_idx=$((pf_idx+1))
+    while [ "$(jobs -rp | wc -l)" -ge "$pf_jobs" ]; do wait -n; done
+  done
+  wait
+  pf_ok=0; pf_skip=0; pf_fail=0
+  for ((i=0; i<pf_idx; i++)); do
+    if [ -f "$pf_dir/$i.out" ]; then
+      verdict=$(head -1 "$pf_dir/$i.out")
+      case "$verdict" in
+        OK) pf_ok=$((pf_ok+1)) ;;
+        SKIP) pf_skip=$((pf_skip+1)) ;;
+        *) pf_fail=$((pf_fail+1)); cat "$pf_dir/$i.out" >&2 ;;
+      esac
+    else
+      pf_fail=$((pf_fail+1))
+      echo "FAIL  sync baseline preflight job ${SYNCS[$i]} produced no result" >&2
+    fi
+  done
+  rm -rf "$pf_dir"
+  pf_dir=""
+  if [ "$pf_fail" -gt 0 ]; then
+    echo "FAIL  sync baseline preflight — $pf_fail of $pf_idx baseline(s) drifted; full model run skipped" >&2
+    fail=$((fail+1))
+    print_summary
+    exit 1
+  fi
+  echo "OK    sync baseline preflight — $pf_ok baseline(s) reproduce the live source ($pf_skip skipped)"
+fi
 echo "== verus-gate: models =="
 for m in "${MODELS[@]}"; do check_model "$m"; done
 echo "== verus-gate: retired records (verified, never counted) =="

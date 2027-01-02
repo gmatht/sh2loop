@@ -2470,7 +2470,7 @@ case "$MODEL" in
     sgrep -qF "if is_bash_builtin(&cmd)" \
       || fail "builtin-head gate not found in source"
     echo "guard builtin-head gate: PRESENT"
-    sgrep -qF 'str_eq(mode, "r") || str_eq(mode, "herestring") || str_eq(mode, "heredoc")' \
+    sgrep -qF 'matches!(r.mode.as_str(), "r" | "herestring" | "heredoc")' \
       || fail "input-redirect default-fd gate not found in source"
     echo "guard input-redirect default-fd gate: PRESENT"
     # The laws by name: a model that renames or drops them is drift.
