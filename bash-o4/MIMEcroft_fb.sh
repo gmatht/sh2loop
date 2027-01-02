@@ -2785,7 +2785,7 @@ rb_tv() {
 # while a clipped vertex still divides to only ~5600px off-screen (the
 # guard band trims the rest). 1000 here (= 1.0 world) ate the whole near
 # field — the floor under the camera never drew.
-RB_WNEAR=10
+RB_WNEAR=1
 rb_project() {
   rbp_x=$1
   rbp_y=$2
@@ -3078,54 +3078,18 @@ rb_face() {
     rbf_bx=$rbv_x
     rbf_by=$rbv_y
     rbf_bw=$rbv_w
-    if [ "$rbf_aw" -gt "$RB_WNEAR" ]; then
-      if [ "$rbf_np" -lt 8 ]; then
-        rb_project $rbf_ax $rbf_ay $rbf_aw
-        RB_PX[$rbf_np]=$rbp_sx
-        RB_PY[$rbf_np]=$rbp_sy
-        RB_PS[$rbf_np]=$rbf_s0
-        if [ "$rbc_wide" -eq 1 ]; then rb_wuv $rbf_ia; else rbf_uu=$((rbf_u0 * 1000)); rbf_vv=$((rbf_v0 * 1000)); fi
-        RB_PU[$rbf_np]=$((rbf_uu * RBF_PCK / rbf_aw))
-        RB_PV[$rbf_np]=$((rbf_vv * RBF_PCK / rbf_aw))
-        RB_PW[$rbf_np]=$((RBF_PCK / rbf_aw))
-        rbf_np=$((rbf_np + 1))
-      fi
-    fi
-    rbf_cross=0
-    if [ "$rbf_aw" -gt "$RB_WNEAR" ]; then
-      if [ "$rbf_bw" -le "$RB_WNEAR" ]; then rbf_cross=1; fi
-    else
-      if [ "$rbf_bw" -gt "$RB_WNEAR" ]; then rbf_cross=1; fi
-    fi
-    if [ "$rbf_cross" -eq 1 ]; then
-      if [ "$rbf_np" -lt 8 ]; then
-        rbf_u=$(( (RB_WNEAR - rbf_aw) * 1000 / (rbf_bw - rbf_aw) ))
-        rbf_ix=$((rbf_ax + (rbf_bx - rbf_ax) * rbf_u / 1000))
-        rbf_iy=$((rbf_ay + (rbf_by - rbf_ay) * rbf_u / 1000))
-        rb_project $rbf_ix $rbf_iy $RB_WNEAR
-        RB_PX[$rbf_np]=$rbp_sx
-        RB_PY[$rbf_np]=$rbp_sy
-        RB_PS[$rbf_np]=$((rbf_s0 + (rbf_s1 - rbf_s0) * rbf_u / 1000))
-        if [ "$rbc_wide" -eq 1 ]; then
-          rb_wuv $rbf_ia
-          rbf_wa=$rbf_uu
-          rbf_wb=$rbf_vv
-          rb_wuv $rbf_ib
-          rbf_uu=$((rbf_wa + (rbf_uu - rbf_wa) * rbf_u / 1000))
-          rbf_vv=$((rbf_wb + (rbf_vv - rbf_wb) * rbf_u / 1000))
-        else
-          rbf_ud=$((rbf_u1 - rbf_u0))
-          rbf_vd=$((rbf_v1 - rbf_v0))
-          rbf_uu=$((rbf_u0 * 1000 + rbf_ud * rbf_u))
-          rbf_vv=$((rbf_v0 * 1000 + rbf_vd * rbf_u))
-        fi
-        # the crossing sits exactly at w = RB_WNEAR: its perspective
-        # ratios are exact here (no interpolation of an interpolation).
-        RB_PU[$rbf_np]=$((rbf_uu * RBF_PCK / RB_WNEAR))
-        RB_PV[$rbf_np]=$((rbf_vv * RBF_PCK / RB_WNEAR))
-        RB_PW[$rbf_np]=$((RBF_PCK / RB_WNEAR))
-        rbf_np=$((rbf_np + 1))
-      fi
+    if [ "$rbf_np" -lt 8 ]; then
+      rbf_awc=$rbf_aw
+      if [ "$rbf_awc" -lt "$RB_WNEAR" ]; then rbf_awc=$RB_WNEAR; fi
+      rb_project $rbf_ax $rbf_ay $rbf_aw
+      RB_PX[$rbf_np]=$rbp_sx
+      RB_PY[$rbf_np]=$rbp_sy
+      RB_PS[$rbf_np]=$rbf_s0
+      if [ "$rbc_wide" -eq 1 ]; then rb_wuv $rbf_ia; else rbf_uu=$((rbf_u0 * 1000)); rbf_vv=$((rbf_v0 * 1000)); fi
+      RB_PU[$rbf_np]=$((rbf_uu * RBF_PCK / rbf_awc))
+      RB_PV[$rbf_np]=$((rbf_vv * RBF_PCK / rbf_awc))
+      RB_PW[$rbf_np]=$((RBF_PCK / rbf_awc))
+      rbf_np=$((rbf_np + 1))
     fi
     rbf_k=$((rbf_k + 1))
   done
