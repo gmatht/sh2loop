@@ -69,6 +69,16 @@ def overlay_vertex_kernel_path():
 def overlay_vertex_glsl_path():
     """The generated GLSL (lowering of the overlay vertex kernel)."""
     return f"{ROOT}/../src/fb_spv/overlay.vert.glsl"
+
+
+def overlay_frag_kernel_path():
+    """The bash `#@shader` source of truth for the overlay fragment pass."""
+    return f"{ROOT}/../shaders/overlay_frag_stub.sh"
+
+
+def overlay_frag_glsl_path():
+    """The generated GLSL (lowering of the overlay fragment kernel)."""
+    return f"{ROOT}/../src/fb_spv/overlay.frag.glsl"
 ARRAYS = ["CUBE_P", "CUBE_SHADE", "CUBE_I", "CUBE_UV", "FACE_N"]
 # oracleblocks.vert.glsl uses the cube geometry + UVs but has no back-face
 # cull, so FACE_N is not in it.
@@ -394,6 +404,34 @@ def overlay_vertex_glsl():
                          f"overlay vertex kernel: {(r.stderr or r.stdout).strip()}")
     return r.stdout
 
+
+def overlay_frag_lowering_check():
+    """The bash-authored overlay fragment kernel is the SOURCE of overlay.frag.glsl."""
+    want = overlay_frag_glsl()
+    got = read(overlay_frag_glsl_path())
+    if got == want:
+        return 0, ""
+    want_lines, got_lines = want.splitlines(), got.splitlines()
+    detail = [f"  overlay.frag.glsl has {len(got_lines)} lines, "
+              f"lowering has {len(want_lines)}"]
+    for i, (a, b) in enumerate(zip(got_lines, want_lines), 1):
+        if a != b:
+            detail.append(f"  first diff line {i}:\n    file:    {a}\n    lowered: {b}")
+            break
+    return 1, "\n".join(detail)
+
+
+def overlay_frag_glsl():
+    """The byte-exact lowering of the bash overlay fragment kernel."""
+    r = subprocess.run(
+        [sys.executable, f"{ROOT}/shader_glsl.py", "--exact", overlay_frag_kernel_path()],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        raise SystemExit(f"gen_cube_tables: shader_glsl.py --exact failed for the "
+                         f"overlay fragment kernel: {(r.stderr or r.stdout).strip()}")
+    return r.stdout
+
 def emit_glsl(glsl, arrays):
     """Rewrite the CUBE_* literals in oracleblocks.vert.glsl.
 
@@ -484,6 +522,12 @@ def check(arrays, params):
         print(f"STALE src/fb_spv/overlay.vert.glsl: not the byte-exact lowering of "
               f"shaders/overlay_vertex_stub.sh (re-run without --check)\n{msg}",
               file=sys.stderr)
+    rc, msg = overlay_frag_lowering_check()
+    if rc != 0:
+        bad += 1
+        print(f"STALE src/fb_spv/overlay.frag.glsl: not the byte-exact lowering of "
+              f"shaders/overlay_frag_stub.sh (re-run without --check)\n{msg}",
+              file=sys.stderr)
     gp = header_params(read(f"{ROOT}/../../sh2perl/runtime/fbdev_program_gen.h"))
     rp = rs_params(read(f"{ROOT}/../src/fb_program_gen.rs"))
     for rb, val in params.items():
@@ -527,9 +571,13 @@ def generate(arrays, params):
     # The overlay vertex kernel's GLSL is generated from bash the same way.
     with open(overlay_vertex_glsl_path(), "w") as f:
         f.write(overlay_vertex_glsl())
+    # The overlay fragment kernel's GLSL is generated from bash the same way.
+    with open(overlay_frag_glsl_path(), "w") as f:
+        f.write(overlay_frag_glsl())
     print("gen_cube_tables: regenerated the four artifacts from MIMEcroft_fb.sh "
           "+ src/fb_spv/finalize.frag.glsl from shaders/finalize_stub.sh "
-          "+ src/fb_spv/overlay.vert.glsl from shaders/overlay_vertex_stub.sh")
+          "+ src/fb_spv/overlay.vert.glsl from shaders/overlay_vertex_stub.sh "
+          "+ src/fb_spv/overlay.frag.glsl from shaders/overlay_frag_stub.sh")
     return 0
 
 

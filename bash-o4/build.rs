@@ -123,6 +123,7 @@ fn main() {
         ("finalize_stub.sh", "finalize.frag.glsl"),
         ("composite_stub.sh", "composite.frag.glsl"),
         ("flip_frag_stub.sh", "flip.frag.glsl"),
+        ("overlay_frag_stub.sh", "overlay.frag.glsl"),
     ] {
         let stub_path = std::path::PathBuf::from(&root).join("shaders").join(stub);
         let out_path = glsl_dir.join(outname);
